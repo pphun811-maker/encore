@@ -48,7 +48,10 @@ interface PlayerState {
   trashCurrentFm: () => Promise<void>;
   loadLyricsForTrack: (trackId: number) => Promise<void>;
   persistNow: () => void;
+  schedulePersist: () => void;
 }
+
+let persistDebounceTimer: number | null = null;
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   proxyPort: null,
@@ -252,10 +255,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setVolume: (volume) => {
     const clamped = Math.max(0, Math.min(1, volume));
     set({ volume: clamped, muted: clamped === 0 });
-    get().persistNow();
+    get().schedulePersist();
   },
 
-  toggleMute: () => set((s) => ({ muted: !s.muted })),
+  toggleMute: () => {
+    set((s) => ({ muted: !s.muted }));
+    get().schedulePersist();
+  },
 
   cyclePlayMode: () => {
     const order: PlayMode[] = ["order", "shuffle", "loop-one"];
@@ -380,6 +386,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   persistNow: () => {
+    if (persistDebounceTimer !== null) {
+      window.clearTimeout(persistDebounceTimer);
+      persistDebounceTimer = null;
+    }
     if (!isTauriRuntime() || !get().hydrated) return;
     const { queue, currentIndex, currentTime, volume, playMode, fmMode } = get();
     void api
@@ -392,5 +402,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         fmMode,
       })
       .catch(() => {});
+  },
+
+  schedulePersist: () => {
+    if (persistDebounceTimer !== null) {
+      window.clearTimeout(persistDebounceTimer);
+    }
+    persistDebounceTimer = window.setTimeout(() => {
+      persistDebounceTimer = null;
+      get().persistNow();
+    }, 900);
   },
 }));

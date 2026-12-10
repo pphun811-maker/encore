@@ -133,11 +133,15 @@ export function SearchView({ keyword }: SearchViewProps) {
                 {pl.name}
               </div>
               <div
-                className="text-[12px] mt-0.5 truncate"
+                className="text-[12px] mt-0.5 truncate flex items-center gap-2"
                 style={{ color: "var(--text-secondary)" }}
               >
-                {pl.creatorName}
-                {pl.playCount > 0 ? ` · ${formatPlayCount(pl.playCount)}` : ""}
+                <span className="truncate">{pl.creatorName}</span>
+                {pl.playCount > 0 && (
+                  <span className="shrink-0 tabular-nums">
+                    {formatPlayCount(pl.playCount)} 播放
+                  </span>
+                )}
               </div>
             </button>
           ))}

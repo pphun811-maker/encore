@@ -3,27 +3,33 @@ import {
   ChevronDown,
   Heart,
   Loader2,
-  Pause,
-  Play,
   Plus,
   Repeat,
   Repeat1,
   Shuffle,
-  SkipBack,
-  SkipForward,
+  Volume1,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { formatArtists, formatSeconds, resizeCover } from "../lib/format";
+import { formatSeconds, resizeCover } from "../lib/format";
 import { findActiveLyricIndex } from "../lib/lyrics";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
+import { AmSlider } from "./AmSlider";
+import {
+  AmBackwardIcon,
+  AmForwardIcon,
+  AmPauseIcon,
+  AmPlayIcon,
+} from "./AppleMusicIcons";
+import { ArtistLinks } from "./ArtistLinks";
 
 export function LyricsOverlay() {
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const setLyricsOpen = useUiStore((s) => s.setLyricsOpen);
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
+  const setRoute = useUiStore((s) => s.setRoute);
 
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -56,7 +62,6 @@ export function LyricsOverlay() {
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const userScrollingUntilRef = useRef(0);
 
-  // Esc closes fullscreen lyrics
   useEffect(() => {
     if (!lyricsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -68,7 +73,6 @@ export function LyricsOverlay() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lyricsOpen, setLyricsOpen]);
 
-  // Smooth auto-scroll active line into vertical center
   useEffect(() => {
     if (!lyricsOpen || activeIndex < 0) return;
     if (Date.now() < userScrollingUntilRef.current) return;
@@ -82,15 +86,13 @@ export function LyricsOverlay() {
 
   const liked = likedIds.has(track.id);
   const coverLg = resizeCover(track.album.picUrl, 640);
-  const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
-  const volumePct = muted ? 0 : Math.round(volume * 100);
 
   return (
     <div
       className="fixed inset-0 z-50 overflow-hidden bg-[#101014] text-white select-none flex flex-col"
       style={{ colorScheme: "dark" }}
     >
-      {/* Dynamic Blurred Album Art Backdrop */}
+      {/* Dynamic Blurred Album Art Backdrop (isolated GPU layer) */}
       <div
         className="am-lyrics-backdrop"
         style={{ backgroundImage: coverLg ? `url(${coverLg})` : undefined }}
@@ -103,14 +105,25 @@ export function LyricsOverlay() {
         }}
       />
 
-      {/* Top Drag Bar + Close Button */}
+      {/* Top Drag Bar + Clickable Album + Close Button */}
       <div
         data-tauri-drag-region
         className="relative z-10 h-14 px-6 flex items-center justify-between shrink-0"
       >
-        <div className="text-[13px] font-medium text-white/60 truncate">
-          {track.album.name}
-        </div>
+        {track.album.id > 0 ? (
+          <button
+            type="button"
+            onClick={() => setRoute({ kind: "album", id: track.album.id })}
+            className="text-[13px] font-medium text-white/65 hover:text-white hover:underline truncate transition-colors duration-150"
+          >
+            {track.album.name}
+          </button>
+        ) : (
+          <div className="text-[13px] font-medium text-white/60 truncate">
+            {track.album.name}
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => setLyricsOpen(false)}
@@ -123,8 +136,8 @@ export function LyricsOverlay() {
 
       {/* Main Two-Column Apple Music Stage */}
       <div className="relative z-10 flex-1 min-h-0 max-w-[1160px] w-full mx-auto px-10 pb-10 flex items-center gap-14">
-        {/* Left: Artwork & Player Controls */}
-        <div className="w-[340px] shrink-0 flex flex-col">
+        {/* Left: Artwork & Native Apple Music Player Controls */}
+        <div className="w-[344px] shrink-0 flex flex-col">
           <div className="flex justify-center mb-7">
             <img
               src={coverLg}
@@ -142,9 +155,12 @@ export function LyricsOverlay() {
               <h1 className="text-[22px] font-bold tracking-[-0.02em] truncate">
                 {track.name}
               </h1>
-              <p className="text-[15px] text-white/68 truncate mt-0.5">
-                {formatArtists(track)}
-              </p>
+              <div className="text-[15px] text-white/70 truncate mt-0.5">
+                <ArtistLinks
+                  artists={track.artists}
+                  linkClassName="hover:text-white hover:underline cursor-pointer transition-colors duration-150"
+                />
+              </div>
             </div>
             <div className="flex items-center gap-1 shrink-0 pt-1">
               <button
@@ -170,23 +186,15 @@ export function LyricsOverlay() {
             </div>
           </div>
 
-          {/* Scrubber */}
+          {/* Apple Music Capsule Scrubber */}
           <div className="mb-5">
-            <input
-              type="range"
-              min={0}
+            <AmSlider
+              value={currentTime}
               max={duration || 100}
               step={0.25}
-              value={Math.min(currentTime, duration || 100)}
-              onChange={(e) => seekTo(Number(e.target.value))}
-              aria-label="播放进度"
-              className="am-slider w-full h-4"
-              style={{
-                background: `linear-gradient(to right, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.92) ${progress}%, rgba(255,255,255,0.22) ${progress}%, rgba(255,255,255,0.22) 100%)`,
-                backgroundSize: "100% 4px",
-                backgroundRepeat: "no-repeat",
-                backgroundPosition: "center",
-              }}
+              ariaLabel="播放进度"
+              variant="overlay"
+              onChange={(val) => seekTo(val)}
             />
             <div className="flex justify-between text-[11.5px] text-white/55 tabular-nums mt-0.5">
               <span>{formatSeconds(currentTime)}</span>
@@ -194,15 +202,15 @@ export function LyricsOverlay() {
             </div>
           </div>
 
-          {/* Transport */}
-          <div className="flex items-center justify-center gap-7 mb-5">
+          {/* Native Apple Music SF Symbols Transport (standalone bare glyphs) */}
+          <div className="flex items-center justify-between px-4 mb-6">
             <button
               type="button"
               onClick={cyclePlayMode}
               aria-label="切换播放模式"
-              className="p-2 rounded-full hover:bg-white/12 transition-colors duration-150"
+              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/12 transition-colors duration-150"
               style={{
-                color: playMode === "order" ? "rgba(255,255,255,0.65)" : "#fa2d48",
+                color: playMode === "order" ? "rgba(255,255,255,0.62)" : "#fa2d48",
               }}
             >
               {playMode === "shuffle" ? (
@@ -213,67 +221,74 @@ export function LyricsOverlay() {
                 <Repeat className="w-4 h-4" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={prevTrack}
-              aria-label="上一首"
-              className="p-2 rounded-full hover:bg-white/12 transition-colors duration-150"
-            >
-              <SkipBack className="w-6 h-6" fill="currentColor" />
-            </button>
-            <button
-              type="button"
-              onClick={togglePlay}
-              aria-label={isPlaying ? "暂停" : "播放"}
-              className="w-13 h-13 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-transform duration-150"
-            >
-              {isPlaying ? (
-                <Pause className="w-6 h-6" fill="currentColor" />
-              ) : (
-                <Play className="w-6 h-6 ml-0.5" fill="currentColor" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => void nextTrack(false)}
-              aria-label="下一首"
-              className="p-2 rounded-full hover:bg-white/12 transition-colors duration-150"
-            >
-              <SkipForward className="w-6 h-6" fill="currentColor" />
-            </button>
-            <div className="w-8" />
+
+            <div className="flex items-center gap-7">
+              <button
+                type="button"
+                onClick={prevTrack}
+                aria-label="上一首"
+                className="w-11 h-11 rounded-full flex items-center justify-center text-white/92 hover:bg-white/12 active:scale-90 transition-[background-color,transform] duration-150"
+              >
+                <AmBackwardIcon className="w-8 h-6" />
+              </button>
+
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={isPlaying ? "暂停" : "播放"}
+                className="w-12 h-12 rounded-full flex items-center justify-center text-white hover:bg-white/12 active:scale-90 transition-[background-color,transform] duration-150"
+              >
+                {isPlaying ? (
+                  <AmPauseIcon className="w-8 h-8" />
+                ) : (
+                  <AmPlayIcon className="w-8 h-8" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void nextTrack(false)}
+                aria-label="下一首"
+                className="w-11 h-11 rounded-full flex items-center justify-center text-white/92 hover:bg-white/12 active:scale-90 transition-[background-color,transform] duration-150"
+              >
+                <AmForwardIcon className="w-8 h-6" />
+              </button>
+            </div>
+
+            <div className="w-9" />
           </div>
 
-          {/* Volume */}
-          <div className="flex items-center gap-2.5 px-2">
+          {/* Apple Music Volume Bar bookended by low/high speaker icons */}
+          <div className="flex items-center gap-3 px-1">
             <button
               type="button"
               onClick={toggleMute}
               aria-label={muted ? "取消静音" : "静音"}
-              className="text-white/65 hover:text-white transition-colors duration-150"
+              className="text-white/55 hover:text-white transition-colors duration-150 shrink-0"
             >
               {muted || volume === 0 ? (
                 <VolumeX className="w-4 h-4" />
               ) : (
-                <Volume2 className="w-4 h-4" />
+                <Volume1 className="w-4 h-4" />
               )}
             </button>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
+            <AmSlider
               value={muted ? 0 : volume}
-              onChange={(e) => setVolume(Number(e.target.value))}
-              aria-label="音量"
-              className="am-slider flex-1 h-4"
-              style={{
-                background: `linear-gradient(to right, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.85) ${volumePct}%, rgba(255,255,255,0.22) ${volumePct}%, rgba(255,255,255,0.22) 100%)`,
-                backgroundSize: "100% 4px",
-                backgroundRepeat: "no-repeat",
-                backgroundPosition: "center",
-              }}
+              max={1}
+              step={0.005}
+              ariaLabel="音量"
+              variant="overlay"
+              onChange={(val) => setVolume(val)}
+              className="flex-1"
             />
+            <button
+              type="button"
+              onClick={() => setVolume(1)}
+              aria-label="最大音量"
+              className="text-white/55 hover:text-white transition-colors duration-150 shrink-0"
+            >
+              <Volume2 className="w-4 h-4" />
+            </button>
           </div>
         </div>
 

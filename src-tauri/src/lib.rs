@@ -12,8 +12,8 @@ use tokio::sync::RwLock;
 use crate::audio_proxy::cache::{AudioCache, CacheStats};
 use crate::audio_proxy::start_audio_proxy;
 use crate::ncm::models::{
-    LyricData, PlaylistDetail, PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult,
-    SongUrlData, Track, UserProfile,
+    AlbumDetail, ArtistDetail, LyricData, PlaylistDetail, PlaylistSummary, QrCheckResponse,
+    QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
 };
 use crate::ncm::NcmClient;
 use crate::state::AppState;
@@ -324,6 +324,30 @@ async fn ncm_song_url(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn ncm_artist_detail(
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<ArtistDetail, String> {
+    state
+        .ncm
+        .artist_detail(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_album_detail(
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<AlbumDetail, String> {
+    state
+        .ncm
+        .album_detail(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -409,6 +433,8 @@ pub fn run() {
             ncm_search,
             ncm_lyric,
             ncm_song_url,
+            ncm_artist_detail,
+            ncm_album_detail,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Music Lite");

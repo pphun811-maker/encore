@@ -14,8 +14,8 @@ use tokio::sync::RwLock;
 
 use crate::ncm::crypto::{encrypt_eapi, encrypt_weapi};
 use crate::ncm::models::{
-    AlbumBrief, ArtistBrief, LyricData, PlaylistDetail, PlaylistSummary, QrCheckResponse,
-    QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
+    AlbumBrief, AlbumDetail, AlbumSummary, ArtistBrief, ArtistDetail, LyricData, PlaylistDetail,
+    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
 };
 
 use rand::Rng;
@@ -783,6 +783,155 @@ impl NcmClient {
         })
     }
 
+    pub async fn artist_detail(&self, artist_id: u64) -> NcmResult<ArtistDetail> {
+        let artist_path = format!("/weapi/v1/artist/{artist_id}");
+        let albums_path = format!("/weapi/artist/albums/{artist_id}");
+
+        let (info_res, albums_res) = tokio::join!(
+            self.post_weapi(&artist_path, json!({})),
+            self.post_weapi(
+                &albums_path,
+                json!({ "limit": 30, "offset": 0, "total": true })
+            )
+        );
+
+        let info_json = info_res?;
+        check_code(&info_json)?;
+
+        let artist = info_json
+            .get("artist")
+            .ok_or_else(|| NcmError::Other("未找到艺人信息".to_string()))?;
+
+        let hot_songs = info_json
+            .get("hotSongs")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|t| parse_track(t, None)).collect())
+            .unwrap_or_default();
+
+        let albums = match albums_res {
+            Ok(al_json) if al_json.get("code").and_then(|v| v.as_i64()) == Some(200) => al_json
+                .get("hotAlbums")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(parse_album_summary).collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+
+        Ok(ArtistDetail {
+            id: artist.get("id").and_then(|v| v.as_u64()).unwrap_or(artist_id),
+            name: artist
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("未知艺人")
+                .to_string(),
+            pic_url: artist
+                .get("img1v1Url")
+                .or_else(|| artist.get("picUrl"))
+                .and_then(|v| v.as_str())
+                .map(https_url)
+                .unwrap_or_default(),
+            brief_desc: artist
+                .get("briefDesc")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            music_size: artist.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0),
+            album_size: artist.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0),
+            hot_songs,
+            albums,
+        })
+    }
+
+    pub async fn album_detail(&self, album_id: u64) -> NcmResult<AlbumDetail> {
+        let path = format!("/weapi/v1/album/{album_id}");
+        let data = self.post_weapi(&path, json!({})).await?;
+        check_code(&data)?;
+
+        let album = data
+            .get("album")
+            .ok_or_else(|| NcmError::Other("未找到专辑信息".to_string()))?;
+
+        let pic_url = album
+            .get("picUrl")
+            .and_then(|v| v.as_str())
+            .map(https_url)
+            .unwrap_or_default();
+
+        let artists: Vec<ArtistBrief> = album
+            .get("artists")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|a| ArtistBrief {
+                        id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                        name: a
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("未知艺人")
+                            .to_string(),
+                    })
+                    .collect()
+            })
+            .filter(|v: &Vec<ArtistBrief>| !v.is_empty())
+            .unwrap_or_else(|| {
+                album
+                    .get("artist")
+                    .map(|a| {
+                        vec![ArtistBrief {
+                            id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                            name: a
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("未知艺人")
+                                .to_string(),
+                        }]
+                    })
+                    .unwrap_or_default()
+            });
+
+        let tracks = data
+            .get("songs")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        let mut track = parse_track(item, None)?;
+                        if track.album.pic_url.is_empty() && !pic_url.is_empty() {
+                            track.album.pic_url = pic_url.clone();
+                        }
+                        Some(track)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(AlbumDetail {
+            id: album.get("id").and_then(|v| v.as_u64()).unwrap_or(album_id),
+            name: album
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("未知专辑")
+                .to_string(),
+            pic_url,
+            artists,
+            publish_time: album
+                .get("publishTime")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0),
+            company: album
+                .get("company")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            description: album
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            tracks,
+        })
+    }
+
     pub fn http_client(&self) -> &reqwest::Client {
         &self.http
     }
@@ -926,6 +1075,34 @@ fn parse_playlist_summary(item: &Value) -> Option<PlaylistSummary> {
     })
 }
 
+fn parse_album_summary(item: &Value) -> Option<AlbumSummary> {
+    let id = item.get("id").and_then(|v| v.as_u64())?;
+    Some(AlbumSummary {
+        id,
+        name: item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("未知专辑")
+            .to_string(),
+        pic_url: item
+            .get("picUrl")
+            .and_then(|v| v.as_str())
+            .map(https_url)
+            .unwrap_or_default(),
+        publish_time: item
+            .get("publishTime")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0),
+        size: item.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+        artist_name: item
+            .get("artist")
+            .and_then(|a| a.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+    })
+}
+
 fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {
     let id = item.get("id").and_then(|v| v.as_u64())?;
     let creator = item.get("creator");
@@ -985,7 +1162,23 @@ mod live_tests {
         assert!(!res.songs.is_empty());
 
         let first_id = res.songs[0].id;
+        let first_artist_id = res.songs[0].artists[0].id;
+        let first_album_id = res.songs[0].album.id;
         let lrc = client.lyric(first_id).await.expect("lyric eapi should succeed");
         assert!(!lrc.lrc.is_empty() || lrc.lrc.is_empty());
+
+        let artist = client
+            .artist_detail(first_artist_id)
+            .await
+            .expect("artist_detail should succeed");
+        assert!(!artist.name.is_empty());
+        assert!(!artist.hot_songs.is_empty());
+
+        let album = client
+            .album_detail(first_album_id)
+            .await
+            .expect("album_detail should succeed");
+        assert!(!album.name.is_empty());
+        assert!(!album.tracks.is_empty());
     }
 }

@@ -1,9 +1,10 @@
 import { Heart, ListPlus, Play, Plus } from "lucide-react";
-import { formatArtists, formatDuration, resizeCover } from "../lib/format";
+import { formatDuration, resizeCover } from "../lib/format";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import type { Track } from "../types/music";
+import { ArtistLinks } from "./ArtistLinks";
 
 interface TrackListProps {
   tracks: Track[];
@@ -20,6 +21,7 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
   const likedIds = useAuthStore((s) => s.likedIds);
   const toggleLike = useAuthStore((s) => s.toggleLike);
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
+  const setRoute = useUiStore((s) => s.setRoute);
 
   const activeTrackId = queue[currentIndex]?.id ?? null;
 
@@ -142,25 +144,41 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
                     className="text-[12.5px] truncate flex items-center gap-2"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    <span className="truncate">{formatArtists(track)}</span>
+                    <ArtistLinks
+                      artists={track.artists}
+                      className="truncate"
+                    />
                     {showReason && track.reason && (
                       <span
                         className="truncate text-[11.5px]"
                         style={{ color: "var(--text-tertiary)" }}
                       >
-                        · {track.reason}
+                        {track.reason}
                       </span>
                     )}
                   </div>
                 </div>
               </div>
 
-              {/* Album */}
+              {/* Album (clickable to AlbumView) */}
               <div
                 className="text-[13px] truncate"
                 style={{ color: "var(--text-secondary)" }}
               >
-                {track.album.name}
+                {track.album.id > 0 ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRoute({ kind: "album", id: track.album.id });
+                    }}
+                    className="max-w-full truncate text-left hover:underline cursor-pointer"
+                  >
+                    {track.album.name}
+                  </button>
+                ) : (
+                  <span>{track.album.name}</span>
+                )}
               </div>
 
               {/* Actions + Duration */}

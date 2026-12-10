@@ -1,7 +1,7 @@
 # HANDOFF-1
 Phase: 1
 Status: in-progress
-Updated: 2026-12-10 17:10 +08:00
+Updated: 2026-12-10 17:24 +08:00
 Updated-by: Antigravity
 
 ## 项目一句话
@@ -24,11 +24,16 @@ Updated-by: Antigravity
   - `src/hooks/useAudioEngine.ts`：对接 Rust 音频流代理，集成 `navigator.mediaSession`（Windows SMTC 锁屏/耳机媒体控制）、托盘控制事件、无版权灰歌自动跳过与播放状态定时持久化。
 - **明确本期不做**：桌面悬浮歌词、我的音乐云盘、自定义全局快捷键、社交/直播/播客模块。
 - **登录链路修复（本轮追加）**：将扫码登录切换至 PC 端 `eapi`（`type: 3`）+ 52 位十六进制 `deviceId`，修复 `Set-Cookie` 误删 `MUSIC_U` 与 React StrictMode 双发竞态，界面透出全部真实状态码/风控码；同时基于 Tauri v2 `WebviewWindow::cookies_for_url` 新增「官方网页登录」免风控自动提取 `MUSIC_U` 登录方式。
+- **播放器交互与艺人/专辑页修复（本轮追加）**：
+  - 新增 `src/components/AmSlider.tsx` 替换掉因 `background` 简写导致变粗方块的原生 range 滑块；并将 `usePlayerStore.ts` 中 `setVolume` 的磁盘写入改为 900ms 防抖（`schedulePersist`），消除拖动音量条时的同步 IPC/写盘卡顿；歌词模糊背景层加入 `contain: strict` 独立合成层。
+  - 新增 `src/components/AppleMusicIcons.tsx`，将底栏、沉浸歌词页、私人 FM 的播放/暂停/切歌键改为 Apple Music 原生 SF Symbols 造型（无外圈实心 `play.fill`/`pause.fill`、双三角无竖线 `backward.fill`/`forward.fill`）。
+  - 后端新增 `ncm_artist_detail`（`/weapi/v1/artist/{id}` + `/weapi/artist/albums/{id}`）与 `ncm_album_detail`（`/weapi/v1/album/{id}`）；前端新增 `ArtistView`、`AlbumView` 与 `ArtistLinks`，实现曲目列表、底栏、歌词页、私人 FM、待播队列中全部艺人名与专辑名点击跳转。
+  - 全面清理前端所有 UI 模板中的 `·` 分隔符（仅豁免歌曲名、艺人名、专辑名等原始接口数据）。
 
 ## 已验证
 - `pnpm build`（`tsc && vite build`）：零 TypeScript 错误通过，生产包仅 `38.8 kB` CSS（`7.8 kB` gzip）+ `334.4 kB` JS（`96.3 kB` gzip）。
 - `cargo test`（`src-tauri`）：3/3 单元测试通过（`weapi`、`eapi`、`parse_byte_range`），零警告。
-- `cargo test --lib -- --ignored live_qr_and_search`：针对真实 `music.163.com` 线上实测通过（0.68s），确认 `weapi` 二维码生成、`eapi` 搜索（`/api/cloudsearch/pc`）与 `eapi` 歌词拉取均正常工作。
+- `cargo test --lib -- --ignored live_qr_and_search`：针对真实 `music.163.com` 线上实测通过（0.75s），确认 `eapi` 二维码生成、`eapi` 搜索（`/api/cloudsearch/pc`）、`eapi` 歌词拉取、`artist_detail`（艺人详情+热门歌曲+专辑列表）与 `album_detail`（专辑详情+曲目）均正常工作。
 - `cargo build`（`src-tauri`）：完成 Windows 桌面可执行文件 `music-lite.exe` 完整编译链接。
 - Rust 工具链（`rustc 1.100.1` / `cargo 1.100.1` + VS 2022 MSVC + WebView2 `158.0.4370.61`）已在本机完整跑通 Tauri v2 编译。
 
@@ -37,11 +42,12 @@ Updated-by: Antigravity
 - 若遇到登录后的部分接口（如 `daily_songs` / `personal_fm` / `like_song`）返回非 200 风控码，需按实际返回码微调对应接口的 `eapi`/`weapi` 路由或 header 参数。
 
 ## 已知问题与坑
+- **界面文案硬约束**：界面 UI 中**禁止出现任何 `·` 符号**（歌曲名称、歌手名、专辑名等来自网易云接口的原始数据豁免），后续 UI 大改时也必须遵守。
 - **搜索风控坑（已修复）**：网易云匿名调用旧版 `/weapi/cloudsearch/get/web` 会返回错误码 `50000005`，已改为 `/api/cloudsearch/pc`（`eapi` 加密）并通过实测。
 - **pnpm v12 配置**：pnpm v12 不再读取 `package.json` 中的 `pnpm.onlyBuiltDependencies`，须使用根目录 `pnpm-workspace.yaml` 的 `allowBuilds: { esbuild: true }`。
 - **已配置国内 Cargo/Rustup 镜像**（USTC，`C:\Users\uu03\.cargo\config.toml` 与用户环境变量 `RUSTUP_DIST_SERVER` / `RUSTUP_UPDATE_ROOT`），C 盘如吃紧可设 `CARGO_TARGET_DIR` 到 E 盘。
 
 ## 下一步
-1. 在 `e:\music-lite` 运行 `pnpm tauri dev` 启动桌面窗口，用真实网易云 SVIP 账号扫码登录，验证日推、歌单、私人 FM、无损/Hi-Res 播放、歌词同步、红心/收藏写回、缓存统计与托盘控制。
-2. 观察任务管理器中的实际内存与 CPU 占用，按实际体验微调 Apple Music UI 细节（间距、暗色对比度、长歌单滚动性能等）。
+1. **UI 大改（重要，交由后续专门负责 UI 的环节/agent 执行）**：用户计划后续对整体界面 UI 进行大改，当前轮次不再继续做大规模视觉重构；后续接手改 UI 时请保持现有功能链路与“界面禁用 `·`（曲名/歌手/专辑等原始数据豁免）”规则。
+2. 在 `e:\music-lite` 运行 `pnpm tauri dev` 实测新修复的滑块流畅度、Apple Music 原生按键、点击艺人/专辑跳转，以及任务管理器内存与 CPU 占用。
 3. 验收无误后运行 `pnpm tauri build` 打出 Windows 安装包（NSIS / MSI）或单文件分发版。

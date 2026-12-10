@@ -4,27 +4,26 @@ import {
   Loader2,
   Maximize2,
   MessageSquareQuote,
-  Pause,
-  Play,
   Plus,
   Repeat,
   Repeat1,
   Shuffle,
-  SkipBack,
-  SkipForward,
   ThumbsDown,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import {
-  AUDIO_LEVEL_LABELS,
-  formatArtists,
-  formatSeconds,
-  resizeCover,
-} from "../lib/format";
+import { AUDIO_LEVEL_LABELS, formatSeconds, resizeCover } from "../lib/format";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
+import { AmSlider } from "./AmSlider";
+import {
+  AmBackwardIcon,
+  AmForwardIcon,
+  AmPauseIcon,
+  AmPlayIcon,
+} from "./AppleMusicIcons";
+import { ArtistLinks } from "./ArtistLinks";
 
 export function PlayerBar() {
   const queue = usePlayerStore((s) => s.queue);
@@ -60,8 +59,6 @@ export function PlayerBar() {
 
   const track = queue[currentIndex] ?? null;
   const liked = track ? likedIds.has(track.id) : false;
-  const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
-  const volumePct = muted ? 0 : Math.round(volume * 100);
 
   return (
     <footer
@@ -100,7 +97,7 @@ export function PlayerBar() {
                 className="text-[12px] truncate"
                 style={{ color: "var(--text-secondary)" }}
               >
-                {formatArtists(track)}
+                <ArtistLinks artists={track.artists} />
               </div>
             </div>
 
@@ -137,8 +134,8 @@ export function PlayerBar() {
         )}
       </div>
 
-      {/* Center: Transport + Scrubber */}
-      <div className="flex-1 max-w-[520px] flex flex-col items-center gap-1.5">
+      {/* Center: Native Apple Music Transport + Capsule Scrubber */}
+      <div className="flex-1 max-w-[520px] flex flex-col items-center gap-1">
         <div className="flex items-center gap-4">
           {fmMode ? (
             <button
@@ -187,9 +184,9 @@ export function PlayerBar() {
             onClick={prevTrack}
             disabled={!track}
             aria-label="上一首"
-            className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors duration-150 disabled:opacity-35"
+            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] active:scale-92 transition-[background-color,transform] duration-150 disabled:opacity-35"
           >
-            <SkipBack className="w-[18px] h-[18px]" fill="currentColor" />
+            <AmBackwardIcon className="w-6 h-5" />
           </button>
 
           <button
@@ -197,18 +194,15 @@ export function PlayerBar() {
             onClick={togglePlay}
             disabled={!track}
             aria-label={isPlaying ? "暂停" : "播放"}
-            className="w-9 h-9 rounded-full flex items-center justify-center transition-transform duration-150 active:scale-95 disabled:opacity-35"
-            style={{
-              backgroundColor: "var(--text-primary)",
-              color: "var(--bg-window)",
-            }}
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] active:scale-92 transition-[background-color,transform] duration-150 disabled:opacity-35"
+            style={{ color: "var(--text-primary)" }}
           >
             {isBuffering && isPlaying ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="w-5 h-5 animate-spin" />
             ) : isPlaying ? (
-              <Pause className="w-4 h-4" fill="currentColor" />
+              <AmPauseIcon className="w-6 h-6" />
             ) : (
-              <Play className="w-4 h-4 ml-0.5" fill="currentColor" />
+              <AmPlayIcon className="w-6 h-6" />
             )}
           </button>
 
@@ -217,9 +211,9 @@ export function PlayerBar() {
             onClick={() => void nextTrack(false)}
             disabled={!track}
             aria-label="下一首"
-            className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors duration-150 disabled:opacity-35"
+            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] active:scale-92 transition-[background-color,transform] duration-150 disabled:opacity-35"
           >
-            <SkipForward className="w-[18px] h-[18px]" fill="currentColor" />
+            <AmForwardIcon className="w-6 h-5" />
           </button>
 
           <button
@@ -237,7 +231,7 @@ export function PlayerBar() {
           </button>
         </div>
 
-        {/* Scrubber */}
+        {/* Capsule Scrubber */}
         <div className="w-full flex items-center gap-2.5">
           <span
             className="text-[11px] tabular-nums w-9 text-right"
@@ -245,22 +239,16 @@ export function PlayerBar() {
           >
             {formatSeconds(currentTime)}
           </span>
-          <input
-            type="range"
-            min={0}
+          <AmSlider
+            value={currentTime}
             max={duration || 100}
             step={0.25}
-            value={Math.min(currentTime, duration || 100)}
             disabled={!track}
-            onChange={(e) => seekTo(Number(e.target.value))}
-            aria-label="播放进度"
-            className="am-slider flex-1 h-4"
-            style={{
-              background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${progress}%, var(--border-subtle) ${progress}%, var(--border-subtle) 100%)`,
-              backgroundSize: "100% 4px",
-              backgroundRepeat: "no-repeat",
-              backgroundPosition: "center",
-            }}
+            ariaLabel="播放进度"
+            variant="theme"
+            tone="accent"
+            onChange={(val) => seekTo(val)}
+            className="flex-1"
           />
           <span
             className="text-[11px] tabular-nums w-9"
@@ -299,12 +287,12 @@ export function PlayerBar() {
           <ListMusic className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-1.5 w-[108px]">
+        <div className="flex items-center gap-2 w-[116px]">
           <button
             type="button"
             onClick={toggleMute}
             aria-label={muted ? "取消静音" : "静音"}
-            className="p-1 rounded-md hover:bg-[var(--bg-hover)] transition-colors duration-150"
+            className="p-1 rounded-md hover:bg-[var(--bg-hover)] transition-colors duration-150 shrink-0"
             style={{ color: "var(--text-secondary)" }}
           >
             {muted || volume === 0 ? (
@@ -313,21 +301,15 @@ export function PlayerBar() {
               <Volume2 className="w-4 h-4" />
             )}
           </button>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
+          <AmSlider
             value={muted ? 0 : volume}
-            onChange={(e) => setVolume(Number(e.target.value))}
-            aria-label="音量"
-            className="am-slider flex-1 h-4"
-            style={{
-              background: `linear-gradient(to right, var(--text-secondary) 0%, var(--text-secondary) ${volumePct}%, var(--border-subtle) ${volumePct}%, var(--border-subtle) 100%)`,
-              backgroundSize: "100% 4px",
-              backgroundRepeat: "no-repeat",
-              backgroundPosition: "center",
-            }}
+            max={1}
+            step={0.005}
+            ariaLabel="音量"
+            variant="theme"
+            tone="neutral"
+            onChange={(val) => setVolume(val)}
+            className="flex-1"
           />
         </div>
       </div>

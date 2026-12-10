@@ -92,26 +92,24 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             </h1>
 
             <div
-              className="flex flex-wrap items-center gap-2 text-[13.5px]"
+              className="flex flex-wrap items-center gap-3.5 text-[13.5px]"
               style={{ color: "var(--text-secondary)" }}
             >
-              {detail.creatorAvatar && (
-                <img
-                  src={resizeCover(detail.creatorAvatar, 64)}
-                  alt=""
-                  className="w-5 h-5 rounded-full object-cover"
-                />
-              )}
-              <span className="font-medium text-[var(--text-primary)]">
-                {detail.creatorName}
+              <span className="inline-flex items-center gap-2">
+                {detail.creatorAvatar && (
+                  <img
+                    src={resizeCover(detail.creatorAvatar, 64)}
+                    alt=""
+                    className="w-5 h-5 rounded-full object-cover"
+                  />
+                )}
+                <span className="font-medium text-[var(--text-primary)]">
+                  {detail.creatorName}
+                </span>
               </span>
-              <span>·</span>
               <span className="tabular-nums">{detail.trackCount} 首歌曲</span>
               {detail.playCount > 0 && (
-                <>
-                  <span>·</span>
-                  <span>{formatPlayCount(detail.playCount)} 次播放</span>
-                </>
+                <span>{formatPlayCount(detail.playCount)} 次播放</span>
               )}
             </div>
 

@@ -99,6 +99,37 @@ export interface SearchResult {
   totalPlaylists: number;
 }
 
+export interface AlbumSummary {
+  id: number;
+  name: string;
+  picUrl: string;
+  publishTime: number;
+  size: number;
+  artistName: string;
+}
+
+export interface ArtistDetail {
+  id: number;
+  name: string;
+  picUrl: string;
+  briefDesc: string;
+  musicSize: number;
+  albumSize: number;
+  hotSongs: Track[];
+  albums: AlbumSummary[];
+}
+
+export interface AlbumDetail {
+  id: number;
+  name: string;
+  picUrl: string;
+  artists: ArtistBrief[];
+  publishTime: number;
+  company: string;
+  description: string;
+  tracks: Track[];
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   audioLevel: AudioLevel;
@@ -127,4 +158,6 @@ export type ActiveRoute =
   | { kind: "daily" }
   | { kind: "fm" }
   | { kind: "playlist"; id: number }
+  | { kind: "artist"; id: number }
+  | { kind: "album"; id: number }
   | { kind: "search"; keyword: string };

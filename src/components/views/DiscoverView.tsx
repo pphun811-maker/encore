@@ -117,7 +117,7 @@ export function DiscoverView() {
           <div className="relative z-10 flex items-end justify-between w-full gap-4 text-white">
             <div className="min-w-0">
               <div className="text-[13px] font-medium text-white/80 mb-1">
-                {dateLabel} · 根据你的听歌口味每日更新
+                {dateLabel}，根据你的听歌口味每日更新
               </div>
               <h2 className="text-[26px] font-bold tracking-[-0.025em]">
                 每日歌曲推荐
@@ -157,7 +157,7 @@ export function DiscoverView() {
           <div className="relative z-10 flex items-end justify-between w-full gap-4 text-white">
             <div>
               <div className="text-[13px] font-medium text-white/70 mb-1">
-                漫游电台 · 持续发现合拍好歌
+                漫游电台，持续发现合拍好歌
               </div>
               <h2 className="text-[26px] font-bold tracking-[-0.025em]">
                 私人 FM

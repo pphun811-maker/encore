@@ -3,16 +3,15 @@ import {
   Heart,
   Loader2,
   MessageSquareQuote,
-  Pause,
-  Play,
   Radio,
-  SkipForward,
   ThumbsDown,
 } from "lucide-react";
-import { formatArtists, resizeCover } from "../../lib/format";
+import { resizeCover } from "../../lib/format";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
+import { AmForwardIcon, AmPauseIcon, AmPlayIcon } from "../AppleMusicIcons";
+import { ArtistLinks } from "../ArtistLinks";
 
 export function PersonalFmView() {
   const user = useAuthStore((s) => s.user);
@@ -31,6 +30,7 @@ export function PersonalFmView() {
 
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const setLyricsOpen = useUiStore((s) => s.setLyricsOpen);
+  const setRoute = useUiStore((s) => s.setRoute);
 
   useEffect(() => {
     if (user && !fmMode && !fmLoading) {
@@ -107,18 +107,29 @@ export function PersonalFmView() {
           <h1 className="text-[28px] font-bold tracking-[-0.025em] leading-snug">
             {track.name}
           </h1>
-          <p
+          <div
             className="text-[16px] font-medium"
             style={{ color: "var(--text-secondary)" }}
           >
-            {formatArtists(track)}
-          </p>
-          <p
+            <ArtistLinks artists={track.artists} />
+          </div>
+          <div
             className="text-[13.5px]"
             style={{ color: "var(--text-tertiary)" }}
           >
-            专辑：{track.album.name}
-          </p>
+            专辑：
+            {track.album.id > 0 ? (
+              <button
+                type="button"
+                onClick={() => setRoute({ kind: "album", id: track.album.id })}
+                className="hover:underline cursor-pointer"
+              >
+                {track.album.name}
+              </button>
+            ) : (
+              <span>{track.album.name}</span>
+            )}
+          </div>
 
           <div className="flex items-center justify-center md:justify-start gap-3 pt-4">
             <button
@@ -128,9 +139,9 @@ export function PersonalFmView() {
               style={{ backgroundColor: "var(--accent)" }}
             >
               {isPlaying ? (
-                <Pause className="w-4 h-4" fill="currentColor" />
+                <AmPauseIcon className="w-4 h-4" />
               ) : (
-                <Play className="w-4 h-4" fill="currentColor" />
+                <AmPlayIcon className="w-4 h-4" />
               )}
               <span>{isPlaying ? "暂停" : "播放"}</span>
             </button>
@@ -176,7 +187,7 @@ export function PersonalFmView() {
                 color: "var(--text-primary)",
               }}
             >
-              <SkipForward className="w-4 h-4" />
+              <AmForwardIcon className="w-5 h-4" />
             </button>
 
             <button

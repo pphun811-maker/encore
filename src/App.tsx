@@ -8,6 +8,8 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Toast } from "./components/Toast";
+import { AlbumView } from "./components/views/AlbumView";
+import { ArtistView } from "./components/views/ArtistView";
 import { DailySongsView } from "./components/views/DailySongsView";
 import { DiscoverView } from "./components/views/DiscoverView";
 import { PersonalFmView } from "./components/views/PersonalFmView";
@@ -57,9 +59,13 @@ export function App() {
         ? "每日推荐"
         : route.kind === "fm"
           ? "私人 FM"
-          : route.kind === "search"
-            ? `搜索：${route.keyword}`
-            : "歌单";
+          : route.kind === "artist"
+            ? "艺人"
+            : route.kind === "album"
+              ? "专辑"
+              : route.kind === "search"
+                ? `搜索：${route.keyword}`
+                : "歌单";
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden">
@@ -79,6 +85,8 @@ export function App() {
             {route.kind === "playlist" && (
               <PlaylistView playlistId={route.id} />
             )}
+            {route.kind === "artist" && <ArtistView artistId={route.id} />}
+            {route.kind === "album" && <AlbumView albumId={route.id} />}
             {route.kind === "search" && <SearchView keyword={route.keyword} />}
           </main>
         </div>

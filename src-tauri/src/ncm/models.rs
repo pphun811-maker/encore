@@ -112,3 +112,40 @@ pub struct SearchResult {
     pub total_songs: u64,
     pub total_playlists: u64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumSummary {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub publish_time: i64,
+    pub size: u64,
+    pub artist_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistDetail {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub brief_desc: String,
+    pub music_size: u64,
+    pub album_size: u64,
+    pub hot_songs: Vec<Track>,
+    pub albums: Vec<AlbumSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumDetail {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub artists: Vec<ArtistBrief>,
+    pub publish_time: i64,
+    pub company: String,
+    pub description: String,
+    pub tracks: Vec<Track>,
+}

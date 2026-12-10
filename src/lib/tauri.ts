@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AlbumDetail,
   AppSettings,
+  ArtistDetail,
   CacheStats,
   LyricData,
   PersistedPlaybackState,
@@ -57,4 +59,6 @@ export const api = {
   ncmLyric: (songId: number) => invoke<LyricData>("ncm_lyric", { songId }),
   ncmSongUrl: (songId: number, level: string) =>
     invoke<SongUrlData>("ncm_song_url", { songId, level }),
+  ncmArtistDetail: (id: number) => invoke<ArtistDetail>("ncm_artist_detail", { id }),
+  ncmAlbumDetail: (id: number) => invoke<AlbumDetail>("ncm_album_detail", { id }),
 };

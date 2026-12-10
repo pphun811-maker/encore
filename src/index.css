@@ -177,44 +177,15 @@ dialog.am-dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* Range Slider (Apple Music sleek scrubber) */
-input[type="range"].am-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-}
-
-input[type="range"].am-slider::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 999px;
-}
-
-input[type="range"].am-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  margin-top: -4px;
-  border-radius: 999px;
-  background: var(--text-primary);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-input[type="range"].am-slider:hover::-webkit-slider-thumb {
-  transform: scale(1.18);
-}
-
-/* Apple Music Fullscreen Lyrics Backdrop & Lines */
+/* Apple Music Fullscreen Lyrics Backdrop & Lines (isolated GPU layer) */
 .am-lyrics-backdrop {
   position: absolute;
   inset: -48px;
   background-size: cover;
   background-position: center;
   filter: blur(72px) saturate(185%) brightness(0.75);
-  transform: scale(1.18);
-  transition: background-image 600ms ease-out;
+  transform: translateZ(0) scale(1.18);
+  contain: strict;
   will-change: transform;
 }
 
@@ -272,8 +243,7 @@ input[type="range"].am-slider:hover::-webkit-slider-thumb {
 @media (prefers-reduced-motion: reduce) {
   .am-lyric-line,
   .am-lyrics-backdrop,
-  .am-eq-bar,
-  input[type="range"].am-slider::-webkit-slider-thumb {
+  .am-eq-bar {
     animation: none !important;
     transition: none !important;
   }

@@ -1,7 +1,8 @@
 import { Trash2, X } from "lucide-react";
-import { formatArtists, resizeCover } from "../lib/format";
+import { resizeCover } from "../lib/format";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
+import { ArtistLinks } from "./ArtistLinks";
 
 export function QueueDrawer() {
   const queueOpen = useUiStore((s) => s.queueOpen);
@@ -77,33 +78,38 @@ export function QueueDrawer() {
                   active ? "bg-[var(--bg-active)]" : "hover:bg-[var(--bg-hover)]"
                 }`}
               >
-                <button
-                  type="button"
-                  onClick={() => selectQueueIndex(idx)}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-                >
-                  <img
-                    src={resizeCover(track.album.picUrl, 96)}
-                    alt=""
-                    className="w-9 h-9 rounded-[5px] object-cover shrink-0 bg-[var(--bg-card)]"
-                  />
+                <div className="flex items-center gap-2.5 min-w-0 flex-1 text-left">
+                  <button
+                    type="button"
+                    onClick={() => selectQueueIndex(idx)}
+                    aria-label={`播放 ${track.name}`}
+                    className="shrink-0"
+                  >
+                    <img
+                      src={resizeCover(track.album.picUrl, 96)}
+                      alt=""
+                      className="w-9 h-9 rounded-[5px] object-cover bg-[var(--bg-card)]"
+                    />
+                  </button>
                   <div className="min-w-0 flex-1">
-                    <div
-                      className="text-[13px] font-medium truncate"
+                    <button
+                      type="button"
+                      onClick={() => selectQueueIndex(idx)}
+                      className="block max-w-full text-[13px] font-medium truncate text-left"
                       style={{
                         color: active ? "var(--accent)" : "var(--text-primary)",
                       }}
                     >
                       {track.name}
-                    </div>
+                    </button>
                     <div
                       className="text-[11.5px] truncate"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      {formatArtists(track)}
+                      <ArtistLinks artists={track.artists} />
                     </div>
                   </div>
-                </button>
+                </div>
 
                 <button
                   type="button"
