@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 03:58 +08:00
+Updated: 2026-12-11 04:11 +08:00
 Updated-by: Antigravity (Gemini)
 
 ## 项目一句话
@@ -24,6 +24,7 @@ Updated-by: Antigravity (Gemini)
 - **开发预览**：`devPreview.ts` 增加 `?preview=local` 本地音乐视觉夹具，仅开发环境生效。
 - **打包与推送范围**：按用户要求只构建本地独立 exe，不生成 NSIS/MSI；旧 `bundle/msi`、`bundle/nsis` 目录仍是历史产物，未重新生成。
 - **项目正式更名为 Encore**：统一替换包名、产品名、窗口/HTML 标题、托盘菜单与提示、本地占位封面水印、欢迎页文案、开发预览、能力描述、临时文件名、烟测环境变量与参考文档中的 `Music Lite` / `music-lite`（`package.json`、`index.html`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`/`Cargo.lock`、`encore_lib`、`src-tauri/capabilities/default.json`、`src-tauri/src/{main,lib,tray,taskbar,audio_proxy/mod,local/mod}.rs`、`src/components/views/DiscoverView.tsx`、`src/lib/devPreview.ts`、`src/store/useUiStore.ts`、`docs/apple-music-reference-guide.md`）。应用标识改为 `com.encore.app`，`storage.rs` 新增首次启动自动迁移逻辑（当 `com.encore.app` 尚无状态时，从同级 `com.musiclite.app` 复制 `cookies/settings/playback/local-library.json` 与 `local-covers/`，并原地重命名迁移 `audio-cache/`），`useUiStore.ts` 同步兼容读取旧 `music-lite:reduced-transparency` 键。历史交接 `HANDOFF-1.md` 按规则未修改。
+- **工作区目录与远程仓库迁名收尾**：本地目录已重命名为 `E:\encore`，GitHub 远端 `origin` 已更新为 `https://github.com/pphun811-maker/encore.git`，更名提交 `38e87f6` 已推送至 `origin/main`；用户实测新版正常后，已清理遗留的 `src-tauri/target/release/music-lite.exe`、`%APPDATA%\com.musiclite.app` 与 `%LOCALAPPDATA%\com.musiclite.app`（约 227 MiB 旧 WebView2 缓存）。
 
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
@@ -37,10 +38,10 @@ Updated-by: Antigravity (Gemini)
 - **Encore 更名后复验**：
   - `pnpm build`（`tsc && vite build`）通过；
   - `cargo check --manifest-path src-tauri/Cargo.toml` 与 `cargo test --manifest-path src-tauri/Cargo.toml --lib` 通过（11 项通过，含 `storage::tests::migrates_legacy_musiclite_data_once`，3 项 ignored）；
-  - `pnpm tauri build --no-bundle`：Release 独立 exe 构建成功，产物 `src-tauri/target/release/encore.exe`，7,031,296 字节，构建耗时 2m01s。
+  - `pnpm tauri build --no-bundle`：Release 独立 exe 构建成功，产物 `src-tauri/target/release/encore.exe`，7,031,296 字节，构建耗时 2m01s；
+  - 用户实机启动 `E:\encore\src-tauri\target\release\encore.exe` 复核通过：`%APPDATA%\com.encore.app` 已自动迁移 `cookies/settings/playback/local-library.json`、`local-covers/` 与 `audio-cache/`，`%LOCALAPPDATA%\com.encore.app\EBWebView` 正常生成，播控与使用无异常。
 
 ## 未验证 / 待确认
-- 最新 Release exe 尚未实际启动复核；请用户直接用该 exe 播放一首 24-bit ALAC m4a，确认扬声器出声、暂停、拖动进度和长音频结束行为。
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
 - 未验证多声道 m4a、带复杂 MP4 加密的异常文件、网络盘/移动硬盘断连后的重新扫描行为。
 
@@ -50,13 +51,12 @@ Updated-by: Antigravity (Gemini)
 - **内嵌歌词不可同步**：样本中的 `©lyr` 是无时间轴纯文本，必须优先 sidecar lrc；没有 lrc 时宁可显示无同步歌词。
 - **m4a 全量转码**：当前为稳妥支持 ALAC，所有 m4a 都走 WAV 转码；如果未来确认 AAC 可直接由 WebView2 播放，可仅对 ALAC 转码以降低等待。
 - **开发版会占用同一应用数据**：`local-library.json`、`playback.json` 与 release 版共用 `%APPDATA%\com.encore.app`，同时启动两个版本可能互相覆盖播放状态。首次从旧版升级启动时会自动从 `%APPDATA%\com.musiclite.app` 迁移配置、登录态、本地库与缓存。
-- **工作区目录与远程仓库名未变更**：当前本地目录路径仍为 `E:\music-lite`、GitHub 远端仓库名未自动改名，如需统一可在外部手动重命名目录并更新 remote。
+- **目录迁名后的首次编译提示**：本地目录由 `E:\music-lite` 改为 `E:\encore` 后，`src-tauri/target` 缓存中保留旧绝对路径，下次首次运行 `cargo` 或 `pnpm tauri build --no-bundle` 可能触发一次全量重编（约 2 分钟），之后恢复增量编译。
 - **打包与发布约定**：需要时正常推送 GitHub，但用户不需要 NSIS/MSI，也不需要 GitHub Release；后续独立 exe 只运行 `pnpm tauri build --no-bundle`。
 
 ## 下一步
-1. 用户启动 `E:\music-lite\src-tauri\target\release\encore.exe`，确认窗口/托盘显示 **Encore**、旧配置与登录态自动迁移，并实测一首 ALAC m4a 的实际出声、暂停、拖动进度和切歌。
-2. 如首播等待过长，再评估仅对 ALAC 转码、16-bit 省空间模式或改用更小体积的无损转码格式。
-3. 如验证通过，后续新增功能继续在当前 Phase 2 交接文件上迭代；正常推送代码，但不生成安装包、不创建 GitHub Release。
+1. 如 ALAC 首播等待过长，再评估仅对 ALAC 转码、16-bit 省空间模式或改用更小体积的无损转码格式。
+2. 后续新增功能或体验打磨继续在当前 Phase 2 交接文件（或新阶段交接）上迭代；正常推送代码，但不生成安装包、不创建 GitHub Release。
 
 ## 历史阶段摘要
 - **Phase 1**：完成网易云登录/歌单/日推/FM/搜索、歌词、音频 Range 代理与 LRU 缓存、Apple Music 液态玻璃界面、托盘与任务栏播控；Phase 1 交接保留在 `HANDOFF-1.md`，未修改。
