@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ChevronDown,
   ChevronUp,
+  FolderOpen,
   LogIn,
   Search,
   Settings,
   X,
 } from "lucide-react";
 import { resizeCover } from "../lib/format";
+import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -38,6 +40,8 @@ export function Sidebar() {
 
   const sourcePlaylistId = usePlayerStore((s) => s.sourcePlaylistId);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
+  const localPlaying = isPlaying && isLocalTrack(currentTrack);
 
   const [createdCollapsed, setCreatedCollapsed] = useState(false);
   const [subscribedCollapsed, setSubscribedCollapsed] = useState(false);
@@ -170,7 +174,7 @@ export function Sidebar() {
             >
               <form onSubmit={handleSearch} className="flex-1 min-w-0">
                 <div
-                  className="group relative flex items-center rounded-full h-[34px] px-3 transition-[background-color,border-color,box-shadow] duration-150 focus-within:ring-2 focus-within:ring-[var(--accent)]/40"
+                  className="group relative flex items-center rounded-full h-[34px] px-3 transition-[background-color,border-color,box-shadow] duration-150"
                   style={{
                     backgroundColor: "var(--lg-inset-bg)",
                     border: "1px solid var(--lg-inset-border)",
@@ -284,14 +288,54 @@ export function Sidebar() {
           </div>
 
           {/* Library */}
-          {likedPlaylist && (
-            <div>
-              <div
-                className="px-2.5 pb-1.5 text-[11.5px] font-semibold tracking-[-0.01em]"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                资料库
-              </div>
+          <div>
+            <div
+              className="px-2.5 pb-1.5 text-[11.5px] font-semibold tracking-[-0.01em]"
+              style={{ color: "var(--text-tertiary)" }}
+            >
+              资料库
+            </div>
+            <button
+              type="button"
+              onClick={() => setRoute({ kind: "local" })}
+              className={navBtnClass(route.kind === "local")}
+              style={navBtnStyle(route.kind === "local")}
+            >
+              <FolderOpen
+                className="w-[17px] h-[17px] shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span className="truncate flex-1">本地音乐</span>
+              {localPlaying && (
+                <span
+                  aria-label="正在播放本地音乐"
+                  className="flex items-end gap-[2px] h-3 shrink-0"
+                >
+                  <span
+                    className="w-[2px] h-full rounded-full am-eq-bar"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      animationDelay: "0ms",
+                    }}
+                  />
+                  <span
+                    className="w-[2px] h-full rounded-full am-eq-bar"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      animationDelay: "200ms",
+                    }}
+                  />
+                  <span
+                    className="w-[2px] h-full rounded-full am-eq-bar"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      animationDelay: "380ms",
+                    }}
+                  />
+                </span>
+              )}
+            </button>
+            {likedPlaylist && (
               <button
                 type="button"
                 onClick={() =>
@@ -330,8 +374,8 @@ export function Sidebar() {
                   </span>
                 )}
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Created playlists (collapsible Apple Music sidebar group) */}
           {createdPlaylists.length > 0 && (
@@ -528,16 +572,8 @@ export function Sidebar() {
                 alt={user.nickname}
                 className="w-7 h-7 rounded-full object-cover shrink-0 bg-[var(--bg-card)] ring-1 ring-black/10"
               />
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold truncate leading-tight">
-                  {user.nickname}
-                </div>
-                <div
-                  className="text-[11px] truncate mt-0.5"
-                  style={{ color: "var(--text-tertiary)" }}
-                >
-                  {user.vipType > 0 ? "黑胶会员" : "网易云账号"}
-                </div>
+              <div className="min-w-0 flex-1 text-[13px] font-semibold truncate leading-tight">
+                {user.nickname}
               </div>
             </button>
           ) : (

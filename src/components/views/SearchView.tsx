@@ -12,7 +12,7 @@ interface SearchViewProps {
 }
 
 export function SearchView({ keyword }: SearchViewProps) {
-  const [tab, setTab] = useState<"songs" | "playlists">("songs");
+  const [tab, setTab] = useState<"songs" | "artists" | "playlists">("songs");
   const [result, setResult] = useState<SearchResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -46,6 +46,128 @@ export function SearchView({ keyword }: SearchViewProps) {
     };
   }, [keyword]);
 
+  const renderResults = () => {
+    if (!result) return null;
+
+    if (tab === "songs") {
+      return <TrackList tracks={result.songs} />;
+    }
+
+    if (tab === "artists") {
+      if (result.artists.length === 0) {
+        return (
+          <div className="py-16 text-center text-[14px] text-[var(--text-tertiary)]">
+            未找到相关歌手
+          </div>
+        );
+      }
+      return (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-6">
+          {result.artists.map((artist) => (
+            <button
+              key={artist.id}
+              type="button"
+              onClick={() => setRoute({ kind: "artist", id: artist.id })}
+              className="group flex flex-col items-center text-center cursor-pointer"
+            >
+              <div className="relative aspect-square w-full rounded-full overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-3">
+                {artist.picUrl ? (
+                  <img
+                    src={resizeCover(artist.picUrl, 400)}
+                    alt={artist.name}
+                    loading="lazy"
+                    className="w-full h-full object-cover group-hover:scale-[1.035] transition-transform duration-300"
+                  />
+                ) : (
+                  <div
+                    className="w-full h-full flex items-center justify-center text-[40px] font-bold text-white"
+                    style={{
+                      background:
+                        "linear-gradient(145deg, rgba(250,35,59,0.9), rgba(80,80,90,0.95))",
+                    }}
+                  >
+                    {artist.name.slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/14 transition-colors duration-200" />
+              </div>
+              <div className="text-[14px] font-semibold truncate max-w-full group-hover:text-[var(--accent)] transition-colors duration-150">
+                {artist.name}
+              </div>
+              {artist.aliases.length > 0 && (
+                <div
+                  className="text-[12px] mt-0.5 truncate max-w-full"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {artist.aliases.join(" / ")}
+                </div>
+              )}
+              <div
+                className="text-[11.5px] mt-0.5 truncate max-w-full"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                {artist.albumSize.toLocaleString("zh-CN")} 张专辑 /{" "}
+                {artist.musicSize.toLocaleString("zh-CN")} 首单曲
+              </div>
+            </button>
+          ))}
+        </div>
+      );
+    }
+
+    if (result.playlists.length === 0) {
+      return (
+        <div className="py-16 text-center text-[14px] text-[var(--text-tertiary)]">
+          未找到相关歌单
+        </div>
+      );
+    }
+
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-6">
+        {result.playlists.map((pl) => (
+          <button
+            key={pl.id}
+            type="button"
+            onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+            className="group text-left cursor-pointer"
+          >
+            <div className="relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
+              <img
+                src={resizeCover(pl.coverImgUrl, 400)}
+                alt={pl.name}
+                loading="lazy"
+                className="w-full h-full object-cover group-hover:scale-[1.035] transition-transform duration-300"
+              />
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-end p-3">
+                <span
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-lg"
+                  style={{ backgroundColor: "rgba(250, 35, 59, 0.92)" }}
+                >
+                  <AmPlayIcon className="w-4 h-4 ml-0.5" />
+                </span>
+              </div>
+            </div>
+            <div className="text-[13.5px] font-medium line-clamp-2 group-hover:text-[var(--accent)] transition-colors duration-150">
+              {pl.name}
+            </div>
+            <div
+              className="text-[12px] mt-0.5 truncate flex items-center gap-2"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <span className="truncate">{pl.creatorName}</span>
+              {pl.playCount > 0 && (
+                <span className="shrink-0 tabular-nums">
+                  {formatPlayCount(pl.playCount)} 播放
+                </span>
+              )}
+            </div>
+          </button>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <div className="px-8 pt-2 pb-6 max-w-[1360px] mx-auto space-y-6">
       <div
@@ -57,7 +179,7 @@ export function SearchView({ keyword }: SearchViewProps) {
         </h1>
 
         <div
-          className="inline-grid grid-cols-2 p-1 rounded-full"
+          className="inline-grid grid-cols-3 p-1 rounded-full"
           style={{ backgroundColor: "var(--bg-input)" }}
           role="tablist"
         >
@@ -73,6 +195,19 @@ export function SearchView({ keyword }: SearchViewProps) {
             }`}
           >
             单曲
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "artists"}
+            onClick={() => setTab("artists")}
+            className={`px-5 h-[30px] text-[13px] font-semibold rounded-full transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
+              tab === "artists"
+                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                : "text-[var(--text-secondary)]"
+            }`}
+          >
+            歌手
           </button>
           <button
             type="button"
@@ -99,54 +234,8 @@ export function SearchView({ keyword }: SearchViewProps) {
         <div className="py-16 text-center text-[14px] text-[var(--text-secondary)]">
           搜索失败：{error}
         </div>
-      ) : !result ? null : tab === "songs" ? (
-        <TrackList tracks={result.songs} />
-      ) : result.playlists.length === 0 ? (
-        <div className="py-16 text-center text-[14px] text-[var(--text-tertiary)]">
-          未找到相关歌单
-        </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-6">
-          {result.playlists.map((pl) => (
-            <button
-              key={pl.id}
-              type="button"
-              onClick={() => setRoute({ kind: "playlist", id: pl.id })}
-              className="group text-left cursor-pointer"
-            >
-              <div className="relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
-                <img
-                  src={resizeCover(pl.coverImgUrl, 400)}
-                  alt={pl.name}
-                  loading="lazy"
-                  className="w-full h-full object-cover group-hover:scale-[1.035] transition-transform duration-300"
-                />
-                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-end p-3">
-                  <span
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-lg"
-                    style={{ backgroundColor: "rgba(250, 35, 59, 0.92)" }}
-                  >
-                    <AmPlayIcon className="w-4 h-4 ml-0.5" />
-                  </span>
-                </div>
-              </div>
-              <div className="text-[13.5px] font-medium line-clamp-2 group-hover:text-[var(--accent)] transition-colors duration-150">
-                {pl.name}
-              </div>
-              <div
-                className="text-[12px] mt-0.5 truncate flex items-center gap-2"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <span className="truncate">{pl.creatorName}</span>
-                {pl.playCount > 0 && (
-                  <span className="shrink-0 tabular-nums">
-                    {formatPlayCount(pl.playCount)} 播放
-                  </span>
-                )}
-              </div>
-            </button>
-          ))}
-        </div>
+        renderResults()
       )}
     </div>
   );

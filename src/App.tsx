@@ -11,6 +11,7 @@ import { LoginDialog } from "./components/LoginDialog";
 import { LyricsOverlay } from "./components/LyricsOverlay";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueueDrawer } from "./components/QueueDrawer";
+import { RouteAmbient } from "./components/RouteAmbient";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
@@ -23,6 +24,7 @@ import { DiscoverView } from "./components/views/DiscoverView";
 import { PersonalFmView } from "./components/views/PersonalFmView";
 import { PlaylistView } from "./components/views/PlaylistView";
 import { SearchView } from "./components/views/SearchView";
+import { LocalMusicView } from "./components/views/LocalMusicView";
 import { useAudioEngine } from "./hooks/useAudioEngine";
 import { resizeCover } from "./lib/format";
 import { isTauriRuntime } from "./lib/tauri";
@@ -35,6 +37,7 @@ export function App() {
   const loadSettings = useUiStore((s) => s.loadSettings);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const routeAmbient = useUiStore((s) => s.routeAmbient);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
 
@@ -197,11 +200,13 @@ export function App() {
             ? "艺人"
             : route.kind === "album"
               ? "专辑"
-              : route.kind === "search"
-                ? `搜索：${route.keyword}`
-                : "歌单";
+              : route.kind === "local"
+                ? "本地音乐"
+                : route.kind === "search"
+                  ? `搜索：${route.keyword}`
+                  : "歌单";
 
-  const auraCover = currentTrack?.album.picUrl
+  const auraCover = !routeAmbient && currentTrack?.album.picUrl
     ? resizeCover(currentTrack.album.picUrl, 48)
     : "";
 
@@ -221,8 +226,11 @@ export function App() {
       {/* Hidden native audio element backed by Rust HTTP Range proxy + LRU cache */}
       <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />
 
+      {/* Shared full-window ambient for playlist / album / artist / daily detail pages */}
+      <RouteAmbient />
+
       {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar */}
-      {!reducedTransparency && auraCover && (
+      {!routeAmbient && !reducedTransparency && auraCover && (
         <div
           aria-hidden="true"
           className="absolute left-0 top-0 bottom-0 w-[340px] pointer-events-none z-0 overflow-hidden"
@@ -279,6 +287,7 @@ export function App() {
             )}
             {route.kind === "artist" && <ArtistView artistId={route.id} />}
             {route.kind === "album" && <AlbumView albumId={route.id} />}
+            {route.kind === "local" && <LocalMusicView />}
             {route.kind === "search" && <SearchView keyword={route.keyword} />}
           </div>
         </main>

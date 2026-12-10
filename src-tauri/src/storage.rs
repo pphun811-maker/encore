@@ -19,6 +19,8 @@ pub struct AppSettings {
     pub close_to_tray: bool,
     #[serde(default = "default_true")]
     pub show_lyric_translation: bool,
+    #[serde(default = "default_true")]
+    pub dynamic_background: bool,
 }
 
 fn default_theme() -> String {
@@ -42,6 +44,7 @@ impl Default for AppSettings {
             max_cache_mb: default_max_cache_mb(),
             close_to_tray: true,
             show_lyric_translation: true,
+            dynamic_background: true,
         }
     }
 }
@@ -95,6 +98,14 @@ impl Storage {
 
     pub fn audio_cache_dir(&self) -> PathBuf {
         self.base_dir.join("audio-cache")
+    }
+
+    pub fn local_library_path(&self) -> PathBuf {
+        self.base_dir.join("local-library.json")
+    }
+
+    pub fn local_cover_dir(&self) -> PathBuf {
+        self.base_dir.join("local-covers")
     }
 
     fn cookies_path(&self) -> PathBuf {

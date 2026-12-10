@@ -53,8 +53,8 @@
   --lg-inset-bg-light: rgba(0, 0, 0, 0.045);
   --lg-inset-bg-hover-light: rgba(0, 0, 0, 0.085);
   --lg-inset-border-light: rgba(0, 0, 0, 0.065);
-  --lg-sidebar-active-bg-light: rgba(250, 35, 59, 0.12);
-  --lg-sidebar-active-border-light: rgba(250, 35, 59, 0.16);
+  --lg-sidebar-active-bg-light: rgba(0, 0, 0, 0.075);
+  --lg-sidebar-active-border-light: transparent;
 
   --lg-shadow-sidebar-light:
     0 12px 34px -10px rgba(0, 0, 0, 0.12),
@@ -104,8 +104,8 @@
   --lg-inset-bg-dark: rgba(255, 255, 255, 0.075);
   --lg-inset-bg-hover-dark: rgba(255, 255, 255, 0.13);
   --lg-inset-border-dark: rgba(255, 255, 255, 0.10);
-  --lg-sidebar-active-bg-dark: rgba(250, 45, 72, 0.22);
-  --lg-sidebar-active-border-dark: rgba(255, 120, 138, 0.26);
+  --lg-sidebar-active-bg-dark: rgba(255, 255, 255, 0.12);
+  --lg-sidebar-active-border-dark: transparent;
 
   --lg-shadow-sidebar-dark:
     0 18px 44px -10px rgba(0, 0, 0, 0.62),
@@ -325,6 +325,39 @@ body,
 /* Main workspace scrollbar stays strictly between TitleBar (58px) and PlayerBar (104px) */
 .am-main-scroll::-webkit-scrollbar-track {
   margin: 58px 0 104px;
+}
+
+/* Full-window detail ambient: sidebar, gutter, and canvas share one color field */
+.am-route-ambient {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 42%,
+    rgba(0, 0, 0, 0.55) 68%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 42%,
+    rgba(0, 0, 0, 0.55) 68%,
+    transparent 100%
+  );
+  animation: am-route-ambient-in 700ms var(--ease-apple) both;
+}
+
+@keyframes am-route-ambient-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* Compact inset scrollbar for floating sidebar & modal panels */

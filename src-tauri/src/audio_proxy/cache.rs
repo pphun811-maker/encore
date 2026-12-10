@@ -181,6 +181,7 @@ pub fn mime_for_ext(ext: &str) -> &'static str {
         "m4a" | "mp4" => "audio/mp4",
         "aac" => "audio/aac",
         "ogg" => "audio/ogg",
+        "opus" => "audio/ogg",
         "wav" => "audio/wav",
         _ => "audio/mpeg",
     }

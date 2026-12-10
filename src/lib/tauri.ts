@@ -4,8 +4,11 @@ import type {
   AppSettings,
   ArtistDetail,
   CacheStats,
+  ListenStats,
+  LocalLibrarySnapshot,
   LyricData,
   PersistedPlaybackState,
+  PlayReportResult,
   PlaylistDetail,
   PlaylistSummary,
   QrCheckResponse,
@@ -32,6 +35,13 @@ export const api = {
     invoke<void>("set_taskbar_playing", { playing }),
   getCacheStats: () => invoke<CacheStats>("get_cache_stats"),
   clearAudioCache: () => invoke<CacheStats>("clear_audio_cache"),
+  getLocalLibrary: () => invoke<LocalLibrarySnapshot>("get_local_library"),
+  pickLocalMusicFolder: () =>
+    invoke<string | null>("pick_local_music_folder"),
+  scanLocalMusic: (folder?: string) =>
+    invoke<LocalLibrarySnapshot>("scan_local_music", { folder: folder ?? null }),
+  localLyric: (trackId: number) =>
+    invoke<LyricData>("local_lyric", { trackId }),
 
   ncmQrKey: () => invoke<QrKeyResponse>("ncm_qr_key"),
   ncmQrCheck: (key: string) => invoke<QrCheckResponse>("ncm_qr_check", { key }),
@@ -63,4 +73,13 @@ export const api = {
     invoke<SongUrlData>("ncm_song_url", { songId, level }),
   ncmArtistDetail: (id: number) => invoke<ArtistDetail>("ncm_artist_detail", { id }),
   ncmAlbumDetail: (id: number) => invoke<AlbumDetail>("ncm_album_detail", { id }),
+  ncmReportPlay: (payload: {
+    track: Track;
+    playedSeconds: number;
+    totalSeconds: number;
+    source: string;
+    sourceId: number;
+    endReason: "playend" | "ui" | "interrupt" | "exception";
+  }) => invoke<PlayReportResult>("ncm_report_play", payload),
+  ncmListenStats: () => invoke<ListenStats>("ncm_listen_stats"),
 };

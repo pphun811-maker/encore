@@ -564,3 +564,35 @@ export function AmCoverStageIcon({
     </svg>
   );
 }
+
+/** Apple Music SF Symbol style flowing waves icon for Dynamic Background toggle */
+export function AmDynamicBgIcon({
+  className = "w-4 h-4",
+  ...props
+}: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path
+        d="M3.5 9.2c2.2-2.2 4.6-2.2 6.8 0s4.6 2.2 6.8 0c1.1-1.1 2.2-1.65 3.4-1.65"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M3.5 14.8c2.2-2.2 4.6-2.2 6.8 0s4.6 2.2 6.8 0c1.1-1.1 2.2-1.65 3.4-1.65"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity="0.72"
+      />
+    </svg>
+  );
+}

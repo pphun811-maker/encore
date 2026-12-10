@@ -12,6 +12,7 @@ import { LyricPlayer, type LyricPlayerRef } from "@applemusic-like-lyrics/react"
 import { Loader2 } from "lucide-react";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { formatSeconds, resizeCover } from "../lib/format";
+import { isLocalTrack } from "../lib/track";
 import { reducedMotion } from "../lib/liquid-glass.js";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
@@ -21,6 +22,7 @@ import { AmSlider } from "./AmSlider";
 import {
   AmBackwardIcon,
   AmCoverStageIcon,
+  AmDynamicBgIcon,
   AmForwardIcon,
   AmHeartIcon,
   AmLyricsIcon,
@@ -37,6 +39,7 @@ import { ArtistLinks } from "./ArtistLinks";
 import { AudioQualityTrigger } from "./AudioQualityPopover";
 import { CoverStage } from "./CoverStage";
 import { FluidMeshBackdrop } from "./FluidMeshBackdrop";
+import { LocalFormatBadge } from "./LocalFormatBadge";
 
 type StageMode = "lyrics" | "queue" | "artwork";
 
@@ -48,6 +51,7 @@ export function LyricsOverlay() {
   const showLyricTranslation = useUiStore(
     (s) => s.settings.showLyricTranslation,
   );
+  const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
   const updateSettings = useUiStore((s) => s.updateSettings);
 
   const queue = usePlayerStore((s) => s.queue);
@@ -216,7 +220,8 @@ export function LyricsOverlay() {
 
   if (!mounted || !track) return null;
 
-  const liked = likedIds.has(track.id);
+  const localTrack = isLocalTrack(track);
+  const liked = !localTrack && likedIds.has(track.id);
   const prevQueueTrack =
     queue.length > 1
       ? queue[(currentIndex - 1 + queue.length) % queue.length]
@@ -254,13 +259,14 @@ export function LyricsOverlay() {
         transitionTimingFunction: "var(--ease-apple)",
       }}
     >
-      {/* AMLL WebGL MeshGradientRenderer + Bass Reactivity */}
+      {/* AMLL WebGL MeshGradientRenderer (smooth fluid drift or static cover wash) */}
       <FluidMeshBackdrop
         coverUrl={track.album.picUrl}
         trackId={track.id}
         isPlaying={isPlaying}
         hasLyric={lyrics.length > 0}
         active={visible}
+        dynamicBackground={dynamicBackground}
       />
 
       {/* Top Drag Bar + Clickable Album + Center Collapse Bar */}
@@ -354,22 +360,26 @@ export function LyricsOverlay() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setHeartPopKey((k) => k + 1);
-                  void toggleLike(track.id);
-                }}
-                aria-label={liked ? "取消喜欢" : "喜欢"}
-                className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 cursor-pointer"
-                style={{ color: liked ? "#fa2d48" : "rgba(255,255,255,0.78)" }}
-              >
-                <AmHeartIcon
-                  key={heartPopKey}
-                  filled={liked}
-                  className={`w-5 h-5 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
-                />
-              </button>
+              {!localTrack && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHeartPopKey((k) => k + 1);
+                    void toggleLike(track.id);
+                  }}
+                  aria-label={liked ? "取消喜欢" : "喜欢"}
+                  className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 cursor-pointer"
+                  style={{
+                    color: liked ? "#fa2d48" : "rgba(255,255,255,0.78)",
+                  }}
+                >
+                  <AmHeartIcon
+                    key={heartPopKey}
+                    filled={liked}
+                    className={`w-5 h-5 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
+                  />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleOpenMore}
@@ -399,7 +409,11 @@ export function LyricsOverlay() {
             />
             <div className="flex items-center justify-between text-[11.5px] text-white/58 tabular-nums mt-1">
               <span>{formatSeconds(displayTime)}</span>
-              <AudioQualityTrigger variant="overlay" />
+              {localTrack ? (
+                <LocalFormatBadge track={track} variant="overlay" />
+              ) : (
+                <AudioQualityTrigger variant="overlay" />
+              )}
               <span>-{formatSeconds(Math.max(0, duration - displayTime))}</span>
             </div>
           </div>
@@ -704,33 +718,50 @@ export function LyricsOverlay() {
             <span>唱片</span>
           </button>
 
+          <div
+            aria-hidden="true"
+            className="w-px h-4 bg-white/18 mx-0.5"
+          />
+
+          <button
+            type="button"
+            onClick={() =>
+              void updateSettings({
+                dynamicBackground: !dynamicBackground,
+              })
+            }
+            title={dynamicBackground ? "关闭动态背景" : "开启动态背景"}
+            aria-label="动态背景"
+            aria-pressed={dynamicBackground}
+            className={`am-pressable h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
+              dynamicBackground
+                ? "bg-white/24 text-white"
+                : "text-white/55 hover:bg-white/12 hover:text-white/90"
+            }`}
+          >
+            <AmDynamicBgIcon className="w-4 h-4" />
+            <span>动态</span>
+          </button>
+
           {stageMode === "lyrics" && (
-            <>
-              <div
-                aria-hidden="true"
-                className="w-px h-4 bg-white/18 mx-0.5"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  void updateSettings({
-                    showLyricTranslation: !showLyricTranslation,
-                  })
-                }
-                title={showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译"}
-                aria-label={
-                  showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译"
-                }
-                aria-pressed={showLyricTranslation}
-                className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold cursor-pointer ${
-                  showLyricTranslation
-                    ? "bg-white/24 text-white"
-                    : "text-white/55 hover:bg-white/12 hover:text-white/90"
-                } ${!hasTranslation ? "opacity-45" : ""}`}
-              >
-                译
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() =>
+                void updateSettings({
+                  showLyricTranslation: !showLyricTranslation,
+                })
+              }
+              title={showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译"}
+              aria-label="歌词翻译"
+              aria-pressed={showLyricTranslation}
+              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold cursor-pointer ${
+                showLyricTranslation
+                  ? "bg-white/24 text-white"
+                  : "text-white/55 hover:bg-white/12 hover:text-white/90"
+              } ${!hasTranslation ? "opacity-45" : ""}`}
+            >
+              译
+            </button>
           )}
         </div>
       </div>

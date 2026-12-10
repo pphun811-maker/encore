@@ -1,0 +1,57 @@
+# HANDOFF-2
+Phase: 2
+Status: done
+Updated: 2026-12-11 03:11 +08:00
+Updated-by: Codex (GPT-5)
+
+## 项目一句话
+面向 Windows 个人日常使用的轻量网易云音乐客户端（Music Lite），现已同时支持网易云在线播放与用户自己的本地音乐库，继续保持 Apple Music 风格与低资源占用。
+
+## 当前阶段目标
+完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
+
+## 本轮完成
+- **本地音乐库后端**：新增 `src-tauri/src/local/mod.rs`，递归扫描 `m4a/mp4/mp3/flac/wav/aac/ogg/opus`；使用 Lofty 读取标题、艺人、专辑、时长、采样率、位深和内嵌封面；同名 `.lrc` 优先作为同步歌词；内嵌 `©lyr` 无时间轴文本不作为歌词。封面写入应用数据的 `local-covers/`，库索引写入 `local-library.json`。本地 ID 使用规范化路径的稳定 FNV 哈希并保持在 JS 安全整数范围内。
+- **m4a / ALAC 播放**：WebView2 实测不支持直接播放 ALAC，新增按需 Symphonia 解码为 PCM WAV，再复用现有 HTTP Range 文件服务。优先保留 Lofty 报告的 24-bit 位深，96 kHz 样本保持原采样率；转码输出进入现有 LRU 音频缓存，首次播放等待、第二次立即命中。加密 MP4（`drms`/`enca`/`sinf+schm` 等）在扫描时跳过。
+- **本地流接口**：`audio_proxy/mod.rs` 新增：
+  - `/local/{track_id}`：原始格式 Range 直出，m4a 自动转 WAV 后 Range 输出；
+  - `/local-cover/{track_id}`：内嵌或随目录封面，缺失时返回动态 SVG 占位封面；
+  - 两条路由均带 CORS 头，供 WebView2、色板提取和 WebGL 背景直接读取。
+- **Tauri 命令与状态**：`lib.rs`/`state.rs` 接入 `get_local_library`、`pick_local_music_folder`（rfd 原生文件夹选择器）、`scan_local_music`、`local_lyric`；`AppState` 持有共享 `LocalLibrary`，启动时从磁盘恢复索引。
+- **前端本地音乐页**：新增 `LocalMusicView.tsx`、`useLocalStore.ts` 与侧栏“本地音乐”入口。支持选择/刷新目录、歌曲数量/总时长/总大小、筛选、播放全部、随机播放、四宫格封面 Hero；空库和扫描中均有独立状态。
+- **播放器接入**：`Track` 新增 `source/localPath/fileFormat/bitDepth/sampleRate/sizeBytes`；本地歌曲复用现有队列、待播清单、沉浸歌词页、封面取色与动态背景。新增本地格式徽标（ALAC/FLAC/MP3 等），隐藏网易云“喜欢/收藏到歌单/艺人/专辑跳转”等不适用操作，并跳过网易云听歌上报。
+- **歌词与持久化**：`loadLyricsForTrack` 改为按歌曲来源分流；本地歌曲读取同名 lrc，缺失时正常显示“暂无同步歌词”；播放队列、进度和音量继续写入 `playback.json`，重启后可恢复本地队列。
+- **开发预览**：`devPreview.ts` 增加 `?preview=local` 本地音乐视觉夹具，仅开发环境生效。
+- **打包与推送范围**：按用户要求只构建本地独立 exe，不生成 NSIS/MSI；代码推送到 GitHub `main`，但不创建 GitHub Release。旧 `bundle/msi`、`bundle/nsis` 目录仍是历史产物，本轮没有重新生成。
+
+## 已验证
+- `pnpm build`：`tsc && vite build` 通过。
+- `cargo check --manifest-path src-tauri/Cargo.toml` 通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml --lib`：10 项通过，3 项 ignored（线上网络检查与两个真实样本烟测）。
+- 真实样本扫描烟测：`E:\maybe i will use sometime` 扫描出 35 首；其中 19 个 m4a 全部识别为 ALAC，14 个 FLAC、2 个 MP3；标签时长、24-bit 位深、采样率、封面和 lrc 均能读取。
+- 真实 ALAC 转码烟测：`1-02 Chaos Space Marine.m4a` 成功生成 24-bit WAV，样本有有效波形且未超出 24-bit 范围。
+- 本地 HTTP 实测：`/local/5320048624845043` 首次转码后返回 `206 Partial Content`，`Content-Type: audio/wav`，`Content-Range: bytes 0-1023/124807748`；第二次请求缓存命中约 171 ms。`/local-cover/5320048624845043` 返回 493,916 字节 JPEG 与 CORS 头。
+- 开发版实际启动：原生文件夹选择器成功选中示例目录，扫描后本地库持久化；播放器显示本地 FLAC 徽标，开发日志确认多首本地 m4a 自动转码成功。
+- 桌面尺寸页面预览：侧栏入口、Hero 四宫格封面、筛选、曲目列表、本地格式徽标和播放岛布局均正常。
+- `pnpm tauri build --no-bundle`：Release 独立 exe 构建成功，产物 `src-tauri/target/release/music-lite.exe`，7,027,712 字节，构建耗时 2m02s。
+
+## 未验证 / 待确认
+- 最新 Release exe 尚未实际启动复核；请用户直接用该 exe 播放一首 24-bit ALAC m4a，确认扬声器出声、暂停、拖动进度和长音频结束行为。
+- 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
+- 未验证多声道 m4a、带复杂 MP4 加密的异常文件、网络盘/移动硬盘断连后的重新扫描行为。
+
+## 已知问题与坑
+- **ALAC 转码缓存体积较大**：19 个样本全部转 24-bit WAV 约 2.87 GB；当前沿用现有 `audio-cache` 的 LRU 上限，用户当前设置为 5 GB。缓存清空后下次播放需要重新转码。
+- **Symphonia 不提供 ALAC 位深**：`codec_params.bits_per_sample` 对 ALAC 常为 `None`，必须使用 Lofty 索引中的 `bitDepth` 决定输出 16/24-bit；不要把 MP4 `stsd` 的 `sample_size` 当作有效位深。
+- **内嵌歌词不可同步**：样本中的 `©lyr` 是无时间轴纯文本，必须优先 sidecar lrc；没有 lrc 时宁可显示无同步歌词。
+- **m4a 全量转码**：当前为稳妥支持 ALAC，所有 m4a 都走 WAV 转码；如果未来确认 AAC 可直接由 WebView2 播放，可仅对 ALAC 转码以降低等待。
+- **开发版会占用同一应用数据**：`local-library.json`、`playback.json` 与 release 版共用 `%APPDATA%\com.musiclite.app`，同时启动两个版本可能互相覆盖播放状态。
+- **打包与发布约定**：需要时正常推送 GitHub，但用户不需要 NSIS/MSI，也不需要 GitHub Release；后续独立 exe 只运行 `pnpm tauri build --no-bundle`。
+
+## 下一步
+1. 用户启动 `E:\music-lite\src-tauri\target\release\music-lite.exe`，实测一首 ALAC m4a 的实际出声、暂停、拖动进度和切歌。
+2. 如首播等待过长，再评估仅对 ALAC 转码、16-bit 省空间模式或改用更小体积的无损转码格式。
+3. 如验证通过，后续新增功能继续在当前 Phase 2 交接文件上迭代；正常推送代码，但不生成安装包、不创建 GitHub Release。
+
+## 历史阶段摘要
+- **Phase 1**：完成网易云登录/歌单/日推/FM/搜索、歌词、音频 Range 代理与 LRU 缓存、Apple Music 液态玻璃界面、托盘与任务栏播控；Phase 1 交接保留在 `HANDOFF-1.md`，未修改。

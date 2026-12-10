@@ -17,12 +17,19 @@ use axum::routing::get;
 use axum::Router;
 use futures_util::StreamExt;
 use serde::Deserialize;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, RwLock};
 use tokio_util::io::ReaderStream;
 
 use crate::audio_proxy::cache::{mime_for_ext, sanitize_ext, AudioCache};
+use crate::local::{LocalEntry, LocalLibrary};
 use crate::ncm::models::SongUrlData;
 use crate::ncm::NcmClient;
 
@@ -35,8 +42,10 @@ struct CachedSongUrl {
 struct ProxyState {
     ncm: NcmClient,
     cache: Arc<AudioCache>,
+    local: Arc<LocalLibrary>,
     url_cache: Arc<RwLock<HashMap<(u64, String), CachedSongUrl>>>,
     in_flight: Arc<Mutex<HashSet<(u64, String)>>>,
+    local_transcode_lock: Arc<Mutex<()>>,
 }
 
 #[derive(Deserialize)]
@@ -49,17 +58,25 @@ struct CoverQuery {
     url: String,
 }
 
-pub async fn start_audio_proxy(ncm: NcmClient, cache: Arc<AudioCache>) -> Result<u16, String> {
+pub async fn start_audio_proxy(
+    ncm: NcmClient,
+    cache: Arc<AudioCache>,
+    local: Arc<LocalLibrary>,
+) -> Result<u16, String> {
     let state = ProxyState {
         ncm,
         cache,
+        local,
         url_cache: Arc::new(RwLock::new(HashMap::new())),
         in_flight: Arc::new(Mutex::new(HashSet::new())),
+        local_transcode_lock: Arc::new(Mutex::new(())),
     };
 
     let app = Router::new()
         .route("/stream/{song_id}", get(stream_handler))
         .route("/cover", get(cover_handler))
+        .route("/local/{track_id}", get(local_audio_handler))
+        .route("/local-cover/{track_id}", get(local_cover_handler))
         .with_state(state);
 
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -299,6 +316,289 @@ fn spawn_background_cache(
     });
 }
 
+async fn local_audio_handler(
+    State(state): State<ProxyState>,
+    Path(track_id): Path<u64>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(entry) = state.local.resolve(track_id) else {
+        return (StatusCode::NOT_FOUND, "本地歌曲不存在，请重新扫描音乐文件夹").into_response();
+    };
+    let range_header = headers
+        .get(RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    if entry.needs_transcode {
+        let path = match ensure_local_wav(&state, &entry).await {
+            Ok(path) => path,
+            Err(err) => {
+                return (StatusCode::UNPROCESSABLE_ENTITY, err).into_response();
+            }
+        };
+        let Ok(metadata) = tokio::fs::metadata(&path).await else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        return serve_local_file(path, metadata.len(), "audio/wav", range_header).await;
+    }
+
+    let Ok(metadata) = tokio::fs::metadata(&entry.audio_path).await else {
+        return (
+            StatusCode::NOT_FOUND,
+            "本地音频文件已被移动或删除，请重新扫描音乐文件夹",
+        )
+            .into_response();
+    };
+    let extension = entry
+        .audio_path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("mp3");
+    let content_type = mime_for_ext(extension);
+    serve_local_file(
+        entry.audio_path,
+        metadata.len(),
+        content_type,
+        range_header,
+    )
+    .await
+}
+
+async fn ensure_local_wav(state: &ProxyState, entry: &LocalEntry) -> Result<std::path::PathBuf, String> {
+    let _guard = state.local_transcode_lock.lock().await;
+    let track_id = entry.track.id;
+
+    if let Some(cached) = state.cache.lookup(track_id, "local") {
+        if cached.content_type == "audio/wav" {
+            return Ok(cached.path);
+        }
+    }
+
+    let final_path = state.cache.file_path(track_id, "local", "wav");
+    let tmp_path = state.cache.temp_path(track_id, "local");
+    if let Ok(metadata) = tokio::fs::metadata(&final_path).await {
+        if metadata.is_file() && metadata.len() > 44 {
+            return Ok(final_path);
+        }
+    }
+
+    let source = entry.audio_path.clone();
+    let temp = tmp_path.clone();
+    let started = Instant::now();
+    let source_bits = entry.track.bit_depth;
+    tokio::task::spawn_blocking(move || transcode_audio_to_wav(&source, &temp, source_bits))
+        .await
+        .map_err(|err| format!("本地转码任务异常: {err}"))?
+        .map_err(|err| format!("该 m4a 无法解码，可能是 DRM 加密或格式不受支持: {err}"))?;
+
+    if let Err(err) = tokio::fs::rename(&tmp_path, &final_path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        if !tokio::fs::metadata(&final_path)
+            .await
+            .map(|metadata| metadata.is_file())
+            .unwrap_or(false)
+        {
+            return Err(format!("保存本地转码缓存失败: {err}"));
+        }
+    }
+
+    let cache = state.cache.clone();
+    let protect = final_path.clone();
+    tokio::task::spawn_blocking(move || {
+        cache.evict_if_needed(Some(&protect));
+    })
+    .await
+    .ok();
+
+    tracing::info!(
+        track_id,
+        elapsed_ms = started.elapsed().as_millis(),
+        "local m4a transcoded to wav"
+    );
+    Ok(final_path)
+}
+
+fn transcode_audio_to_wav(
+    input: &std::path::Path,
+    output: &std::path::Path,
+    preferred_bit_depth: u32,
+) -> Result<(), String> {
+    let file = std::fs::File::open(input).map_err(|err| err.to_string())?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(extension) = input.extension().and_then(|value| value.to_str()) {
+        hint.with_extension(extension);
+    }
+
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|err| err.to_string())?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or_else(|| "文件中没有可解码的音频轨道".to_string())?;
+    let audio_params = track
+        .codec_params
+        .as_ref()
+        .and_then(|params| params.audio())
+        .ok_or_else(|| "缺少音频编解码参数".to_string())?;
+    // Symphonia exposes no bit depth for ALAC codec parameters; Lofty's
+    // MP4/ALAC reader supplies the real 24-bit value with the scan result.
+    let source_bits = if preferred_bit_depth > 0 {
+        preferred_bit_depth
+    } else {
+        audio_params.bits_per_sample.unwrap_or(16)
+    };
+    let output_bits = if source_bits > 16 { 24u16 } else { 16u16 };
+    let target_codec = audio_params.codec;
+    let track_id = track.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(audio_params, &AudioDecoderOptions::default())
+        .map_err(|err| format!("不支持的编码 {target_codec:?}: {err}"))?;
+
+    let mut writer: Option<hound::WavWriter<std::io::BufWriter<std::fs::File>>> = None;
+    let mut samples: Vec<f32> = Vec::new();
+    let mut wrote_samples = false;
+
+    loop {
+        let packet = match format.next_packet() {
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
+            Err(SymphoniaError::ResetRequired) => break,
+            Err(err) => return Err(err.to_string()),
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+
+        match decoder.decode(&packet) {
+            Ok(audio_buf) => {
+                let spec = audio_buf.spec();
+                let sample_rate = spec.rate();
+                let channels = spec.channels().count().max(1).min(u16::MAX as usize) as u16;
+                if writer.is_none() {
+                    let wav_spec = hound::WavSpec {
+                        channels,
+                        sample_rate,
+                        bits_per_sample: output_bits,
+                        sample_format: hound::SampleFormat::Int,
+                    };
+                    writer = Some(
+                        hound::WavWriter::create(output, wav_spec)
+                            .map_err(|err| err.to_string())?,
+                    );
+                }
+
+                samples.resize(audio_buf.samples_interleaved(), 0.0);
+                audio_buf.copy_to_slice_interleaved(&mut samples);
+                let Some(wav) = writer.as_mut() else {
+                    continue;
+                };
+                if output_bits == 24 {
+                    for &sample in &samples {
+                        let value = (sample.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
+                        wav.write_sample(value).map_err(|err| err.to_string())?;
+                    }
+                } else {
+                    for &sample in &samples {
+                        let value = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+                        wav.write_sample(value).map_err(|err| err.to_string())?;
+                    }
+                }
+                wrote_samples = true;
+            }
+            Err(SymphoniaError::DecodeError(_)) | Err(SymphoniaError::IoError(_)) => continue,
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+
+    let writer = writer.ok_or_else(|| "解码后没有得到音频数据".to_string())?;
+    if !wrote_samples {
+        return Err("解码后没有得到音频数据".to_string());
+    }
+    writer.finalize().map_err(|err| err.to_string())
+}
+
+async fn local_cover_handler(
+    State(state): State<ProxyState>,
+    Path(track_id): Path<u64>,
+) -> Response {
+    let Some(entry) = state.local.resolve(track_id) else {
+        return (StatusCode::NOT_FOUND, "本地歌曲不存在").into_response();
+    };
+
+    if let Some(path) = entry.cover_path.as_ref() {
+        if let Ok(bytes) = tokio::fs::read(path).await {
+            if !bytes.is_empty() {
+                return Response::builder()
+                    .status(StatusCode::OK)
+                    .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .header(CACHE_CONTROL, "public, max-age=86400")
+                    .header(CONTENT_TYPE, entry.cover_mime.clone())
+                    .header(CONTENT_LENGTH, bytes.len().to_string())
+                    .body(Body::from(bytes))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            }
+        }
+    }
+
+    let svg = local_cover_placeholder_svg(&entry.track.album.name, &entry.track.name);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(CACHE_CONTROL, "public, max-age=86400")
+        .header(CONTENT_TYPE, "image/svg+xml; charset=utf-8")
+        .header(CONTENT_LENGTH, svg.len().to_string())
+        .body(Body::from(svg))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn local_cover_placeholder_svg(album: &str, title: &str) -> String {
+    let seed = album
+        .bytes()
+        .chain(title.bytes())
+        .fold(0u64, |hash, byte| {
+            hash.wrapping_mul(131).wrapping_add(u64::from(byte))
+        });
+    let hue = seed % 360;
+    let hue2 = (hue + 48) % 360;
+    let album = escape_xml(if album.trim().is_empty() { "本地音乐" } else { album });
+    let title = escape_xml(if title.trim().is_empty() { "未知歌曲" } else { title });
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="hsl({hue} 72% 44%)"/>
+<stop offset="1" stop-color="hsl({hue2} 66% 24%)"/>
+</linearGradient>
+<radialGradient id="glow" cx="28%" cy="18%" r="76%">
+<stop offset="0" stop-color="rgba(255,255,255,.42)"/>
+<stop offset="1" stop-color="rgba(255,255,255,0)"/>
+</radialGradient>
+</defs>
+<rect width="600" height="600" fill="url(#bg)"/>
+<rect width="600" height="600" fill="url(#glow)"/>
+<circle cx="486" cy="112" r="190" fill="rgba(255,255,255,.09)"/>
+<text x="54" y="435" fill="rgba(255,255,255,.95)" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="34" font-weight="700">{album}</text>
+<text x="54" y="486" fill="rgba(255,255,255,.62)" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="22">{title}</text>
+<text x="54" y="555" fill="rgba(255,255,255,.34)" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="17" letter-spacing="4">MUSIC LITE / LOCAL</text>
+</svg>"##
+    )
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
 struct InFlightGuard {
     set: Arc<Mutex<HashSet<(u64, String)>>>,
     key: (u64, String),
@@ -511,5 +811,31 @@ mod tests {
         assert!(is_allowed_cover_url("https://img.126.net/cover.jpg").is_some());
         assert!(is_allowed_cover_url("https://evil.example.com/music.126.net/a.jpg").is_none());
         assert!(is_allowed_cover_url("file:///C:/Windows/win.ini").is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn transcode_reference_alac_smoke() {
+        let input = std::env::var("MUSIC_LITE_ALAC_SAMPLE")
+            .expect("set MUSIC_LITE_ALAC_SAMPLE to an Apple Music ALAC m4a");
+        let output = std::env::temp_dir().join("music-lite-alac-transcode-smoke.wav");
+        super::transcode_audio_to_wav(
+            std::path::Path::new(&input),
+            &output,
+            24,
+        )
+        .expect("ALAC should decode to WAV");
+        let mut reader = hound::WavReader::open(&output).expect("WAV should be readable");
+        let spec = reader.spec();
+        assert_eq!(spec.bits_per_sample, 24);
+        assert!(spec.sample_rate >= 44_100);
+        let samples: Vec<i32> = reader
+            .samples::<i32>()
+            .take(48_000)
+            .filter_map(Result::ok)
+            .collect();
+        assert!(samples.iter().any(|sample| sample.unsigned_abs() > 1_000));
+        assert!(samples.iter().all(|sample| sample.unsigned_abs() <= 8_388_607));
+        let _ = std::fs::remove_file(&output);
     }
 }

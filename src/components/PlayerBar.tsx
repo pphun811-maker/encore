@@ -1,6 +1,7 @@
 import { useState, type MouseEvent, type WheelEvent } from "react";
 import { Loader2, Maximize2, ThumbsDown } from "lucide-react";
 import { formatSeconds, resizeCover } from "../lib/format";
+import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -23,6 +24,7 @@ import {
 } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
 import { AudioQualityTrigger } from "./AudioQualityPopover";
+import { LocalFormatBadge } from "./LocalFormatBadge";
 import { LiquidGlass } from "./LiquidGlass";
 
 function PlayerScrubber({
@@ -121,10 +123,11 @@ export function PlayerBar() {
   const [playBounceKey, setPlayBounceKey] = useState(0);
   const [volBumpKey, setVolBumpKey] = useState(0);
 
-  const liked = track ? likedIds.has(track.id) : false;
+  const localTrack = isLocalTrack(track);
+  const liked = track && !localTrack ? likedIds.has(track.id) : false;
 
   const handleToggleLike = () => {
-    if (!track) return;
+    if (!track || localTrack) return;
     setHeartPopKey((k) => k + 1);
     void toggleLike(track.id);
   };
@@ -330,25 +333,31 @@ export function PlayerBar() {
 
                     {/* Apple Music Inline LCD Badges & Micro Actions */}
                     <div className="flex items-center gap-0.5 shrink-0">
-                      <AudioQualityTrigger variant="theme" />
+                      {localTrack ? (
+                        <LocalFormatBadge track={track} />
+                      ) : (
+                        <AudioQualityTrigger variant="theme" />
+                      )}
 
-                      <button
-                        type="button"
-                        onClick={handleToggleLike}
-                        aria-label={liked ? "取消喜欢" : "喜欢"}
-                        className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
-                        style={{
-                          color: liked
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        <AmHeartIcon
-                          key={heartPopKey}
-                          filled={liked}
-                          className={`w-3.5 h-3.5 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
-                        />
-                      </button>
+                      {!localTrack && (
+                        <button
+                          type="button"
+                          onClick={handleToggleLike}
+                          aria-label={liked ? "取消喜欢" : "喜欢"}
+                          className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
+                          style={{
+                            color: liked
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          <AmHeartIcon
+                            key={heartPopKey}
+                            filled={liked}
+                            className={`w-3.5 h-3.5 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
+                          />
+                        </button>
+                      )}
 
                       <button
                         type="button"

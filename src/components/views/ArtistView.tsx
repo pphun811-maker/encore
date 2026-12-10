@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { Loader2, Shuffle } from "lucide-react";
 import {
   extractCoverPalette,
-  rgbToCss,
   type CoverPalette,
 } from "../../lib/coverPalette";
 import { resizeCover } from "../../lib/format";
+import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -92,6 +92,8 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     return () => setPageHeader(null);
   }, [detail, playTrackList, setPageHeader]);
 
+  useRouteAmbient(detail?.picUrl, palette?.fromImage ? palette.deep : null);
+
   const handleQuickPlayAlbum = async (albumId: number) => {
     if (!isTauriRuntime() || quickPlayingAlbumId === albumId) return;
     setQuickPlayingAlbumId(albumId);
@@ -148,39 +150,6 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     <div className="pb-8">
       {/* Apple Music Seamless Artist Hero + Top Tab Bar */}
       <div className="relative px-8 pt-3">
-        {(ambientThumb || palette?.fromImage) && (
-          <div
-            aria-hidden="true"
-            className="absolute -top-[58px] inset-x-0 h-[340px] pointer-events-none overflow-hidden"
-            style={{
-              contain: "strict",
-              maskImage:
-                "linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.45) 55%, transparent 100%)",
-              WebkitMaskImage:
-                "linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.45) 55%, transparent 100%)",
-            }}
-          >
-            {palette?.fromImage && (
-              <div
-                className="absolute inset-0 transition-opacity duration-700"
-                style={{
-                  background: `radial-gradient(ellipse 80% 75% at 22% 15%, ${rgbToCss(palette.deep, 0.34)} 0%, transparent 72%)`,
-                }}
-              />
-            )}
-            {ambientThumb && (
-              <div
-                className="absolute -inset-8 bg-cover bg-center opacity-20"
-                style={{
-                  backgroundImage: `url(${ambientThumb})`,
-                  filter: "blur(24px) saturate(175%)",
-                  transform: "translateZ(0) scale(1.1)",
-                }}
-              />
-            )}
-          </div>
-        )}
-
         <div className="relative z-10 max-w-[1360px] mx-auto">
           <div className="flex flex-col sm:flex-row sm:items-center gap-8 pb-7">
             <div className="relative w-[176px] h-[176px] shrink-0">

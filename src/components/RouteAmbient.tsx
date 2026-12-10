@@ -1,0 +1,42 @@
+import { rgbToCss } from "../lib/coverPalette";
+import { resizeCover } from "../lib/format";
+import { useUiStore } from "../store/useUiStore";
+
+/**
+ * One continuous ambient wash for the whole window.
+ *
+ * Detail views used to render their cover glow inside the main workspace only,
+ * which left a hard vertical color seam beside the floating glass sidebar.
+ * Lifting it to the app shell keeps the sidebar, the gutter, and the scrolling
+ * canvas on the same backing canvas.
+ */
+export function RouteAmbient() {
+  const ambient = useUiStore((s) => s.routeAmbient);
+  if (!ambient) return null;
+
+  const thumb = resizeCover(ambient.coverUrl, 64);
+
+  return (
+    <div key={ambient.coverUrl} aria-hidden="true" className="am-route-ambient">
+      {thumb && (
+        <div
+          className="absolute -inset-24 bg-cover bg-center opacity-20"
+          style={{
+            backgroundImage: `url(${thumb})`,
+            filter: "blur(30px) saturate(180%)",
+            transform: "translateZ(0) scale(1.12)",
+            contain: "strict",
+          }}
+        />
+      )}
+      {ambient.tint && (
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `radial-gradient(ellipse 68% 62% at 38% 0%, ${rgbToCss(ambient.tint, 0.32)} 0%, transparent 74%)`,
+          }}
+        />
+      )}
+    </div>
+  );
+}

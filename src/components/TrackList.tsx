@@ -1,5 +1,6 @@
 import { Heart, ListPlus, MoreHorizontal, Plus } from "lucide-react";
 import { formatDuration, resizeCover } from "../lib/format";
+import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -16,6 +17,8 @@ interface TrackListProps {
   variant?: "playlist" | "album";
   /** Optional owning playlist ID so Sidebar can show a live equalizer on the active playlist */
   sourcePlaylistId?: number | null;
+  /** Local library rows hide NetEase-only like / collect actions */
+  mode?: "ncm" | "local";
 }
 
 export function TrackList({
@@ -24,6 +27,7 @@ export function TrackList({
   hideAlbum = false,
   variant = "playlist",
   sourcePlaylistId = null,
+  mode = "ncm",
 }: TrackListProps) {
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -77,7 +81,8 @@ export function TrackList({
       <div className="space-y-0.5">
         {tracks.map((track, idx) => {
           const isCurrent = track.id === activeTrackId;
-          const liked = likedIds.has(track.id);
+          const local = mode === "local" || isLocalTrack(track);
+          const liked = !local && likedIds.has(track.id);
 
           const handlePlayClick = () => {
             if (isCurrent) {
@@ -295,24 +300,26 @@ export function TrackList({
 
               {/* Actions + More Menu + Duration */}
               <div className="flex items-center justify-end gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => void toggleLike(track.id)}
-                  aria-label={liked ? "取消喜欢" : "喜欢"}
-                  className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer ${
-                    liked
-                      ? "opacity-100"
-                      : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                  }`}
-                  style={{
-                    color: liked ? "var(--accent)" : "var(--text-secondary)",
-                  }}
-                >
-                  <Heart
-                    className="w-3.5 h-3.5"
-                    fill={liked ? "currentColor" : "none"}
-                  />
-                </button>
+                {!local && (
+                  <button
+                    type="button"
+                    onClick={() => void toggleLike(track.id)}
+                    aria-label={liked ? "取消喜欢" : "喜欢"}
+                    className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer ${
+                      liked
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                    }`}
+                    style={{
+                      color: liked ? "var(--accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    <Heart
+                      className="w-3.5 h-3.5"
+                      fill={liked ? "currentColor" : "none"}
+                    />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => playNextInQueue(track)}
@@ -323,16 +330,18 @@ export function TrackList({
                 >
                   <ListPlus className="w-3.5 h-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setAddToPlaylistTrack(track)}
-                  aria-label="收藏到歌单"
-                  title="收藏到歌单"
-                  className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+                {!local && (
+                  <button
+                    type="button"
+                    onClick={() => setAddToPlaylistTrack(track)}
+                    aria-label="收藏到歌单"
+                    title="收藏到歌单"
+                    className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {

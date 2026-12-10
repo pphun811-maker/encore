@@ -1,6 +1,8 @@
 import { parseLyrics } from "./lyrics";
 import { useAuthStore } from "../store/useAuthStore";
+import { useLocalStore } from "../store/useLocalStore";
 import { usePlayerStore } from "../store/usePlayerStore";
+import { useUiStore } from "../store/useUiStore";
 import type { PlaylistSummary, Track } from "../types/music";
 
 function svgCover(c1: string, c2: string, c3: string, label: string): string {
@@ -123,4 +125,51 @@ export function hydrateDevPreview(): void {
     lyrics: parseLyrics({ lrc: "", tlyric: sampleTlyric, yrc: sampleYrc }),
     lyricsTrackId: tracks[0].id,
   });
+
+  if (new URLSearchParams(window.location.search).get("preview") === "local") {
+    const localTracks: Track[] = tracks.slice(0, 7).map((track, index) => ({
+      ...track,
+      id: 1_000_000_000_000_100 + index,
+      album: { ...track.album, id: 0 },
+      source: "local",
+      localPath: `E:\\maybe i will use sometime\\Preview\\${String(index + 1).padStart(2, "0")} ${track.name}.m4a`,
+      fileFormat: index < 4 ? "ALAC" : index === 4 ? "FLAC" : index === 5 ? "MP3" : "WAV",
+      bitDepth: index < 4 ? 24 : 16,
+      sampleRate: index % 2 === 0 ? 96_000 : 44_100,
+      sizeBytes: 45_000_000 + index * 12_000_000,
+      fee: 0,
+      reason: undefined,
+    }));
+
+    useLocalStore.setState({
+      snapshot: {
+        root: "E:\\maybe i will use sometime",
+        scannedAt: Math.floor(Date.now() / 1000),
+        tracks: localTracks,
+        totalBytes: localTracks.reduce(
+          (sum, track) => sum + (track.sizeBytes ?? 0),
+          0,
+        ),
+        skippedFiles: 1,
+      },
+      loading: false,
+      scanning: false,
+      loaded: true,
+      error: "",
+    });
+
+    usePlayerStore.setState({
+      queue: localTracks,
+      currentIndex: 0,
+      duration: localTracks[0].durationMs / 1000,
+      lyricsTrackId: localTracks[0].id,
+    });
+
+    useUiStore.setState({
+      route: { kind: "local" },
+      history: [{ kind: "discover" }, { kind: "local" }],
+      historyIndex: 1,
+      pageHeader: null,
+    });
+  }
 }

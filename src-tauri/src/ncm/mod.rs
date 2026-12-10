@@ -14,14 +14,17 @@ use tokio::sync::RwLock;
 
 use crate::ncm::crypto::{encrypt_eapi, encrypt_weapi};
 use crate::ncm::models::{
-    AlbumBrief, AlbumDetail, AlbumSummary, ArtistBrief, ArtistDetail, LyricData, PlaylistDetail,
-    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
+    AlbumBrief, AlbumDetail, AlbumSummary, ArtistBrief, ArtistDetail, ArtistSummary, ListenStats,
+    LyricData, PlayReportResult, PlaylistDetail, PlaylistSummary, QrCheckResponse, QrKeyResponse,
+    SearchResult, SongUrlData, Track, UserProfile,
 };
 
 use rand::Rng;
 
 const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+const MAC_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
+(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 #[derive(Debug, Error)]
 pub enum NcmError {
@@ -93,14 +96,29 @@ impl NcmClient {
     }
 
     async fn build_cookie_header(&self, for_eapi: bool) -> String {
+        let client = if for_eapi {
+            Some(("pc", "3.0.18.203152", "10.0.26100"))
+        } else {
+            None
+        };
+        self.build_client_cookie_header(client).await
+    }
+
+    async fn build_client_cookie_header(
+        &self,
+        client: Option<(&str, &str, &str)>,
+    ) -> String {
         let guard = self.cookies.read().await;
         let mut pairs: Vec<String> = Vec::with_capacity(guard.len() + 4);
-        if for_eapi {
+        if let Some((os, appver, osver)) = client {
             if !guard.contains_key("os") {
-                pairs.push("os=pc".to_string());
+                pairs.push(format!("os={os}"));
             }
             if !guard.contains_key("appver") {
-                pairs.push("appver=3.0.18.203152".to_string());
+                pairs.push(format!("appver={appver}"));
+            }
+            if !guard.contains_key("osver") {
+                pairs.push(format!("osver={osver}"));
             }
             if !guard.contains_key("channel") {
                 pairs.push("channel=netease".to_string());
@@ -148,7 +166,18 @@ impl NcmClient {
         }
     }
 
-    async fn post_weapi(&self, path: &str, mut payload: Value) -> NcmResult<Value> {
+    async fn post_weapi(&self, path: &str, payload: Value) -> NcmResult<Value> {
+        self.post_weapi_at("https://music.163.com", path, payload, false)
+            .await
+    }
+
+    async fn post_weapi_at(
+        &self,
+        domain: &str,
+        path: &str,
+        mut payload: Value,
+        client_cookie: bool,
+    ) -> NcmResult<Value> {
         let csrf = self.csrf_token().await;
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("csrf_token".to_string(), Value::String(csrf.clone()));
@@ -158,12 +187,12 @@ impl NcmClient {
         let encrypted = encrypt_weapi(&payload_str);
 
         let url = if path.contains('?') {
-            format!("https://music.163.com{path}&csrf_token={csrf}")
+            format!("{domain}{path}&csrf_token={csrf}")
         } else {
-            format!("https://music.163.com{path}?csrf_token={csrf}")
+            format!("{domain}{path}?csrf_token={csrf}")
         };
 
-        let cookie_header = self.build_cookie_header(false).await;
+        let cookie_header = self.build_cookie_header(client_cookie).await;
         let mut headers = HeaderMap::new();
         headers.insert(USER_AGENT, HeaderValue::from_static(DESKTOP_UA));
         headers.insert(REFERER, HeaderValue::from_static("https://music.163.com"));
@@ -191,7 +220,34 @@ impl NcmClient {
         Ok(json)
     }
 
-    async fn post_eapi(&self, api_path: &str, mut payload: Value) -> NcmResult<Value> {
+    async fn post_eapi(&self, api_path: &str, payload: Value) -> NcmResult<Value> {
+        self.post_eapi_at("https://interface.music.163.com", api_path, payload)
+            .await
+    }
+
+    async fn post_eapi_at(
+        &self,
+        domain: &str,
+        api_path: &str,
+        payload: Value,
+    ) -> NcmResult<Value> {
+        self.post_eapi_client_at(
+            domain,
+            api_path,
+            payload,
+            ("pc", "3.0.18.203152", "10.0.26100"),
+        )
+        .await
+    }
+
+    async fn post_eapi_client_at(
+        &self,
+        domain: &str,
+        api_path: &str,
+        mut payload: Value,
+        client: (&str, &str, &str),
+    ) -> NcmResult<Value> {
+        let (client_os, client_appver, client_osver) = client;
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -199,10 +255,10 @@ impl NcmClient {
 
         let cookies_snapshot = self.cookies.read().await.clone();
         let mut eapi_header = json!({
-            "osver": "10.0.26100",
+            "osver": client_osver,
             "deviceId": self.device_id,
-            "os": "pc",
-            "appver": "3.0.18.203152",
+            "os": client_os,
+            "appver": client_appver,
             "versioncode": "140",
             "mobilename": "",
             "buildver": now_ms.to_string(),
@@ -226,11 +282,20 @@ impl NcmClient {
         let params_hex = encrypt_eapi(api_path, &payload_str);
 
         let eapi_path = api_path.replacen("/api/", "/eapi/", 1);
-        let url = format!("https://interface.music.163.com{eapi_path}");
+        let url = format!("{domain}{eapi_path}");
 
-        let cookie_header = self.build_cookie_header(true).await;
+        let cookie_header = self
+            .build_client_cookie_header(Some((client_os, client_appver, client_osver)))
+            .await;
         let mut headers = HeaderMap::new();
-        headers.insert(USER_AGENT, HeaderValue::from_static(DESKTOP_UA));
+        headers.insert(
+            USER_AGENT,
+            HeaderValue::from_static(if client_os == "osx" {
+                MAC_UA
+            } else {
+                DESKTOP_UA
+            }),
+        );
         headers.insert(REFERER, HeaderValue::from_static("https://music.163.com"));
         if !cookie_header.is_empty() {
             if let Ok(v) = HeaderValue::from_str(&cookie_header) {
@@ -631,7 +696,7 @@ impl NcmClient {
     }
 
     pub async fn search(&self, keyword: &str, limit: u32, offset: u32) -> NcmResult<SearchResult> {
-        let (songs_res, playlists_res) = tokio::join!(
+        let (songs_res, artists_res, playlists_res) = tokio::join!(
             self.post_eapi(
                 "/api/cloudsearch/pc",
                 json!({
@@ -639,6 +704,16 @@ impl NcmClient {
                     "type": 1,
                     "limit": limit,
                     "offset": offset,
+                    "total": true
+                })
+            ),
+            self.post_eapi(
+                "/api/cloudsearch/pc",
+                json!({
+                    "s": keyword,
+                    "type": 100,
+                    "limit": 12,
+                    "offset": 0,
                     "total": true
                 })
             ),
@@ -667,6 +742,23 @@ impl NcmClient {
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
 
+        let (artists, total_artists) = match artists_res {
+            Ok(artist_json) if artist_json.get("code").and_then(|v| v.as_i64()) == Some(200) => {
+                let res = artist_json.get("result");
+                let list = res
+                    .and_then(|r| r.get("artists"))
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(parse_artist_summary).collect())
+                    .unwrap_or_default();
+                let count = res
+                    .and_then(|r| r.get("artistCount"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                (list, count)
+            }
+            _ => (Vec::new(), 0),
+        };
+
         let (playlists, total_playlists) = match playlists_res {
             Ok(pl_json) if pl_json.get("code").and_then(|v| v.as_i64()) == Some(200) => {
                 let res = pl_json.get("result");
@@ -686,8 +778,10 @@ impl NcmClient {
 
         Ok(SearchResult {
             songs,
+            artists,
             playlists,
             total_songs,
+            total_artists,
             total_playlists,
         })
     }
@@ -962,6 +1056,118 @@ impl NcmClient {
         })
     }
 
+    pub async fn report_play(
+        &self,
+        track: &Track,
+        played_seconds: u64,
+        total_seconds: u64,
+        source: &str,
+        source_id: u64,
+        end_reason: &str,
+    ) -> NcmResult<PlayReportResult> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+
+        let total = total_seconds.max(1);
+        let played = played_seconds.clamp(1, total);
+        let source = normalize_play_source(source);
+        let source_id = if source_id == 0 { track.id } else { source_id };
+        let end = normalize_end_reason(end_reason);
+        let (startplay, play) = build_weblog_logs(track, played, source, source_id, end);
+
+        let startplay_resp = self
+            .post_eapi_client_at(
+                "https://clientlog.music.163.com",
+                "/api/feedback/weblog",
+                startplay,
+                ("osx", "3.1.10.5100", "15.5"),
+            )
+            .await?;
+        let startplay_code = response_code(&startplay_resp);
+
+        let play_resp = self
+            .post_eapi_client_at(
+                "https://clientlog.music.163.com",
+                "/api/feedback/weblog",
+                play,
+                ("osx", "3.1.10.5100", "15.5"),
+            )
+            .await?;
+        let play_code = response_code(&play_resp);
+
+        Ok(PlayReportResult {
+            accepted: startplay_code == 200 && play_code == 200,
+            startplay_code,
+            play_code,
+            played_seconds: played,
+        })
+    }
+
+    pub async fn listen_stats(&self) -> NcmResult<ListenStats> {
+        let profile = self.account_info().await?.ok_or(NcmError::Unauthorized)?;
+
+        let total = self
+            .post_eapi_at(
+                "https://interfacepc.music.163.com",
+                "/api/content/activity/listen/data/total",
+                json!({}),
+            )
+            .await?;
+        check_code(&total)?;
+        let total_duration_seconds = total
+            .pointer("/data/totalDuration")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+
+        let week = self
+            .post_eapi_at(
+                "https://interfacepc.music.163.com",
+                "/api/content/activity/listen/data/realtime/report",
+                json!({ "type": "week" }),
+            )
+            .await?;
+        check_code(&week)?;
+        let week_duration_seconds = week
+            .pointer("/data/listenTimeDistributionBlock/playDuration")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .saturating_mul(60);
+        let today_duration_seconds = week
+            .pointer("/data/listenTimeDistributionBlock/durationDetails")
+            .and_then(Value::as_array)
+            .and_then(|days| days.last())
+            .and_then(|day| day.get("duration"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .saturating_mul(60);
+
+        let detail = self
+            .post_weapi(
+                &format!("/weapi/v1/user/detail/{}", profile.user_id),
+                json!({}),
+            )
+            .await?;
+        check_code(&detail)?;
+        let listen_songs = detail
+            .get("listenSongs")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+
+        let fetched_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+
+        Ok(ListenStats {
+            total_duration_seconds,
+            week_duration_seconds,
+            today_duration_seconds,
+            listen_songs,
+            fetched_at,
+        })
+    }
+
     pub fn http_client(&self) -> &reqwest::Client {
         &self.http
     }
@@ -982,6 +1188,149 @@ fn check_code(data: &Value) -> NcmResult<()> {
         .unwrap_or("请求失败")
         .to_string();
     Err(NcmError::Api { code, message })
+}
+
+fn response_code(data: &Value) -> i64 {
+    data.get("code")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1)
+}
+
+fn normalize_play_source(source: &str) -> &'static str {
+    match source {
+        "userfm" => "userfm",
+        "album" => "album",
+        "dailySongRecommend" => "dailySongRecommend",
+        _ => "list",
+    }
+}
+
+fn normalize_end_reason(reason: &str) -> &'static str {
+    match reason {
+        "playend" => "playend",
+        "interrupt" => "interrupt",
+        "exception" => "exception",
+        _ => "ui",
+    }
+}
+
+fn build_weblog_logs(
+    track: &Track,
+    played_seconds: u64,
+    source: &str,
+    source_id: u64,
+    end_reason: &str,
+) -> (Value, Value) {
+    let content = format!("id={source_id}");
+    let startplay = json!({
+        "logs": json!([{
+            "action": "startplay",
+            "json": {
+                "id": track.id,
+                "type": "song",
+                "mainsite": "1",
+                "mainsiteWeb": "1",
+                "content": content,
+            }
+        }])
+        .to_string(),
+    });
+    let play = json!({
+        "logs": json!([{
+            "action": "play",
+            "json": {
+                "download": 0,
+                "end": end_reason,
+                "id": track.id,
+                "sourceId": source_id.to_string(),
+                "time": played_seconds,
+                "type": "song",
+                "wifi": 0,
+                "source": source,
+                "mainsite": "1",
+                "mainsiteWeb": "1",
+                "content": content.clone(),
+            }
+        }])
+        .to_string(),
+    });
+    (startplay, play)
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    fn sample_track() -> Track {
+        Track {
+            id: 123456,
+            name: "Sample".to_string(),
+            artists: vec![ArtistBrief {
+                id: 1,
+                name: "Artist".to_string(),
+            }],
+            album: AlbumBrief {
+                id: 2,
+                name: "Album".to_string(),
+                pic_url: String::new(),
+            },
+            duration_ms: 240_000,
+            fee: 0,
+            reason: None,
+            source: "ncm".to_string(),
+            local_path: None,
+            file_format: String::new(),
+            bit_depth: 0,
+            sample_rate: 0,
+            size_bytes: 0,
+        }
+    }
+
+    #[test]
+    fn weblog_payload_keeps_actual_seconds_and_source() {
+        let (start, play) =
+            build_weblog_logs(&sample_track(), 137, "userfm", 123456, "playend");
+
+        let start_logs: Value =
+            serde_json::from_str(start.get("logs").and_then(Value::as_str).unwrap()).unwrap();
+        assert_eq!(start_logs[0]["action"], "startplay");
+        assert_eq!(start_logs[0]["json"]["content"], "id=123456");
+
+        let play_logs: Value =
+            serde_json::from_str(play.get("logs").and_then(Value::as_str).unwrap()).unwrap();
+        assert_eq!(play_logs[0]["action"], "play");
+        assert_eq!(play_logs[0]["json"]["time"], 137);
+        assert_eq!(play_logs[0]["json"]["source"], "userfm");
+        assert_eq!(play_logs[0]["json"]["end"], "playend");
+    }
+
+    #[test]
+    fn report_sources_and_end_reasons_are_whitelisted() {
+        assert_eq!(normalize_play_source("unknown"), "list");
+        assert_eq!(normalize_play_source("album"), "album");
+        assert_eq!(normalize_end_reason("anything"), "ui");
+        assert_eq!(normalize_end_reason("playend"), "playend");
+    }
+
+    #[test]
+    fn artist_search_summary_merges_alias_and_translation() {
+        let item = json!({
+            "id": 98541,
+            "name": "Pink Floyd",
+            "picUrl": "http://p4.music.126.net/cover.jpg",
+            "alias": ["PF"],
+            "transNames": ["平克·弗洛伊德"],
+            "trans": "平克·弗洛伊德",
+            "albumSize": 248,
+            "musicSize": 2971
+        });
+        let artist = parse_artist_summary(&item).expect("artist");
+        assert_eq!(artist.id, 98541);
+        assert_eq!(artist.pic_url, "https://p4.music.126.net/cover.jpg");
+        assert_eq!(artist.aliases, vec!["PF", "平克·弗洛伊德"]);
+        assert_eq!(artist.album_size, 248);
+        assert_eq!(artist.music_size, 2971);
+    }
 }
 
 fn generate_device_id() -> String {
@@ -1056,11 +1405,73 @@ fn parse_track(item: &Value, reason: Option<String>) -> Option<Track> {
         duration_ms,
         fee,
         reason,
+        source: "ncm".to_string(),
+        local_path: None,
+        file_format: String::new(),
+        bit_depth: 0,
+        sample_rate: 0,
+        size_bytes: 0,
     })
 }
 
 fn parse_fm_track(item: &Value) -> Option<Track> {
     parse_track(item, Some("私人 FM".to_string()))
+}
+
+fn parse_artist_summary(item: &Value) -> Option<ArtistSummary> {
+    let id = item.get("id").and_then(Value::as_u64)?;
+    let name = item
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("未知歌手")
+        .to_string();
+    let pic_url = item
+        .get("picUrl")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty())
+        .or_else(|| item.get("img1v1Url").and_then(Value::as_str))
+        .filter(|url| !url.is_empty())
+        .map(https_url)
+        .unwrap_or_default();
+
+    let mut aliases: Vec<String> = Vec::new();
+    for key in ["alias", "transNames"] {
+        if let Some(arr) = item.get(key).and_then(Value::as_array) {
+            for value in arr {
+                let Some(alias) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                if !aliases.iter().any(|existing| existing == alias) {
+                    aliases.push(alias.to_string());
+                }
+            }
+        }
+    }
+    if let Some(translated) = item
+        .get("trans")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !aliases.iter().any(|existing| existing == translated) {
+            aliases.push(translated.to_string());
+        }
+    }
+
+    Some(ArtistSummary {
+        id,
+        name,
+        pic_url,
+        aliases,
+        album_size: item
+            .get("albumSize")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        music_size: item
+            .get("musicSize")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    })
 }
 
 fn parse_playlist_summary(item: &Value) -> Option<PlaylistSummary> {

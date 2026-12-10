@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { Rgb } from "../lib/coverPalette";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type {
   ActiveRoute,
@@ -17,6 +18,11 @@ export interface PageHeaderContext {
   title: string;
   coverUrl?: string;
   onPlay?: () => void;
+}
+
+export interface RouteAmbient {
+  coverUrl: string;
+  tint: Rgb | null;
 }
 
 const REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
@@ -55,6 +61,7 @@ interface UiState {
   contextMenu: TrackContextMenuState | null;
   toast: ToastMessage | null;
   pageHeader: PageHeaderContext | null;
+  routeAmbient: RouteAmbient | null;
 
   setRoute: (route: ActiveRoute) => void;
   goBack: () => void;
@@ -77,6 +84,7 @@ interface UiState {
   closeTrackMenu: () => void;
   showToast: (text: string) => void;
   setPageHeader: (header: PageHeaderContext | null) => void;
+  setRouteAmbient: (ambient: RouteAmbient | null) => void;
 }
 
 let toastTimer: number | null = null;
@@ -101,6 +109,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     maxCacheMb: 2048,
     closeToTray: true,
     showLyricTranslation: true,
+    dynamicBackground: true,
   },
   reducedTransparency: readReducedTransparency(),
   sidebarCollapsed: false,
@@ -112,6 +121,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   contextMenu: null,
   toast: null,
   pageHeader: null,
+  routeAmbient: null,
 
   setRoute: (route) =>
     set((state) => {
@@ -127,6 +137,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         lyricsOpen: false,
         contextMenu: null,
         pageHeader: null,
+        routeAmbient: null,
       };
     }),
 
@@ -141,6 +152,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         lyricsOpen: false,
         contextMenu: null,
         pageHeader: null,
+        routeAmbient: null,
       };
     }),
 
@@ -155,6 +167,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         lyricsOpen: false,
         contextMenu: null,
         pageHeader: null,
+        routeAmbient: null,
       };
     }),
 
@@ -170,7 +183,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   loadSettings: async () => {
     if (!isTauriRuntime()) return;
     try {
-      const settings = await api.getSettings();
+      const loaded = await api.getSettings();
+      const settings: AppSettings = { ...get().settings, ...loaded };
       applyThemeToDocument(settings.theme);
       set({ settings });
     } catch {
@@ -216,6 +230,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   openTrackMenu: (contextMenu) => set({ contextMenu }),
   closeTrackMenu: () => set({ contextMenu: null }),
   setPageHeader: (pageHeader) => set({ pageHeader }),
+  setRouteAmbient: (routeAmbient) => set({ routeAmbient }),
 
   showToast: (text) => {
     if (toastTimer) {

@@ -52,6 +52,22 @@ pub struct Track {
     pub duration_ms: u64,
     pub fee: i64,
     pub reason: Option<String>,
+    #[serde(default = "default_track_source")]
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
+    #[serde(default)]
+    pub file_format: String,
+    #[serde(default)]
+    pub bit_depth: u32,
+    #[serde(default)]
+    pub sample_rate: u32,
+    #[serde(default)]
+    pub size_bytes: u64,
+}
+
+fn default_track_source() -> String {
+    "ncm".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,9 +128,22 @@ pub struct LyricData {
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
     pub songs: Vec<Track>,
+    pub artists: Vec<ArtistSummary>,
     pub playlists: Vec<PlaylistSummary>,
     pub total_songs: u64,
+    pub total_artists: u64,
     pub total_playlists: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistSummary {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub aliases: Vec<String>,
+    pub album_size: u64,
+    pub music_size: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,4 +182,23 @@ pub struct AlbumDetail {
     pub company: String,
     pub description: String,
     pub tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayReportResult {
+    pub accepted: bool,
+    pub startplay_code: i64,
+    pub play_code: i64,
+    pub played_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListenStats {
+    pub total_duration_seconds: u64,
+    pub week_duration_seconds: u64,
+    pub today_duration_seconds: u64,
+    pub listen_songs: u64,
+    pub fetched_at: i64,
 }

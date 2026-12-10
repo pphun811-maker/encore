@@ -9,6 +9,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { formatArtists, resizeCover } from "../lib/format";
+import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -113,8 +114,11 @@ export function TrackContextMenu() {
   if (!menu) return null;
 
   const { track, tracks, trackIndex, queueIndex } = menu;
-  const liked = likedIds.has(track.id);
-  const clickableArtists = track.artists.filter((a) => a.id > 0);
+  const local = isLocalTrack(track);
+  const liked = !local && likedIds.has(track.id);
+  const clickableArtists = local
+    ? []
+    : track.artists.filter((a) => a.id > 0);
 
   const itemClass =
     "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[9px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";
@@ -207,40 +211,46 @@ export function TrackContextMenu() {
             <span>下一首播放</span>
           </button>
 
-          <div
-            className="my-1 mx-1.5 h-px"
-            style={{ backgroundColor: "var(--border-subtle)" }}
-          />
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              void toggleLike(track.id);
-              closeTrackMenu();
-            }}
-            className={itemClass}
-          >
-            <Heart
-              className="w-4 h-4 shrink-0"
-              fill={liked ? "currentColor" : "none"}
-              style={{ color: liked ? "var(--accent)" : undefined }}
+          {!local && (
+            <div
+              className="my-1 mx-1.5 h-px"
+              style={{ backgroundColor: "var(--border-subtle)" }}
             />
-            <span>{liked ? "取消喜欢" : "我喜欢"}</span>
-          </button>
+          )}
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setAddToPlaylistTrack(track);
-              closeTrackMenu();
-            }}
-            className={itemClass}
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>收藏到歌单</span>
-          </button>
+          {!local && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  void toggleLike(track.id);
+                  closeTrackMenu();
+                }}
+                className={itemClass}
+              >
+                <Heart
+                  className="w-4 h-4 shrink-0"
+                  fill={liked ? "currentColor" : "none"}
+                  style={{ color: liked ? "var(--accent)" : undefined }}
+                />
+                <span>{liked ? "取消喜欢" : "我喜欢"}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setAddToPlaylistTrack(track);
+                  closeTrackMenu();
+                }}
+                className={itemClass}
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>收藏到歌单</span>
+              </button>
+            </>
+          )}
 
           {(clickableArtists.length > 0 || track.album.id > 0) && (
             <>

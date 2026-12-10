@@ -1,4 +1,5 @@
 import type { AudioLevel, Track } from "../types/music";
+import { resolveLocalMediaUrl } from "./localMedia";
 
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0:00";
@@ -34,6 +35,14 @@ export function formatBytes(bytes: number): string {
   return `${mb.toFixed(1)} MB`;
 }
 
+export function formatListenDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0 分钟";
+  if (seconds < 60) return `${Math.round(seconds)} 秒`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟`;
+  const hours = seconds / 3600;
+  return `${hours >= 100 ? Math.round(hours).toLocaleString("zh-CN") : hours.toFixed(1)} 小时`;
+}
+
 export function formatArtists(track: Track | null | undefined): string {
   if (!track || !track.artists || track.artists.length === 0) return "未知艺人";
   return track.artists.map((a) => a.name).join(" / ");
@@ -41,6 +50,8 @@ export function formatArtists(track: Track | null | undefined): string {
 
 export function resizeCover(url: string | undefined, size = 300): string {
   if (!url) return "";
+  const local = resolveLocalMediaUrl(url);
+  if (local !== url) return local;
   if (url.startsWith("data:") || url.startsWith("blob:")) return url;
   const safe = url.startsWith("http://") ? `https://${url.slice(7)}` : url;
   if (safe.includes("?param=")) return safe;
@@ -57,6 +68,7 @@ export function buildProxiedCoverUrl(
   size = 256,
 ): string {
   if (!url) return "";
+  if (url.startsWith("local://")) return resizeCover(url, size);
   if (url.startsWith("data:") || url.startsWith("blob:")) return url;
   const sized = resizeCover(url, size);
   if (proxyPort && proxyPort > 0) {

@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, LogOut, Trash2, X } from "lucide-react";
-import { AUDIO_LEVEL_LABELS, formatBytes, resizeCover } from "../lib/format";
+import { Check, LogOut, RefreshCw, Trash2, X } from "lucide-react";
+import {
+  AUDIO_LEVEL_LABELS,
+  formatBytes,
+  formatListenDuration,
+  resizeCover,
+} from "../lib/format";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
-import type { AudioLevel, CacheStats, ThemeMode } from "../types/music";
+import type {
+  AudioLevel,
+  CacheStats,
+  ListenStats,
+  ThemeMode,
+} from "../types/music";
 import { AmLosslessIcon } from "./AppleMusicIcons";
 
 const CACHE_LIMIT_OPTIONS = [
@@ -33,7 +43,7 @@ function AmSwitch({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className="relative w-[42px] h-[24px] rounded-full shrink-0 transition-colors duration-200 cursor-pointer"
+      className="relative inline-flex items-center p-0 w-[42px] h-[24px] rounded-full shrink-0 transition-colors duration-200 cursor-pointer"
       style={{
         backgroundColor: checked ? "var(--accent)" : "var(--lg-inset-bg-hover)",
         boxShadow: checked
@@ -42,11 +52,11 @@ function AmSwitch({
       }}
     >
       <span
-        className="block w-[20px] h-[20px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.28)] transition-transform duration-200"
+        className="absolute top-[2px] left-[2px] w-[20px] h-[20px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.28)] transition-transform duration-200"
         style={{
           transform: checked
-            ? "translate3d(20px, 2px, 0)"
-            : "translate3d(2px, 2px, 0)",
+            ? "translate3d(18px, 0, 0)"
+            : "translate3d(0, 0, 0)",
           transitionTimingFunction: "var(--ease-apple)",
         }}
       />
@@ -70,6 +80,23 @@ export function SettingsDialog() {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [listenStats, setListenStats] = useState<ListenStats | null>(null);
+  const [listenStatsLoading, setListenStatsLoading] = useState(false);
+
+  const loadListenStats = async () => {
+    if (!isTauriRuntime() || !user) {
+      setListenStats(null);
+      return;
+    }
+    setListenStatsLoading(true);
+    try {
+      setListenStats(await api.ncmListenStats());
+    } catch {
+      setListenStats(null);
+    } finally {
+      setListenStatsLoading(false);
+    }
+  };
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -78,6 +105,7 @@ export function SettingsDialog() {
       dialog.showModal();
       if (isTauriRuntime()) {
         void api.getCacheStats().then(setCacheStats).catch(() => {});
+        void loadListenStats();
       }
     } else if (!open && dialog.open) {
       dialog.close();
@@ -163,16 +191,8 @@ export function SettingsDialog() {
                       className="w-full h-full object-cover"
                     />
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-semibold truncate">
-                      {user.nickname}
-                    </div>
-                    <div
-                      className="text-[12px] mt-0.5"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      {user.vipType > 0 ? "黑胶 VIP / SVIP" : "普通用户"}
-                    </div>
+                  <div className="min-w-0 text-[14px] font-semibold truncate">
+                    {user.nickname}
                   </div>
                 </div>
                 <button
@@ -203,6 +223,124 @@ export function SettingsDialog() {
               >
                 登录网易云音乐账号
               </button>
+            )}
+          </section>
+
+          {/* NetEase listening footprint */}
+          <section className="space-y-2">
+            <h2
+              className="px-1 text-[12px] font-semibold tracking-tight"
+              style={{ color: "var(--text-tertiary)" }}
+            >
+              网易云听歌足迹
+            </h2>
+            {user ? (
+              <div
+                className="rounded-[14px] overflow-hidden"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3.5">
+                  <div>
+                    <div
+                      className="text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      累计听歌时长
+                    </div>
+                    <div className="mt-0.5 text-[17px] font-bold tracking-[-0.02em]">
+                      {listenStatsLoading && !listenStats
+                        ? "读取中"
+                        : formatListenDuration(
+                            listenStats?.totalDurationSeconds ?? 0,
+                          )}
+                    </div>
+                  </div>
+                  <div>
+                    <div
+                      className="text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      本周听歌时长
+                    </div>
+                    <div className="mt-0.5 text-[17px] font-bold tracking-[-0.02em]">
+                      {listenStatsLoading && !listenStats
+                        ? "读取中"
+                        : formatListenDuration(
+                            listenStats?.weekDurationSeconds ?? 0,
+                          )}
+                    </div>
+                  </div>
+                  <div>
+                    <div
+                      className="text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      累计听歌量
+                    </div>
+                    <div className="mt-0.5 text-[17px] font-bold tracking-[-0.02em]">
+                      {listenStats
+                        ? listenStats.listenSongs.toLocaleString("zh-CN")
+                        : "—"}{" "}
+                      <span className="text-[11.5px] font-medium">首</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div
+                      className="text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      今日听歌时长
+                    </div>
+                    <div className="mt-0.5 text-[17px] font-bold tracking-[-0.02em]">
+                      {listenStatsLoading && !listenStats
+                        ? "读取中"
+                        : formatListenDuration(
+                            listenStats?.todayDurationSeconds ?? 0,
+                          )}
+                    </div>
+                  </div>
+                </div>
+                <div
+                  className="mx-4 h-px"
+                  style={{ backgroundColor: "var(--border-subtle)" }}
+                />
+                <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+                  <div
+                    className="text-[11.5px] leading-relaxed"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    播放达到有效时长后，切歌或播完会写入网易云听歌记录与听歌时长，数据可能有几分钟延迟。
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadListenStats()}
+                    disabled={listenStatsLoading}
+                    className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 disabled:opacity-50"
+                    style={{ color: "var(--text-secondary)" }}
+                    aria-label="刷新网易云听歌数据"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        listenStatsLoading ? "animate-spin" : ""
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="px-4 py-3 rounded-[14px] text-[12.5px]"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  border: "1px solid var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                登录网易云账号后，可查看累计听歌时长与本周听歌时长。
+              </div>
             )}
           </section>
 
@@ -271,6 +409,32 @@ export function SettingsDialog() {
                   checked={reducedTransparency}
                   onChange={setReducedTransparency}
                   label="降低液态玻璃透明度"
+                />
+              </div>
+
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    播放页动态背景
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    沉浸播放页展示柔缓流动的专辑色背景，关闭后保持静止画面
+                  </div>
+                </div>
+                <AmSwitch
+                  checked={settings.dynamicBackground}
+                  onChange={(next) =>
+                    void updateSettings({ dynamicBackground: next })
+                  }
+                  label="播放页动态背景"
                 />
               </div>
             </div>

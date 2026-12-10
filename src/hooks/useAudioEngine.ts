@@ -1,85 +1,32 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { formatArtists, resizeCover } from "../lib/format";
+import { localAudioUrl } from "../lib/localMedia";
 import { api, isTauriRuntime } from "../lib/tauri";
+import { isLocalTrack } from "../lib/track";
+import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
+import type { Track } from "../types/music";
 
 let activeAudioElement: HTMLAudioElement | null = null;
+let reportFailureNotified = false;
 
-interface AudioAnalyserHandle {
-  ctx: AudioContext;
-  analyser: AnalyserNode;
-  bins: Uint8Array<ArrayBuffer>;
+type PlayEndReason = "playend" | "ui" | "interrupt" | "exception";
+
+interface PlaySession {
+  track: Track;
+  playedSeconds: number;
+  lastTime: number;
+  source: string;
+  sourceId: number;
 }
 
-const audioAnalyserMap = new WeakMap<HTMLAudioElement, AudioAnalyserHandle>();
-let smoothedLowFreq = 0;
-
-function ensureAudioAnalyser(audio: HTMLAudioElement): AudioAnalyserHandle | null {
-  const existing = audioAnalyserMap.get(audio);
-  if (existing) {
-    if (existing.ctx.state === "suspended") {
-      void existing.ctx.resume().catch(() => {});
-    }
-    return existing;
-  }
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return null;
-    const ctx = new AudioCtx();
-    const source = ctx.createMediaElementSource(audio);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.55;
-    source.connect(analyser);
-    analyser.connect(ctx.destination);
-    const handle: AudioAnalyserHandle = {
-      ctx,
-      analyser,
-      bins: new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount)),
-    };
-    audioAnalyserMap.set(audio, handle);
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {});
-    }
-    return handle;
-  } catch {
-    return null;
-  }
-}
-
-function resumeExistingAudioContext(audio: HTMLAudioElement | null): void {
-  if (!audio) return;
-  const existing = audioAnalyserMap.get(audio);
-  if (existing && existing.ctx.state === "suspended") {
-    void existing.ctx.resume().catch(() => {});
-  }
-}
-
-/**
- * Sample low-frequency bass energy (0-280Hz, first 3 FFT bins) using SPlayer's
- * AudioEffectManager formula to drive AMLL MeshGradientRenderer beat reactivity.
- */
-export function readLowFreqVolume(): number {
-  const audio = activeAudioElement;
-  if (!audio || !audio.src || audio.paused || audio.readyState < 2) {
-    smoothedLowFreq *= 0.82;
-    if (smoothedLowFreq < 0.002) smoothedLowFreq = 0;
-    return smoothedLowFreq;
-  }
-  const handle = ensureAudioAnalyser(audio);
-  if (!handle) return 0;
-
-  handle.analyser.getByteFrequencyData(handle.bins);
-  const avg = (handle.bins[0] + handle.bins[1] + handle.bins[2]) / 3;
-  const normalized = Math.max(0, (avg - 180) / (255 - 180));
-  const raw = normalized * normalized;
-  smoothedLowFreq += 0.28 * (raw - smoothedLowFreq);
-  return Math.max(0, Math.min(1, smoothedLowFreq));
+function resolvePlaySource(track: Track): { source: string; sourceId: number } {
+  const { fmMode, sourcePlaylistId } = usePlayerStore.getState();
+  if (fmMode) return { source: "userfm", sourceId: track.id };
+  if (sourcePlaylistId) return { source: "list", sourceId: sourcePlaylistId };
+  return { source: "list", sourceId: track.id };
 }
 
 /**
@@ -97,6 +44,73 @@ export function useAudioEngine() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const consecutiveErrorsRef = useRef(0);
   const lastSavedRef = useRef(0);
+  const playSessionRef = useRef<PlaySession | null>(null);
+
+  const ensurePlaySession = useCallback((track: Track): PlaySession => {
+    const existing = playSessionRef.current;
+    if (existing && existing.track.id === track.id) return existing;
+    const { source, sourceId } = resolvePlaySource(track);
+    const next: PlaySession = {
+      track,
+      playedSeconds: 0,
+      lastTime: 0,
+      source,
+      sourceId,
+    };
+    playSessionRef.current = next;
+    return next;
+  }, []);
+
+  const flushPlaySession = useCallback(async (reason: PlayEndReason) => {
+    const session = playSessionRef.current;
+    playSessionRef.current = null;
+    if (!session || !useAuthStore.getState().user) return;
+    if (isLocalTrack(session.track)) return;
+
+    const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
+    const playedSeconds = Math.max(0, Math.round(session.playedSeconds));
+    const threshold = Math.min(60, Math.max(20, totalSeconds * 0.5));
+    const qualifies =
+      playedSeconds >= threshold ||
+      (reason === "playend" && playedSeconds >= 10);
+    if (!qualifies) return;
+
+    const reportSeconds = Math.min(playedSeconds, totalSeconds);
+    const endReason: PlayEndReason =
+      reason === "ui" && reportSeconds >= totalSeconds - 10 ? "playend" : reason;
+
+    try {
+      const result = await api.ncmReportPlay({
+        track: session.track,
+        playedSeconds: reportSeconds,
+        totalSeconds,
+        source: session.source,
+        sourceId: session.sourceId,
+        endReason,
+      });
+      if (!result.accepted) {
+        if (!reportFailureNotified) {
+          reportFailureNotified = true;
+          useUiStore
+            .getState()
+            .showToast("听歌记录同步失败，请检查网易云登录状态");
+        }
+        console.warn(
+          `[listen-report] rejected startplay=${result.startplayCode} play=${result.playCode}`,
+        );
+      } else {
+        reportFailureNotified = false;
+      }
+    } catch (err) {
+      if (!reportFailureNotified) {
+        reportFailureNotified = true;
+        useUiStore
+          .getState()
+          .showToast("听歌记录同步失败，请检查网络或登录状态");
+      }
+      console.warn("[listen-report] failed", err);
+    }
+  }, []);
 
   useEffect(() => {
     activeAudioElement = audioRef.current;
@@ -106,6 +120,14 @@ export function useAudioEngine() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      void flushPlaySession("interrupt");
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [flushPlaySession]);
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const queue = usePlayerStore((s) => s.queue);
@@ -119,6 +141,14 @@ export function useAudioEngine() {
 
   const currentTrack = queue[currentIndex] ?? null;
   const trackId = currentTrack?.id ?? null;
+  const isLocal = isLocalTrack(currentTrack);
+
+  // Flush the previous track's real listening time when the queue position changes.
+  useEffect(() => {
+    return () => {
+      void flushPlaySession("ui");
+    };
+  }, [trackId, flushPlaySession]);
 
   // Bind stream URL when track or quality changes
   useEffect(() => {
@@ -132,24 +162,30 @@ export function useAudioEngine() {
       return;
     }
 
-    const nextSrc = `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}`;
+    const nextSrc = isLocal
+      ? localAudioUrl(trackId)
+      : `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}`;
+    if (!nextSrc) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      return;
+    }
     if (audio.src !== nextSrc) {
       usePlayerStore.getState().setIsBuffering(true);
       audio.src = nextSrc;
       audio.load();
       if (usePlayerStore.getState().isPlaying) {
-        resumeExistingAudioContext(audio);
         void audio.play().catch(() => {});
       }
     }
-  }, [trackId, proxyPort, audioLevel]);
+  }, [trackId, proxyPort, audioLevel, isLocal]);
 
   // Play / Pause synchronization
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !audio.src) return;
     if (isPlaying) {
-      resumeExistingAudioContext(audio);
       void audio.play().catch(() => {});
     } else {
       audio.pause();
@@ -258,7 +294,6 @@ export function useAudioEngine() {
     }
     store.setTime(audio.currentTime, audio.duration);
     if (store.isPlaying) {
-      resumeExistingAudioContext(audio);
       void audio.play().catch(() => {});
     }
   };
@@ -269,6 +304,21 @@ export function useAudioEngine() {
     const store = usePlayerStore.getState();
     store.setTime(audio.currentTime, audio.duration);
 
+    const track = store.currentTrack();
+    if (
+      track &&
+      Number.isFinite(audio.currentTime) &&
+      !audio.paused &&
+      !audio.seeking
+    ) {
+      const session = ensurePlaySession(track);
+      const delta = audio.currentTime - session.lastTime;
+      if (delta > 0 && delta <= 2) {
+        session.playedSeconds += delta;
+      }
+      session.lastTime = audio.currentTime;
+    }
+
     const now = Date.now();
     if (now - lastSavedRef.current > 5000) {
       lastSavedRef.current = now;
@@ -278,6 +328,7 @@ export function useAudioEngine() {
 
   const handleEnded = () => {
     consecutiveErrorsRef.current = 0;
+    void flushPlaySession("playend");
     void usePlayerStore.getState().nextTrack(true);
   };
 
@@ -290,7 +341,11 @@ export function useAudioEngine() {
 
     useUiStore
       .getState()
-      .showToast(`《${track.name}》暂无可用音源，已自动跳过`);
+      .showToast(
+        isLocalTrack(track)
+          ? `《${track.name}》无法播放，文件可能已移动或受 DRM 保护`
+          : `《${track.name}》暂无可用音源，已自动跳过`,
+      );
 
     // Prevent infinite skip loop if offline or all tracks unavailable
     if (consecutiveErrorsRef.current < Math.min(store.queue.length, 5)) {

@@ -1,5 +1,5 @@
 import { Loader2, Shuffle } from "lucide-react";
-import { resizeCover } from "../../lib/format";
+import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -14,6 +14,9 @@ export function DailySongsView() {
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
+  const leadCover = dailySongs[0]?.album.picUrl;
+
+  useRouteAmbient(user ? leadCover : undefined);
 
   if (!user) {
     return (
@@ -39,35 +42,11 @@ export function DailySongsView() {
   const today = new Date();
   const dayNum = today.getDate();
   const monthLabel = `${today.getMonth() + 1} 月`;
-  const leadCover = dailySongs[0]?.album.picUrl;
 
   return (
     <div className="pb-6">
       {/* Apple Music Seamless Daily Hero */}
       <div className="relative px-8 pt-3 pb-8">
-        {leadCover && (
-          <div
-            aria-hidden="true"
-            className="absolute -top-[58px] inset-x-0 h-[320px] pointer-events-none overflow-hidden"
-            style={{
-              contain: "strict",
-              maskImage:
-                "linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.45) 55%, transparent 100%)",
-              WebkitMaskImage:
-                "linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.45) 55%, transparent 100%)",
-            }}
-          >
-            <div
-              className="absolute -inset-8 bg-cover bg-center opacity-22"
-              style={{
-                backgroundImage: `url(${resizeCover(leadCover, 64)})`,
-                filter: "blur(24px) saturate(175%)",
-                transform: "translateZ(0) scale(1.1)",
-              }}
-            />
-          </div>
-        )}
-
         <div className="relative z-10 max-w-[1360px] mx-auto flex flex-col sm:flex-row sm:items-end gap-8">
           <div className="relative w-[212px] h-[212px] shrink-0">
             <div

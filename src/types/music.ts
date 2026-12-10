@@ -33,6 +33,15 @@ export interface ArtistBrief {
   name: string;
 }
 
+export interface ArtistSummary {
+  id: number;
+  name: string;
+  picUrl: string;
+  aliases: string[];
+  albumSize: number;
+  musicSize: number;
+}
+
 export interface AlbumBrief {
   id: number;
   name: string;
@@ -47,6 +56,12 @@ export interface Track {
   durationMs: number;
   fee: number;
   reason?: string | null;
+  source?: "ncm" | "local";
+  localPath?: string | null;
+  fileFormat?: string;
+  bitDepth?: number;
+  sampleRate?: number;
+  sizeBytes?: number;
 }
 
 export interface PlaylistSummary {
@@ -98,8 +113,10 @@ export type LyricLine = AmllLyricLine;
 
 export interface SearchResult {
   songs: Track[];
+  artists: ArtistSummary[];
   playlists: PlaylistSummary[];
   totalSongs: number;
+  totalArtists: number;
   totalPlaylists: number;
 }
 
@@ -141,6 +158,7 @@ export interface AppSettings {
   maxCacheMb: number;
   closeToTray: boolean;
   showLyricTranslation: boolean;
+  dynamicBackground: boolean;
 }
 
 export interface TrackContextMenuState {
@@ -168,10 +186,34 @@ export interface CacheStats {
   cacheDir: string;
 }
 
+export interface LocalLibrarySnapshot {
+  root: string | null;
+  scannedAt: number;
+  tracks: Track[];
+  totalBytes: number;
+  skippedFiles: number;
+}
+
+export interface ListenStats {
+  totalDurationSeconds: number;
+  weekDurationSeconds: number;
+  todayDurationSeconds: number;
+  listenSongs: number;
+  fetchedAt: number;
+}
+
+export interface PlayReportResult {
+  accepted: boolean;
+  startplayCode: number;
+  playCode: number;
+  playedSeconds: number;
+}
+
 export type ActiveRoute =
   | { kind: "discover" }
   | { kind: "daily" }
   | { kind: "fm" }
+  | { kind: "local" }
   | { kind: "playlist"; id: number }
   | { kind: "artist"; id: number }
   | { kind: "album"; id: number }

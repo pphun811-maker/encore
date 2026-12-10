@@ -1,4 +1,5 @@
 pub mod audio_proxy;
+pub mod local;
 pub mod ncm;
 pub mod state;
 pub mod storage;
@@ -13,13 +14,58 @@ use tokio::sync::RwLock;
 
 use crate::audio_proxy::cache::{AudioCache, CacheStats};
 use crate::audio_proxy::start_audio_proxy;
+use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
-    AlbumDetail, ArtistDetail, LyricData, PlaylistDetail, PlaylistSummary, QrCheckResponse,
-    QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
+    AlbumDetail, ArtistDetail, ListenStats, LyricData, PlayReportResult, PlaylistDetail,
+    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
 };
 use crate::ncm::NcmClient;
 use crate::state::AppState;
 use crate::storage::{AppSettings, PersistedPlaybackState, Storage};
+
+#[tauri::command]
+fn get_local_library(state: State<'_, AppState>) -> LocalLibrarySnapshot {
+    state.local_library.snapshot()
+}
+
+#[tauri::command]
+async fn pick_local_music_folder() -> Result<Option<String>, String> {
+    tracing::info!("local folder picker requested");
+    let result = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择本地音乐文件夹")
+            .pick_folder()
+            .map(|path| path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|err| format!("打开文件夹选择器失败: {err}"))?;
+    tracing::info!(?result, "local folder picker finished");
+    Ok(result)
+}
+
+#[tauri::command]
+async fn scan_local_music(
+    state: State<'_, AppState>,
+    folder: Option<String>,
+) -> Result<LocalLibrarySnapshot, String> {
+    let root = folder
+        .or_else(|| state.local_library.root())
+        .ok_or_else(|| "请先选择本地音乐文件夹".to_string())?;
+    let cover_dir = state.storage.local_cover_dir();
+    let local_library = state.local_library.clone();
+    let root_path = std::path::PathBuf::from(root);
+    let (snapshot, entries) =
+        tokio::task::spawn_blocking(move || local::scan_library(&root_path, &cover_dir))
+            .await
+            .map_err(|err| format!("扫描本地音乐失败: {err}"))??;
+    local_library.replace(snapshot.clone(), entries)?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn local_lyric(state: State<'_, AppState>, track_id: u64) -> Result<LyricData, String> {
+    state.local_library.get_lyrics(track_id)
+}
 
 #[tauri::command]
 fn get_proxy_port(state: State<'_, AppState>) -> u16 {
@@ -360,6 +406,35 @@ async fn ncm_album_detail(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn ncm_report_play(
+    state: State<'_, AppState>,
+    track: Track,
+    played_seconds: u64,
+    total_seconds: u64,
+    source: String,
+    source_id: u64,
+    end_reason: String,
+) -> Result<PlayReportResult, String> {
+    state
+        .ncm
+        .report_play(
+            &track,
+            played_seconds,
+            total_seconds,
+            &source,
+            source_id,
+            &end_reason,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_listen_stats(state: State<'_, AppState>) -> Result<ListenStats, String> {
+    state.ncm.listen_stats().await.map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -380,16 +455,22 @@ pub fn run() {
                 settings.max_cache_mb,
             ));
             let ncm = NcmClient::new(cookies);
+            let local_library = Arc::new(LocalLibrary::new(
+                storage.local_library_path(),
+                storage.local_cover_dir(),
+            ));
 
             let proxy_port = tauri::async_runtime::block_on(start_audio_proxy(
                 ncm.clone(),
                 cache.clone(),
+                local_library.clone(),
             ))
             .expect("failed to start local audio proxy");
 
             app.manage(AppState {
                 ncm,
                 cache,
+                local_library,
                 proxy_port,
                 storage,
                 settings: RwLock::new(settings),
@@ -427,6 +508,10 @@ pub fn run() {
             save_playback_state,
             get_cache_stats,
             clear_audio_cache,
+            get_local_library,
+            pick_local_music_folder,
+            scan_local_music,
+            local_lyric,
             ncm_qr_key,
             ncm_qr_check,
             ncm_open_web_login,
@@ -449,6 +534,8 @@ pub fn run() {
             ncm_song_url,
             ncm_artist_detail,
             ncm_album_detail,
+            ncm_report_play,
+            ncm_listen_stats,
             set_taskbar_playing,
         ])
         .run(tauri::generate_context!())

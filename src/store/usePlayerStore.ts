@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { parseLyrics } from "../lib/lyrics";
+import { setLocalMediaProxyPort } from "../lib/localMedia";
 import { api, isTauriRuntime } from "../lib/tauri";
+import { isLocalTrack } from "../lib/track";
 import type { LyricLine, PlayMode, Track } from "../types/music";
 import { useUiStore } from "./useUiStore";
 
@@ -54,7 +56,7 @@ interface PlayerState {
   startPersonalFm: () => Promise<void>;
   loadMoreFm: () => Promise<void>;
   trashCurrentFm: () => Promise<void>;
-  loadLyricsForTrack: (trackId: number) => Promise<void>;
+  loadLyricsForTrack: (track: Track) => Promise<void>;
   persistNow: () => void;
   schedulePersist: () => void;
 }
@@ -97,6 +99,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           ? Math.min(persisted.currentIndex, persisted.queue.length - 1)
           : 0;
       const track = persisted.queue[validIndex];
+      setLocalMediaProxyPort(port);
       set({
         proxyPort: port,
         queue: persisted.queue,
@@ -111,7 +114,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         hydrated: true,
       });
       if (track) {
-        void get().loadLyricsForTrack(track.id);
+        void get().loadLyricsForTrack(track);
       }
     } catch {
       set({ hydrated: true });
@@ -137,7 +140,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       sourcePlaylistId: fmMode ? null : sourcePlaylistId,
       pendingSeekTime: null,
     });
-    void get().loadLyricsForTrack(track.id);
+    void get().loadLyricsForTrack(track);
     get().persistNow();
   },
 
@@ -198,7 +201,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         currentTime: 0,
         duration: nextTrack.durationMs / 1000,
       });
-      void get().loadLyricsForTrack(nextTrack.id);
+      void get().loadLyricsForTrack(nextTrack);
       get().persistNow();
       return;
     }
@@ -231,7 +234,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       duration: track.durationMs / 1000,
       pendingSeekTime: null,
     });
-    void get().loadLyricsForTrack(track.id);
+    void get().loadLyricsForTrack(track);
     get().persistNow();
   },
 
@@ -391,12 +394,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     await get().nextTrack(false);
   },
 
-  loadLyricsForTrack: async (trackId) => {
+  loadLyricsForTrack: async (track) => {
     if (!isTauriRuntime()) return;
+    const trackId = track.id;
     if (get().lyricsTrackId === trackId && get().lyrics.length > 0) return;
     set({ lyricsLoading: true, lyricsTrackId: trackId, lyrics: [] });
     try {
-      const data = await api.ncmLyric(trackId);
+      const data = isLocalTrack(track)
+        ? await api.localLyric(trackId)
+        : await api.ncmLyric(trackId);
       if (get().lyricsTrackId !== trackId) return;
       set({
         lyrics: parseLyrics(data),

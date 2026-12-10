@@ -1,8 +1,8 @@
 # HANDOFF-1
 Phase: 1
 Status: done
-Updated: 2026-12-10 23:02 +08:00
-Updated-by: Codex
+Updated: 2026-12-11 02:35 +08:00
+Updated-by: Codex (GPT-5)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量网易云音乐客户端（Music Lite），接入用户自己的网易云 SVIP 账号，采用 Apple Music（macOS / Web 版）视觉风格，解决官方客户端内存与性能占用过高的问题。
@@ -79,6 +79,25 @@ Updated-by: Codex
   - 新增 `.am-transport-btn` 统一播控反馈：播放/暂停、上一首/下一首、随机/循环等按钮悬停与键盘聚焦时只做缩放提亮，移除圆形悬停底板和焦点 outline，不再出现任何外圈框。
   - 新增 `src-tauri/src/taskbar.rs` 与 `icons/taskbar/*.ico`：在 Windows 任务栏缩略图工具栏中加入「上一首 / 播放暂停 / 下一首」三个原生按钮，点击通过已有 `tray:*` 事件驱动播放器；播放状态变化时中间按钮图标与提示在播放/暂停之间同步，另有 2 秒兜底对齐，避免任务栏预览缓存旧图标。`Cargo.toml` 增加 Windows 版 `windows` crate 依赖。
   - `QueueDrawer.tsx` 与 `LyricsOverlay.tsx` 的待播清单改为一条完整队列：歌曲结束后只把当前高亮下标前移，上一首继续留在原位置；抽屉/歌词队列打开或切歌时自动把当前项滚到视野中央。
+- **视觉收口（2026-12-10 追加）**：
+  - `Sidebar.tsx` 移除搜索胶囊的 `focus-within` 玫瑰红 ring，点击搜索不再出现红框；`SettingsDialog.tsx` 与侧栏账号区删除 VIP/SVIP/普通用户文案，只保留昵称。
+  - 侧栏选中态 token 改为中性灰填充 + 透明描边（保留红色文字），不再出现红色选中框。
+  - 新增 `RouteAmbient.tsx`、`hooks/useRouteAmbient.ts` 与 `useUiStore.routeAmbient`：歌单/专辑/艺人/每日推荐把封面色环境光提升为整窗一层，侧栏、8px 间隙与主内容共用背景；存在 route ambient 时不再叠加当前歌曲的侧栏光晕，消除歌单页竖向色块割裂。
+- **应用图标重绘与替换（2026-12-11 追加）**：
+  - 彻底弃用旧版锯齿感 Apple Music 红底白音符图标，改用「银面黑箱 + 金属格栅吉他音箱」实体渲染母版；经像素轮廓精确去底（零白边、93% 任务栏占比、小尺寸轻锐化）替换 `src-tauri/icons/` 全套 `32x32.png`、`128x128.png`、`128x128@2x.png`、`icon.png` 及 7 档分辨率 `icon.ico`（16/24/32/48/64/128/256px），保留 `icons/taskbar/*.ico` 播控小图标不变；同步在 `src-tauri/build.rs` 增加 `cargo:rerun-if-changed=icons`，修复仅替换图标时 Cargo 复用旧 `resource.lib` 导致 `.exe` 图标不更新的坑。
+- **沉浸播放页动态背景防抽搐优化与开关（2026-12-11 追加）**：
+  - 排查 AMLL `MeshGradientRenderer` 源码定位「抽搐」根因：`onRedraw` 未实际使用 `smoothedVolume`，直接把 `setLowFreqVolume` 传入 `(uTime + volume) * 2`、`1 - volume * 2` 和 `alpha`，导致每次低频鼓点都会触发来回旋转拉扯、20% UV 缩放抖动与透明度频闪；叠加 `flowSpeed = 2` 过快、`fps = 30` 跨刷新率取模跳帧以及恢复时 `frameDelta` 未限幅问题。
+  - 优化 `src/components/FluidMeshBackdrop.tsx` 并移除 `src/hooks/useAudioEngine.ts` 不再需要的 `AudioContext`/`AnalyserNode` 低频采样链路：将 `lowFreqVolume` 固定为 `0`，流速调至平滑可见的 Apple Music 漂移（播放 `3.2` / 暂停 `0.8`），`fps = 75` + `renderScale = 0.45` 对齐 60/120/144/240Hz 整数分频消除掉帧抖动，显式设画布 `position: relative; z-index: 0` 并在首帧就绪后淡出兜底图，恢复/切回前台时通过 `setStaticMode(...)` 重置内部帧时钟避免跳帧；静态模式由用户「动态背景」开关直接控制，关闭时通过 `setStaticMode(true)` + `flowSpeed = 0` 完成 500ms 切歌淡入后自动停帧（0% GPU）。
+  - 修复 `src/components/SettingsDialog.tsx` 中 `AmSwitch` 圆点因 `<button>` 默认垂直居中再叠加 `translate3d(..., 2px, 0)` 导致下沉贴底的偏移问题，改为 `absolute top-[2px] left-[2px]` + 纯水平 `translate3d(18px, 0, 0)`。
+  - 新增 `dynamicBackground` 持久化设置（`src-tauri/src/storage.rs`、`src/types/music.ts`、`src/store/useUiStore.ts`，默认 `true`），在 `src/components/LyricsOverlay.tsx` 底部悬浮胶囊接入「动态」快捷开关（歌词/待播/唱片三视图常驻，配套 `AmDynamicBgIcon`），并在 `src/components/SettingsDialog.tsx`「外观与玻璃质感」区域同步接入「播放页动态背景」开关。
+- **网易云听歌记录与听歌时长同步（2026-12-11 追加）**：
+  - `src-tauri/src/ncm/mod.rs` 新增 `report_play`：用真实播放秒数向 `https://clientlog.music.163.com/eapi/feedback/weblog` 先发 `startplay`、再发 `play`，`time` 为实际收听秒数，`end` 按播完/切歌/退出分别传 `playend`/`ui`/`interrupt`；不复刻旧项目的 61 秒循环刷量。
+  - `listen_stats` 读取 `listen_data_total`（累计秒）、`listen_data_realtime_report`（本周/今日分钟）与 `user_detail.listenSongs`；新增 `ncm_listen_stats` / `ncm_report_play` Tauri 命令。
+  - `src/hooks/useAudioEngine.ts` 新增播放会话累计：仅在真实播放时按 `timeupdate` 增量累计，切歌、播完、窗口卸载时结算；有效阈值 `min(60s, max(20s, 时长 50%))`，过短或无效播放不上报。
+  - `src/components/SettingsDialog.tsx` 新增「网易云听歌足迹」卡片，展示累计时长、本周时长、今日时长与累计听歌量，并支持手动刷新。
+- **搜索补歌手结果（2026-12-11 追加）**：
+  - `src-tauri/src/ncm/mod.rs` 的 `search` 从只查单曲/歌单扩展为并行查询 `type=1` 单曲、`type=100` 歌手、`type=1000` 歌单；`SearchResult` 新增 `artists`/`totalArtists`，解析歌手头像、别名/译名、专辑数与单曲数。
+  - `src/components/views/SearchView.tsx` 顶部标签改为「单曲 / 歌手 / 歌单」，歌手以圆形头像卡片展示，点击直接进入 `ArtistView`；无头像时使用渐变首字母占位。
 
 ## 已验证
 - `pnpm build`（`tsc && vite build`）：P0/P1/P2 全三阶段落地后零错误通过（3.58s）；全站检索确认 0 处 UI `·` 分隔符、0 处 `hover:underline`、0 处嵌套 `backdrop-blur`。
@@ -89,20 +108,32 @@ Updated-by: Codex
   - `src-tauri/target/release/bundle/msi/Music Lite_0.1.0_x64_en-US.msi`（2.93 MiB）
   - `src-tauri/target/release/music-lite.exe`
 - 本轮播控/队列/任务栏修复后：`pnpm build`、`cargo check`、`pnpm tauri build` 全部通过；真实账号窗口确认播控按钮悬停无外框且放大，待播清单切歌后上一首仍可见、当前高亮只前进一行。
+- 本轮视觉收口后：`pnpm build` 通过；`?preview=1` 浏览器实测搜索聚焦 `box-shadow: none`、选中歌单为 `rgba(255,255,255,0.12)` 中性底且边框透明、账号区无会员文案，每日推荐页背景跨侧栏连续无竖向色块断层。
+- 视觉收口后已执行 `pnpm tauri build --no-bundle`（Release，1m30s）并重启 `src-tauri/target/release/music-lite.exe`；真实账号打开 MINE 歌单确认选中项为中性灰、账号区仅昵称、背景从侧栏后方连续铺到主内容，无蓝棕竖向割裂。
 - Windows 任务栏缩略图工具栏实测通过：悬停任务栏 Music Lite 图标可见三个播控按钮；点「下一首」使 `playback.json` 的 `currentIndex` 从 3 前进到 4，点「播放/暂停」在播放与暂停间切换且中间按钮图标同步变化；冷启动后从暂停点播放，图标也在 2 秒内切换为暂停。
+- 本轮更换吉他音箱图标后：核验深/浅底板 16px–256px 抠图边缘零白边（边界亮度上限 100），补齐 `build.rs` 监听并清理旧 `resource.lib` 后重新跑通 `pnpm tauri build --no-bundle`（Release，1m29s）；实测直接从新版 `src-tauri/target/release/music-lite.exe`（`resource.lib` 126,812 B）提取 PE 内嵌图标确认为新吉他音箱，并已拉起运行。
+- 本轮沉浸播放页动态背景修复与开关落地后：`pnpm build`（4.65s）、`cargo test --lib`（4/4 通过）及 `pnpm tauri build --no-bundle`（Release，2m00s）全部通过并已重启新版 `music-lite.exe`；`http://localhost:1420/?preview=1` 浏览器实测确认 WebGL 渐变平滑无抽搐/无黑屏，底栏「动态」按钮（三视图均对齐）与设置页「播放页动态背景」双向同步正常，零控制台报错。
 - Rust 工具链（`rustc 1.100.1` / `cargo 1.100.1` + VS 2022 MSVC + WebView2 `158.0.4370.61`）已在本机完整跑通 Tauri v2 编译。
+- 本轮听歌记录同步：`cargo test` 7 项通过（1 项线上测试忽略）、`pnpm build` 通过、`pnpm tauri build --no-bundle` Release 通过；真实账号实测 `report_play` 返回 `accepted=true`、`startplayCode=200`、`playCode=200`，`record_recent_song` 顶部出现目标歌曲且 `multiTerminalInfo.os=osx`；播放约 5 分半后网易云“今日收听”从 0 变为 5 分钟、本周时长同步增加，设置页卡片可读到累计/本周/今日/累计听歌量。
+- 歌手搜索：真实账号调用 `search("Pink Floyd", 5, 0)` 返回 5 首单曲、12 个歌手卡片（`totalArtists=19`）和 12 个歌单；`Pink Floyd` 卡片显示中文译名“平克·弗洛伊德”、248 张专辑、2971 首单曲，点击进入 `ArtistView` 的路由已接好。
 
 ## 未验证 / 待确认
 - 需使用用户本人的网易云 SVIP 账号启动 `pnpm tauri dev` 实测完整交互链路：扫码/Cookie 登录、个人歌单与日推拉取、无损（FLAC）/ Hi-Res 音频通过本地 Range 代理播放与进度拖拽、二次播放磁盘缓存命中、红心/收藏歌单写回、点 X 缩托盘与托盘右键切歌，以及实际内存占用表现。
 - 若遇到登录后的部分接口（如 `daily_songs` / `personal_fm` / `like_song`）返回非 200 风控码，需按实际返回码微调对应接口的 `eapi`/`weapi` 路由或 header 参数。
 - Windows Explorer 重启后任务栏缩略图按钮是否自动恢复尚未验证；当前实现依赖窗口子类与 `ITaskbarList3`，如遇到 Explorer 崩溃重启可能需要重启 Music Lite。
+- 网易云 `listen_data_total.totalDuration` 的累计总时长存在聚合延迟：实测今日/本周时长已即时增加，但累计总时长暂未变化；需继续观察其刷新周期。
+- 播放记录只在切歌、播完或窗口卸载时结算；暂停后直接通过托盘退出可能来不及上报最后一次会话，后续可考虑增加暂停阈值结算。
+- 歌手搜索结果的接口与点击路由已接好并通过真实接口验证，但新版「歌手」标签的最终视觉效果未做真机截图复核。
 
 ## 已知问题与坑
 - **界面文案与交互硬约束**：界面 UI 中**禁止出现任何 `·` 符号**（歌曲名称、歌手名、专辑名等原始数据豁免）；进度条/音量条不显示小圆点；艺人/专辑等链接悬浮仅高亮不加下划线；艺人页不做 MV 与相似歌手；空白区屏蔽浏览器默认右键菜单。后续 UI 大改时请继续遵守。
 - **搜索风控坑（已修复）**：网易云匿名调用旧版 `/weapi/cloudsearch/get/web` 会返回错误码 `50000005`，已改为 `/api/cloudsearch/pc`（`eapi` 加密）并通过实测。
+- **听歌上报路径坑**：`clientlogusf.music.163.com/weapi/feedback/weblog` 在当前账号上返回 200 但不写最近播放；有效路径是 `clientlog.music.163.com/eapi/feedback/weblog`（Cookie/Header 需 `os=osx`、`appver=3.1.10.5100`）。
+- **时长单位坑**：`listen_data_total.data.totalDuration` 是秒；`listen_data_realtime_report.listenTimeDistributionBlock.playDuration` 与 `durationDetails[].duration` 是分钟，不能直接当秒显示。
 - **pnpm v12 配置**：pnpm v12 不再读取 `package.json` 中的 `pnpm.onlyBuiltDependencies`，须使用根目录 `pnpm-workspace.yaml` 的 `allowBuilds: { esbuild: true }`。
 - **已配置国内 Cargo/Rustup 镜像**（USTC，`C:\Users\uu03\.cargo\config.toml` 与用户环境变量 `RUSTUP_DIST_SERVER` / `RUSTUP_UPDATE_ROOT`），C 盘如吃紧可设 `CARGO_TARGET_DIR` 到 E 盘。
 
 ## 下一步
 1. 后续只构建独立 exe：运行 `pnpm tauri build --no-bundle`，产物为 `src-tauri/target/release/music-lite.exe`；用户明确不需要 NSIS/MSI 安装包。
 2. 如后续需要新增功能（如网易云动态视频封面、自定义全局快捷键），可开新阶段继续迭代。
+3. 继续观察网易云累计总时长刷新周期；如需要更强的退出兜底，可在暂停超过阈值时补一次结算，但需避免同一首歌重复计数。
