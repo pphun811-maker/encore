@@ -791,7 +791,7 @@ impl NcmClient {
             self.post_weapi(&artist_path, json!({})),
             self.post_weapi(
                 &albums_path,
-                json!({ "limit": 30, "offset": 0, "total": true })
+                json!({ "limit": 60, "offset": 0, "total": true })
             )
         );
 
@@ -817,6 +817,18 @@ impl NcmClient {
             _ => Vec::new(),
         };
 
+        let aliases: Vec<String> = artist
+            .get("alias")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+
         Ok(ArtistDetail {
             id: artist.get("id").and_then(|v| v.as_u64()).unwrap_or(artist_id),
             name: artist
@@ -824,6 +836,7 @@ impl NcmClient {
                 .and_then(|v| v.as_str())
                 .unwrap_or("未知艺人")
                 .to_string(),
+            aliases,
             pic_url: artist
                 .get("img1v1Url")
                 .or_else(|| artist.get("picUrl"))

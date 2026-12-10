@@ -30,6 +30,10 @@ export function LyricsOverlay() {
   const setLyricsOpen = useUiStore((s) => s.setLyricsOpen);
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const setRoute = useUiStore((s) => s.setRoute);
+  const showLyricTranslation = useUiStore(
+    (s) => s.settings.showLyricTranslation,
+  );
+  const updateSettings = useUiStore((s) => s.updateSettings);
 
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -86,6 +90,10 @@ export function LyricsOverlay() {
 
   const liked = likedIds.has(track.id);
   const coverLg = resizeCover(track.album.picUrl, 640);
+  const hasTranslation = useMemo(
+    () => lyrics.some((l) => Boolean(l.translation)),
+    [lyrics],
+  );
 
   return (
     <div
@@ -114,7 +122,7 @@ export function LyricsOverlay() {
           <button
             type="button"
             onClick={() => setRoute({ kind: "album", id: track.album.id })}
-            className="text-[13px] font-medium text-white/65 hover:text-white hover:underline truncate transition-colors duration-150"
+            className="text-[13px] font-medium text-white/65 hover:text-white truncate transition-colors duration-150 cursor-pointer"
           >
             {track.album.name}
           </button>
@@ -158,7 +166,7 @@ export function LyricsOverlay() {
               <div className="text-[15px] text-white/70 truncate mt-0.5">
                 <ArtistLinks
                   artists={track.artists}
-                  linkClassName="hover:text-white hover:underline cursor-pointer transition-colors duration-150"
+                  linkClassName="hover:text-white cursor-pointer transition-colors duration-150"
                 />
               </div>
             </div>
@@ -255,7 +263,28 @@ export function LyricsOverlay() {
               </button>
             </div>
 
-            <div className="w-9" />
+            <button
+              type="button"
+              onClick={() =>
+                void updateSettings({
+                  showLyricTranslation: !showLyricTranslation,
+                })
+              }
+              title={
+                showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译"
+              }
+              aria-label={
+                showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译"
+              }
+              aria-pressed={showLyricTranslation}
+              className={`w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-semibold transition-colors duration-150 ${
+                showLyricTranslation
+                  ? "bg-white/22 text-white"
+                  : "text-white/48 hover:bg-white/12 hover:text-white/85"
+              } ${!hasTranslation ? "opacity-45" : ""}`}
+            >
+              译
+            </button>
           </div>
 
           {/* Apple Music Volume Bar bookended by low/high speaker icons */}
@@ -330,7 +359,7 @@ export function LyricsOverlay() {
                     <div className="text-[28px] leading-[1.28] font-bold tracking-[-0.02em] text-white">
                       {line.text}
                     </div>
-                    {line.translation && (
+                    {showLyricTranslation && line.translation && (
                       <div className="text-[16px] leading-[1.45] font-medium text-white/75 mt-1.5">
                         {line.translation}
                       </div>

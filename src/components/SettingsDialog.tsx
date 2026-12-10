@@ -237,7 +237,7 @@ export function SettingsDialog() {
               type="button"
               disabled={clearing}
               onClick={() => void handleClearCache()}
-              className="text-[12.5px] font-medium flex items-center gap-1 hover:underline disabled:opacity-50"
+              className="text-[12.5px] font-medium flex items-center gap-1 hover:opacity-75 transition-opacity duration-150 disabled:opacity-50"
               style={{ color: "var(--accent)" }}
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -297,28 +297,53 @@ export function SettingsDialog() {
           </div>
         </section>
 
-        {/* Window close behavior */}
-        <section className="flex items-center justify-between pt-1">
-          <div>
-            <div className="text-[13.5px] font-medium">
-              关闭窗口时最小化到系统托盘
+        {/* Window close & lyrics preferences */}
+        <section className="space-y-4 pt-1">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-[13.5px] font-medium">显示歌词翻译</div>
+              <div
+                className="text-[12px]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                在沉浸歌词页同步显示外语歌词中文翻译（自动记住上次状态）
+              </div>
             </div>
-            <div
-              className="text-[12px]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              保持音乐在后台流畅播放，右键托盘图标可切歌或退出
-            </div>
+            <input
+              type="checkbox"
+              checked={settings.showLyricTranslation}
+              onChange={(e) =>
+                void updateSettings({
+                  showLyricTranslation: e.target.checked,
+                })
+              }
+              aria-label="显示歌词翻译"
+              className="w-4 h-4 cursor-pointer"
+            />
           </div>
-          <input
-            type="checkbox"
-            checked={settings.closeToTray}
-            onChange={(e) =>
-              void updateSettings({ closeToTray: e.target.checked })
-            }
-            aria-label="关闭窗口时最小化到系统托盘"
-            className="w-4 h-4 cursor-pointer"
-          />
+
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-[13.5px] font-medium">
+                关闭窗口时最小化到系统托盘
+              </div>
+              <div
+                className="text-[12px]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                保持音乐在后台流畅播放，右键托盘图标可切歌或退出
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.closeToTray}
+              onChange={(e) =>
+                void updateSettings({ closeToTray: e.target.checked })
+              }
+              aria-label="关闭窗口时最小化到系统托盘"
+              className="w-4 h-4 cursor-pointer"
+            />
+          </div>
         </section>
       </div>
     </dialog>

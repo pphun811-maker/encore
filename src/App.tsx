@@ -8,6 +8,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Toast } from "./components/Toast";
+import { TrackContextMenu } from "./components/TrackContextMenu";
 import { AlbumView } from "./components/views/AlbumView";
 import { ArtistView } from "./components/views/ArtistView";
 import { DailySongsView } from "./components/views/DailySongsView";
@@ -31,6 +32,24 @@ export function App() {
   useEffect(() => {
     void Promise.all([loadSettings(), bootstrapAuth(), initPlayer()]);
   }, [loadSettings, bootstrapAuth, initPlayer]);
+
+  // Disable browser default context menu on blank UI (keep native menu inside inputs)
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => window.removeEventListener("contextmenu", onContextMenu);
+  }, []);
 
   // Spacebar toggles play/pause when not typing in an input
   useEffect(() => {
@@ -101,6 +120,7 @@ export function App() {
       <LoginDialog />
       <AddToPlaylistDialog />
       <SettingsDialog />
+      <TrackContextMenu />
       <Toast />
     </div>
   );

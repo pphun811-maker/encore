@@ -1,6 +1,12 @@
 import { create } from "zustand";
 import { api, isTauriRuntime } from "../lib/tauri";
-import type { ActiveRoute, AppSettings, ThemeMode, Track } from "../types/music";
+import type {
+  ActiveRoute,
+  AppSettings,
+  ThemeMode,
+  Track,
+  TrackContextMenuState,
+} from "../types/music";
 
 interface ToastMessage {
   id: number;
@@ -16,6 +22,7 @@ interface UiState {
   loginOpen: boolean;
   settingsOpen: boolean;
   addToPlaylistTrack: Track | null;
+  contextMenu: TrackContextMenuState | null;
   toast: ToastMessage | null;
 
   setRoute: (route: ActiveRoute) => void;
@@ -30,6 +37,8 @@ interface UiState {
   setLoginOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setAddToPlaylistTrack: (track: Track | null) => void;
+  openTrackMenu: (menu: TrackContextMenuState) => void;
+  closeTrackMenu: () => void;
   showToast: (text: string) => void;
 }
 
@@ -52,15 +61,17 @@ export const useUiStore = create<UiState>((set, get) => ({
     audioLevel: "lossless",
     maxCacheMb: 2048,
     closeToTray: true,
+    showLyricTranslation: true,
   },
   queueOpen: false,
   lyricsOpen: false,
   loginOpen: false,
   settingsOpen: false,
   addToPlaylistTrack: null,
+  contextMenu: null,
   toast: null,
 
-  setRoute: (route) => set({ route, lyricsOpen: false }),
+  setRoute: (route) => set({ route, lyricsOpen: false, contextMenu: null }),
   setSearchInput: (searchInput) => set({ searchInput }),
   submitSearch: (keyword) => {
     const trimmed = keyword.trim();
@@ -103,6 +114,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   setLoginOpen: (loginOpen) => set({ loginOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setAddToPlaylistTrack: (addToPlaylistTrack) => set({ addToPlaylistTrack }),
+  openTrackMenu: (contextMenu) => set({ contextMenu }),
+  closeTrackMenu: () => set({ contextMenu: null }),
 
   showToast: (text) => {
     if (toastTimer) {

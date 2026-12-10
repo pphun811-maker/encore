@@ -22,6 +22,7 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
   const toggleLike = useAuthStore((s) => s.toggleLike);
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const setRoute = useUiStore((s) => s.setRoute);
+  const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
   const activeTrackId = queue[currentIndex]?.id ?? null;
 
@@ -62,6 +63,17 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
             <div
               key={`${track.id}-${idx}`}
               onDoubleClick={() => playTrackList(tracks, idx, false)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openTrackMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  track,
+                  tracks,
+                  trackIndex: idx,
+                });
+              }}
               className={`group grid grid-cols-[42px_minmax(0,1.4fr)_minmax(0,0.8fr)_132px] gap-3 items-center px-4 h-[54px] rounded-lg transition-colors duration-150 ${
                 isCurrent
                   ? "bg-[var(--bg-active)]"
@@ -172,7 +184,7 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
                       e.stopPropagation();
                       setRoute({ kind: "album", id: track.album.id });
                     }}
-                    className="max-w-full truncate text-left hover:underline cursor-pointer"
+                    className="max-w-full truncate text-left hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
                   >
                     {track.album.name}
                   </button>

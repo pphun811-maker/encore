@@ -11,7 +11,7 @@ interface ArtistLinksProps {
 export function ArtistLinks({
   artists,
   className = "",
-  linkClassName = "hover:underline cursor-pointer",
+  linkClassName = "hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer",
 }: ArtistLinksProps) {
   const setRoute = useUiStore((s) => s.setRoute);
 

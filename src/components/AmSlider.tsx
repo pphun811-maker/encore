@@ -105,9 +105,6 @@ export function AmSlider({
         ? "var(--accent)"
         : "var(--text-secondary)";
 
-  const thumbBg =
-    variant === "overlay" ? "#ffffff" : "var(--text-primary)";
-
   return (
     <div
       ref={trackRef}
@@ -127,7 +124,7 @@ export function AmSlider({
         disabled ? "opacity-40 cursor-default" : "cursor-pointer"
       } ${className}`}
     >
-      {/* Apple Music capsule track (expands smoothly on hover/drag) */}
+      {/* Pure Apple Music capsule track (no thumb dot, expands gently on hover/drag) */}
       <div
         className={`relative w-full rounded-full overflow-hidden transition-[height] duration-150 ${
           dragging ? "h-[7px]" : "h-[4px] group-hover:h-[6px]"
@@ -135,28 +132,13 @@ export function AmSlider({
         style={{ backgroundColor: trackBg }}
       >
         <div
-          className="h-full rounded-full"
+          className="h-full rounded-full transition-[background-color,filter] duration-150 group-hover:brightness-110"
           style={{
             width: `${pct}%`,
             backgroundColor: fillBg,
           }}
         />
       </div>
-
-      {/* Subtle Apple Music thumb (appears smoothly on hover/drag) */}
-      {!disabled && (
-        <div
-          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[11px] h-[11px] rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.35)] transition-[opacity,transform] duration-150 ${
-            dragging
-              ? "opacity-100 scale-115"
-              : "opacity-0 scale-75 group-hover:opacity-100 group-hover:scale-100"
-          }`}
-          style={{
-            left: `${pct}%`,
-            backgroundColor: thumbBg,
-          }}
-        />
-      )}
     </div>
   );
 }

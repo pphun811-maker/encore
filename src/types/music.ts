@@ -111,6 +111,7 @@ export interface AlbumSummary {
 export interface ArtistDetail {
   id: number;
   name: string;
+  aliases: string[];
   picUrl: string;
   briefDesc: string;
   musicSize: number;
@@ -135,6 +136,16 @@ export interface AppSettings {
   audioLevel: AudioLevel;
   maxCacheMb: number;
   closeToTray: boolean;
+  showLyricTranslation: boolean;
+}
+
+export interface TrackContextMenuState {
+  x: number;
+  y: number;
+  track: Track;
+  tracks?: Track[];
+  trackIndex?: number;
+  queueIndex?: number;
 }
 
 export interface PersistedPlaybackState {

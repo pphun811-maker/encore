@@ -129,6 +129,7 @@ pub struct AlbumSummary {
 pub struct ArtistDetail {
     pub id: u64,
     pub name: String,
+    pub aliases: Vec<String>,
     pub pic_url: String,
     pub brief_desc: String,
     pub music_size: u64,

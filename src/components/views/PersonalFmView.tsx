@@ -122,7 +122,7 @@ export function PersonalFmView() {
               <button
                 type="button"
                 onClick={() => setRoute({ kind: "album", id: track.album.id })}
-                className="hover:underline cursor-pointer"
+                className="hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
               >
                 {track.album.name}
               </button>

@@ -1,7 +1,7 @@
 # HANDOFF-1
 Phase: 1
 Status: in-progress
-Updated: 2026-12-10 17:24 +08:00
+Updated: 2026-12-10 17:32 +08:00
 Updated-by: Antigravity
 
 ## 项目一句话
@@ -29,6 +29,11 @@ Updated-by: Antigravity
   - 新增 `src/components/AppleMusicIcons.tsx`，将底栏、沉浸歌词页、私人 FM 的播放/暂停/切歌键改为 Apple Music 原生 SF Symbols 造型（无外圈实心 `play.fill`/`pause.fill`、双三角无竖线 `backward.fill`/`forward.fill`）。
   - 后端新增 `ncm_artist_detail`（`/weapi/v1/artist/{id}` + `/weapi/artist/albums/{id}`）与 `ncm_album_detail`（`/weapi/v1/album/{id}`）；前端新增 `ArtistView`、`AlbumView` 与 `ArtistLinks`，实现曲目列表、底栏、歌词页、私人 FM、待播队列中全部艺人名与专辑名点击跳转。
   - 全面清理前端所有 UI 模板中的 `·` 分隔符（仅豁免歌曲名、艺人名、专辑名等原始接口数据）。
+- **交互细节补齐（本轮追加）**：
+  - 歌词翻译开关：前后端 `AppSettings` 新增 `showLyricTranslation` 字段持久化到 `settings.json`，在 `LyricsOverlay` 播放控制行增加「译」按钮并在 `SettingsDialog` 同步联动，重启与切歌始终记住用户上次开关状态。
+  - 滑块与悬浮反馈：`AmSlider` 移除悬浮/拖动圆点，改为纯细胶囊展开；全站移除所有链接 `hover:underline`，统一改为纯颜色高亮反馈。
+  - 艺人页重构：`ArtistView` 改为顶部「歌曲 / 专辑（带数量）/ 歌手详情」标签切换（后端同步解析 `artist.alias` 并拉取 60 张专辑），明确不做 MV 和相似歌手页。
+  - 右键菜单体系：`App.tsx` 全局屏蔽空白区浏览器默认右键菜单（保留输入框原生复制粘贴）；新增 `TrackContextMenu.tsx` 为 `TrackList` 和 `QueueDrawer` 歌曲行提供自定义右键菜单（立即播放、下一首播放、喜欢/取消喜欢、收藏到歌单、查看艺人/专辑、复制歌名与艺人、从队列移除）。
 
 ## 已验证
 - `pnpm build`（`tsc && vite build`）：零 TypeScript 错误通过，生产包仅 `38.8 kB` CSS（`7.8 kB` gzip）+ `334.4 kB` JS（`96.3 kB` gzip）。
@@ -42,7 +47,7 @@ Updated-by: Antigravity
 - 若遇到登录后的部分接口（如 `daily_songs` / `personal_fm` / `like_song`）返回非 200 风控码，需按实际返回码微调对应接口的 `eapi`/`weapi` 路由或 header 参数。
 
 ## 已知问题与坑
-- **界面文案硬约束**：界面 UI 中**禁止出现任何 `·` 符号**（歌曲名称、歌手名、专辑名等来自网易云接口的原始数据豁免），后续 UI 大改时也必须遵守。
+- **界面文案与交互硬约束**：界面 UI 中**禁止出现任何 `·` 符号**（歌曲名称、歌手名、专辑名等原始数据豁免）；进度条/音量条不显示小圆点；艺人/专辑等链接悬浮仅高亮不加下划线；艺人页不做 MV 与相似歌手；空白区屏蔽浏览器默认右键菜单。后续 UI 大改时请继续遵守。
 - **搜索风控坑（已修复）**：网易云匿名调用旧版 `/weapi/cloudsearch/get/web` 会返回错误码 `50000005`，已改为 `/api/cloudsearch/pc`（`eapi` 加密）并通过实测。
 - **pnpm v12 配置**：pnpm v12 不再读取 `package.json` 中的 `pnpm.onlyBuiltDependencies`，须使用根目录 `pnpm-workspace.yaml` 的 `allowBuilds: { esbuild: true }`。
 - **已配置国内 Cargo/Rustup 镜像**（USTC，`C:\Users\uu03\.cargo\config.toml` 与用户环境变量 `RUSTUP_DIST_SERVER` / `RUSTUP_UPDATE_ROOT`），C 盘如吃紧可设 `CARGO_TARGET_DIR` 到 E 盘。

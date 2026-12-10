@@ -7,6 +7,7 @@ import { ArtistLinks } from "./ArtistLinks";
 export function QueueDrawer() {
   const queueOpen = useUiStore((s) => s.queueOpen);
   const setQueueOpen = useUiStore((s) => s.setQueueOpen);
+  const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -74,6 +75,16 @@ export function QueueDrawer() {
             return (
               <div
                 key={`${track.id}-${idx}`}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openTrackMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    track,
+                    queueIndex: idx,
+                  });
+                }}
                 className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-colors duration-150 ${
                   active ? "bg-[var(--bg-active)]" : "hover:bg-[var(--bg-hover)]"
                 }`}

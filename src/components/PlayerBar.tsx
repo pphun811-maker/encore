@@ -89,7 +89,7 @@ export function PlayerBar() {
               <button
                 type="button"
                 onClick={toggleLyrics}
-                className="block text-[13.5px] font-semibold truncate max-w-full hover:underline text-left"
+                className="block text-[13.5px] font-semibold truncate max-w-full hover:text-[var(--accent)] transition-colors duration-150 text-left cursor-pointer"
               >
                 {track.name}
               </button>

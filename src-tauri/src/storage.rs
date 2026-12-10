@@ -17,6 +17,8 @@ pub struct AppSettings {
     pub max_cache_mb: u64,
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub show_lyric_translation: bool,
 }
 
 fn default_theme() -> String {
@@ -39,6 +41,7 @@ impl Default for AppSettings {
             audio_level: default_audio_level(),
             max_cache_mb: default_max_cache_mb(),
             close_to_tray: true,
+            show_lyric_translation: true,
         }
     }
 }

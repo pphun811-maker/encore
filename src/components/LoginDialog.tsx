@@ -300,7 +300,7 @@ export function LoginDialog() {
               <button
                 type="button"
                 onClick={() => void loadQrCode()}
-                className="font-medium hover:underline"
+                className="font-medium hover:opacity-75 transition-opacity duration-150"
                 style={{ color: "var(--accent)" }}
               >
                 刷新二维码
@@ -308,7 +308,7 @@ export function LoginDialog() {
               <button
                 type="button"
                 onClick={() => setTab("web")}
-                className="font-medium hover:underline"
+                className="font-medium hover:text-[var(--text-primary)] transition-colors duration-150"
                 style={{ color: "var(--text-secondary)" }}
               >
                 扫码失败？改用官方网页登录
