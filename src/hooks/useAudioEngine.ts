@@ -12,6 +12,9 @@ import type { Track } from "../types/music";
 let activeAudioElement: HTMLAudioElement | null = null;
 let reportFailureNotified = false;
 
+const MIN_REPORT_SECONDS = 10;
+const PAUSE_REPORT_DELAY_MS = 60_000;
+
 type PlayEndReason = "playend" | "ui" | "interrupt" | "exception";
 
 interface PlaySession {
@@ -45,6 +48,7 @@ export function useAudioEngine() {
   const consecutiveErrorsRef = useRef(0);
   const lastSavedRef = useRef(0);
   const playSessionRef = useRef<PlaySession | null>(null);
+  const pauseReportTimerRef = useRef<number | null>(null);
 
   const ensurePlaySession = useCallback((track: Track): PlaySession => {
     const existing = playSessionRef.current;
@@ -69,10 +73,8 @@ export function useAudioEngine() {
 
     const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
     const playedSeconds = Math.max(0, Math.round(session.playedSeconds));
-    const threshold = Math.min(60, Math.max(20, totalSeconds * 0.5));
-    const qualifies =
-      playedSeconds >= threshold ||
-      (reason === "playend" && playedSeconds >= 10);
+    const minReportSeconds = Math.min(MIN_REPORT_SECONDS, totalSeconds);
+    const qualifies = playedSeconds >= minReportSeconds;
     if (!qualifies) return;
 
     const reportSeconds = Math.min(playedSeconds, totalSeconds);
@@ -149,6 +151,28 @@ export function useAudioEngine() {
       void flushPlaySession("ui");
     };
   }, [trackId, flushPlaySession]);
+
+  // A long pause is a natural checkpoint; report the listening time collected
+  // before pausing, then start a fresh session if playback resumes.
+  useEffect(() => {
+    if (pauseReportTimerRef.current !== null) {
+      window.clearTimeout(pauseReportTimerRef.current);
+      pauseReportTimerRef.current = null;
+    }
+    if (isPlaying || !trackId) return;
+
+    pauseReportTimerRef.current = window.setTimeout(() => {
+      pauseReportTimerRef.current = null;
+      void flushPlaySession("interrupt");
+    }, PAUSE_REPORT_DELAY_MS);
+
+    return () => {
+      if (pauseReportTimerRef.current !== null) {
+        window.clearTimeout(pauseReportTimerRef.current);
+        pauseReportTimerRef.current = null;
+      }
+    };
+  }, [isPlaying, trackId, flushPlaySession]);
 
   // Bind stream URL when track or quality changes
   useEffect(() => {

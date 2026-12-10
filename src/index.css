@@ -673,6 +673,19 @@ dialog.am-dialog::backdrop {
   );
 }
 
+.am-amll-lyrics [data-amll-role="translation"] {
+  margin-top: 0.45em;
+  transition: opacity 180ms var(--ease-apple);
+}
+
+.am-amll-lyrics [data-amll-role="translation"]:empty {
+  margin-top: 0;
+}
+
+.am-lyrics-mask[data-show-translation="false"] [data-amll-role="translation"] {
+  opacity: 0 !important;
+}
+
 .am-lyric-line {
   transform-origin: left center;
   transition:

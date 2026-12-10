@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 04:11 +08:00
-Updated-by: Antigravity (Gemini)
+Updated: 2026-12-11 04:53 +08:00
+Updated-by: Codex
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -25,6 +25,10 @@ Updated-by: Antigravity (Gemini)
 - **打包与推送范围**：按用户要求只构建本地独立 exe，不生成 NSIS/MSI；旧 `bundle/msi`、`bundle/nsis` 目录仍是历史产物，未重新生成。
 - **项目正式更名为 Encore**：统一替换包名、产品名、窗口/HTML 标题、托盘菜单与提示、本地占位封面水印、欢迎页文案、开发预览、能力描述、临时文件名、烟测环境变量与参考文档中的 `Music Lite` / `music-lite`（`package.json`、`index.html`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`/`Cargo.lock`、`encore_lib`、`src-tauri/capabilities/default.json`、`src-tauri/src/{main,lib,tray,taskbar,audio_proxy/mod,local/mod}.rs`、`src/components/views/DiscoverView.tsx`、`src/lib/devPreview.ts`、`src/store/useUiStore.ts`、`docs/apple-music-reference-guide.md`）。应用标识改为 `com.encore.app`，`storage.rs` 新增首次启动自动迁移逻辑（当 `com.encore.app` 尚无状态时，从同级 `com.musiclite.app` 复制 `cookies/settings/playback/local-library.json` 与 `local-covers/`，并原地重命名迁移 `audio-cache/`），`useUiStore.ts` 同步兼容读取旧 `music-lite:reduced-transparency` 键。历史交接 `HANDOFF-1.md` 按规则未修改。
 - **工作区目录与远程仓库迁名收尾**：本地目录已重命名为 `E:\encore`，GitHub 远端 `origin` 已更新为 `https://github.com/pphun811-maker/encore.git`，更名提交 `38e87f6` 已推送至 `origin/main`；用户实测新版正常后，已清理遗留的 `src-tauri/target/release/music-lite.exe`、`%APPDATA%\com.musiclite.app` 与 `%LOCALAPPDATA%\com.musiclite.app`（约 227 MiB 旧 WebView2 缓存）。
+- **听歌上报时机调整**：`useAudioEngine.ts` 改为切歌、播完或暂停满 60 秒时，实际有效播放 ≥10 秒即上报；长暂停上报后若恢复播放，会新建会话重新计时，避免重复上报。
+- **沉浸播放页重新排版**：删除左上角专辑名；取消 1220px 内容宽度限制，左侧留白改为随窗口高度缩放（`8.5vh`，48–76px）；封面与播放控件按窗口高度放大，歌词区固定最宽 660px 并水平居中于播放器右侧剩余空白。
+- **修复歌词翻译切换跳动**：不再因翻译开关重建 AMLL `lyricLines` 数组，改为保持数组引用稳定、仅用 CSS 淡入/淡出翻译行；切换时歌词行位置和高度保持不变。
+- **二轮沉浸播放微调**：左侧留白增至随窗口高度缩放的 `10.5vh`（64–92px），播放器整体右移；歌词区从 660px 收窄至 600px；主歌词与翻译行之间增加 `0.45em` 间距。
 
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
@@ -40,10 +44,17 @@ Updated-by: Antigravity (Gemini)
   - `cargo check --manifest-path src-tauri/Cargo.toml` 与 `cargo test --manifest-path src-tauri/Cargo.toml --lib` 通过（11 项通过，含 `storage::tests::migrates_legacy_musiclite_data_once`，3 项 ignored）；
   - `pnpm tauri build --no-bundle`：Release 独立 exe 构建成功，产物 `src-tauri/target/release/encore.exe`，7,031,296 字节，构建耗时 2m01s；
   - 用户实机启动 `E:\encore\src-tauri\target\release\encore.exe` 复核通过：`%APPDATA%\com.encore.app` 已自动迁移 `cookies/settings/playback/local-library.json`、`local-covers/` 与 `audio-cache/`，`%LOCALAPPDATA%\com.encore.app\EBWebView` 正常生成，播控与使用无异常。
+- 听歌上报 payload 单测：`cargo test --manifest-path src-tauri/Cargo.toml report_tests` 3 项通过（覆盖实际秒数、来源、结束原因白名单）。
+- 真实账号入账复核（2026-12-11 04:16）：网易云今日时长已到 11 分钟；最近播放新增 04:12、04:15 两条 `osx` 记录，时间与队列中的 `Between The Bars`、`Miss Misery` 切歌吻合，确认 weblog 上报已被网易云接受。
+- `pnpm build` 通过；退出旧进程后 `pnpm tauri build --no-bundle` 成功，`encore.exe` 7,031,296 字节（2026-12-11 04:32），已启动，窗口标题为 Encore。
+- 沉浸播放页微调（浏览器 1707×932）：播放器左缘 `x=92px`，封面约 404px，歌词区 600px，歌词区中心与右侧可用区域中心均为 1089.8px；翻译行与主歌词间距约 7.4px，`pnpm build` 通过。
+- `pnpm tauri build --no-bundle` 成功（1m40s）：`encore.exe` 7,031,296 字节，SHA256 `1BE0103EF897B2CEA4D96B7EE991339011D0CD52F06ABBAB25C042E0BD6488BD`；已启动实机窗口（PID 27516），沉浸播放页排版、翻译显示与开关均正常。
 
 ## 未验证 / 待确认
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
 - 未验证多声道 m4a、带复杂 MP4 加密的异常文件、网络盘/移动硬盘断连后的重新扫描行为。
+- 退出或托盘退出时，`beforeunload` 的异步上报是否来得及完成，尚未验证。
+- 新的“10 秒切歌 / 暂停 60 秒”上报时机尚未在真实 UI 验证；新版已启动，等待实测。
 
 ## 已知问题与坑
 - **ALAC 转码缓存体积较大**：19 个样本全部转 24-bit WAV 约 2.87 GB；当前沿用现有 `audio-cache` 的 LRU 上限，用户当前设置为 5 GB。缓存清空后下次播放需要重新转码。
@@ -52,11 +63,14 @@ Updated-by: Antigravity (Gemini)
 - **m4a 全量转码**：当前为稳妥支持 ALAC，所有 m4a 都走 WAV 转码；如果未来确认 AAC 可直接由 WebView2 播放，可仅对 ALAC 转码以降低等待。
 - **开发版会占用同一应用数据**：`local-library.json`、`playback.json` 与 release 版共用 `%APPDATA%\com.encore.app`，同时启动两个版本可能互相覆盖播放状态。首次从旧版升级启动时会自动从 `%APPDATA%\com.musiclite.app` 迁移配置、登录态、本地库与缓存。
 - **目录迁名后的首次编译提示**：本地目录由 `E:\music-lite` 改为 `E:\encore` 后，`src-tauri/target` 缓存中保留旧绝对路径，下次首次运行 `cargo` 或 `pnpm tauri build --no-bundle` 可能触发一次全量重编（约 2 分钟），之后恢复增量编译。
+- **旧线程“网易云完全不上报”结论已过时**：当前代码已有 `ncm_report_play` → `/api/feedback/weblog` 的 `startplay`/`play` 日志（`src-tauri/src/lib.rs:410`、`src-tauri/src/ncm/mod.rs:1059`、`src/hooks/useAudioEngine.ts:64`），切歌、播完和 `beforeunload` 时按实际有效播放秒数上报，本地歌曲跳过。后续排查不要沿用 `E:\music-lite` 旧会话的旧结论。
+- **上报来源字段未按页面类型传入**：`resolvePlaySource` 只区分私人 FM 与歌单；专辑、艺人、每日推荐等入口调用 `playTrackList` 时没有传来源，统一上报 `source="list"`、`sourceId=歌曲 ID`。后端虽支持 `album`/`dailySongRecommend`，前端从未发送，可能影响网易云的来源归类。
 - **打包与发布约定**：需要时正常推送 GitHub，但用户不需要 NSIS/MSI，也不需要 GitHub Release；后续独立 exe 只运行 `pnpm tauri build --no-bundle`。
 
 ## 下一步
-1. 如 ALAC 首播等待过长，再评估仅对 ALAC 转码、16-bit 省空间模式或改用更小体积的无损转码格式。
-2. 后续新增功能或体验打磨继续在当前 Phase 2 交接文件（或新阶段交接）上迭代；正常推送代码，但不生成安装包、不创建 GitHub Release。
+1. 实测切歌与暂停 60 秒的上报行为，并对照网易云最近播放/今日时长是否增加。
+2. 如 ALAC 首播等待过长，再评估仅对 ALAC 转码、16-bit 省空间模式或改用更小体积的无损转码格式。
+3. 后续新增功能或体验打磨继续在当前 Phase 2 交接文件（或新阶段交接）上迭代；正常推送代码，但不生成安装包、不创建 GitHub Release。
 
 ## 历史阶段摘要
 - **Phase 1**：完成网易云登录/歌单/日推/FM/搜索、歌词、音频 Range 代理与 LRU 缓存、Apple Music 液态玻璃界面、托盘与任务栏播控；Phase 1 交接保留在 `HANDOFF-1.md`，未修改。

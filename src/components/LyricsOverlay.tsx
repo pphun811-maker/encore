@@ -46,7 +46,6 @@ type StageMode = "lyrics" | "queue" | "artwork";
 export function LyricsOverlay() {
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const setLyricsOpen = useUiStore((s) => s.setLyricsOpen);
-  const setRoute = useUiStore((s) => s.setRoute);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
   const showLyricTranslation = useUiStore(
     (s) => s.settings.showLyricTranslation,
@@ -117,17 +116,11 @@ export function LyricsOverlay() {
     [lyrics],
   );
 
-  // SPlayer safeguard: always deep-clone LyricLine[] before toggling translations
-  // so AMLL's internal line state machine is never mutated in place.
+  // Keep the array reference stable so translation visibility is a pure CSS
+  // change and AMLL never rebuilds/repositions its whole lyric layout.
   const displayLyrics = useMemo(() => {
-    const cloned = structuredClone(lyrics);
-    if (!showLyricTranslation) {
-      for (const line of cloned) {
-        line.translatedLyric = "";
-      }
-    }
-    return cloned;
-  }, [lyrics, showLyricTranslation]);
+    return structuredClone(lyrics);
+  }, [lyrics]);
 
   // Escape to close
   useEffect(() => {
@@ -165,7 +158,7 @@ export function LyricsOverlay() {
       player.setCurrentTime(ms, isSeek);
     };
 
-    // Snap immediately when entering view, switching track, or toggling translation
+    // Snap immediately when entering view or switching track.
     pushTime(true);
 
     if (!isPlaying) return;
@@ -269,28 +262,11 @@ export function LyricsOverlay() {
         dynamicBackground={dynamicBackground}
       />
 
-      {/* Top Drag Bar + Clickable Album + Center Collapse Bar */}
+      {/* Top Drag Bar + Center Collapse Bar */}
       <div
         data-tauri-drag-region
-        className="relative z-10 h-14 px-6 flex items-center justify-between shrink-0"
+        className="relative z-10 h-14 shrink-0"
       >
-        {track.album.id > 0 ? (
-          <button
-            type="button"
-            onClick={() => {
-              setLyricsOpen(false);
-              setRoute({ kind: "album", id: track.album.id });
-            }}
-            className="text-[13px] font-medium text-white/70 hover:text-white truncate transition-colors duration-150 cursor-pointer max-w-[360px]"
-          >
-            {track.album.name}
-          </button>
-        ) : (
-          <div className="text-[13px] font-medium text-white/60 truncate max-w-[360px] select-text cursor-text">
-            {track.album.name}
-          </div>
-        )}
-
         {/* Top center white grabber bar serves as the collapse control */}
         <button
           type="button"
@@ -301,22 +277,28 @@ export function LyricsOverlay() {
         >
           <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-95 transition-[width,background-color,transform] duration-150" />
         </button>
-
-        <div aria-hidden="true" className="w-9 h-9 shrink-0" />
       </div>
 
       {/* Main Apple Music Stage (Two-Column Lyrics/Queue or Centered Pure Cover Stage) */}
       <div
-        className={`relative z-10 flex-1 min-h-0 max-w-[1220px] w-full mx-auto px-10 pb-6 flex items-center ${
-          isArtworkOnly ? "justify-center" : "gap-16"
+        className={`relative z-10 flex-1 min-h-0 w-full pb-6 flex items-center ${
+          isArtworkOnly ? "justify-center" : ""
         }`}
+        style={{
+          paddingLeft: "clamp(64px, 10.5vh, 92px)",
+          paddingRight: "clamp(64px, 10.5vh, 92px)",
+          columnGap: isArtworkOnly ? undefined : "clamp(48px, 4vw, 72px)",
+        }}
       >
         {/* Left: Artwork Stage & Native Apple Music Player Controls */}
         <div
-          className={`shrink-0 flex flex-col transition-[width] duration-400 ${
-            isArtworkOnly ? "w-[408px]" : "w-[360px]"
-          }`}
-          style={{ transitionTimingFunction: "var(--ease-apple)" }}
+          className="shrink-0 flex flex-col transition-[width] duration-400"
+          style={{
+            width: isArtworkOnly
+              ? "clamp(360px, 47vh, 424px)"
+              : "clamp(344px, 44vh, 404px)",
+            transitionTimingFunction: "var(--ease-apple)",
+          }}
         >
           <div className="flex justify-center mb-7">
             <CoverStage
@@ -326,9 +308,7 @@ export function LyricsOverlay() {
               previousCoverUrl={prevQueueTrack?.album.picUrl}
               nextCoverUrl={nextQueueTrack?.album.picUrl}
               isPlaying={isPlaying}
-              sizeClass={
-                isArtworkOnly ? "w-[388px] h-[388px]" : "w-[336px] h-[336px]"
-              }
+              sizeClass="w-full aspect-square"
               onPrevious={() => {
                 setPrevAnimKey((k) => k + 1);
                 prevTrack();
@@ -425,7 +405,7 @@ export function LyricsOverlay() {
               onClick={toggleShuffle}
               aria-label="随机播放"
               title={playMode === "shuffle" ? "关闭随机播放" : "随机播放"}
-              className="am-pressable am-transport-btn w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
+              className="am-pressable am-transport-btn w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
               style={{
                 color:
                   playMode === "shuffle"
@@ -435,10 +415,10 @@ export function LyricsOverlay() {
                   playMode === "shuffle" ? "rgba(255,255,255,0.22)" : undefined,
               }}
             >
-              <AmShuffleIcon className="w-4 h-4" />
+              <AmShuffleIcon className="w-[18px] h-[18px]" />
             </button>
 
-            <div className="flex items-center gap-6">
+            <div className="flex items-center gap-7">
               <button
                 type="button"
                 onClick={() => {
@@ -446,9 +426,9 @@ export function LyricsOverlay() {
                   prevTrack();
                 }}
                 aria-label="上一首"
-                className="am-pressable am-transport-btn w-11 h-11 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
+                className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
               >
-                <AmBackwardIcon animKey={prevAnimKey} className="w-8 h-6" />
+                <AmBackwardIcon animKey={prevAnimKey} className="w-9 h-7" />
               </button>
 
               <button
@@ -458,7 +438,7 @@ export function LyricsOverlay() {
                   togglePlay();
                 }}
                 aria-label={isPlaying ? "暂停" : "播放"}
-                className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer"
+                className="am-pressable am-transport-btn w-14 h-14 rounded-full flex items-center justify-center text-white cursor-pointer"
               >
                 <span
                   key={playBounceKey}
@@ -467,9 +447,9 @@ export function LyricsOverlay() {
                   }`}
                 >
                   {isPlaying ? (
-                    <AmPauseIcon className="w-8 h-8" />
+                    <AmPauseIcon className="w-9 h-9" />
                   ) : (
-                    <AmPlayIcon className="w-8 h-8 ml-0.5" />
+                    <AmPlayIcon className="w-9 h-9 ml-0.5" />
                   )}
                 </span>
               </button>
@@ -481,9 +461,9 @@ export function LyricsOverlay() {
                   void nextTrack(false);
                 }}
                 aria-label="下一首"
-                className="am-pressable am-transport-btn w-11 h-11 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
+                className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
               >
-                <AmForwardIcon animKey={nextAnimKey} className="w-8 h-6" />
+                <AmForwardIcon animKey={nextAnimKey} className="w-9 h-7" />
               </button>
             </div>
 
@@ -492,7 +472,7 @@ export function LyricsOverlay() {
               onClick={toggleLoopOne}
               aria-label="单曲循环"
               title={playMode === "loop-one" ? "单曲循环中" : "单曲循环"}
-              className="am-pressable am-transport-btn w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
+              className="am-pressable am-transport-btn w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
               style={{
                 color:
                   playMode === "loop-one"
@@ -503,15 +483,15 @@ export function LyricsOverlay() {
               }}
             >
               {playMode === "loop-one" ? (
-                <AmRepeatOneIcon className="w-4 h-4" />
+                <AmRepeatOneIcon className="w-[18px] h-[18px]" />
               ) : (
-                <AmRepeatIcon className="w-4 h-4" />
+                <AmRepeatIcon className="w-[18px] h-[18px]" />
               )}
             </button>
           </div>
 
           {/* Apple Music Volume Bar */}
-          <div className="flex items-center gap-3 px-1">
+          <div className="flex items-center gap-3.5 px-1">
             <button
               type="button"
               onClick={() => {
@@ -527,7 +507,7 @@ export function LyricsOverlay() {
               >
                 <AmVolumeIcon
                   level={muted || volume === 0 ? "muted" : "low"}
-                  className="w-4 h-4"
+                  className="w-[18px] h-[18px]"
                 />
               </span>
             </button>
@@ -557,7 +537,7 @@ export function LyricsOverlay() {
                 key={volMaxBumpKey}
                 className={`inline-flex ${volMaxBumpKey > 0 ? "am-volume-bump" : ""}`}
               >
-                <AmVolumeIcon level="high" className="w-4 h-4" />
+                <AmVolumeIcon level="high" className="w-[18px] h-[18px]" />
               </span>
             </button>
           </div>
@@ -565,43 +545,46 @@ export function LyricsOverlay() {
 
         {/* Right Panel: AMLL Spring-Physics Word-by-Word Lyrics */}
         {stageMode === "lyrics" && (
-          <div
-            className="relative flex-1 min-w-0 h-full am-lyrics-mask"
-            style={{ isolation: "isolate" }}
-          >
-            {lyricsLoading ? (
-              <div className="h-full flex items-center justify-center text-white/65 gap-2">
-                <Loader2 className="w-5 h-5 animate-spin" />
-                <span className="text-[15px]">正在加载歌词…</span>
-              </div>
-            ) : displayLyrics.length === 0 ? (
-              <div className="h-full flex items-center text-[24px] font-bold text-white/45">
-                纯音乐，或暂未收录同步歌词
-              </div>
-            ) : (
-              <LyricPlayer
-                ref={lyricPlayerRef}
-                className="w-full h-full am-amll-lyrics"
-                style={
-                  {
-                    "--amll-lp-color": "#ffffff",
-                    "--amll-lp-font-size": "clamp(24px, 2.35vw, 33px)",
-                    "--amll-lp-hover-bg-color": "rgba(255, 255, 255, 0.08)",
-                    "--amll-lp-line-padding-x": "0.65em",
-                  } as CSSProperties
-                }
-                lyricLines={displayLyrics}
-                playing={isPlaying}
-                disabled={!visible}
-                alignPosition={0.35}
-                alignAnchor="center"
-                wordFadeWidth={0.5}
-                enableSpring={!reducedMotion.matches}
-                enableBlur={!reducedMotion.matches}
-                enableScale={!reducedMotion.matches}
-                onLyricLineClick={handleLyricLineClick}
-              />
-            )}
+          <div className="relative flex-1 min-w-0 h-full flex justify-center">
+            <div
+              className="relative w-full max-w-[600px] h-full am-lyrics-mask"
+              style={{ isolation: "isolate" }}
+              data-show-translation={showLyricTranslation ? "true" : "false"}
+            >
+              {lyricsLoading ? (
+                <div className="h-full flex items-center justify-center text-white/65 gap-2">
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span className="text-[15px]">正在加载歌词…</span>
+                </div>
+              ) : displayLyrics.length === 0 ? (
+                <div className="h-full flex items-center text-[24px] font-bold text-white/45">
+                  纯音乐，或暂未收录同步歌词
+                </div>
+              ) : (
+                <LyricPlayer
+                  ref={lyricPlayerRef}
+                  className="w-full h-full am-amll-lyrics"
+                  style={
+                    {
+                      "--amll-lp-color": "#ffffff",
+                      "--amll-lp-font-size": "clamp(24px, 2.35vw, 33px)",
+                      "--amll-lp-hover-bg-color": "rgba(255, 255, 255, 0.08)",
+                      "--amll-lp-line-padding-x": "0.65em",
+                    } as CSSProperties
+                  }
+                  lyricLines={displayLyrics}
+                  playing={isPlaying}
+                  disabled={!visible}
+                  alignPosition={0.35}
+                  alignAnchor="center"
+                  wordFadeWidth={0.5}
+                  enableSpring={!reducedMotion.matches}
+                  enableBlur={!reducedMotion.matches}
+                  enableScale={!reducedMotion.matches}
+                  onLyricLineClick={handleLyricLineClick}
+                />
+              )}
+            </div>
           </div>
         )}
 
