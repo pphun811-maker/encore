@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { Loader2, RefreshCw, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
+
+type LoginTab = "qr" | "web" | "cookie";
 
 export function LoginDialog() {
   const open = useUiStore((s) => s.loginOpen);
@@ -11,19 +13,26 @@ export function LoginDialog() {
   const refreshAccountData = useAuthStore((s) => s.refreshAccountData);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [tab, setTab] = useState<"qr" | "cookie">("qr");
+  const qrSeqRef = useRef(0);
+
+  const [tab, setTab] = useState<LoginTab>("qr");
 
   const [qrSvg, setQrSvg] = useState<string>("");
   const [qrKey, setQrKey] = useState<string>("");
   const [qrStatus, setQrStatus] = useState<string>("正在生成二维码…");
+  const [qrError, setQrError] = useState<string>("");
   const [qrExpired, setQrExpired] = useState(false);
   const [qrLoading, setQrLoading] = useState(false);
+
+  const [webListening, setWebListening] = useState(false);
+  const [webStatus, setWebStatus] = useState<string>(
+    "点击下方按钮打开网易云音乐官方网页，登录成功后会自动同步账号并关闭窗口。",
+  );
 
   const [cookieInput, setCookieInput] = useState("");
   const [cookieSubmitting, setCookieSubmitting] = useState(false);
   const [cookieError, setCookieError] = useState("");
 
-  // Open / close native <dialog>
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -31,34 +40,47 @@ export function LoginDialog() {
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
+      setWebListening(false);
     }
   }, [open]);
 
-  const loadQrCode = async () => {
+  const loadQrCode = useCallback(async () => {
     if (!isTauriRuntime()) {
       setQrStatus("请在 Tauri 桌面客户端内扫码登录");
       return;
     }
+    const seq = ++qrSeqRef.current;
     setQrLoading(true);
     setQrExpired(false);
+    setQrError("");
+    setQrKey("");
     setQrStatus("正在生成二维码…");
     try {
       const res = await api.ncmQrKey();
+      if (seq !== qrSeqRef.current) return;
       setQrKey(res.unikey);
       setQrSvg(res.qrSvg);
       setQrStatus("请使用网易云音乐 App 扫码登录");
     } catch (err) {
-      setQrStatus(`生成二维码失败: ${String(err)}`);
+      if (seq !== qrSeqRef.current) return;
+      setQrError(String(err));
+      setQrStatus("生成二维码失败");
     } finally {
-      setQrLoading(false);
+      if (seq === qrSeqRef.current) {
+        setQrLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (open && tab === "qr") {
       void loadQrCode();
     }
-  }, [open, tab]);
+    return () => {
+      // Invalidate any in-flight QR fetch on StrictMode unmount or tab switch
+      qrSeqRef.current += 1;
+    };
+  }, [open, tab, loadQrCode]);
 
   // Poll QR scan status every 2s
   useEffect(() => {
@@ -66,11 +88,14 @@ export function LoginDialog() {
       return;
     }
     let stopped = false;
+    const activeKey = qrKey;
+
     const timer = window.setInterval(async () => {
       if (stopped) return;
       try {
-        const res = await api.ncmQrCheck(qrKey);
+        const res = await api.ncmQrCheck(activeKey);
         if (stopped) return;
+        setQrError("");
         if (res.code === 800) {
           setQrExpired(true);
           setQrStatus("二维码已过期，请点击刷新");
@@ -79,18 +104,24 @@ export function LoginDialog() {
         } else if (res.code === 802) {
           setQrStatus(
             res.nickname
-              ? `已扫码（${res.nickname}），请在手机上确认登录`
+              ? `已扫码（${res.nickname}），请在手机上点击确认登录`
               : "已扫码，请在手机上点击确认登录",
           );
         } else if (res.code === 803) {
           stopped = true;
-          setQrStatus("登录成功，正在同步歌单与每日推荐…");
+          setQrStatus("授权成功，正在同步歌单与每日推荐…");
           await refreshAccountData();
           showToast("登录成功");
           setOpen(false);
+        } else {
+          // Surface any unexpected / risk-control code clearly (e.g. 8821, -462)
+          setQrError(
+            `状态码 ${res.code}：${res.message || "触发网易云风控限制，建议切换「官方网页登录」"}`,
+          );
         }
-      } catch {
-        // Ignore single poll timeout
+      } catch (err) {
+        if (stopped) return;
+        setQrError(`检查扫码状态失败：${String(err)}`);
       }
     }, 2000);
 
@@ -99,6 +130,46 @@ export function LoginDialog() {
       window.clearInterval(timer);
     };
   }, [open, tab, qrKey, qrExpired, refreshAccountData, setOpen, showToast]);
+
+  // Poll WebView2 official login window cookies every 1.5s
+  useEffect(() => {
+    if (!open || !webListening || !isTauriRuntime()) return;
+    let stopped = false;
+
+    const timer = window.setInterval(async () => {
+      if (stopped) return;
+      try {
+        const profile = await api.ncmCheckWebLogin();
+        if (stopped) return;
+        if (profile) {
+          stopped = true;
+          setWebListening(false);
+          setWebStatus(`已同步账号：${profile.nickname}，正在加载歌单…`);
+          await refreshAccountData();
+          showToast(`欢迎回来，${profile.nickname}`);
+          setOpen(false);
+        }
+      } catch {
+        // Window may still be loading
+      }
+    }, 1500);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [open, webListening, refreshAccountData, setOpen, showToast]);
+
+  const handleOpenWebLogin = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      await api.ncmOpenWebLogin();
+      setWebListening(true);
+      setWebStatus("请在弹出的网易云官网窗口中完成登录，登录成功后将自动识别并关闭窗口…");
+    } catch (err) {
+      setWebStatus(`打开窗口失败：${String(err)}`);
+    }
+  };
 
   const handleCookieLogin = async () => {
     const trimmed = cookieInput.trim();
@@ -125,7 +196,10 @@ export function LoginDialog() {
     <dialog
       ref={dialogRef}
       aria-labelledby="login-dialog-title"
-      onClose={() => setOpen(false)}
+      onClose={() => {
+        setWebListening(false);
+        setOpen(false);
+      }}
       className="am-dialog"
       {...({ closedby: "any" } as Record<string, string>)}
     >
@@ -150,39 +224,35 @@ export function LoginDialog() {
 
         {/* Apple-style segmented control */}
         <div
-          className="grid grid-cols-2 p-1 rounded-lg mb-6"
+          className="grid grid-cols-3 p-1 rounded-lg mb-6"
           style={{ backgroundColor: "var(--bg-input)" }}
           role="tablist"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "qr"}
-            onClick={() => setTab("qr")}
-            className={`py-1.5 text-[13px] font-medium rounded-md transition-colors duration-150 ${
-              tab === "qr"
-                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            二维码扫码
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "cookie"}
-            onClick={() => setTab("cookie")}
-            className={`py-1.5 text-[13px] font-medium rounded-md transition-colors duration-150 ${
-              tab === "cookie"
-                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            Cookie 导入
-          </button>
+          {(
+            [
+              { id: "qr", label: "二维码扫码" },
+              { id: "web", label: "官方网页登录" },
+              { id: "cookie", label: "Cookie 导入" },
+            ] as Array<{ id: LoginTab; label: string }>
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              onClick={() => setTab(item.id)}
+              className={`py-1.5 text-[12.5px] font-medium rounded-md transition-colors duration-150 ${
+                tab === item.id
+                  ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)]"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
-        {tab === "qr" ? (
+        {tab === "qr" && (
           <div className="flex flex-col items-center py-2">
             <div className="relative w-[228px] h-[228px] rounded-2xl bg-white p-3 shadow-sm flex items-center justify-center overflow-hidden border border-black/10">
               {qrLoading ? (
@@ -216,16 +286,69 @@ export function LoginDialog() {
             >
               {qrStatus}
             </p>
+
+            {qrError && (
+              <p
+                className="mt-2 text-[12.5px] text-center leading-relaxed"
+                style={{ color: "var(--accent)" }}
+              >
+                {qrError}
+              </p>
+            )}
+
+            <div className="mt-3 flex items-center gap-4 text-[12.5px]">
+              <button
+                type="button"
+                onClick={() => void loadQrCode()}
+                className="font-medium hover:underline"
+                style={{ color: "var(--accent)" }}
+              >
+                刷新二维码
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("web")}
+                className="font-medium hover:underline"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                扫码失败？改用官方网页登录
+              </button>
+            </div>
+          </div>
+        )}
+
+        {tab === "web" && (
+          <div className="py-3 space-y-5 text-center">
+            <p
+              className="text-[13.5px] leading-relaxed"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {webStatus}
+            </p>
             <button
               type="button"
-              onClick={() => void loadQrCode()}
-              className="mt-2 text-[12.5px] font-medium hover:underline"
-              style={{ color: "var(--accent)" }}
+              onClick={() => void handleOpenWebLogin()}
+              className="inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-[14px] font-semibold text-white hover:opacity-95 transition-opacity duration-150"
+              style={{ backgroundColor: "var(--accent)" }}
             >
-              重新生成二维码
+              <ExternalLink className="w-4 h-4" />
+              <span>
+                {webListening ? "重新唤起网易云官网窗口" : "打开网易云音乐官方登录窗口"}
+              </span>
             </button>
+            {webListening && (
+              <div
+                className="flex items-center justify-center gap-2 text-[12.5px]"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>正在等待你在官方页面完成登录…</span>
+              </div>
+            )}
           </div>
-        ) : (
+        )}
+
+        {tab === "cookie" && (
           <div className="space-y-4">
             <p
               className="text-[13px] leading-relaxed"

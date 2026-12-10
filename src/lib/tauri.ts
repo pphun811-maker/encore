@@ -31,6 +31,9 @@ export const api = {
 
   ncmQrKey: () => invoke<QrKeyResponse>("ncm_qr_key"),
   ncmQrCheck: (key: string) => invoke<QrCheckResponse>("ncm_qr_check", { key }),
+  ncmOpenWebLogin: () => invoke<void>("ncm_open_web_login"),
+  ncmCheckWebLogin: () => invoke<UserProfile | null>("ncm_check_web_login"),
+  ncmCloseWebLogin: () => invoke<void>("ncm_close_web_login"),
   ncmLoginCookie: (rawCookie: string) =>
     invoke<UserProfile>("ncm_login_cookie", { rawCookie }),
   ncmLogout: () => invoke<void>("ncm_logout"),

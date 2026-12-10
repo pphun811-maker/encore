@@ -1,7 +1,7 @@
 # HANDOFF-1
 Phase: 1
 Status: in-progress
-Updated: 2026-12-10 17:04 +08:00
+Updated: 2026-12-10 17:10 +08:00
 Updated-by: Antigravity
 
 ## 项目一句话
@@ -23,6 +23,7 @@ Updated-by: Antigravity
   - 完成全部核心界面：无边框标题栏（`TitleBar`）、左侧 Apple Music 侧边栏（`Sidebar`）、底部毛玻璃播放栏（`PlayerBar`）、曲目列表（`TrackList`）、右侧待播抽屉（`QueueDrawer`）、全屏专辑封面高斯模糊沉浸歌词页（`LyricsOverlay`，含暂停封面缩放、滚动高亮与景深微模糊、翻译歌词、点击跳进度）、原生登录/收藏到歌单/设置弹窗，以及「现在就听」「每日推荐」「歌单详情」「私人 FM」「搜索」五大视图。
   - `src/hooks/useAudioEngine.ts`：对接 Rust 音频流代理，集成 `navigator.mediaSession`（Windows SMTC 锁屏/耳机媒体控制）、托盘控制事件、无版权灰歌自动跳过与播放状态定时持久化。
 - **明确本期不做**：桌面悬浮歌词、我的音乐云盘、自定义全局快捷键、社交/直播/播客模块。
+- **登录链路修复（本轮追加）**：将扫码登录切换至 PC 端 `eapi`（`type: 3`）+ 52 位十六进制 `deviceId`，修复 `Set-Cookie` 误删 `MUSIC_U` 与 React StrictMode 双发竞态，界面透出全部真实状态码/风控码；同时基于 Tauri v2 `WebviewWindow::cookies_for_url` 新增「官方网页登录」免风控自动提取 `MUSIC_U` 登录方式。
 
 ## 已验证
 - `pnpm build`（`tsc && vite build`）：零 TypeScript 错误通过，生产包仅 `38.8 kB` CSS（`7.8 kB` gzip）+ `334.4 kB` JS（`96.3 kB` gzip）。

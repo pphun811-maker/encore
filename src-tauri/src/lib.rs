@@ -6,7 +6,7 @@ pub mod tray;
 
 use std::sync::Arc;
 
-use tauri::{Manager, State, WindowEvent};
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::RwLock;
 
 use crate::audio_proxy::cache::{AudioCache, CacheStats};
@@ -78,11 +78,102 @@ async fn ncm_qr_check(
         .login_qr_check(&key)
         .await
         .map_err(|e| e.to_string())?;
+    tracing::info!(
+        "QR check code={} msg='{}' has_session={}",
+        resp.code,
+        resp.message,
+        state.ncm.has_session().await
+    );
     if resp.code == 803 {
         let cookies = state.ncm.export_cookies().await;
+        if !cookies.contains_key("MUSIC_U") {
+            return Err("授权返回 803 但未获取到 MUSIC_U Cookie，请改用「官方网页登录」".to_string());
+        }
         let _ = state.storage.save_cookies(&cookies);
     }
     Ok(resp)
+}
+
+#[tauri::command]
+async fn ncm_open_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("ncm-web-login") {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let url = "https://music.163.com/"
+        .parse()
+        .map_err(|e| format!("无效 URL: {e}"))?;
+
+    WebviewWindowBuilder::new(&app, "ncm-web-login", WebviewUrl::External(url))
+        .title("登录网易云音乐 — 登录后会自动同步")
+        .inner_size(980.0, 680.0)
+        .center()
+        .build()
+        .map_err(|e| format!("打开官方登录窗口失败: {e}"))?;
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn ncm_check_web_login(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<UserProfile>, String> {
+    let Some(win) = app.get_webview_window("ncm-web-login") else {
+        return Ok(None);
+    };
+
+    let target_url: tauri::Url = "https://music.163.com/"
+        .parse()
+        .map_err(|e| format!("无效 URL: {e}"))?;
+
+    // Must run off main thread on Windows WebView2 to avoid deadlock
+    let cookies = tokio::task::spawn_blocking(move || win.cookies_for_url(target_url))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("读取登录态失败: {e}"))?;
+
+    let mut pairs: Vec<String> = Vec::new();
+    let mut has_music_u = false;
+    for c in cookies {
+        let name = c.name();
+        let value = c.value();
+        if name == "MUSIC_U" && !value.is_empty() {
+            has_music_u = true;
+        }
+        if !value.is_empty() {
+            pairs.push(format!("{name}={value}"));
+        }
+    }
+
+    if !has_music_u {
+        return Ok(None);
+    }
+
+    let raw_cookie = pairs.join("; ");
+    state.ncm.import_cookie_string(&raw_cookie).await;
+    match state.ncm.account_info().await {
+        Ok(Some(profile)) => {
+            let exported = state.ncm.export_cookies().await;
+            let _ = state.storage.save_cookies(&exported);
+            if let Some(w) = app.get_webview_window("ncm-web-login") {
+                let _ = w.close();
+            }
+            Ok(Some(profile))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[tauri::command]
+async fn ncm_close_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("ncm-web-login") {
+        let _ = w.close();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -272,15 +363,21 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let close_to_tray = window
-                    .app_handle()
-                    .try_state::<AppState>()
-                    .map(|s| tauri::async_runtime::block_on(async { s.settings.read().await.close_to_tray }))
-                    .unwrap_or(true);
-                if close_to_tray {
-                    api.prevent_close();
-                    let _ = window.hide();
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let close_to_tray = window
+                        .app_handle()
+                        .try_state::<AppState>()
+                        .map(|s| {
+                            tauri::async_runtime::block_on(async {
+                                s.settings.read().await.close_to_tray
+                            })
+                        })
+                        .unwrap_or(true);
+                    if close_to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
             }
         })
@@ -294,6 +391,9 @@ pub fn run() {
             clear_audio_cache,
             ncm_qr_key,
             ncm_qr_check,
+            ncm_open_web_login,
+            ncm_check_web_login,
+            ncm_close_web_login,
             ncm_login_cookie,
             ncm_logout,
             ncm_account_info,

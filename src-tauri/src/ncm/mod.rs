@@ -18,6 +18,8 @@ use crate::ncm::models::{
     QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
 };
 
+use rand::Rng;
+
 const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
@@ -55,7 +57,7 @@ impl NcmClient {
         let device_id = initial_cookies
             .get("deviceId")
             .cloned()
-            .unwrap_or_else(|| "musiclite_win_desktop_01".to_string());
+            .unwrap_or_else(generate_device_id);
 
         Self {
             http,
@@ -120,14 +122,18 @@ impl NcmClient {
     }
 
     async fn absorb_set_cookies(&self, headers: &HeaderMap) {
-        let mut updates = Vec::new();
+        let mut updates: Vec<(String, String)> = Vec::new();
         for val in headers.get_all(reqwest::header::SET_COOKIE) {
             if let Ok(text) = val.to_str() {
+                let lower = text.to_ascii_lowercase();
+                let is_delete = lower.contains("max-age=0")
+                    || lower.contains("expires=thu, 01-jan-1970")
+                    || lower.contains("expires=thu, 01 jan 1970");
                 if let Some(first_part) = text.split(';').next() {
                     if let Some((k, v)) = first_part.split_once('=') {
                         let key = k.trim();
                         let val = v.trim();
-                        if !key.is_empty() {
+                        if !key.is_empty() && !is_delete && !val.is_empty() {
                             updates.push((key.to_string(), val.to_string()));
                         }
                     }
@@ -137,11 +143,7 @@ impl NcmClient {
         if !updates.is_empty() {
             let mut guard = self.cookies.write().await;
             for (k, v) in updates {
-                if v.is_empty() {
-                    guard.remove(&k);
-                } else {
-                    guard.insert(k, v);
-                }
+                guard.insert(k, v);
             }
         }
     }
@@ -252,7 +254,7 @@ impl NcmClient {
 
     pub async fn login_qr_key(&self) -> NcmResult<QrKeyResponse> {
         let data = self
-            .post_weapi("/weapi/login/qrcode/unikey", json!({ "type": 1 }))
+            .post_eapi("/api/login/qrcode/unikey", json!({ "type": 3 }))
             .await?;
         check_code(&data)?;
 
@@ -282,15 +284,16 @@ impl NcmClient {
 
     pub async fn login_qr_check(&self, key: &str) -> NcmResult<QrCheckResponse> {
         let data = self
-            .post_weapi(
-                "/weapi/login/qrcode/client/login",
-                json!({ "key": key, "type": 1 }),
+            .post_eapi(
+                "/api/login/qrcode/client/login",
+                json!({ "key": key, "type": 3 }),
             )
             .await?;
 
         let code = data.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
         let message = data
             .get("message")
+            .or_else(|| data.get("msg"))
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
@@ -800,6 +803,14 @@ fn check_code(data: &Value) -> NcmResult<()> {
         .unwrap_or("请求失败")
         .to_string();
     Err(NcmError::Api { code, message })
+}
+
+fn generate_device_id() -> String {
+    const HEX: &[u8] = b"0123456789ABCDEF";
+    let mut rng = rand::thread_rng();
+    (0..52)
+        .map(|_| HEX[rng.gen_range(0..HEX.len())] as char)
+        .collect()
 }
 
 fn https_url(raw: &str) -> String {
