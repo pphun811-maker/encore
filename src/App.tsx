@@ -1,4 +1,11 @@
-import { useEffect } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type WheelEvent,
+} from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AddToPlaylistDialog } from "./components/AddToPlaylistDialog";
 import { LoginDialog } from "./components/LoginDialog";
 import { LyricsOverlay } from "./components/LyricsOverlay";
@@ -17,6 +24,8 @@ import { PersonalFmView } from "./components/views/PersonalFmView";
 import { PlaylistView } from "./components/views/PlaylistView";
 import { SearchView } from "./components/views/SearchView";
 import { useAudioEngine } from "./hooks/useAudioEngine";
+import { resizeCover } from "./lib/format";
+import { isTauriRuntime } from "./lib/tauri";
 import { useAuthStore } from "./store/useAuthStore";
 import { usePlayerStore } from "./store/usePlayerStore";
 import { useUiStore } from "./store/useUiStore";
@@ -24,16 +33,62 @@ import { useUiStore } from "./store/useUiStore";
 export function App() {
   const route = useUiStore((s) => s.route);
   const loadSettings = useUiStore((s) => s.loadSettings);
+  const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
 
+  const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
+
   const { audioRef, handlers } = useAudioEngine();
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const [mainScrolled, setMainScrolled] = useState(false);
+  const [windowMaximized, setWindowMaximized] = useState(false);
+
+  // Keep outer 28px rounded window corners in sync with maximized state (0px when maximized)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const win = getCurrentWindow();
+    void win.isMaximized().then(setWindowMaximized).catch(() => {});
+    const unlistenPromise = win.onResized(() => {
+      void win.isMaximized().then(setWindowMaximized).catch(() => {});
+    });
+    return () => {
+      void unlistenPromise.then((u) => u());
+    };
+  }, []);
 
   useEffect(() => {
+    if (
+      import.meta.env.DEV &&
+      !isTauriRuntime() &&
+      new URLSearchParams(window.location.search).has("preview")
+    ) {
+      void import("./lib/devPreview").then((m) => m.hydrateDevPreview());
+      return;
+    }
     void Promise.all([loadSettings(), bootstrapAuth(), initPlayer()]);
   }, [loadSettings, bootstrapAuth, initPlayer]);
 
-  // Disable browser default context menu on blank UI (keep native menu inside inputs)
+  // Reset scroll to top on route navigation
+  const routeKey =
+    route.kind === "playlist"
+      ? `playlist-${route.id}`
+      : route.kind === "artist"
+        ? `artist-${route.id}`
+        : route.kind === "album"
+          ? `album-${route.id}`
+          : route.kind === "search"
+            ? `search-${route.keyword}`
+            : route.kind;
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+    setMainScrolled(false);
+  }, [routeKey]);
+
+  // Disable browser default context menu on blank UI (keep native menu inside inputs or text selection)
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
@@ -45,15 +100,36 @@ export function App() {
       ) {
         return;
       }
+      const selected = window.getSelection()?.toString().trim();
+      if (selected && selected.length > 0) {
+        return;
+      }
       e.preventDefault();
     };
     window.addEventListener("contextmenu", onContextMenu);
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
-  // Spacebar toggles play/pause when not typing in an input
+  // Global keyboard shortcuts: Space play/pause, Ctrl+K focus search, Alt+Arrow navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        window.dispatchEvent(new Event("am:focus-search"));
+        return;
+      }
+
+      if (e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        useUiStore.getState().goBack();
+        return;
+      }
+      if (e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        useUiStore.getState().goForward();
+        return;
+      }
+
       if (e.code !== "Space") return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (
@@ -71,6 +147,34 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // Mouse side buttons (back / forward)
+  useEffect(() => {
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        useUiStore.getState().goBack();
+      } else if (e.button === 4) {
+        e.preventDefault();
+        useUiStore.getState().goForward();
+      }
+    };
+    window.addEventListener("mouseup", onMouseUp);
+    return () => window.removeEventListener("mouseup", onMouseUp);
+  }, []);
+
+  const handleMainScroll = useCallback(() => {
+    const top = mainScrollRef.current?.scrollTop ?? 0;
+    const next = top > 20;
+    setMainScrolled((prev) => (prev === next ? prev : next));
+  }, []);
+
+  // Forward wheel events from transparent top drag bar to the main scroll container
+  const handleHeaderWheel = useCallback((e: WheelEvent<HTMLElement>) => {
+    const el = mainScrollRef.current;
+    if (!el || Math.abs(e.deltaY) < 0.5) return;
+    el.scrollTop += e.deltaY;
+  }, []);
+
   const titleLabel =
     route.kind === "discover"
       ? "现在就听"
@@ -86,18 +190,70 @@ export function App() {
                 ? `搜索：${route.keyword}`
                 : "歌单";
 
+  const auraCover = currentTrack?.album.picUrl
+    ? resizeCover(currentTrack.album.picUrl, 48)
+    : "";
+
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden">
+    <div
+      className={`relative h-screen w-screen overflow-hidden bg-[var(--bg-window)] ${
+        windowMaximized ? "rounded-none" : "rounded-[28px]"
+      }`}
+      style={
+        windowMaximized
+          ? undefined
+          : {
+              boxShadow: "inset 0 0 0 1px var(--window-edge)",
+            }
+      }
+    >
       {/* Hidden native audio element backed by Rust HTTP Range proxy + LRU cache */}
       <audio ref={audioRef} preload="auto" {...handlers} />
 
-      {/* Main Split Workspace */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <Sidebar />
+      {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar */}
+      {!reducedTransparency && auraCover && (
+        <div
+          aria-hidden="true"
+          className="absolute left-0 top-0 bottom-0 w-[340px] pointer-events-none z-0 overflow-hidden"
+          style={{
+            opacity: "var(--ambient-aura-opacity)",
+            maskImage:
+              "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
+            WebkitMaskImage:
+              "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
+          }}
+        >
+          <div
+            className="absolute -inset-12 bg-cover bg-center transition-[background-image] duration-700"
+            style={{
+              backgroundImage: `url(${auraCover})`,
+              filter: "blur(28px) saturate(180%)",
+              transform: "translateZ(0) scale(1.15)",
+              contain: "strict",
+            }}
+          />
+        </div>
+      )}
 
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          <TitleBar title={titleLabel} />
-          <main className="flex-1 min-h-0 overflow-y-auto am-scroll">
+      {/* Floating Liquid Glass Sidebar (20px radius + 8px inset = 28px concentric with window) */}
+      <Sidebar />
+
+      {/* Right Main Content Workspace (defines center axis for the floating Player Dock) */}
+      <div className="relative h-full ml-[264px] flex flex-col overflow-hidden z-10">
+        {/* Transparent Sticky TitleBar with floating glass nav/window pills */}
+        <TitleBar
+          title={titleLabel}
+          scrolled={mainScrolled}
+          onHeaderWheel={handleHeaderWheel}
+        />
+
+        {/* Full-height scrollable canvas so content glides underneath top pills & bottom dock */}
+        <main
+          ref={mainScrollRef}
+          onScroll={handleMainScroll}
+          className="h-full w-full overflow-y-auto am-scroll pt-[58px] pb-[118px] scroll-pt-[64px] scroll-pb-[118px]"
+        >
+          <div key={routeKey} className="am-route-stage min-h-full">
             {route.kind === "discover" && <DiscoverView />}
             {route.kind === "daily" && <DailySongsView />}
             {route.kind === "fm" && <PersonalFmView />}
@@ -107,12 +263,18 @@ export function App() {
             {route.kind === "artist" && <ArtistView artistId={route.id} />}
             {route.kind === "album" && <AlbumView albumId={route.id} />}
             {route.kind === "search" && <SearchView keyword={route.keyword} />}
-          </main>
-        </div>
-      </div>
+          </div>
+        </main>
 
-      {/* Bottom Apple Music Frosted Player Bar */}
-      <PlayerBar />
+        {/* Soft bottom contrast veil behind the floating dock (zero backdrop-filter) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-20 am-bottom-veil"
+        />
+
+        {/* Bottom Floating Liquid Glass Player Dock (centered in right main area) */}
+        <PlayerBar />
+      </div>
 
       {/* Overlays & Native Dialogs */}
       <QueueDrawer />

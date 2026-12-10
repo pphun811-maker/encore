@@ -54,7 +54,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
 
   if (loading) {
     return (
-      <div className="h-full flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
+      <div className="h-[60vh] flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
         <Loader2 className="w-5 h-5 animate-spin" />
         <span>正在加载艺人主页…</span>
       </div>
@@ -70,39 +70,62 @@ export function ArtistView({ artistId }: ArtistViewProps) {
   }
 
   const avatar = resizeCover(detail.picUrl, 500);
+  const ambientThumb = resizeCover(detail.picUrl, 64);
   const albumCount = detail.albumSize || detail.albums.length;
 
   return (
-    <div className="pb-12">
-      {/* Artist Header + Top Tab Bar */}
-      <div className="relative overflow-hidden px-8 pt-7">
-        {avatar && (
+    <div className="pb-8">
+      {/* Apple Music Seamless Artist Hero + Top Tab Bar */}
+      <div className="relative px-8 pt-3">
+        {ambientThumb && (
           <div
-            className="absolute inset-0 opacity-20 blur-3xl scale-110 pointer-events-none"
+            aria-hidden="true"
+            className="absolute -top-[58px] inset-x-0 h-[320px] pointer-events-none overflow-hidden"
             style={{
-              backgroundImage: `url(${avatar})`,
-              backgroundSize: "cover",
-              backgroundPosition: "center",
+              contain: "strict",
+              maskImage:
+                "linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.45) 55%, transparent 100%)",
+              WebkitMaskImage:
+                "linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.45) 55%, transparent 100%)",
             }}
-          />
+          >
+            <div
+              className="absolute -inset-8 bg-cover bg-center opacity-22"
+              style={{
+                backgroundImage: `url(${ambientThumb})`,
+                filter: "blur(24px) saturate(175%)",
+                transform: "translateZ(0) scale(1.1)",
+              }}
+            />
+          </div>
         )}
 
-        <div className="relative z-10 max-w-[1320px] mx-auto">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-7 pb-7">
-            <img
-              src={avatar}
-              alt={detail.name}
-              className="w-[168px] h-[168px] rounded-full object-cover shrink-0 bg-[var(--bg-card)] shadow-[0_18px_40px_-12px_rgba(0,0,0,0.38)]"
-            />
+        <div className="relative z-10 max-w-[1360px] mx-auto">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-8 pb-7">
+            <div className="relative w-[176px] h-[176px] shrink-0">
+              {ambientThumb && (
+                <img
+                  src={ambientThumb}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover rounded-full translate-y-3 scale-[0.9] blur-xl opacity-48 pointer-events-none"
+                />
+              )}
+              <img
+                src={avatar}
+                alt={detail.name}
+                className="relative z-10 w-full h-full rounded-full object-cover bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.4)]"
+              />
+            </div>
 
             <div className="min-w-0 flex-1 space-y-2.5">
-              <h1 className="text-[32px] font-bold tracking-[-0.03em] leading-tight">
+              <h1 className="text-[34px] font-bold tracking-[-0.032em] leading-tight select-text cursor-text">
                 {detail.name}
               </h1>
 
               {detail.aliases.length > 0 && (
                 <p
-                  className="text-[13.5px] truncate"
+                  className="text-[14px] truncate select-text cursor-text"
                   style={{ color: "var(--text-secondary)" }}
                 >
                   {detail.aliases.join(" / ")}
@@ -114,8 +137,13 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   type="button"
                   disabled={detail.hotSongs.length === 0}
                   onClick={() => playTrackList(detail.hotSongs, 0, false)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[14px] font-semibold text-white hover:opacity-95 transition-opacity duration-150 disabled:opacity-40"
-                  style={{ backgroundColor: "var(--accent)" }}
+                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                  style={{
+                    background:
+                      "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                    boxShadow:
+                      "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                  }}
                 >
                   <AmPlayIcon className="w-4 h-4" />
                   <span>播放全部</span>
@@ -124,10 +152,10 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   type="button"
                   disabled={detail.hotSongs.length === 0}
                   onClick={() => playShuffled(detail.hotSongs)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[14px] font-semibold hover:bg-[var(--bg-hover)] transition-colors duration-150 disabled:opacity-40"
+                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                   style={{
                     backgroundColor: "var(--bg-card)",
-                    color: "var(--text-primary)",
+                    color: "var(--accent)",
                   }}
                 >
                   <Shuffle className="w-4 h-4" />
@@ -190,10 +218,10 @@ export function ArtistView({ artistId }: ArtistViewProps) {
       </div>
 
       {/* Tab Content */}
-      <div className="max-w-[1320px] mx-auto pt-6">
+      <div className="max-w-[1360px] mx-auto pt-6">
         {activeTab === "songs" && (
           <section className="px-6 space-y-3">
-            <h2 className="px-2 text-[18px] font-bold tracking-[-0.02em]">
+            <h2 className="px-2 text-[19px] font-bold tracking-[-0.025em]">
               热门歌曲
             </h2>
             <TrackList tracks={detail.hotSongs} />
@@ -210,7 +238,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                 暂无专辑数据
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-6">
                 {detail.albums.map((al) => {
                   const year =
                     al.publishTime > 0
@@ -221,15 +249,25 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                       key={al.id}
                       type="button"
                       onClick={() => setRoute({ kind: "album", id: al.id })}
-                      className="group text-left focus:outline-none cursor-pointer"
+                      className="group text-left cursor-pointer"
                     >
-                      <div className="relative aspect-square rounded-xl overflow-hidden bg-[var(--bg-card)] shadow-[0_6px_20px_-8px_rgba(0,0,0,0.26)] mb-2.5">
+                      <div className="relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
                         <img
                           src={resizeCover(al.picUrl, 400)}
                           alt={al.name}
                           loading="lazy"
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          className="w-full h-full object-cover group-hover:scale-[1.035] transition-transform duration-300"
                         />
+                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-end p-3">
+                          <span
+                            className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-lg"
+                            style={{
+                              backgroundColor: "rgba(250, 35, 59, 0.92)",
+                            }}
+                          >
+                            <AmPlayIcon className="w-4 h-4 ml-0.5" />
+                          </span>
+                        </div>
                       </div>
                       <div className="text-[13.5px] font-medium leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors duration-150">
                         {al.name}
@@ -261,9 +299,11 @@ export function ArtistView({ artistId }: ArtistViewProps) {
               {albumCount > 0 && <span>发行专辑：{albumCount} 张</span>}
             </div>
             <div className="space-y-2">
-              <h2 className="text-[16px] font-bold">艺人简介</h2>
+              <h2 className="text-[17px] font-bold tracking-[-0.02em]">
+                艺人简介
+              </h2>
               <p
-                className="text-[14px] leading-7 whitespace-pre-line"
+                className="text-[14px] leading-7 whitespace-pre-line select-text cursor-text"
                 style={{ color: "var(--text-secondary)" }}
               >
                 {detail.briefDesc || "暂无艺人简介"}

@@ -1,8 +1,126 @@
-import { Loader2, LogIn, Play, Radio, RefreshCw, Sparkles } from "lucide-react";
+import { useRef, type ReactNode } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  LogIn,
+  Radio,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react";
 import { formatPlayCount, resizeCover } from "../../lib/format";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
+import type { PlaylistSummary } from "../../types/music";
+import { AmPlayIcon } from "../AppleMusicIcons";
+
+function HorizontalShelf({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollByPage = (dir: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollBy({
+      left: dir * Math.max(360, el.clientWidth * 0.78),
+      behavior: "smooth",
+    });
+  };
+
+  return (
+    <section className="space-y-3.5">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-[20px] font-bold tracking-[-0.025em]">{title}</h2>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => scrollByPage(-1)}
+            aria-label={`向左滑动${title}`}
+            className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollByPage(1)}
+            aria-label={`向右滑动${title}`}
+            className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={scrollerRef}
+        className="am-shelf-scroll flex gap-5 overflow-x-auto pb-2 snap-x snap-mandatory scroll-pl-1"
+      >
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function PlaylistShelfCard({
+  playlist,
+  subtitle,
+  onOpen,
+}: {
+  playlist: PlaylistSummary;
+  subtitle: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group w-[184px] shrink-0 snap-start text-left cursor-pointer"
+    >
+      <div className="relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.36)] mb-2.5">
+        <img
+          src={resizeCover(playlist.coverImgUrl, 400)}
+          alt={playlist.name}
+          loading="lazy"
+          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.035]"
+        />
+        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-end p-3">
+          <span
+            className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
+            style={{
+              backgroundColor: "rgba(250, 35, 59, 0.92)",
+              transitionTimingFunction: "var(--ease-apple)",
+            }}
+          >
+            <AmPlayIcon className="w-4 h-4 ml-0.5" />
+          </span>
+        </div>
+      </div>
+      <div className="text-[13.5px] font-medium leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors duration-150">
+        {playlist.name}
+      </div>
+      <div
+        className="text-[12px] mt-0.5 truncate tabular-nums"
+        style={{ color: "var(--text-secondary)" }}
+      >
+        {subtitle}
+      </div>
+    </button>
+  );
+}
 
 export function DiscoverView() {
   const user = useAuthStore((s) => s.user);
@@ -21,7 +139,7 @@ export function DiscoverView() {
 
   if (initializing) {
     return (
-      <div className="h-full flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
+      <div className="h-[60vh] flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
         <Loader2 className="w-5 h-5 animate-spin" />
         <span>正在读取账号状态…</span>
       </div>
@@ -30,20 +148,23 @@ export function DiscoverView() {
 
   if (!user) {
     return (
-      <div className="max-w-[680px] mx-auto pt-20 px-6 text-center">
+      <div className="max-w-[640px] mx-auto pt-24 px-6 text-center">
         <div
-          className="w-16 h-16 rounded-2xl mx-auto mb-6 flex items-center justify-center shadow-lg"
+          className="w-[68px] h-[68px] rounded-[18px] mx-auto mb-6 flex items-center justify-center"
           style={{
-            background: "linear-gradient(145deg, #fa485f 0%, #fa243c 100%)",
+            background:
+              "linear-gradient(150deg, #ff546b 0%, #fa233b 62%, #d8162d 100%)",
+            boxShadow:
+              "inset 0 1px 0 rgba(255,255,255,0.4), 0 18px 36px -10px rgba(250,35,59,0.5)",
           }}
         >
           <Sparkles className="w-8 h-8 text-white" />
         </div>
-        <h1 className="text-[32px] font-bold tracking-[-0.03em]">
+        <h1 className="text-[34px] font-bold tracking-[-0.032em] leading-tight">
           欢迎使用 Music Lite
         </h1>
         <p
-          className="mt-3 text-[15px] leading-relaxed max-w-[460px] mx-auto"
+          className="mt-3 text-[15px] leading-relaxed max-w-[440px] mx-auto"
           style={{ color: "var(--text-secondary)" }}
         >
           登录你的网易云音乐账号，即可同步个人歌单、每日推荐、私人 FM 与 SVIP
@@ -53,8 +174,13 @@ export function DiscoverView() {
           <button
             type="button"
             onClick={() => setLoginOpen(true)}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-[14.5px] font-semibold text-white shadow-md hover:opacity-95 transition-opacity duration-150"
-            style={{ backgroundColor: "var(--accent)" }}
+            className="am-pressable inline-flex items-center gap-2 px-7 h-[44px] rounded-full text-[14.5px] font-semibold text-white cursor-pointer"
+            style={{
+              background:
+                "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+              boxShadow:
+                "inset 0 1px 0 rgba(255,255,255,0.28), 0 12px 24px -8px rgba(250,35,59,0.55)",
+            }}
           >
             <LogIn className="w-4 h-4" />
             <span>扫码登录网易云音乐</span>
@@ -67,23 +193,27 @@ export function DiscoverView() {
   const today = new Date();
   const dateLabel = `${today.getMonth() + 1} 月 ${today.getDate()} 日`;
   const dailyCover = dailySongs[0]?.album.picUrl;
+  const fmCover = dailySongs[1]?.album.picUrl ?? dailyCover;
 
   return (
-    <div className="px-8 py-6 max-w-[1320px] mx-auto space-y-10">
-      {/* Header */}
+    <div className="px-8 pt-2 pb-6 max-w-[1360px] mx-auto space-y-10">
+      {/* Apple Music Editorial Masthead */}
       <div
-        className="flex items-end justify-between pb-4"
+        className="flex items-end justify-between pb-3.5"
         style={{ borderBottom: "1px solid var(--border-subtle)" }}
       >
-        <h1 className="text-[32px] font-bold tracking-[-0.03em] leading-none">
+        <h1 className="text-[34px] font-bold tracking-[-0.035em] leading-none">
           现在就听
         </h1>
         <button
           type="button"
           onClick={() => void refreshAccountData()}
           disabled={discoverLoading}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium hover:bg-[var(--bg-hover)] transition-colors duration-150 disabled:opacity-50"
-          style={{ color: "var(--text-secondary)" }}
+          className="am-pressable inline-flex items-center gap-1.5 px-3.5 h-[32px] rounded-full text-[12.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            color: "var(--text-secondary)",
+          }}
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${discoverLoading ? "animate-spin" : ""}`}
@@ -92,172 +222,147 @@ export function DiscoverView() {
         </button>
       </div>
 
-      {/* Featured Cards: Daily Songs + Personal FM */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Daily Recommendation Editorial Card */}
-        <div
-          onClick={() => setRoute({ kind: "daily" })}
-          className="group relative h-[196px] rounded-2xl overflow-hidden cursor-pointer flex items-end p-6 shadow-sm"
-          style={{ backgroundColor: "var(--bg-card)" }}
-        >
-          {dailyCover ? (
-            <img
-              src={resizeCover(dailyCover, 500)}
-              alt=""
-              className="absolute inset-0 w-full h-full object-cover scale-105 group-hover:scale-110 transition-transform duration-500"
-            />
-          ) : null}
+      {/* Apple Music Editorial Featured Showcase */}
+      <section className="space-y-3.5">
+        <h2 className="text-[20px] font-bold tracking-[-0.025em] px-1">
+          为你精选
+        </h2>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Daily Recommendation Showcase Card */}
           <div
-            className="absolute inset-0"
+            onClick={() => setRoute({ kind: "daily" })}
+            className="group relative h-[228px] rounded-[18px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
+            style={{ backgroundColor: "var(--bg-card)" }}
+          >
+            {dailyCover && (
+              <img
+                src={resizeCover(dailyCover, 600)}
+                alt=""
+                className="absolute inset-0 w-full h-full object-cover scale-[1.03] group-hover:scale-[1.08] transition-transform duration-500"
+                style={{ transitionTimingFunction: "var(--ease-apple)" }}
+              />
+            )}
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(155deg, rgba(250,35,59,0.52) 0%, rgba(28,16,24,0.34) 48%, rgba(12,12,16,0.88) 100%)",
+              }}
+            />
+
+            {/* Floating Bottom Info Band */}
+            <div className="relative z-10 px-6 pb-5 pt-10 flex items-end justify-between gap-4 text-white">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-white/80 mb-1">
+                  {dateLabel}每日更新
+                </div>
+                <h3 className="text-[26px] font-bold tracking-[-0.028em] leading-tight">
+                  每日歌曲推荐
+                </h3>
+                <p className="text-[13px] text-white/75 mt-1 tabular-nums">
+                  今日为你精选 {dailySongs.length} 首合拍好歌
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (dailySongs.length > 0) {
+                    playTrackList(dailySongs, 0, false);
+                  }
+                }}
+                aria-label="播放每日推荐"
+                className="am-pressable w-11 h-11 rounded-full bg-white/92 text-[#fa233b] flex items-center justify-center shrink-0 shadow-[0_8px_22px_rgba(0,0,0,0.35)] hover:bg-white cursor-pointer"
+              >
+                <AmPlayIcon className="w-5 h-5 ml-0.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Personal FM Showcase Card */}
+          <div
+            onClick={() => {
+              setRoute({ kind: "fm" });
+              void startPersonalFm();
+            }}
+            className="group relative h-[228px] rounded-[18px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
             style={{
               background:
-                "linear-gradient(135deg, rgba(250,36,60,0.72) 0%, rgba(20,20,26,0.82) 100%)",
+                "linear-gradient(135deg, #272730 0%, #17171d 52%, #4a1929 100%)",
             }}
-          />
-          <div className="relative z-10 flex items-end justify-between w-full gap-4 text-white">
-            <div className="min-w-0">
-              <div className="text-[13px] font-medium text-white/80 mb-1">
-                {dateLabel}，根据你的听歌口味每日更新
-              </div>
-              <h2 className="text-[26px] font-bold tracking-[-0.025em]">
-                每日歌曲推荐
-              </h2>
-              <p className="text-[13px] text-white/75 mt-1 tabular-nums">
-                今日为你精选 {dailySongs.length} 首歌曲
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (dailySongs.length > 0) {
-                  playTrackList(dailySongs, 0, false);
-                }
-              }}
-              aria-label="播放每日推荐"
-              className="w-12 h-12 rounded-full bg-white text-[#fa243c] flex items-center justify-center shrink-0 shadow-lg hover:scale-105 transition-transform duration-150"
-            >
-              <Play className="w-5 h-5 ml-0.5" fill="currentColor" />
-            </button>
-          </div>
-        </div>
-
-        {/* Personal FM Card */}
-        <div
-          onClick={() => {
-            setRoute({ kind: "fm" });
-            void startPersonalFm();
-          }}
-          className="group relative h-[196px] rounded-2xl overflow-hidden cursor-pointer flex items-end p-6 shadow-sm"
-          style={{
-            background:
-              "linear-gradient(135deg, #27272c 0%, #16161a 55%, #3c1824 100%)",
-          }}
-        >
-          <div className="relative z-10 flex items-end justify-between w-full gap-4 text-white">
-            <div>
-              <div className="text-[13px] font-medium text-white/70 mb-1">
-                漫游电台，持续发现合拍好歌
-              </div>
-              <h2 className="text-[26px] font-bold tracking-[-0.025em]">
-                私人 FM
-              </h2>
-              <p className="text-[13px] text-white/70 mt-1">
-                点击立即开启不间断个性化推荐电台
-              </p>
-            </div>
+          >
+            {fmCover && (
+              <img
+                src={resizeCover(fmCover, 500)}
+                alt=""
+                className="absolute inset-0 w-full h-full object-cover opacity-35 blur-md scale-110 group-hover:scale-115 transition-transform duration-500"
+                style={{ transitionTimingFunction: "var(--ease-apple)" }}
+              />
+            )}
             <div
-              className="w-12 h-12 rounded-full flex items-center justify-center shrink-0 shadow-lg group-hover:scale-105 transition-transform duration-150"
-              style={{ backgroundColor: "#fa2d48" }}
-            >
-              <Radio className="w-5 h-5 text-white" />
+              className="absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(155deg, rgba(24,24,30,0.32) 0%, rgba(16,16,22,0.55) 48%, rgba(12,12,16,0.9) 100%)",
+              }}
+            />
+
+            <div className="relative z-10 px-6 pb-5 pt-10 flex items-end justify-between gap-4 text-white">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-white/75 mb-1">
+                  专属漫游电台
+                </div>
+                <h3 className="text-[26px] font-bold tracking-[-0.028em] leading-tight">
+                  私人 FM
+                </h3>
+                <p className="text-[13px] text-white/75 mt-1">
+                  不间断发现与你听歌口味契合的新曲目
+                </p>
+              </div>
+              <div
+                className="am-pressable w-11 h-11 rounded-full flex items-center justify-center shrink-0 shadow-[0_8px_22px_rgba(250,35,59,0.45)]"
+                style={{
+                  background:
+                    "linear-gradient(180deg, #ff475f 0%, #fa233b 100%)",
+                }}
+              >
+                <Radio className="w-5 h-5 text-white" />
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Recommended Playlists Grid */}
+      {/* Recommended Playlists Horizontal Shelf */}
       {recommendPlaylists.length > 0 && (
-        <section className="space-y-4">
-          <h2 className="text-[19px] font-bold tracking-[-0.02em]">
-            为你推荐的歌单
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-5">
-            {recommendPlaylists.slice(0, 10).map((pl) => (
-              <button
-                key={pl.id}
-                type="button"
-                onClick={() => setRoute({ kind: "playlist", id: pl.id })}
-                className="group text-left focus:outline-none"
-              >
-                <div className="relative aspect-square rounded-xl overflow-hidden bg-[var(--bg-card)] shadow-[0_6px_20px_-8px_rgba(0,0,0,0.28)] mb-2.5">
-                  <img
-                    src={resizeCover(pl.coverImgUrl, 400)}
-                    alt={pl.name}
-                    loading="lazy"
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                  />
-                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-200 flex items-end justify-end p-3">
-                    <span
-                      className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-lg"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    >
-                      <Play className="w-4 h-4 ml-0.5" fill="currentColor" />
-                    </span>
-                  </div>
-                </div>
-                <div className="text-[13.5px] font-medium leading-snug line-clamp-2">
-                  {pl.name}
-                </div>
-                <div
-                  className="text-[12px] mt-0.5 truncate"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  {pl.playCount > 0
-                    ? `${formatPlayCount(pl.playCount)} 次播放`
-                    : pl.creatorName}
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
+        <HorizontalShelf title="为你推荐的歌单">
+          {recommendPlaylists.slice(0, 14).map((pl) => (
+            <PlaylistShelfCard
+              key={pl.id}
+              playlist={pl}
+              subtitle={
+                pl.playCount > 0
+                  ? `${formatPlayCount(pl.playCount)} 次播放`
+                  : pl.creatorName
+              }
+              onOpen={() => setRoute({ kind: "playlist", id: pl.id })}
+            />
+          ))}
+        </HorizontalShelf>
       )}
 
-      {/* Recent / User Playlists Quick Shelf */}
+      {/* User Playlists Horizontal Shelf */}
       {playlists.length > 0 && (
-        <section className="space-y-4">
-          <h2 className="text-[19px] font-bold tracking-[-0.02em]">
-            我的歌单
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-5">
-            {playlists.slice(0, 10).map((pl) => (
-              <button
-                key={pl.id}
-                type="button"
-                onClick={() => setRoute({ kind: "playlist", id: pl.id })}
-                className="group text-left focus:outline-none"
-              >
-                <div className="relative aspect-square rounded-xl overflow-hidden bg-[var(--bg-card)] shadow-[0_6px_20px_-8px_rgba(0,0,0,0.24)] mb-2.5">
-                  <img
-                    src={resizeCover(pl.coverImgUrl, 400)}
-                    alt={pl.name}
-                    loading="lazy"
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                  />
-                </div>
-                <div className="text-[13.5px] font-medium leading-snug line-clamp-2">
-                  {pl.name}
-                </div>
-                <div
-                  className="text-[12px] mt-0.5 tabular-nums"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  {pl.trackCount} 首歌曲
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
+        <HorizontalShelf title="我的歌单">
+          {playlists.slice(0, 14).map((pl) => (
+            <PlaylistShelfCard
+              key={pl.id}
+              playlist={pl}
+              subtitle={`${pl.trackCount} 首歌曲`}
+              onOpen={() => setRoute({ kind: "playlist", id: pl.id })}
+            />
+          ))}
+        </HorizontalShelf>
       )}
     </div>
   );

@@ -6,49 +6,134 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
     "PingFang SC", "Segoe UI Variable", "Microsoft YaHei UI", system-ui, sans-serif;
 
-  /* Apple Music macOS / Web Light Tokens */
+  /* Gradient interpolation helper (Modern Web Guidance) */
+  --in-oklab: ;
+
+  /* Motion & Apple Spring Tokens */
+  --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring-fallback: cubic-bezier(0.34, 1.4, 0.64, 1);
+
+  /* =====================================================================
+   * Apple Music macOS 26 (Tahoe) Light Tokens
+   * ===================================================================== */
   --bg-window-light: #ffffff;
-  --bg-sidebar-light: #f5f5f7;
-  --bg-elevated-light: rgba(255, 255, 255, 0.86);
-  --bg-card-light: #f5f5f7;
-  --bg-hover-light: rgba(0, 0, 0, 0.045);
-  --bg-active-light: rgba(250, 36, 60, 0.11);
+  --bg-canvas-subtle-light: #f5f5f7;
+  --bg-card-light: #f4f4f6;
+  --bg-hover-light: rgba(0, 0, 0, 0.048);
+  --bg-zebra-light: rgba(0, 0, 0, 0.022);
+  --bg-active-light: rgba(250, 35, 59, 0.11);
   --bg-input-light: rgba(0, 0, 0, 0.055);
-  --border-subtle-light: rgba(0, 0, 0, 0.08);
+  --border-subtle-light: rgba(0, 0, 0, 0.075);
+  --window-edge-light: rgba(0, 0, 0, 0.14);
   --text-primary-light: #1d1d1f;
-  --text-secondary-light: #6e6e73;
-  --text-tertiary-light: #86868b;
-  --accent-light: #fa243c;
-  --accent-hover-light: #e01d34;
-  --scrollbar-thumb-light: rgba(0, 0, 0, 0.24);
+  --text-secondary-light: #5c5c63;
+  --text-tertiary-light: #82828a;
+  --accent-light: #fa233b;
+  --accent-hover-light: #e31b32;
+  --scrollbar-thumb-light: rgba(0, 0, 0, 0.22);
   --scrollbar-track-light: transparent;
 
-  /* Apple Music macOS / Web Dark Tokens */
-  --bg-window-dark: #1f1f1f;
-  --bg-sidebar-dark: #252527;
-  --bg-elevated-dark: rgba(38, 38, 41, 0.88);
-  --bg-card-dark: #2a2a2d;
-  --bg-hover-dark: rgba(255, 255, 255, 0.065);
-  --bg-active-dark: rgba(250, 45, 72, 0.18);
-  --bg-input-dark: rgba(255, 255, 255, 0.08);
-  --border-subtle-dark: rgba(255, 255, 255, 0.09);
+  /*
+   * Liquid Glass Sheer Tints (Light) — calibrated per liquidglass.dev:
+   * Keep tints airy (18%-38%) so the SVG lens refraction, chroma fringe, and
+   * blue-channel directional specular rim stay luminous instead of flat frosted paint.
+   */
+  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.38);
+  --lg-dock-tint-light: rgba(255, 255, 255, 0.26);
+  --lg-pill-tint-light: rgba(255, 255, 255, 0.28);
+  --lg-drawer-tint-light: rgba(250, 250, 253, 0.44);
+  --lg-menu-tint-light: rgba(252, 252, 255, 0.56);
+  --lg-reduced-bg-light: rgba(246, 246, 249, 0.96);
+
+  /* Ultra-delicate edge hairline so clear glass reads cleanly even on pure white canvas */
+  --lg-hairline-light: rgba(0, 0, 0, 0.07);
+  --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
+
+  /* Internal inset controls inside Liquid Glass (zero nested backdrop-filter) */
+  --lg-inset-bg-light: rgba(0, 0, 0, 0.045);
+  --lg-inset-bg-hover-light: rgba(0, 0, 0, 0.085);
+  --lg-inset-border-light: rgba(0, 0, 0, 0.065);
+  --lg-sidebar-active-bg-light: rgba(250, 35, 59, 0.12);
+  --lg-sidebar-active-border-light: rgba(250, 35, 59, 0.16);
+
+  --lg-shadow-sidebar-light:
+    0 12px 34px -10px rgba(0, 0, 0, 0.12),
+    0 2px 8px -2px rgba(0, 0, 0, 0.06),
+    0 0 0 0.5px var(--lg-hairline-light);
+  --lg-shadow-dock-light:
+    0 18px 46px -10px rgba(0, 0, 0, 0.16),
+    0 4px 14px -4px rgba(0, 0, 0, 0.08),
+    0 0 0 0.5px var(--lg-hairline-light);
+  --lg-shadow-pill-light:
+    0 8px 22px -6px rgba(0, 0, 0, 0.12),
+    0 2px 6px -2px rgba(0, 0, 0, 0.06),
+    0 0 0 0.5px var(--lg-hairline-light);
+  --ambient-aura-opacity-light: 0.22;
+
+  /* =====================================================================
+   * Apple Music macOS 26 (Tahoe) Dark Tokens
+   * ===================================================================== */
+  --bg-window-dark: #141416;
+  --bg-canvas-subtle-dark: #1c1c1f;
+  --bg-card-dark: #222226;
+  --bg-hover-dark: rgba(255, 255, 255, 0.07);
+  --bg-zebra-dark: rgba(255, 255, 255, 0.024);
+  --bg-active-dark: rgba(250, 45, 72, 0.19);
+  --bg-input-dark: rgba(255, 255, 255, 0.085);
+  --border-subtle-dark: rgba(255, 255, 255, 0.085);
+  --window-edge-dark: rgba(255, 255, 255, 0.14);
   --text-primary-dark: #f5f5f7;
-  --text-secondary-dark: #98989d;
-  --text-tertiary-dark: #6e6e73;
+  --text-secondary-dark: #a0a0a8;
+  --text-tertiary-dark: #72727b;
   --accent-dark: #fa2d48;
-  --accent-hover-dark: #ff455e;
-  --scrollbar-thumb-dark: rgba(255, 255, 255, 0.26);
+  --accent-hover-dark: #ff4760;
+  --scrollbar-thumb-dark: rgba(255, 255, 255, 0.24);
   --scrollbar-track-dark: transparent;
 
-  /* Resolved Semantic Tokens (light-dark() with media fallback) */
+  /* Liquid Glass Sheer Tints (Dark) — ~26%-44% so SVG rim light & refraction pop clearly */
+  --lg-sidebar-tint-dark: rgba(26, 26, 32, 0.42);
+  --lg-dock-tint-dark: rgba(24, 24, 30, 0.32);
+  --lg-pill-tint-dark: rgba(28, 28, 35, 0.30);
+  --lg-drawer-tint-dark: rgba(24, 24, 30, 0.48);
+  --lg-menu-tint-dark: rgba(28, 28, 34, 0.58);
+  --lg-reduced-bg-dark: rgba(30, 30, 34, 0.96);
+
+  --lg-hairline-dark: rgba(0, 0, 0, 0.48);
+  --lg-inner-rim-dark: rgba(255, 255, 255, 0.11);
+
+  --lg-inset-bg-dark: rgba(255, 255, 255, 0.075);
+  --lg-inset-bg-hover-dark: rgba(255, 255, 255, 0.13);
+  --lg-inset-border-dark: rgba(255, 255, 255, 0.10);
+  --lg-sidebar-active-bg-dark: rgba(250, 45, 72, 0.22);
+  --lg-sidebar-active-border-dark: rgba(255, 120, 138, 0.26);
+
+  --lg-shadow-sidebar-dark:
+    0 18px 44px -10px rgba(0, 0, 0, 0.62),
+    0 4px 14px -4px rgba(0, 0, 0, 0.38),
+    0 0 0 0.5px var(--lg-hairline-dark);
+  --lg-shadow-dock-dark:
+    0 24px 56px -10px rgba(0, 0, 0, 0.72),
+    0 6px 18px -4px rgba(0, 0, 0, 0.44),
+    0 0 0 0.5px var(--lg-hairline-dark);
+  --lg-shadow-pill-dark:
+    0 10px 28px -6px rgba(0, 0, 0, 0.56),
+    0 2px 8px -2px rgba(0, 0, 0, 0.34),
+    0 0 0 0.5px var(--lg-hairline-dark);
+  --ambient-aura-opacity-dark: 0.32;
+
+  /* =====================================================================
+   * Resolved Semantic Tokens
+   * ===================================================================== */
   --bg-window: var(--bg-window-light);
-  --bg-sidebar: var(--bg-sidebar-light);
-  --bg-elevated: var(--bg-elevated-light);
+  --bg-sidebar: var(--lg-sidebar-tint-light);
+  --bg-elevated: var(--lg-dock-tint-light);
   --bg-card: var(--bg-card-light);
   --bg-hover: var(--bg-hover-light);
+  --bg-zebra: var(--bg-zebra-light);
   --bg-active: var(--bg-active-light);
   --bg-input: var(--bg-input-light);
   --border-subtle: var(--border-subtle-light);
+  --window-edge: var(--window-edge-light);
   --text-primary: var(--text-primary-light);
   --text-secondary: var(--text-secondary-light);
   --text-tertiary: var(--text-tertiary-light);
@@ -57,15 +142,34 @@
   --scrollbar-thumb: var(--scrollbar-thumb-light);
   --scrollbar-track: var(--scrollbar-track-light);
 
+  --lg-sidebar-tint: var(--lg-sidebar-tint-light);
+  --lg-dock-tint: var(--lg-dock-tint-light);
+  --lg-pill-tint: var(--lg-pill-tint-light);
+  --lg-drawer-tint: var(--lg-drawer-tint-light);
+  --lg-menu-tint: var(--lg-menu-tint-light);
+  --lg-reduced-bg: var(--lg-reduced-bg-light);
+  --lg-inner-rim: var(--lg-inner-rim-light);
+  --lg-inset-bg: var(--lg-inset-bg-light);
+  --lg-inset-bg-hover: var(--lg-inset-bg-hover-light);
+  --lg-inset-border: var(--lg-inset-border-light);
+  --lg-sidebar-active-bg: var(--lg-sidebar-active-bg-light);
+  --lg-sidebar-active-border: var(--lg-sidebar-active-border-light);
+  --lg-shadow-sidebar: var(--lg-shadow-sidebar-light);
+  --lg-shadow-dock: var(--lg-shadow-dock-light);
+  --lg-shadow-pill: var(--lg-shadow-pill-light);
+  --ambient-aura-opacity: var(--ambient-aura-opacity-light);
+
   @media (prefers-color-scheme: dark) {
     --bg-window: var(--bg-window-dark);
-    --bg-sidebar: var(--bg-sidebar-dark);
-    --bg-elevated: var(--bg-elevated-dark);
+    --bg-sidebar: var(--lg-sidebar-tint-dark);
+    --bg-elevated: var(--lg-dock-tint-dark);
     --bg-card: var(--bg-card-dark);
     --bg-hover: var(--bg-hover-dark);
+    --bg-zebra: var(--bg-zebra-dark);
     --bg-active: var(--bg-active-dark);
     --bg-input: var(--bg-input-dark);
     --border-subtle: var(--border-subtle-dark);
+    --window-edge: var(--window-edge-dark);
     --text-primary: var(--text-primary-dark);
     --text-secondary: var(--text-secondary-dark);
     --text-tertiary: var(--text-tertiary-dark);
@@ -73,17 +177,36 @@
     --accent-hover: var(--accent-hover-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
     --scrollbar-track: var(--scrollbar-track-dark);
+
+    --lg-sidebar-tint: var(--lg-sidebar-tint-dark);
+    --lg-dock-tint: var(--lg-dock-tint-dark);
+    --lg-pill-tint: var(--lg-pill-tint-dark);
+    --lg-drawer-tint: var(--lg-drawer-tint-dark);
+    --lg-menu-tint: var(--lg-menu-tint-dark);
+    --lg-reduced-bg: var(--lg-reduced-bg-dark);
+    --lg-inner-rim: var(--lg-inner-rim-dark);
+    --lg-inset-bg: var(--lg-inset-bg-dark);
+    --lg-inset-bg-hover: var(--lg-inset-bg-hover-dark);
+    --lg-inset-border: var(--lg-inset-border-dark);
+    --lg-sidebar-active-bg: var(--lg-sidebar-active-bg-dark);
+    --lg-sidebar-active-border: var(--lg-sidebar-active-border-dark);
+    --lg-shadow-sidebar: var(--lg-shadow-sidebar-dark);
+    --lg-shadow-dock: var(--lg-shadow-dock-dark);
+    --lg-shadow-pill: var(--lg-shadow-pill-dark);
+    --ambient-aura-opacity: var(--ambient-aura-opacity-dark);
   }
 
   @supports (color: light-dark(white, black)) {
     --bg-window: light-dark(var(--bg-window-light), var(--bg-window-dark));
-    --bg-sidebar: light-dark(var(--bg-sidebar-light), var(--bg-sidebar-dark));
-    --bg-elevated: light-dark(var(--bg-elevated-light), var(--bg-elevated-dark));
+    --bg-sidebar: light-dark(var(--lg-sidebar-tint-light), var(--lg-sidebar-tint-dark));
+    --bg-elevated: light-dark(var(--lg-dock-tint-light), var(--lg-dock-tint-dark));
     --bg-card: light-dark(var(--bg-card-light), var(--bg-card-dark));
     --bg-hover: light-dark(var(--bg-hover-light), var(--bg-hover-dark));
+    --bg-zebra: light-dark(var(--bg-zebra-light), var(--bg-zebra-dark));
     --bg-active: light-dark(var(--bg-active-light), var(--bg-active-dark));
     --bg-input: light-dark(var(--bg-input-light), var(--bg-input-dark));
     --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
+    --window-edge: light-dark(var(--window-edge-light), var(--window-edge-dark));
     --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
     --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
     --text-tertiary: light-dark(var(--text-tertiary-light), var(--text-tertiary-dark));
@@ -91,17 +214,44 @@
     --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
     --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+
+    --lg-sidebar-tint: light-dark(var(--lg-sidebar-tint-light), var(--lg-sidebar-tint-dark));
+    --lg-dock-tint: light-dark(var(--lg-dock-tint-light), var(--lg-dock-tint-dark));
+    --lg-pill-tint: light-dark(var(--lg-pill-tint-light), var(--lg-pill-tint-dark));
+    --lg-drawer-tint: light-dark(var(--lg-drawer-tint-light), var(--lg-drawer-tint-dark));
+    --lg-menu-tint: light-dark(var(--lg-menu-tint-light), var(--lg-menu-tint-dark));
+    --lg-reduced-bg: light-dark(var(--lg-reduced-bg-light), var(--lg-reduced-bg-dark));
+    --lg-inner-rim: light-dark(var(--lg-inner-rim-light), var(--lg-inner-rim-dark));
+    --lg-inset-bg: light-dark(var(--lg-inset-bg-light), var(--lg-inset-bg-dark));
+    --lg-inset-bg-hover: light-dark(var(--lg-inset-bg-hover-light), var(--lg-inset-bg-hover-dark));
+    --lg-inset-border: light-dark(var(--lg-inset-border-light), var(--lg-inset-border-dark));
+    --lg-sidebar-active-bg: light-dark(var(--lg-sidebar-active-bg-light), var(--lg-sidebar-active-bg-dark));
+    --lg-sidebar-active-border: light-dark(var(--lg-sidebar-active-border-light), var(--lg-sidebar-active-border-dark));
   }
 
   accent-color: var(--accent);
 }
 
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
+}
+
 :root[data-theme="light"] {
   color-scheme: light;
+  --lg-shadow-sidebar: var(--lg-shadow-sidebar-light);
+  --lg-shadow-dock: var(--lg-shadow-dock-light);
+  --lg-shadow-pill: var(--lg-shadow-pill-light);
+  --ambient-aura-opacity: var(--ambient-aura-opacity-light);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --lg-shadow-sidebar: var(--lg-shadow-sidebar-dark);
+  --lg-shadow-dock: var(--lg-shadow-dock-dark);
+  --lg-shadow-pill: var(--lg-shadow-pill-dark);
+  --ambient-aura-opacity: var(--ambient-aura-opacity-dark);
 }
 
 html,
@@ -112,11 +262,17 @@ body,
   padding: 0;
   overflow: hidden;
   font-family: var(--font-sans);
-  background-color: var(--bg-window);
+  background-color: transparent;
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   user-select: none;
+}
+
+/* Accessible keyboard focus ring (Modern Web Guidance) */
+:where(button, a, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Standard scrollbar styling (Modern Web Guidance) */
@@ -146,18 +302,227 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Frosted surfaces */
+/* Hide horizontal scrollbar on Apple Music card shelves (buttons + wheel/trackpad drive scroll) */
+.am-shelf-scroll {
+  scrollbar-width: none;
+}
+.am-shelf-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* =========================================================================
+ * Liquid Glass Surface Stack (powered by liquidglass.dev createGlass engine)
+ * ========================================================================= */
+.lg-host {
+  position: relative;
+  isolation: isolate;
+}
+
+.lg-body-stack {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.lg-body-shadow,
+.lg-body-tint {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.lg-body-glass {
+  position: absolute;
+  pointer-events: none;
+  transform: translateZ(0);
+  will-change: backdrop-filter;
+}
+
+/* Pure GPU press-squish for compact Liquid Glass pills (zero per-frame PNG rebuilds) */
+.lg-press-squish {
+  transition: transform 180ms var(--ease-apple);
+}
+.lg-press-squish:active {
+  transform: scaleX(1.035) scaleY(0.955);
+}
+
+/* Directional -120° Fresnel specular rim for Tier-2 GPU frosted panels (matches SVG rim lighting) */
+.lg-frosted-rim::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.1) 34%,
+    rgba(255, 255, 255, 0.04) 68%,
+    rgba(255, 255, 255, 0.18) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.lg-shadow-sidebar {
+  box-shadow: var(--lg-shadow-sidebar);
+}
+
+.lg-shadow-dock,
+.lg-shadow-drawer,
+.lg-shadow-menu {
+  box-shadow: var(--lg-shadow-dock);
+}
+
+.lg-shadow-pill {
+  box-shadow: var(--lg-shadow-pill);
+}
+
+/* Sheer readability tint + whisper-thin inner edge (lets SVG blue-channel specular rim dominate) */
+.lg-body-tint {
+  box-shadow: inset 0 0 0 0.5px var(--lg-inner-rim);
+  transition: background-color 200ms var(--ease-apple);
+}
+
+.lg-tint-sidebar {
+  background: var(--lg-sidebar-tint);
+}
+
+.lg-tint-dock {
+  background: var(--lg-dock-tint);
+}
+
+.lg-tint-pill {
+  background: var(--lg-pill-tint);
+}
+
+.lg-tint-drawer {
+  background: var(--lg-drawer-tint);
+}
+
+.lg-tint-menu {
+  background: var(--lg-menu-tint);
+}
+
+.lg-host[data-lg-reduced="true"] .lg-body-tint {
+  background: var(--lg-reduced-bg);
+}
+
+/* Top header soft progressive fade (NO backdrop-filter -> zero nesting conflicts) */
+.am-header-scrim {
+  background: linear-gradient(
+    to bottom var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 82%, transparent) 0%,
+    color-mix(in oklab, var(--bg-window) 42%, transparent) 58%,
+    transparent 100%
+  );
+  transition: opacity 220ms var(--ease-apple);
+}
+
+/* Bottom subtle edge whisper (kept extra light so album covers refract brightly through the dock) */
+.am-bottom-veil {
+  background: linear-gradient(
+    to top var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 34%, transparent) 0%,
+    transparent 100%
+  );
+}
+
+/* Tactile Apple press feedback */
+.am-pressable {
+  transition:
+    transform 160ms var(--ease-apple),
+    background-color 160ms ease-out,
+    color 160ms ease-out,
+    opacity 160ms ease-out;
+}
+
+.am-pressable:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+/* Heart elastic pop on like */
+@keyframes am-heart-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.28); }
+  65% { transform: scale(0.92); }
+  100% { transform: scale(1); }
+}
+
+.am-heart-pop {
+  animation: am-heart-pop 340ms var(--ease-spring-fallback);
+  animation-timing-function: linear(0, 0.42 14%, 1.12 36%, 0.96 60%, 1.02 80%, 1);
+}
+
+/* Gentle route transition */
+@keyframes am-route-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.am-route-stage {
+  animation: am-route-enter 200ms var(--ease-apple) both;
+}
+
+@keyframes am-menu-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.am-menu-pop {
+  animation: am-menu-pop 180ms var(--ease-spring-fallback) both;
+  animation-timing-function: linear(0, 0.45 15%, 1.04 42%, 0.99 72%, 1);
+}
+
+@keyframes am-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.am-toast-in {
+  animation: am-toast-in 240ms var(--ease-spring-fallback) both;
+  animation-timing-function: linear(0, 0.48 16%, 1.05 42%, 0.99 74%, 1);
+}
+
+/* Legacy fallback class kept for dialogs/popovers until Step 4 refactor */
 .am-glass {
-  background: var(--bg-elevated);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  background: var(--lg-menu-tint);
+  backdrop-filter: blur(20px) saturate(185%);
+  -webkit-backdrop-filter: blur(20px) saturate(185%);
 }
 
 /* Native Modal Dialogs (Modern Web Guidance) */
 dialog.am-dialog {
   padding: 0;
   border: 1px solid var(--border-subtle);
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--bg-window);
   color: var(--text-primary);
   box-shadow: 0 28px 64px -16px rgba(0, 0, 0, 0.42);
@@ -172,7 +537,7 @@ dialog.am-dialog:modal {
 
 dialog.am-dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(10px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -207,26 +572,17 @@ dialog.am-dialog::backdrop {
 }
 
 .am-lyric-line {
-  opacity: 0.32;
-  transform: scale(0.96);
   transform-origin: left center;
-  filter: blur(0.6px);
   transition:
-    opacity 460ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 460ms cubic-bezier(0.16, 1, 0.3, 1),
-    filter 460ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 420ms var(--ease-apple),
+    transform 420ms var(--ease-apple),
+    filter 420ms var(--ease-apple),
+    background-color 160ms ease-out;
 }
 
 .am-lyric-line:hover {
-  opacity: 0.72;
-  filter: blur(0px);
-}
-
-.am-lyric-line.is-active {
-  opacity: 1;
-  transform: scale(1);
-  filter: blur(0px);
-  text-shadow: 0 2px 24px rgba(255, 255, 255, 0.22);
+  opacity: 0.92 !important;
+  filter: blur(0px) !important;
 }
 
 /* Playing mini equalizer bars */
@@ -243,7 +599,14 @@ dialog.am-dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .am-lyric-line,
   .am-lyrics-backdrop,
-  .am-eq-bar {
+  .am-eq-bar,
+  .am-route-stage,
+  .am-menu-pop,
+  .am-toast-in,
+  .am-heart-pop,
+  .am-pressable,
+  .lg-body-tint,
+  .am-header-scrim {
     animation: none !important;
     transition: none !important;
   }

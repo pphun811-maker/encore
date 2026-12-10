@@ -19,6 +19,8 @@ export function SettingsDialog() {
   const setOpen = useUiStore((s) => s.setSettingsOpen);
   const settings = useUiStore((s) => s.settings);
   const updateSettings = useUiStore((s) => s.updateSettings);
+  const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const setReducedTransparency = useUiStore((s) => s.setReducedTransparency);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
 
@@ -299,6 +301,25 @@ export function SettingsDialog() {
 
         {/* Window close & lyrics preferences */}
         <section className="space-y-4 pt-1">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-[13.5px] font-medium">降低液态玻璃透明度</div>
+              <div
+                className="text-[12px]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                关闭液态玻璃边缘折射并提高面板不透明度，增强文字对比度
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={reducedTransparency}
+              onChange={(e) => setReducedTransparency(e.target.checked)}
+              aria-label="降低液态玻璃透明度"
+              className="w-4 h-4 cursor-pointer"
+            />
+          </div>
+
           <div className="flex items-center justify-between">
             <div>
               <div className="text-[13.5px] font-medium">显示歌词翻译</div>

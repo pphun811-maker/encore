@@ -13,10 +13,33 @@ interface ToastMessage {
   text: string;
 }
 
+const REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
+const MAX_HISTORY = 40;
+
+function readReducedTransparency(): boolean {
+  try {
+    return window.localStorage.getItem(REDUCED_TRANSPARENCY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function routesEqual(a: ActiveRoute, b: ActiveRoute): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "playlist" && b.kind === "playlist") return a.id === b.id;
+  if (a.kind === "artist" && b.kind === "artist") return a.id === b.id;
+  if (a.kind === "album" && b.kind === "album") return a.id === b.id;
+  if (a.kind === "search" && b.kind === "search") return a.keyword === b.keyword;
+  return true;
+}
+
 interface UiState {
   route: ActiveRoute;
+  history: ActiveRoute[];
+  historyIndex: number;
   searchInput: string;
   settings: AppSettings;
+  reducedTransparency: boolean;
   queueOpen: boolean;
   lyricsOpen: boolean;
   loginOpen: boolean;
@@ -26,10 +49,13 @@ interface UiState {
   toast: ToastMessage | null;
 
   setRoute: (route: ActiveRoute) => void;
+  goBack: () => void;
+  goForward: () => void;
   setSearchInput: (value: string) => void;
   submitSearch: (keyword: string) => void;
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  setReducedTransparency: (enabled: boolean) => void;
   setQueueOpen: (open: boolean) => void;
   toggleQueue: () => void;
   setLyricsOpen: (open: boolean) => void;
@@ -55,6 +81,8 @@ export function applyThemeToDocument(mode: ThemeMode): void {
 
 export const useUiStore = create<UiState>((set, get) => ({
   route: { kind: "discover" },
+  history: [{ kind: "discover" }],
+  historyIndex: 0,
   searchInput: "",
   settings: {
     theme: "system",
@@ -63,6 +91,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     closeToTray: true,
     showLyricTranslation: true,
   },
+  reducedTransparency: readReducedTransparency(),
   queueOpen: false,
   lyricsOpen: false,
   loginOpen: false,
@@ -71,16 +100,55 @@ export const useUiStore = create<UiState>((set, get) => ({
   contextMenu: null,
   toast: null,
 
-  setRoute: (route) => set({ route, lyricsOpen: false, contextMenu: null }),
+  setRoute: (route) =>
+    set((state) => {
+      if (routesEqual(state.route, route)) {
+        return { lyricsOpen: false, contextMenu: null };
+      }
+      const truncated = state.history.slice(0, state.historyIndex + 1);
+      const nextHistory = [...truncated, route].slice(-MAX_HISTORY);
+      return {
+        route,
+        history: nextHistory,
+        historyIndex: nextHistory.length - 1,
+        lyricsOpen: false,
+        contextMenu: null,
+      };
+    }),
+
+  goBack: () =>
+    set((state) => {
+      if (state.historyIndex <= 0) return state;
+      const nextIndex = state.historyIndex - 1;
+      const nextRoute = state.history[nextIndex];
+      return {
+        route: nextRoute,
+        historyIndex: nextIndex,
+        lyricsOpen: false,
+        contextMenu: null,
+      };
+    }),
+
+  goForward: () =>
+    set((state) => {
+      if (state.historyIndex >= state.history.length - 1) return state;
+      const nextIndex = state.historyIndex + 1;
+      const nextRoute = state.history[nextIndex];
+      return {
+        route: nextRoute,
+        historyIndex: nextIndex,
+        lyricsOpen: false,
+        contextMenu: null,
+      };
+    }),
+
   setSearchInput: (searchInput) => set({ searchInput }),
+
   submitSearch: (keyword) => {
     const trimmed = keyword.trim();
     if (!trimmed) return;
-    set({
-      searchInput: trimmed,
-      route: { kind: "search", keyword: trimmed },
-      lyricsOpen: false,
-    });
+    set({ searchInput: trimmed });
+    get().setRoute({ kind: "search", keyword: trimmed });
   },
 
   loadSettings: async () => {
@@ -105,6 +173,18 @@ export const useUiStore = create<UiState>((set, get) => ({
         get().showToast(`保存设置失败: ${String(err)}`);
       }
     }
+  },
+
+  setReducedTransparency: (reducedTransparency) => {
+    try {
+      window.localStorage.setItem(
+        REDUCED_TRANSPARENCY_KEY,
+        reducedTransparency ? "1" : "0",
+      );
+    } catch {
+      // Ignore storage failures
+    }
+    set({ reducedTransparency });
   },
 
   setQueueOpen: (queueOpen) => set({ queueOpen }),

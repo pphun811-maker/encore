@@ -1,0 +1,111 @@
+import { useAuthStore } from "../store/useAuthStore";
+import { usePlayerStore } from "../store/usePlayerStore";
+import type { PlaylistSummary, Track } from "../types/music";
+
+function svgCover(c1: string, c2: string, c3: string, label: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+    <defs>
+      <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${c1}"/>
+        <stop offset="52%" stop-color="${c2}"/>
+        <stop offset="100%" stop-color="${c3}"/>
+      </linearGradient>
+      <radialGradient id="r" cx="72%" cy="28%" r="55%">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.48"/>
+        <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="400" height="400" fill="url(#g)"/>
+    <circle cx="290" cy="110" r="140" fill="url(#r)"/>
+    <circle cx="110" cy="295" r="110" fill="${c1}" fill-opacity="0.45"/>
+    <text x="32" y="352" fill="#ffffff" fill-opacity="0.92" font-family="system-ui,sans-serif" font-size="36" font-weight="700">${label}</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/**
+ * Dev-only browser preview fixture (`?preview=1` outside Tauri).
+ * Never runs in Tauri or production builds (tree-shaken behind import.meta.env.DEV).
+ */
+export function hydrateDevPreview(): void {
+  const covers = [
+    svgCover("#ff375f", "#ff9f0a", "#5e5ce6", "MIDNIGHT"),
+    svgCover("#0a84ff", "#30d158", "#00c7be", "AURORA"),
+    svgCover("#bf5af2", "#ff2d55", "#ff9f0a", "VELVET"),
+    svgCover("#32ade6", "#5856d6", "#ff375f", "HORIZON"),
+    svgCover("#ff9f0a", "#ff3b30", "#af52de", "SOLSTICE"),
+    svgCover("#30d158", "#00c7be", "#0a84ff", "DRIFT"),
+    svgCover("#ff2d55", "#5856d6", "#1c1c1e", "NOCTURNE"),
+    svgCover("#ffd60a", "#ff375f", "#bf5af2", "PRISM"),
+    svgCover("#64d2ff", "#0a84ff", "#5e5ce6", "OCEAN"),
+    svgCover("#ff6961", "#ff9f0a", "#30d158", "BLOOM"),
+  ];
+
+  const tracks: Track[] = covers.map((picUrl, idx) => ({
+    id: 900001 + idx,
+    name: [
+      "Midnight City Lights",
+      "Aurora Over Pacific",
+      "Velvet Echoes",
+      "Horizon Line",
+      "Summer Solstice",
+      "Coastal Drift",
+      "Nocturne in Glass",
+      "Prism Reflections",
+      "Deep Ocean Pulse",
+      "Neon Bloom",
+    ][idx],
+    artists: [{ id: 8001 + idx, name: ["Luna Park", "Koji Sato", "Mira Chen", "Solstice"][idx % 4] }],
+    album: { id: 7001 + idx, name: `Liquid Sessions Vol.${idx + 1}`, picUrl },
+    durationMs: (195 + idx * 17) * 1000,
+    fee: 8,
+    reason: idx % 2 === 0 ? "根据你的红心偏好推荐" : undefined,
+  }));
+
+  const playlists: PlaylistSummary[] = covers.map((coverImgUrl, idx) => ({
+    id: 600001 + idx,
+    name: [
+      "我喜欢的音乐",
+      "深夜液态合成器",
+      "海风与 City Pop",
+      "苹果风极简纯音",
+      "无损发烧试音碟",
+      "晨间咖啡爵士",
+      "午夜霓虹节拍",
+      "雨天独立民谣",
+      "电影原声精选",
+      "空间音频沉浸感",
+    ][idx],
+    coverImgUrl,
+    trackCount: 32 + idx * 14,
+    playCount: 185000 + idx * 94000,
+    creatorId: 1001,
+    creatorName: "Music Lite",
+    subscribed: idx >= 4,
+    specialType: idx === 0 ? 5 : 0,
+  }));
+
+  useAuthStore.setState({
+    initializing: false,
+    user: {
+      userId: 1001,
+      nickname: "Apple Music Preview",
+      avatarUrl: covers[0],
+      vipType: 11,
+      signature: "Liquid Glass Preview",
+    },
+    playlists,
+    dailySongs: tracks,
+    recommendPlaylists: playlists.slice(1),
+    likedIds: new Set([tracks[0].id, tracks[2].id]),
+  });
+
+  usePlayerStore.setState({
+    hydrated: true,
+    queue: tracks,
+    currentIndex: 0,
+    isPlaying: true,
+    currentTime: 74,
+    duration: tracks[0].durationMs / 1000,
+  });
+}

@@ -1,8 +1,8 @@
 # HANDOFF-1
 Phase: 1
 Status: in-progress
-Updated: 2026-12-10 17:32 +08:00
-Updated-by: Antigravity
+Updated: 2026-12-10 19:36 +08:00
+Updated-by: Antigravity (Gemini 4 Neon)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量网易云音乐客户端（Music Lite），接入用户自己的网易云 SVIP 账号，采用 Apple Music（macOS / Web 版）视觉风格，解决官方客户端内存与性能占用过高的问题。
@@ -34,9 +34,24 @@ Updated-by: Antigravity
   - 滑块与悬浮反馈：`AmSlider` 移除悬浮/拖动圆点，改为纯细胶囊展开；全站移除所有链接 `hover:underline`，统一改为纯颜色高亮反馈。
   - 艺人页重构：`ArtistView` 改为顶部「歌曲 / 专辑（带数量）/ 歌手详情」标签切换（后端同步解析 `artist.alias` 并拉取 60 张专辑），明确不做 MV 和相似歌手页。
   - 右键菜单体系：`App.tsx` 全局屏蔽空白区浏览器默认右键菜单（保留输入框原生复制粘贴）；新增 `TrackContextMenu.tsx` 为 `TrackList` 和 `QueueDrawer` 歌曲行提供自定义右键菜单（立即播放、下一首播放、喜欢/取消喜欢、收藏到歌单、查看艺人/专辑、复制歌名与艺人、从队列移除）。
+- **Apple Music macOS 26 液态玻璃重构 · 第 1、2 步（壳层与底层原语）**：
+  - 安装 `liquid-glass-web`（`gentpan/liquidglass`）Skill，将官方零依赖引擎直接集成至 `src/lib/liquid-glass.js` + `src/lib/liquid-glass.d.ts`（替换手写位移贴图）；基于 `createGlass` + `createSpring` 重写 `src/components/LiquidGlass.tsx`，采用官方 3 层架构（独立阴影层 + `mode: 'backdrop'` / `clip: true` SVG `objectBoundingBox` 折射层 + 低不透明度透光 tint 层），低模糊（`1.5–4px`）保留真实边缘透镜弯折、三通道微色散（`chroma`）与 SVG 蓝通道 `-120°` 方向性 Fresnel 高光边，顶部导航/窗口控制胶囊支持按压弹性压扁（`pressSquish`），零嵌套 `backdrop-filter`。
+  - 重构 `src/index.css` 浅/深双主题 Apple Music macOS 26 透光 tint、阴影、弹簧动效与渐进遮罩；`useUiStore.ts` 新增导航历史栈（`goBack` / `goForward`，支持 `Alt+←/→`、鼠标侧键与 `Ctrl+K` 聚焦搜索）及「降低液态玻璃透明度」开关（同步接入 `SettingsDialog.tsx`）。
+  - 重构核心壳层：`Sidebar.tsx` 改为离边 `10px`、`22px` 圆角悬浮液态玻璃面板（歌单项显示迷你封面缩略图）；`TitleBar.tsx` 去硬分割线，改为透明吸顶顶栏 + 独立按压弹性液态玻璃导航/标题/窗口控制胶囊，并将顶栏滚轮事件透传至 `<main>`；`PlayerBar.tsx` 改为以右侧主内容区居中的底部悬浮液态玻璃播放岛（`24px` 圆角），`AmSlider.tsx` 升级为拖动松手提交 + 悬浮时间预览气泡（保留无圆点胶囊约束），`<main>` 统一留出顶部 `58px` / 底部 `118px` 安全留白；`QueueDrawer.tsx` 同步对齐悬浮液态玻璃几何位置；另新增开发态专用 `?preview=1` 预览夹具（`src/lib/devPreview.ts`，生产构建自动剔除）并修复 `resizeCover` 对 `data:`/`blob:` URL 误拼参数的问题。
+- **Apple Music macOS 26 液态玻璃重构 · 第 3、4 步（主视图、沉浸歌词与浮层交互）**：
+  - `src/vite-env.d.ts` 补齐 Vite 客户端类型定义；`TrackList.tsx` 改用 Apple Music 柔和斑马纹（`--bg-zebra`）去密分割线，悬停直接在 `42px` 圆角封面上展示播放/暂停罩（播放态展示跳动声波），右侧新增 `...` 快捷按钮直连右键菜单，并在专辑页自动隐藏冗余专辑列（`hideAlbum`）。
+  - 重构全套主视图：`DiscoverView.tsx` 升级为 Apple Music 编辑精选双卡画廊 + 带左右翻页圆钮的横向滑动歌单货架；`PlaylistView.tsx`、`AlbumView.tsx`、`DailySongsView.tsx`、`ArtistView.tsx`（保留「歌曲 / 专辑 / 歌手详情」标签，不做 MV 与相似歌手）统一改为顶边无缝渐隐环境光 + 封面同色系漫反射投影 + 胶囊圆角操作按钮；`PersonalFmView.tsx` 升级为居中大封面漫反射舞台；`SearchView.tsx` 升级为胶囊分段切换与统一卡片样式。
+  - 重构沉浸歌词页：`src/lib/coverPalette.ts` 实现 `crossOrigin="anonymous"` 封面 4 色提取并内置 CORS 拦截静默降级调色板；`src/components/FluidMeshBackdrop.tsx` 以低分 `<canvas>` 动态流光网格叠加真实模糊专辑底图，确保即使 CDN 拦截 CORS 仍呈现真实封面色相、永不黑屏；`LyricsOverlay.tsx` 接入 `liquid-glass.js` 的固定步长 `createSpring` 驱动物理弹簧滚动、距离阶梯景深模糊、手动滚轮即时接管与「回到当前句」胶囊、翻译开关/窗口缩放无抖动重对齐，以及平滑展开/收起过渡。
+  - 浮层体验统一：`TrackContextMenu.tsx` 升级为带迷你封面头信息、方向键导航与弹性弹出动效的液态玻璃菜单；`QueueDrawer.tsx` 增加平滑滑入/滑出并区隔「正在播放 / 接下来播放 / 历史队列」；`Toast.tsx` 改为悬浮于播放岛正上方的液态玻璃胶囊提示。
+- **Liquid Glass 帧率深度优化**：
+  - 实查 Chromium `backdrop-filter: url(#svg)` 性能瓶颈并拆解 `@ybouane/liquidglass` 源码（确认其基于 `html-to-image` 截屏 + WebGL，对外部跨域网易云封面与动态高频列表存在截屏开销与跨域风险，因此优先优化原生实时 SVG 分层渲染）。
+  - `LiquidGlass.tsx` 与 `liquid-glass.js` 实施**分层降载**：① 仅对真正压在滚动内容上方的紧凑浮层（底部播放岛、顶部胶囊、右键菜单）启用单通道 SVG 折射（关闭 `chroma` 将 12 节点滤镜图砍至单次 `feDisplacementMap` + 方向性高光；关闭 SVG 内软件 `feGaussianBlur`，改走 Chromium 硬件 `backdropPrefix` 前置微模糊；`mapScale` 降至 `0.75–1`；Blink 下跳过 WebKit 专用 `settle` 二次重绘；胶囊按压改用纯 GPU `transform` 不再每帧重建 PNG 位移贴图）；② 占像素最大且背后无滚动内容的 `Sidebar`（`248×900`）与 `QueueDrawer`（`346×700`）切至 Tier-2 原生 GPU 硬件毛玻璃 + 同源 `-120°` CSS Fresnel 方向高光边（`.lg-frosted-rim`）。
+  - 辅助渲染减负：`PlayerBar.tsx` 抽离独立 `PlayerScrubber` 隔离播放进度高频重渲染；各视图 Hero 顶部环境光与封面投影改用 `64px` 缩略图 + 轻量 `blur(24px)` + `contain: strict`；`FluidMeshBackdrop.tsx` 降至 `96×96` 画布并限帧 `30fps`。
+  - **细节精修**：移除 `LyricsOverlay.tsx` 右上角收起按钮，改由顶部居中白条承担点击收起（加大热区与悬停展开反馈）；开放歌单名/创建者/简介、专辑名/简介、艺人名/别名/简介、沉浸播放页及私人 FM 歌曲名的 `select-text` 选中复制，并在 `App.tsx` 放行文本选区时的原生右键复制；将 `src-tauri/tauri.conf.json` 切为 `"transparent": true` + `"shadow": false`，`App.tsx` 外壳改用 `28px` 大圆角（最大化时自动切回 `0px`），与 `Sidebar`（`20px` 圆角 + `8px` 边距 = 严格 `28px` 同心弧）、`TitleBar` 胶囊（`999px` 全圆角 + `11px` 边距 = `28px` 同心弧）、`PlayerBar`（`24px` 圆角）及 `QueueDrawer`（`20px`）保持 macOS 26 大圆角同心对齐。
+  - **GitHub 私有仓库**：新建私有仓库 `https://github.com/pphun811-maker/music-lite` 并绑定 `origin` 推送 `main` 分支。
 
 ## 已验证
-- `pnpm build`（`tsc && vite build`）：零 TypeScript 错误通过，生产包仅 `38.8 kB` CSS（`7.8 kB` gzip）+ `334.4 kB` JS（`96.3 kB` gzip）。
+- `pnpm build`（`tsc && vite build`）：Liquid Glass 帧率深度优化后零错误通过（2.56s）；全站正则检查确认 0 处 UI `·` 分隔符、0 处 `hover:underline`、0 处 `transition-all`、0 处嵌套 `backdrop-blur`。
 - `cargo test`（`src-tauri`）：3/3 单元测试通过（`weapi`、`eapi`、`parse_byte_range`），零警告。
 - `cargo test --lib -- --ignored live_qr_and_search`：针对真实 `music.163.com` 线上实测通过（0.75s），确认 `eapi` 二维码生成、`eapi` 搜索（`/api/cloudsearch/pc`）、`eapi` 歌词拉取、`artist_detail`（艺人详情+热门歌曲+专辑列表）与 `album_detail`（专辑详情+曲目）均正常工作。
 - `cargo build`（`src-tauri`）：完成 Windows 桌面可执行文件 `music-lite.exe` 完整编译链接。
@@ -53,6 +68,6 @@ Updated-by: Antigravity
 - **已配置国内 Cargo/Rustup 镜像**（USTC，`C:\Users\uu03\.cargo\config.toml` 与用户环境变量 `RUSTUP_DIST_SERVER` / `RUSTUP_UPDATE_ROOT`），C 盘如吃紧可设 `CARGO_TARGET_DIR` 到 E 盘。
 
 ## 下一步
-1. **UI 大改（重要，交由后续专门负责 UI 的环节/agent 执行）**：用户计划后续对整体界面 UI 进行大改，当前轮次不再继续做大规模视觉重构；后续接手改 UI 时请保持现有功能链路与“界面禁用 `·`（曲名/歌手/专辑等原始数据豁免）”规则。
+1. 在 Tauri 客户端（`pnpm tauri dev`）实机验收第 3、4 步全部视觉与交互：横向歌单货架、歌单/专辑/艺人/日推/私人 FM/搜索页、斑马纹 `TrackList` 封面悬停播放、沉浸歌词流光背景（含网易云真实封面 CORS 表现）与弹簧滚动/翻译切换/手动滚轮、液态玻璃右键菜单与待播抽屉；如有细节微调需求再做定向精修。
 2. 在 `e:\music-lite` 运行 `pnpm tauri dev` 实测新修复的滑块流畅度、Apple Music 原生按键、点击艺人/专辑跳转，以及任务管理器内存与 CPU 占用。
 3. 验收无误后运行 `pnpm tauri build` 打出 Windows 安装包（NSIS / MSI）或单文件分发版。

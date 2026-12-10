@@ -1,0 +1,70 @@
+export interface GlassOptics {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  radius?: number;
+  refraction?: number;
+  bezel?: number;
+  curvature?: number;
+  ior?: number;
+  invert?: boolean;
+  chroma?: number;
+  blur?: number;
+  specular?: number;
+  specularWidth?: number;
+  lightAngle?: number;
+  mapScale?: number;
+}
+
+export interface GlassOptions extends GlassOptics {
+  mode?: "content" | "backdrop";
+  fit?: boolean;
+  clip?: boolean;
+  fallback?: string;
+  /** Optional native GPU CSS backdrop-filter prefix before url(#...) in Chromium */
+  backdropPrefix?: string;
+  sync?: boolean;
+  hidden?: boolean;
+}
+
+export interface GlassController {
+  update(next?: GlassOptics & { hidden?: boolean }): void;
+  flush(): void;
+  readonly params: Required<GlassOptics>;
+  readonly filterId: string;
+  destroy(): void;
+}
+
+export interface SpringOptions {
+  stiffness?: number;
+  damping?: number;
+  mass?: number;
+}
+
+export interface SpringController {
+  set(next: number, opts?: { immediate?: boolean }): void;
+  readonly value: number;
+  readonly target: number;
+  stop(): void;
+}
+
+export const DEFAULTS: Readonly<Required<GlassOptics>>;
+export const engine: "blink" | "webkit" | "gecko" | "unknown";
+export const reducedMotion: { readonly matches: boolean };
+
+export function renderLensMap(
+  options?: GlassOptics,
+  scale?: number,
+): { canvas: HTMLCanvasElement; width: number; height: number; scale: number };
+
+export function createGlass(
+  target: HTMLElement,
+  options?: GlassOptions,
+): GlassController;
+
+export function createSpring(
+  initial: number,
+  onUpdate: (value: number, velocity: number) => void,
+  options?: SpringOptions,
+): SpringController;

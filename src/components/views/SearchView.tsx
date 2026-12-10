@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Loader2, Play } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { formatPlayCount, resizeCover } from "../../lib/format";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { useUiStore } from "../../store/useUiStore";
 import type { SearchResult } from "../../types/music";
+import { AmPlayIcon } from "../AppleMusicIcons";
 import { TrackList } from "../TrackList";
 
 interface SearchViewProps {
@@ -46,17 +47,17 @@ export function SearchView({ keyword }: SearchViewProps) {
   }, [keyword]);
 
   return (
-    <div className="px-8 py-6 max-w-[1320px] mx-auto space-y-6">
+    <div className="px-8 pt-2 pb-6 max-w-[1360px] mx-auto space-y-6">
       <div
-        className="flex flex-wrap items-center justify-between gap-4 pb-4"
+        className="flex flex-wrap items-center justify-between gap-4 pb-3.5"
         style={{ borderBottom: "1px solid var(--border-subtle)" }}
       >
-        <h1 className="text-[28px] font-bold tracking-[-0.025em]">
+        <h1 className="text-[30px] font-bold tracking-[-0.03em]">
           搜索「{keyword}」
         </h1>
 
         <div
-          className="inline-grid grid-cols-2 p-1 rounded-lg"
+          className="inline-grid grid-cols-2 p-1 rounded-full"
           style={{ backgroundColor: "var(--bg-input)" }}
           role="tablist"
         >
@@ -65,7 +66,7 @@ export function SearchView({ keyword }: SearchViewProps) {
             role="tab"
             aria-selected={tab === "songs"}
             onClick={() => setTab("songs")}
-            className={`px-4 py-1 text-[13px] font-medium rounded-md transition-colors duration-150 ${
+            className={`px-5 h-[30px] text-[13px] font-semibold rounded-full transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
               tab === "songs"
                 ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
                 : "text-[var(--text-secondary)]"
@@ -78,7 +79,7 @@ export function SearchView({ keyword }: SearchViewProps) {
             role="tab"
             aria-selected={tab === "playlists"}
             onClick={() => setTab("playlists")}
-            className={`px-4 py-1 text-[13px] font-medium rounded-md transition-colors duration-150 ${
+            className={`px-5 h-[30px] text-[13px] font-semibold rounded-full transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
               tab === "playlists"
                 ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
                 : "text-[var(--text-secondary)]"
@@ -105,31 +106,31 @@ export function SearchView({ keyword }: SearchViewProps) {
           未找到相关歌单
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-6">
           {result.playlists.map((pl) => (
             <button
               key={pl.id}
               type="button"
               onClick={() => setRoute({ kind: "playlist", id: pl.id })}
-              className="group text-left focus:outline-none"
+              className="group text-left cursor-pointer"
             >
-              <div className="relative aspect-square rounded-xl overflow-hidden bg-[var(--bg-card)] shadow-sm mb-2.5">
+              <div className="relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
                 <img
                   src={resizeCover(pl.coverImgUrl, 400)}
                   alt={pl.name}
                   loading="lazy"
-                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                  className="w-full h-full object-cover group-hover:scale-[1.035] transition-transform duration-300"
                 />
-                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-200 flex items-end justify-end p-3">
+                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-end p-3">
                   <span
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-opacity duration-200 shadow-lg"
-                    style={{ backgroundColor: "var(--accent)" }}
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-lg"
+                    style={{ backgroundColor: "rgba(250, 35, 59, 0.92)" }}
                   >
-                    <Play className="w-4 h-4 ml-0.5" fill="currentColor" />
+                    <AmPlayIcon className="w-4 h-4 ml-0.5" />
                   </span>
                 </div>
               </div>
-              <div className="text-[13.5px] font-medium line-clamp-2">
+              <div className="text-[13.5px] font-medium line-clamp-2 group-hover:text-[var(--accent)] transition-colors duration-150">
                 {pl.name}
               </div>
               <div

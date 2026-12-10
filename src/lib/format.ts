@@ -41,6 +41,7 @@ export function formatArtists(track: Track | null | undefined): string {
 
 export function resizeCover(url: string | undefined, size = 300): string {
   if (!url) return "";
+  if (url.startsWith("data:") || url.startsWith("blob:")) return url;
   const safe = url.startsWith("http://") ? `https://${url.slice(7)}` : url;
   if (safe.includes("?param=")) return safe;
   return `${safe}?param=${size}y${size}`;

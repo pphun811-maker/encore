@@ -1,21 +1,29 @@
-import { Heart, ListPlus, Play, Plus } from "lucide-react";
+import { Heart, ListPlus, MoreHorizontal, Plus } from "lucide-react";
 import { formatDuration, resizeCover } from "../lib/format";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import type { Track } from "../types/music";
+import { AmPauseIcon, AmPlayIcon } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
 
 interface TrackListProps {
   tracks: Track[];
   showReason?: boolean;
+  /** Hide the Album column on AlbumView where every track belongs to the same album */
+  hideAlbum?: boolean;
 }
 
-export function TrackList({ tracks, showReason = false }: TrackListProps) {
+export function TrackList({
+  tracks,
+  showReason = false,
+  hideAlbum = false,
+}: TrackListProps) {
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
   const playNextInQueue = usePlayerStore((s) => s.playNextInQueue);
 
   const likedIds = useAuthStore((s) => s.likedIds);
@@ -37,11 +45,15 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
     );
   }
 
+  const gridCols = hideAlbum
+    ? "grid-cols-[36px_minmax(0,1fr)_148px]"
+    : "grid-cols-[36px_minmax(0,1.45fr)_minmax(0,0.85fr)_148px]";
+
   return (
-    <div className="w-full">
-      {/* Header Row */}
+    <div className="w-full select-none">
+      {/* Subtle Apple Music Column Header */}
       <div
-        className="grid grid-cols-[42px_minmax(0,1.4fr)_minmax(0,0.8fr)_132px] gap-3 px-4 py-2 text-[12px] font-medium"
+        className={`grid ${gridCols} gap-3 px-3.5 py-2 text-[12px] font-medium mb-1`}
         style={{
           color: "var(--text-tertiary)",
           borderBottom: "1px solid var(--border-subtle)",
@@ -49,15 +61,23 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
       >
         <div className="text-center">#</div>
         <div>歌曲</div>
-        <div className="truncate">专辑</div>
+        {!hideAlbum && <div className="truncate">专辑</div>}
         <div className="text-right pr-2">时长</div>
       </div>
 
-      {/* Rows */}
-      <div className="divide-y divide-[var(--border-subtle)]/50">
+      {/* Apple Music Zebra Rows (no heavy dividers, artwork hover play mask) */}
+      <div className="space-y-0.5">
         {tracks.map((track, idx) => {
           const isCurrent = track.id === activeTrackId;
           const liked = likedIds.has(track.id);
+
+          const handlePlayClick = () => {
+            if (isCurrent) {
+              togglePlay();
+            } else {
+              playTrackList(tracks, idx, false);
+            }
+          };
 
           return (
             <div
@@ -74,76 +94,78 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
                   trackIndex: idx,
                 });
               }}
-              className={`group grid grid-cols-[42px_minmax(0,1.4fr)_minmax(0,0.8fr)_132px] gap-3 items-center px-4 h-[54px] rounded-lg transition-colors duration-150 ${
+              className={`group grid ${gridCols} gap-3 items-center px-3.5 h-[56px] rounded-[10px] transition-colors duration-150 ${
                 isCurrent
                   ? "bg-[var(--bg-active)]"
-                  : "hover:bg-[var(--bg-hover)]"
+                  : "even:bg-[var(--bg-zebra)] hover:bg-[var(--bg-hover)]"
               }`}
             >
-              {/* Index / Play button / Equalizer */}
+              {/* Track Index */}
               <div className="flex items-center justify-center">
-                {isCurrent && isPlaying ? (
-                  <div
-                    className="flex items-end gap-[2px] h-3.5 group-hover:hidden"
-                    aria-label="正在播放"
-                  >
-                    <span
-                      className="w-[3px] h-full rounded-full am-eq-bar"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        animationDelay: "0ms",
-                      }}
-                    />
-                    <span
-                      className="w-[3px] h-full rounded-full am-eq-bar"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        animationDelay: "220ms",
-                      }}
-                    />
-                    <span
-                      className="w-[3px] h-full rounded-full am-eq-bar"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        animationDelay: "420ms",
-                      }}
-                    />
-                  </div>
-                ) : (
-                  <span
-                    className="text-[12.5px] tabular-nums group-hover:hidden"
-                    style={{
-                      color: isCurrent
-                        ? "var(--accent)"
-                        : "var(--text-tertiary)",
-                    }}
-                  >
-                    {idx + 1}
-                  </span>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => playTrackList(tracks, idx, false)}
-                  aria-label={`播放 ${track.name}`}
-                  className="hidden group-hover:flex items-center justify-center w-7 h-7 rounded-full"
-                  style={{ color: "var(--accent)" }}
+                <span
+                  className="text-[12.5px] font-medium tabular-nums"
+                  style={{
+                    color: isCurrent
+                      ? "var(--accent)"
+                      : "var(--text-tertiary)",
+                  }}
                 >
-                  <Play className="w-3.5 h-3.5 ml-0.5" fill="currentColor" />
-                </button>
+                  {idx + 1}
+                </span>
               </div>
 
-              {/* Cover + Title + Artist */}
+              {/* Cover (with direct hover play / equalizer overlay) + Title + Artist */}
               <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src={resizeCover(track.album.picUrl, 100)}
-                  alt=""
-                  loading="lazy"
-                  className="w-10 h-10 rounded-[6px] object-cover shrink-0 bg-[var(--bg-card)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
-                />
+                <button
+                  type="button"
+                  onClick={handlePlayClick}
+                  aria-label={
+                    isCurrent && isPlaying
+                      ? `暂停 ${track.name}`
+                      : `播放 ${track.name}`
+                  }
+                  className="am-pressable relative w-[42px] h-[42px] rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.22)] cursor-pointer"
+                >
+                  <img
+                    src={resizeCover(track.album.picUrl, 100)}
+                    alt=""
+                    loading="lazy"
+                    className="w-full h-full object-cover"
+                  />
+
+                  {/* Playing equalizer mask (visible when active & not hovered) */}
+                  {isCurrent && isPlaying && (
+                    <div className="absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150">
+                      <div className="flex items-end gap-[2.5px] h-3.5">
+                        <span
+                          className="w-[3px] h-full rounded-full bg-white am-eq-bar"
+                          style={{ animationDelay: "0ms" }}
+                        />
+                        <span
+                          className="w-[3px] h-full rounded-full bg-white am-eq-bar"
+                          style={{ animationDelay: "220ms" }}
+                        />
+                        <span
+                          className="w-[3px] h-full rounded-full bg-white am-eq-bar"
+                          style={{ animationDelay: "420ms" }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Hover play/pause overlay directly over artwork (Apple Music signature) */}
+                  <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+                    {isCurrent && isPlaying ? (
+                      <AmPauseIcon className="w-4 h-4" />
+                    ) : (
+                      <AmPlayIcon className="w-4 h-4 ml-0.5" />
+                    )}
+                  </div>
+                </button>
+
                 <div className="min-w-0 flex-1">
                   <div
-                    className="text-[14px] font-medium truncate"
+                    className="text-[14px] font-medium tracking-[-0.01em] truncate leading-snug"
                     style={{
                       color: isCurrent
                         ? "var(--accent)"
@@ -153,7 +175,7 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
                     {track.name}
                   </div>
                   <div
-                    className="text-[12.5px] truncate flex items-center gap-2"
+                    className="text-[12.5px] truncate flex items-center gap-2 mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
                     <ArtistLinks
@@ -173,36 +195,38 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
               </div>
 
               {/* Album (clickable to AlbumView) */}
-              <div
-                className="text-[13px] truncate"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {track.album.id > 0 ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setRoute({ kind: "album", id: track.album.id });
-                    }}
-                    className="max-w-full truncate text-left hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
-                  >
-                    {track.album.name}
-                  </button>
-                ) : (
-                  <span>{track.album.name}</span>
-                )}
-              </div>
+              {!hideAlbum && (
+                <div
+                  className="text-[13px] truncate"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {track.album.id > 0 ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRoute({ kind: "album", id: track.album.id });
+                      }}
+                      className="max-w-full truncate text-left hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+                    >
+                      {track.album.name}
+                    </button>
+                  ) : (
+                    <span>{track.album.name}</span>
+                  )}
+                </div>
+              )}
 
-              {/* Actions + Duration */}
-              <div className="flex items-center justify-end gap-1">
+              {/* Actions + More Menu + Duration */}
+              <div className="flex items-center justify-end gap-0.5">
                 <button
                   type="button"
                   onClick={() => void toggleLike(track.id)}
                   aria-label={liked ? "取消喜欢" : "喜欢"}
-                  className={`p-1.5 rounded-md transition-opacity duration-150 hover:bg-[var(--bg-hover)] ${
+                  className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer ${
                     liked
                       ? "opacity-100"
-                      : "opacity-0 group-hover:opacity-100"
+                      : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                   }`}
                   style={{
                     color: liked ? "var(--accent)" : "var(--text-secondary)",
@@ -218,7 +242,7 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
                   onClick={() => playNextInQueue(track)}
                   aria-label="下一首播放"
                   title="下一首播放"
-                  className="p-1.5 rounded-md opacity-0 group-hover:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)]"
+                  className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ color: "var(--text-secondary)" }}
                 >
                   <ListPlus className="w-3.5 h-3.5" />
@@ -228,13 +252,33 @@ export function TrackList({ tracks, showReason = false }: TrackListProps) {
                   onClick={() => setAddToPlaylistTrack(track)}
                   aria-label="收藏到歌单"
                   title="收藏到歌单"
-                  className="p-1.5 rounded-md opacity-0 group-hover:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)]"
+                  className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ color: "var(--text-secondary)" }}
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    openTrackMenu({
+                      x: rect.right,
+                      y: rect.bottom + 4,
+                      track,
+                      tracks,
+                      trackIndex: idx,
+                    });
+                  }}
+                  aria-label="更多操作"
+                  title="更多操作"
+                  className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                </button>
                 <span
-                  className="text-[12.5px] tabular-nums w-11 text-right pr-1"
+                  className="text-[12.5px] tabular-nums w-10 text-right pr-1"
                   style={{ color: "var(--text-tertiary)" }}
                 >
                   {formatDuration(track.durationMs)}
