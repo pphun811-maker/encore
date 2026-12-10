@@ -6,17 +6,20 @@ interface AmMarqueeProps {
   style?: CSSProperties;
   /** Center text when it fits without overflowing (Apple Music LCD style) */
   centered?: boolean;
+  /** Run continuous scroll animation only when actively playing & visible/focused */
+  active?: boolean;
 }
 
 /**
  * Apple Music-authentic edge-faded marquee for overflowing track titles.
- * Renders plain static text with zero animation overhead whenever text fits.
+ * Renders plain static text with zero animation overhead whenever text fits or is inactive.
  */
 export function AmMarquee({
   text,
   className = "",
   style,
   centered = false,
+  active = true,
 }: AmMarqueeProps) {
   const outerRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLSpanElement | null>(null);
@@ -43,8 +46,9 @@ export function AmMarquee({
   }, [text]);
 
   const isOverflowing = overflowPx > 0;
+  const shouldAnimate = isOverflowing && active;
   // Calm Apple reading speed (~26 px/s) plus start/end rest dwell
-  const durationSec = isOverflowing
+  const durationSec = shouldAnimate
     ? Math.max(7.5, Math.min(22, overflowPx / 26 + 5.2))
     : 0;
 
@@ -64,10 +68,10 @@ export function AmMarquee({
         ref={innerRef}
         key={`${text}-${overflowPx}`}
         className={`inline-block whitespace-nowrap ${
-          isOverflowing ? "am-marquee-run" : ""
+          shouldAnimate ? "am-marquee-run" : ""
         }`}
         style={
-          isOverflowing
+          shouldAnimate
             ? ({
                 "--am-marquee-shift": `-${overflowPx + 14}px`,
                 "--am-marquee-dur": `${durationSec.toFixed(2)}s`,

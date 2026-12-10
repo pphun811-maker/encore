@@ -26,6 +26,7 @@ import { PlaylistView } from "./components/views/PlaylistView";
 import { SearchView } from "./components/views/SearchView";
 import { LocalMusicView } from "./components/views/LocalMusicView";
 import { useAudioEngine } from "./hooks/useAudioEngine";
+import { useWindowActivity } from "./hooks/useWindowActivity";
 import { resizeCover } from "./lib/format";
 import { isTauriRuntime } from "./lib/tauri";
 import { useAuthStore } from "./store/useAuthStore";
@@ -37,17 +38,30 @@ export function App() {
   const loadSettings = useUiStore((s) => s.loadSettings);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const routeAmbient = useUiStore((s) => s.routeAmbient);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
 
   const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
+  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
 
   const { audioRef, handlers } = useAudioEngine();
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const [mainScrolled, setMainScrolled] = useState(false);
   const [heroScrolled, setHeroScrolled] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
+  const [lyricsCovering, setLyricsCovering] = useState(false);
+
+  // Once the opaque LyricsOverlay finishes entering (300ms), hide the underlying workspace
+  // so Chromium skips painting/compositing LiquidGlass SVG filters & blur layers behind it.
+  useEffect(() => {
+    if (lyricsOpen && currentTrack) {
+      const timer = window.setTimeout(() => setLyricsCovering(true), 340);
+      return () => window.clearTimeout(timer);
+    }
+    setLyricsCovering(false);
+  }, [lyricsOpen, currentTrack]);
 
   // Keep outer 28px rounded window corners in sync with maximized state (0px when maximized)
   useEffect(() => {
@@ -210,8 +224,11 @@ export function App() {
     ? resizeCover(currentTrack.album.picUrl, 48)
     : "";
 
+  const pauseAmbientAnimations = !windowVisible || !windowFocused;
+
   return (
     <div
+      data-animations-paused={pauseAmbientAnimations ? "true" : undefined}
       className={`relative h-screen w-screen overflow-hidden bg-[var(--bg-window)] ${
         windowMaximized ? "rounded-none" : "rounded-[28px]"
       }`}
@@ -226,84 +243,98 @@ export function App() {
       {/* Hidden native audio element backed by Rust HTTP Range proxy + LRU cache */}
       <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />
 
-      {/* Shared full-window ambient for playlist / album / artist / daily detail pages */}
-      <RouteAmbient />
-
-      {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar */}
-      {!routeAmbient && !reducedTransparency && auraCover && (
-        <div
-          aria-hidden="true"
-          className="absolute left-0 top-0 bottom-0 w-[340px] pointer-events-none z-0 overflow-hidden"
-          style={{
-            opacity: "var(--ambient-aura-opacity)",
-            maskImage:
-              "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
-            WebkitMaskImage:
-              "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
-          }}
-        >
-          <div
-            className="absolute -inset-12 bg-cover bg-center transition-[background-image] duration-700"
-            style={{
-              backgroundImage: `url(${auraCover})`,
-              filter: "blur(28px) saturate(180%)",
-              transform: "translateZ(0) scale(1.15)",
-              contain: "strict",
-            }}
-          />
-        </div>
-      )}
-
-      {/* Floating Liquid Glass Sidebar (20px radius + 8px inset = 28px concentric with window) */}
-      <Sidebar />
-
-      {/* Right Main Content Workspace (expands smoothly to full width when left sidebar rolls up) */}
+      {/* Main app shell: hidden from compositor once opaque LyricsOverlay fully covers it */}
       <div
-        className={`relative h-full flex flex-col overflow-hidden z-10 transition-[margin-left] duration-300 ${
-          sidebarCollapsed ? "ml-0" : "ml-[264px]"
-        }`}
-        style={{ transitionTimingFunction: "var(--ease-apple)" }}
+        aria-hidden={lyricsCovering || undefined}
+        data-animations-paused={lyricsCovering ? "true" : undefined}
+        className="relative h-full w-full"
+        style={
+          lyricsCovering
+            ? { visibility: "hidden", pointerEvents: "none" }
+            : undefined
+        }
       >
-        {/* Transparent Sticky TitleBar with floating glass nav/window pills */}
-        <TitleBar
-          title={titleLabel}
-          scrolled={mainScrolled}
-          heroScrolled={heroScrolled}
-          onHeaderWheel={handleHeaderWheel}
-        />
+        {/* Shared full-window ambient for playlist / album / artist / daily detail pages */}
+        <RouteAmbient />
 
-        {/* Full-height scrollable canvas so content glides underneath top pills & bottom dock */}
-        <main
-          ref={mainScrollRef}
-          onScroll={handleMainScroll}
-          className="h-full w-full overflow-y-auto am-scroll am-main-scroll pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
-        >
-          <div key={routeKey} className="am-route-stage min-h-full">
-            {route.kind === "discover" && <DiscoverView />}
-            {route.kind === "daily" && <DailySongsView />}
-            {route.kind === "fm" && <PersonalFmView />}
-            {route.kind === "playlist" && (
-              <PlaylistView playlistId={route.id} />
-            )}
-            {route.kind === "artist" && <ArtistView artistId={route.id} />}
-            {route.kind === "album" && <AlbumView albumId={route.id} />}
-            {route.kind === "local" && <LocalMusicView />}
-            {route.kind === "search" && <SearchView keyword={route.keyword} />}
+        {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar */}
+        {!routeAmbient && !reducedTransparency && auraCover && (
+          <div
+            aria-hidden="true"
+            className="absolute left-0 top-0 bottom-0 w-[340px] pointer-events-none z-0 overflow-hidden"
+            style={{
+              opacity: "var(--ambient-aura-opacity)",
+              maskImage:
+                "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
+              WebkitMaskImage:
+                "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
+            }}
+          >
+            <div
+              className="absolute -inset-12 bg-cover bg-center transition-[background-image] duration-700"
+              style={{
+                backgroundImage: `url(${auraCover})`,
+                filter: "blur(28px) saturate(180%)",
+                transform: "translateZ(0) scale(1.15)",
+                contain: "strict",
+              }}
+            />
           </div>
-        </main>
+        )}
 
-        {/* Soft bottom contrast veil behind the floating dock (zero backdrop-filter) */}
+        {/* Floating Liquid Glass Sidebar (20px radius + 8px inset = 28px concentric with window) */}
+        <Sidebar />
+
+        {/* Right Main Content Workspace (expands smoothly to full width when left sidebar rolls up) */}
         <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-20 am-bottom-veil"
-        />
+          className={`relative h-full flex flex-col overflow-hidden z-10 transition-[margin-left] duration-300 ${
+            sidebarCollapsed ? "ml-0" : "ml-[264px]"
+          }`}
+          style={{ transitionTimingFunction: "var(--ease-apple)" }}
+        >
+          {/* Transparent Sticky TitleBar with floating glass nav/window pills */}
+          <TitleBar
+            title={titleLabel}
+            scrolled={mainScrolled}
+            heroScrolled={heroScrolled}
+            onHeaderWheel={handleHeaderWheel}
+          />
 
-        {/* Bottom Floating Liquid Glass Player Dock (centered in right main area) */}
-        <PlayerBar />
+          {/* Full-height scrollable canvas so content glides underneath top pills & bottom dock */}
+          <main
+            ref={mainScrollRef}
+            onScroll={handleMainScroll}
+            className="h-full w-full overflow-y-auto am-scroll am-main-scroll pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
+          >
+            <div key={routeKey} className="am-route-stage min-h-full">
+              {route.kind === "discover" && <DiscoverView />}
+              {route.kind === "daily" && <DailySongsView />}
+              {route.kind === "fm" && <PersonalFmView />}
+              {route.kind === "playlist" && (
+                <PlaylistView playlistId={route.id} />
+              )}
+              {route.kind === "artist" && <ArtistView artistId={route.id} />}
+              {route.kind === "album" && <AlbumView albumId={route.id} />}
+              {route.kind === "local" && <LocalMusicView />}
+              {route.kind === "search" && <SearchView keyword={route.keyword} />}
+            </div>
+          </main>
+
+          {/* Soft bottom contrast veil behind the floating dock (zero backdrop-filter) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-20 am-bottom-veil"
+          />
+
+          {/* Bottom Floating Liquid Glass Player Dock (centered in right main area) */}
+          <PlayerBar />
+        </div>
+
+        {/* Queue Drawer sits under LyricsOverlay */}
+        <QueueDrawer />
       </div>
 
       {/* Overlays & Native Dialogs */}
-      <QueueDrawer />
       <LyricsOverlay />
       <LoginDialog />
       <AddToPlaylistDialog />

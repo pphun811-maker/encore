@@ -7,9 +7,10 @@ pub mod storage;
 pub mod taskbar;
 pub mod tray;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::RwLock;
 
 use crate::audio_proxy::cache::{AudioCache, CacheStats};
@@ -481,22 +482,47 @@ pub fn run() {
             taskbar::setup_taskbar(app);
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    let close_to_tray = window
-                        .app_handle()
-                        .try_state::<AppState>()
-                        .map(|s| {
-                            tauri::async_runtime::block_on(async {
-                                s.settings.read().await.close_to_tray
+        .on_window_event({
+            let last_visible = Arc::new(AtomicBool::new(true));
+            move |window, event| {
+                if window.label() != "main" {
+                    return;
+                }
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        let close_to_tray = window
+                            .app_handle()
+                            .try_state::<AppState>()
+                            .map(|s| {
+                                tauri::async_runtime::block_on(async {
+                                    s.settings.read().await.close_to_tray
+                                })
                             })
-                        })
-                        .unwrap_or(true);
-                    if close_to_tray {
-                        api.prevent_close();
-                        let _ = window.hide();
+                            .unwrap_or(true);
+                        if close_to_tray {
+                            api.prevent_close();
+                            if last_visible.swap(false, Ordering::SeqCst) {
+                                let _ = window.emit("window:visibility", false);
+                            }
+                            let _ = window.hide();
+                        }
                     }
+                    WindowEvent::Resized(_) => {
+                        let is_minimized = window.is_minimized().unwrap_or(false);
+                        let is_visible = window.is_visible().unwrap_or(true);
+                        let active = is_visible && !is_minimized;
+                        if last_visible.swap(active, Ordering::SeqCst) != active {
+                            let _ = window.emit("window:visibility", active);
+                        }
+                    }
+                    WindowEvent::Focused(true) => {
+                        let is_minimized = window.is_minimized().unwrap_or(false);
+                        let active = !is_minimized;
+                        if active && !last_visible.swap(true, Ordering::SeqCst) {
+                            let _ = window.emit("window:visibility", true);
+                        }
+                    }
+                    _ => {}
                 }
             }
         })

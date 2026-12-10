@@ -60,5 +60,6 @@ pub fn show_main_window(app: &tauri::AppHandle) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        let _ = win.emit("window:visibility", true);
     }
 }

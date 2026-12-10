@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 04:53 +08:00
-Updated-by: Codex
+Updated: 2026-12-11 07:48 +08:00
+Updated-by: Antigravity (Gemini)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -29,6 +29,11 @@ Updated-by: Codex
 - **沉浸播放页重新排版**：删除左上角专辑名；取消 1220px 内容宽度限制，左侧留白改为随窗口高度缩放（`8.5vh`，48–76px）；封面与播放控件按窗口高度放大，歌词区固定最宽 660px 并水平居中于播放器右侧剩余空白。
 - **修复歌词翻译切换跳动**：不再因翻译开关重建 AMLL `lyricLines` 数组，改为保持数组引用稳定、仅用 CSS 淡入/淡出翻译行；切换时歌词行位置和高度保持不变。
 - **二轮沉浸播放微调**：左侧留白增至随窗口高度缩放的 `10.5vh`（64–92px），播放器整体右移；歌词区从 660px 收窄至 600px；主歌词与翻译行之间增加 `0.45em` 间距。
+- **待机与后台 GPU/CPU 满载排查与优化**：
+  - 窗口活跃度追踪：新增 `src/hooks/useWindowActivity.ts`（统一订阅 `visibilitychange`、窗口焦点与 Tauri 事件），并在 `src-tauri/src/lib.rs` / `tray.rs` 补充 `window:visibility` 事件（覆盖关闭到托盘、最小化与恢复）。
+  - WebGL 动态背景降载（`src/components/FluidMeshBackdrop.tsx`）：暂停播放、窗口失焦或启用 `prefers-reduced-motion` 时切入 `staticMode`（封面对切完成后 1.4s 强制 `pause()` 兜底，规避 AMLL 无封面时 `canBeStatic=false` 死循环）；最小化/托盘隐藏时立即 `pause()`；前台播放时的帧率上限由 75 FPS 降至 31 FPS、`RENDER_SCALE` 由 0.45 降至 0.28（视觉平滑度不变，显著降低 ANGLE/iGPU 压力）。
+  - 歌词渲染循环按需启停（`src/components/LyricsOverlay.tsx`）：窗口隐藏或暂停静止 1.8s 后向 AMLL `LyricPlayer` 传入 `disabled=true` 停止空转 `requestAnimationFrame`（滚轮/点击/切歌/拖动进度/缩放窗口时自动唤醒 1.5–2.5s 保证弹簧动画顺滑）。
+  - 静止态动画与遮挡层暂停（`src/components/AmMarquee.tsx`、`PlayerBar.tsx`、`TitleBar.tsx`、`App.tsx`、`src/index.css`）：跑马灯仅在播放且窗口前台可见时运行；窗口失焦/隐藏时通过 `data-animations-paused` 暂停所有无限装饰动画（`am-eq-bar`、`am-marquee-run` 等）；沉浸页完全展开后隐藏底层主工作区（跳过底层 `LiquidGlass` SVG 滤镜与模糊合成）；顶部滚动胶囊仅在显现时挂载，并移除 `.lg-body-glass` 的 `will-change: backdrop-filter`。
 
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
@@ -49,6 +54,10 @@ Updated-by: Codex
 - `pnpm build` 通过；退出旧进程后 `pnpm tauri build --no-bundle` 成功，`encore.exe` 7,031,296 字节（2026-12-11 04:32），已启动，窗口标题为 Encore。
 - 沉浸播放页微调（浏览器 1707×932）：播放器左缘 `x=92px`，封面约 404px，歌词区 600px，歌词区中心与右侧可用区域中心均为 1089.8px；翻译行与主歌词间距约 7.4px，`pnpm build` 通过。
 - `pnpm tauri build --no-bundle` 成功（1m40s）：`encore.exe` 7,031,296 字节，SHA256 `1BE0103EF897B2CEA4D96B7EE991339011D0CD52F06ABBAB25C042E0BD6488BD`；已启动实机窗口（PID 27516），沉浸播放页排版、翻译显示与开关均正常。
+- **待机性能优化复验（2026-12-11 07:47）**：
+  - `pnpm build`（`tsc && vite build`）与 `cargo test --manifest-path src-tauri/Cargo.toml --lib`（11 passed, 0 failed, 3 ignored）通过；
+  - `pnpm tauri build --no-bundle` 成功（1m46s），产物 `src-tauri/target/release/encore.exe`（7,032,832 字节）；
+  - 新版窗口启动并保持前台可见后，连续 3 次 3 秒采样：WebView2 `gpu-process`（PID 35684）与 `renderer`（PID 52268）从首轮 0.52% 稳定降至 0.00%（`delta=0s`），对比修复前旧进程 `gpu-process` 累计 7,985.7s（持续 ~106% 单核）与 `renderer` 累计 1,055.5s 已彻底消除待机空转。
 
 ## 未验证 / 待确认
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
@@ -65,7 +74,7 @@ Updated-by: Codex
 - **目录迁名后的首次编译提示**：本地目录由 `E:\music-lite` 改为 `E:\encore` 后，`src-tauri/target` 缓存中保留旧绝对路径，下次首次运行 `cargo` 或 `pnpm tauri build --no-bundle` 可能触发一次全量重编（约 2 分钟），之后恢复增量编译。
 - **旧线程“网易云完全不上报”结论已过时**：当前代码已有 `ncm_report_play` → `/api/feedback/weblog` 的 `startplay`/`play` 日志（`src-tauri/src/lib.rs:410`、`src-tauri/src/ncm/mod.rs:1059`、`src/hooks/useAudioEngine.ts:64`），切歌、播完和 `beforeunload` 时按实际有效播放秒数上报，本地歌曲跳过。后续排查不要沿用 `E:\music-lite` 旧会话的旧结论。
 - **上报来源字段未按页面类型传入**：`resolvePlaySource` 只区分私人 FM 与歌单；专辑、艺人、每日推荐等入口调用 `playTrackList` 时没有传来源，统一上报 `source="list"`、`sourceId=歌曲 ID`。后端虽支持 `album`/`dailySongRecommend`，前端从未发送，可能影响网易云的来源归类。
-- **打包与发布约定**：需要时正常推送 GitHub，但用户不需要 NSIS/MSI，也不需要 GitHub Release；后续独立 exe 只运行 `pnpm tauri build --no-bundle`。
+- **打包与发布约定**：每次收工后直接提交并推送至 GitHub，但用户不需要 NSIS/MSI，也不需要 GitHub Release；后续独立 exe 只运行 `pnpm tauri build --no-bundle`。
 
 ## 下一步
 1. 实测切歌与暂停 60 秒的上报行为，并对照网易云最近播放/今日时长是否增加。

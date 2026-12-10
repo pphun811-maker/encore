@@ -123,29 +123,20 @@ export function TitleBar({
         </LiquidGlass>
       </div>
 
-      {/* Center: Scroll-revealed Liquid Glass Context Pill (mini cover + title + quick-play) */}
+      {/* Center: Scroll-revealed Liquid Glass Context Pill (mounted only when visible to avoid idle SVG backdrop filters) */}
       {(() => {
         const hasRichContext = Boolean(pageHeader?.title);
         const showPill = hasRichContext ? heroScrolled : Boolean(scrolled && title);
+        if (!showPill) return <div aria-hidden="true" />;
         const pillTitle = pageHeader?.title || title || "";
         const pillCover = pageHeader?.coverUrl
           ? resizeCover(pageHeader.coverUrl, 64)
           : "";
         return (
           <div
-            aria-hidden={!showPill}
-            className={`relative z-10 transition-[opacity,transform] duration-200 ${
-              showPill && pageHeader?.onPlay
-                ? "pointer-events-auto"
-                : "pointer-events-none"
+            className={`relative z-10 am-menu-pop ${
+              pageHeader?.onPlay ? "pointer-events-auto" : "pointer-events-none"
             }`}
-            style={{
-              opacity: showPill ? 1 : 0,
-              transform: showPill
-                ? "translateY(0) scale(1)"
-                : "translateY(-4px) scale(0.96)",
-              transitionTimingFunction: "var(--ease-apple)",
-            }}
           >
             <LiquidGlass
               variant="pill"

@@ -1,5 +1,6 @@
 import { useState, type MouseEvent, type WheelEvent } from "react";
 import { Loader2, Maximize2, ThumbsDown } from "lucide-react";
+import { useWindowActivity } from "../hooks/useWindowActivity";
 import { formatSeconds, resizeCover } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
@@ -116,6 +117,8 @@ export function PlayerBar() {
   const queueOpen = useUiStore((s) => s.queueOpen);
   const toggleQueue = useUiStore((s) => s.toggleQueue);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
+
+  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
 
   const [heartPopKey, setHeartPopKey] = useState(0);
   const [prevAnimKey, setPrevAnimKey] = useState(0);
@@ -320,6 +323,12 @@ export function PlayerBar() {
                       >
                         <AmMarquee
                           text={track.name}
+                          active={
+                            isPlaying &&
+                            windowVisible &&
+                            windowFocused &&
+                            !lyricsOpen
+                          }
                           className="text-[13px] font-semibold tracking-[-0.012em] leading-[17px]"
                         />
                       </button>

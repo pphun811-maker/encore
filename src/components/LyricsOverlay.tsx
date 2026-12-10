@@ -11,6 +11,7 @@ import type { LyricLineMouseEvent } from "@applemusic-like-lyrics/core";
 import { LyricPlayer, type LyricPlayerRef } from "@applemusic-like-lyrics/react";
 import { Loader2 } from "lucide-react";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
+import { useWindowActivity } from "../hooks/useWindowActivity";
 import { formatSeconds, resizeCover } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
 import { reducedMotion } from "../lib/liquid-glass.js";
@@ -82,9 +83,12 @@ export function LyricsOverlay() {
 
   const track = queue[currentIndex] ?? null;
 
+  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
+
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
   const [stageMode, setStageMode] = useState<StageMode>("lyrics");
+  const [lyricWake, setLyricWake] = useState(false);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   const [heartPopKey, setHeartPopKey] = useState(0);
   const [prevAnimKey, setPrevAnimKey] = useState(0);
@@ -95,6 +99,26 @@ export function LyricsOverlay() {
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const activeQueueRowRef = useRef<HTMLButtonElement | null>(null);
+  const lyricWakeTimerRef = useRef<number | null>(null);
+
+  const wakeLyrics = useCallback((durationMs = 2000) => {
+    if (lyricWakeTimerRef.current !== null) {
+      window.clearTimeout(lyricWakeTimerRef.current);
+    }
+    setLyricWake(true);
+    lyricWakeTimerRef.current = window.setTimeout(() => {
+      lyricWakeTimerRef.current = null;
+      setLyricWake(false);
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (lyricWakeTimerRef.current !== null) {
+        window.clearTimeout(lyricWakeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (lyricsOpen && track) {
@@ -145,9 +169,49 @@ export function LyricsOverlay() {
     return () => cancelAnimationFrame(raf);
   }, [currentIndex, mounted, queue.length, visible, stageMode]);
 
+  // Allow AMLL LyricPlayer springs to settle briefly when paused/seeking/resizing, then halt its rAF loop
+  useEffect(() => {
+    if (!mounted || !visible || !windowVisible || stageMode !== "lyrics") return;
+    if (isPlaying) {
+      if (lyricWakeTimerRef.current !== null) {
+        window.clearTimeout(lyricWakeTimerRef.current);
+        lyricWakeTimerRef.current = null;
+      }
+      setLyricWake(false);
+      return;
+    }
+    wakeLyrics(1800);
+  }, [
+    mounted,
+    visible,
+    windowVisible,
+    stageMode,
+    isPlaying,
+    track?.id,
+    displayLyrics,
+    seekNonce,
+    scrubPreview,
+    wakeLyrics,
+  ]);
+
+  useEffect(() => {
+    if (!mounted || !visible || !windowVisible || stageMode !== "lyrics" || isPlaying) {
+      return;
+    }
+    const onResize = () => wakeLyrics(1500);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [mounted, visible, windowVisible, stageMode, isPlaying, wakeLyrics]);
+
   // High-precision 60fps integer-millisecond clock feed directly to AMLL (zero React re-renders)
   useEffect(() => {
-    if (!mounted || !visible || stageMode !== "lyrics" || displayLyrics.length === 0) {
+    if (
+      !mounted ||
+      !visible ||
+      !windowVisible ||
+      stageMode !== "lyrics" ||
+      displayLyrics.length === 0
+    ) {
       return;
     }
 
@@ -158,7 +222,7 @@ export function LyricsOverlay() {
       player.setCurrentTime(ms, isSeek);
     };
 
-    // Snap immediately when entering view or switching track.
+    // Snap immediately when entering view, returning from hidden, or switching track.
     pushTime(true);
 
     if (!isPlaying) return;
@@ -172,7 +236,7 @@ export function LyricsOverlay() {
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [mounted, visible, stageMode, isPlaying, displayLyrics, track?.id]);
+  }, [mounted, visible, windowVisible, stageMode, isPlaying, displayLyrics, track?.id]);
 
   // Reflect explicit seeks (slider scrub, SMTC seek, or keyboard seek) immediately without firing on 4Hz playback updates
   useEffect(() => {
@@ -260,6 +324,8 @@ export function LyricsOverlay() {
         hasLyric={lyrics.length > 0}
         active={visible}
         dynamicBackground={dynamicBackground}
+        windowVisible={windowVisible}
+        windowFocused={windowFocused}
       />
 
       {/* Top Drag Bar + Center Collapse Bar */}
@@ -329,6 +395,7 @@ export function LyricsOverlay() {
               <div className="select-text cursor-text">
                 <AmMarquee
                   text={track.name}
+                  active={visible && windowVisible && windowFocused && isPlaying}
                   className="text-[22px] font-bold tracking-[-0.025em] leading-snug"
                 />
               </div>
@@ -545,7 +612,18 @@ export function LyricsOverlay() {
 
         {/* Right Panel: AMLL Spring-Physics Word-by-Word Lyrics */}
         {stageMode === "lyrics" && (
-          <div className="relative flex-1 min-w-0 h-full flex justify-center">
+          <div
+            className="relative flex-1 min-w-0 h-full flex justify-center"
+            onWheel={() => {
+              if (!isPlaying) wakeLyrics(2500);
+            }}
+            onPointerDown={() => {
+              if (!isPlaying) wakeLyrics(2500);
+            }}
+            onTouchStart={() => {
+              if (!isPlaying) wakeLyrics(2500);
+            }}
+          >
             <div
               className="relative w-full max-w-[600px] h-full am-lyrics-mask"
               style={{ isolation: "isolate" }}
@@ -574,7 +652,7 @@ export function LyricsOverlay() {
                   }
                   lyricLines={displayLyrics}
                   playing={isPlaying}
-                  disabled={!visible}
+                  disabled={!visible || !windowVisible || (!isPlaying && !lyricWake)}
                   alignPosition={0.35}
                   alignAnchor="center"
                   wordFadeWidth={0.5}

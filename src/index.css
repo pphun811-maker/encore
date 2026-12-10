@@ -412,7 +412,6 @@ body,
   position: absolute;
   pointer-events: none;
   transform: translateZ(0);
-  will-change: backdrop-filter;
 }
 
 /* Pure GPU press-squish for compact Liquid Glass pills (zero per-frame PNG rebuilds) */
@@ -1036,6 +1035,14 @@ dialog.am-dialog::backdrop {
 .am-amll-lyrics .amll-lyric-player {
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+
+/* Pause infinite decorative animations when window is hidden, unfocused, or covered by LyricsOverlay */
+[data-animations-paused="true"] .am-eq-bar,
+[data-animations-paused="true"] .am-marquee-run,
+[data-animations-paused="true"] .am-interlude-dot,
+[data-animations-paused="true"] .am-buffering-sheen {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
