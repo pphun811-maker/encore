@@ -1,0 +1,114 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfile {
+    pub user_id: u64,
+    pub nickname: String,
+    pub avatar_url: String,
+    pub vip_type: i64,
+    pub signature: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrKeyResponse {
+    pub unikey: String,
+    pub qr_svg: String,
+    pub qr_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrCheckResponse {
+    pub code: i64,
+    pub message: String,
+    pub nickname: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistBrief {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumBrief {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Track {
+    pub id: u64,
+    pub name: String,
+    pub artists: Vec<ArtistBrief>,
+    pub album: AlbumBrief,
+    pub duration_ms: u64,
+    pub fee: i64,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistSummary {
+    pub id: u64,
+    pub name: String,
+    pub cover_img_url: String,
+    pub track_count: u64,
+    pub play_count: u64,
+    pub creator_id: u64,
+    pub creator_name: String,
+    pub subscribed: bool,
+    pub description: Option<String>,
+    pub special_type: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistDetail {
+    pub id: u64,
+    pub name: String,
+    pub cover_img_url: String,
+    pub description: String,
+    pub creator_id: u64,
+    pub creator_name: String,
+    pub creator_avatar: String,
+    pub track_count: u64,
+    pub play_count: u64,
+    pub subscribed: bool,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongUrlData {
+    pub id: u64,
+    pub url: Option<String>,
+    pub br: u64,
+    pub size: u64,
+    pub file_type: String,
+    pub level: String,
+    pub is_trial: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricData {
+    pub lrc: String,
+    pub tlyric: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    pub songs: Vec<Track>,
+    pub playlists: Vec<PlaylistSummary>,
+    pub total_songs: u64,
+    pub total_playlists: u64,
+}

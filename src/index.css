@@ -1,0 +1,280 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "PingFang SC", "Segoe UI Variable", "Microsoft YaHei UI", system-ui, sans-serif;
+
+  /* Apple Music macOS / Web Light Tokens */
+  --bg-window-light: #ffffff;
+  --bg-sidebar-light: #f5f5f7;
+  --bg-elevated-light: rgba(255, 255, 255, 0.86);
+  --bg-card-light: #f5f5f7;
+  --bg-hover-light: rgba(0, 0, 0, 0.045);
+  --bg-active-light: rgba(250, 36, 60, 0.11);
+  --bg-input-light: rgba(0, 0, 0, 0.055);
+  --border-subtle-light: rgba(0, 0, 0, 0.08);
+  --text-primary-light: #1d1d1f;
+  --text-secondary-light: #6e6e73;
+  --text-tertiary-light: #86868b;
+  --accent-light: #fa243c;
+  --accent-hover-light: #e01d34;
+  --scrollbar-thumb-light: rgba(0, 0, 0, 0.24);
+  --scrollbar-track-light: transparent;
+
+  /* Apple Music macOS / Web Dark Tokens */
+  --bg-window-dark: #1f1f1f;
+  --bg-sidebar-dark: #252527;
+  --bg-elevated-dark: rgba(38, 38, 41, 0.88);
+  --bg-card-dark: #2a2a2d;
+  --bg-hover-dark: rgba(255, 255, 255, 0.065);
+  --bg-active-dark: rgba(250, 45, 72, 0.18);
+  --bg-input-dark: rgba(255, 255, 255, 0.08);
+  --border-subtle-dark: rgba(255, 255, 255, 0.09);
+  --text-primary-dark: #f5f5f7;
+  --text-secondary-dark: #98989d;
+  --text-tertiary-dark: #6e6e73;
+  --accent-dark: #fa2d48;
+  --accent-hover-dark: #ff455e;
+  --scrollbar-thumb-dark: rgba(255, 255, 255, 0.26);
+  --scrollbar-track-dark: transparent;
+
+  /* Resolved Semantic Tokens (light-dark() with media fallback) */
+  --bg-window: var(--bg-window-light);
+  --bg-sidebar: var(--bg-sidebar-light);
+  --bg-elevated: var(--bg-elevated-light);
+  --bg-card: var(--bg-card-light);
+  --bg-hover: var(--bg-hover-light);
+  --bg-active: var(--bg-active-light);
+  --bg-input: var(--bg-input-light);
+  --border-subtle: var(--border-subtle-light);
+  --text-primary: var(--text-primary-light);
+  --text-secondary: var(--text-secondary-light);
+  --text-tertiary: var(--text-tertiary-light);
+  --accent: var(--accent-light);
+  --accent-hover: var(--accent-hover-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+
+  @media (prefers-color-scheme: dark) {
+    --bg-window: var(--bg-window-dark);
+    --bg-sidebar: var(--bg-sidebar-dark);
+    --bg-elevated: var(--bg-elevated-dark);
+    --bg-card: var(--bg-card-dark);
+    --bg-hover: var(--bg-hover-dark);
+    --bg-active: var(--bg-active-dark);
+    --bg-input: var(--bg-input-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-secondary: var(--text-secondary-dark);
+    --text-tertiary: var(--text-tertiary-dark);
+    --accent: var(--accent-dark);
+    --accent-hover: var(--accent-hover-dark);
+    --scrollbar-thumb: var(--scrollbar-thumb-dark);
+    --scrollbar-track: var(--scrollbar-track-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bg-window: light-dark(var(--bg-window-light), var(--bg-window-dark));
+    --bg-sidebar: light-dark(var(--bg-sidebar-light), var(--bg-sidebar-dark));
+    --bg-elevated: light-dark(var(--bg-elevated-light), var(--bg-elevated-dark));
+    --bg-card: light-dark(var(--bg-card-light), var(--bg-card-dark));
+    --bg-hover: light-dark(var(--bg-hover-light), var(--bg-hover-dark));
+    --bg-active: light-dark(var(--bg-active-light), var(--bg-active-dark));
+    --bg-input: light-dark(var(--bg-input-light), var(--bg-input-dark));
+    --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
+    --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+    --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
+    --text-tertiary: light-dark(var(--text-tertiary-light), var(--text-tertiary-dark));
+    --accent: light-dark(var(--accent-light), var(--accent-dark));
+    --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+  }
+
+  accent-color: var(--accent);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  background-color: var(--bg-window);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+}
+
+/* Standard scrollbar styling (Modern Web Guidance) */
+.am-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .am-scroll {
+    scrollbar-width: auto;
+  }
+  .am-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .am-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  .am-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Frosted surfaces */
+.am-glass {
+  background: var(--bg-elevated);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+/* Native Modal Dialogs (Modern Web Guidance) */
+dialog.am-dialog {
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  background: var(--bg-window);
+  color: var(--text-primary);
+  box-shadow: 0 28px 64px -16px rgba(0, 0, 0, 0.42);
+  max-width: min(92vw, 480px);
+  width: 100%;
+  margin: auto;
+}
+
+dialog.am-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.am-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Range Slider (Apple Music sleek scrubber) */
+input[type="range"].am-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].am-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+}
+
+input[type="range"].am-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 999px;
+  background: var(--text-primary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+input[type="range"].am-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+
+/* Apple Music Fullscreen Lyrics Backdrop & Lines */
+.am-lyrics-backdrop {
+  position: absolute;
+  inset: -48px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(72px) saturate(185%) brightness(0.75);
+  transform: scale(1.18);
+  transition: background-image 600ms ease-out;
+  will-change: transform;
+}
+
+.am-lyrics-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 14%,
+    #000 84%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 14%,
+    #000 84%,
+    transparent 100%
+  );
+}
+
+.am-lyric-line {
+  opacity: 0.32;
+  transform: scale(0.96);
+  transform-origin: left center;
+  filter: blur(0.6px);
+  transition:
+    opacity 460ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 460ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 460ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.am-lyric-line:hover {
+  opacity: 0.72;
+  filter: blur(0px);
+}
+
+.am-lyric-line.is-active {
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0px);
+  text-shadow: 0 2px 24px rgba(255, 255, 255, 0.22);
+}
+
+/* Playing mini equalizer bars */
+@keyframes am-eq {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+
+.am-eq-bar {
+  transform-origin: bottom;
+  animation: am-eq 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-lyric-line,
+  .am-lyrics-backdrop,
+  .am-eq-bar,
+  input[type="range"].am-slider::-webkit-slider-thumb {
+    animation: none !important;
+    transition: none !important;
+  }
+}

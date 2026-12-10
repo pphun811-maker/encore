@@ -1,0 +1,148 @@
+import { useEffect, useState } from "react";
+import { Loader2, Play } from "lucide-react";
+import { formatPlayCount, resizeCover } from "../../lib/format";
+import { api, isTauriRuntime } from "../../lib/tauri";
+import { useUiStore } from "../../store/useUiStore";
+import type { SearchResult } from "../../types/music";
+import { TrackList } from "../TrackList";
+
+interface SearchViewProps {
+  keyword: string;
+}
+
+export function SearchView({ keyword }: SearchViewProps) {
+  const [tab, setTab] = useState<"songs" | "playlists">("songs");
+  const [result, setResult] = useState<SearchResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const setRoute = useUiStore((s) => s.setRoute);
+
+  useEffect(() => {
+    if (!keyword.trim() || !isTauriRuntime()) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    void api
+      .ncmSearch(keyword, 50, 0)
+      .then((res) => {
+        if (!cancelled) {
+          setResult(res);
+          setLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(String(err));
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [keyword]);
+
+  return (
+    <div className="px-8 py-6 max-w-[1320px] mx-auto space-y-6">
+      <div
+        className="flex flex-wrap items-center justify-between gap-4 pb-4"
+        style={{ borderBottom: "1px solid var(--border-subtle)" }}
+      >
+        <h1 className="text-[28px] font-bold tracking-[-0.025em]">
+          搜索「{keyword}」
+        </h1>
+
+        <div
+          className="inline-grid grid-cols-2 p-1 rounded-lg"
+          style={{ backgroundColor: "var(--bg-input)" }}
+          role="tablist"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "songs"}
+            onClick={() => setTab("songs")}
+            className={`px-4 py-1 text-[13px] font-medium rounded-md transition-colors duration-150 ${
+              tab === "songs"
+                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                : "text-[var(--text-secondary)]"
+            }`}
+          >
+            单曲
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "playlists"}
+            onClick={() => setTab("playlists")}
+            className={`px-4 py-1 text-[13px] font-medium rounded-md transition-colors duration-150 ${
+              tab === "playlists"
+                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                : "text-[var(--text-secondary)]"
+            }`}
+          >
+            歌单
+          </button>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="py-20 flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
+          <Loader2 className="w-5 h-5 animate-spin" />
+          <span>正在搜索曲库…</span>
+        </div>
+      ) : error ? (
+        <div className="py-16 text-center text-[14px] text-[var(--text-secondary)]">
+          搜索失败：{error}
+        </div>
+      ) : !result ? null : tab === "songs" ? (
+        <TrackList tracks={result.songs} />
+      ) : result.playlists.length === 0 ? (
+        <div className="py-16 text-center text-[14px] text-[var(--text-tertiary)]">
+          未找到相关歌单
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-5">
+          {result.playlists.map((pl) => (
+            <button
+              key={pl.id}
+              type="button"
+              onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+              className="group text-left focus:outline-none"
+            >
+              <div className="relative aspect-square rounded-xl overflow-hidden bg-[var(--bg-card)] shadow-sm mb-2.5">
+                <img
+                  src={resizeCover(pl.coverImgUrl, 400)}
+                  alt={pl.name}
+                  loading="lazy"
+                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                />
+                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-200 flex items-end justify-end p-3">
+                  <span
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-opacity duration-200 shadow-lg"
+                    style={{ backgroundColor: "var(--accent)" }}
+                  >
+                    <Play className="w-4 h-4 ml-0.5" fill="currentColor" />
+                  </span>
+                </div>
+              </div>
+              <div className="text-[13.5px] font-medium line-clamp-2">
+                {pl.name}
+              </div>
+              <div
+                className="text-[12px] mt-0.5 truncate"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {pl.creatorName}
+                {pl.playCount > 0 ? ` · ${formatPlayCount(pl.playCount)}` : ""}
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

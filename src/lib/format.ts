@@ -1,0 +1,54 @@
+import type { AudioLevel, Track } from "../types/music";
+
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "0:00";
+  const totalSec = Math.floor(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+export function formatSeconds(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const totalSec = Math.floor(sec);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+export function formatPlayCount(count: number): string {
+  if (count >= 100_000_000) {
+    return `${(count / 100_000_000).toFixed(1)} 亿`;
+  }
+  if (count >= 10_000) {
+    return `${(count / 10_000).toFixed(1)} 万`;
+  }
+  return String(count);
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "0 MB";
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(2)} GB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(1)} MB`;
+}
+
+export function formatArtists(track: Track | null | undefined): string {
+  if (!track || !track.artists || track.artists.length === 0) return "未知艺人";
+  return track.artists.map((a) => a.name).join(" / ");
+}
+
+export function resizeCover(url: string | undefined, size = 300): string {
+  if (!url) return "";
+  const safe = url.startsWith("http://") ? `https://${url.slice(7)}` : url;
+  if (safe.includes("?param=")) return safe;
+  return `${safe}?param=${size}y${size}`;
+}
+
+export const AUDIO_LEVEL_LABELS: Record<AudioLevel, { short: string; label: string; desc: string }> = {
+  standard: { short: "标准", label: "标准音质", desc: "128 kbps MP3，最省流量" },
+  exhigh: { short: "极高", label: "极高音质", desc: "320 kbps MP3，均衡清晰" },
+  lossless: { short: "无损", label: "无损 SQ", desc: "FLAC 无损音频（SVIP 推荐）" },
+  hires: { short: "Hi-Res", label: "Hi-Res", desc: "高解析度无损音频（SVIP）" },
+};

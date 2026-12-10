@@ -1,0 +1,130 @@
+export type ThemeMode = "system" | "light" | "dark";
+export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
+export type PlayMode = "order" | "shuffle" | "loop-one";
+
+export interface UserProfile {
+  userId: number;
+  nickname: string;
+  avatarUrl: string;
+  vipType: number;
+  signature: string;
+}
+
+export interface QrKeyResponse {
+  unikey: string;
+  qrSvg: string;
+  qrUrl: string;
+}
+
+export interface QrCheckResponse {
+  code: number;
+  message: string;
+  nickname?: string | null;
+  avatarUrl?: string | null;
+}
+
+export interface ArtistBrief {
+  id: number;
+  name: string;
+}
+
+export interface AlbumBrief {
+  id: number;
+  name: string;
+  picUrl: string;
+}
+
+export interface Track {
+  id: number;
+  name: string;
+  artists: ArtistBrief[];
+  album: AlbumBrief;
+  durationMs: number;
+  fee: number;
+  reason?: string | null;
+}
+
+export interface PlaylistSummary {
+  id: number;
+  name: string;
+  coverImgUrl: string;
+  trackCount: number;
+  playCount: number;
+  creatorId: number;
+  creatorName: string;
+  subscribed: boolean;
+  description?: string | null;
+  specialType: number;
+}
+
+export interface PlaylistDetail {
+  id: number;
+  name: string;
+  coverImgUrl: string;
+  description: string;
+  creatorId: number;
+  creatorName: string;
+  creatorAvatar: string;
+  trackCount: number;
+  playCount: number;
+  subscribed: boolean;
+  tracks: Track[];
+}
+
+export interface SongUrlData {
+  id: number;
+  url?: string | null;
+  br: number;
+  size: number;
+  fileType: string;
+  level: string;
+  isTrial: boolean;
+}
+
+export interface LyricData {
+  lrc: string;
+  tlyric: string;
+}
+
+export interface LyricLine {
+  time: number;
+  text: string;
+  translation?: string;
+}
+
+export interface SearchResult {
+  songs: Track[];
+  playlists: PlaylistSummary[];
+  totalSongs: number;
+  totalPlaylists: number;
+}
+
+export interface AppSettings {
+  theme: ThemeMode;
+  audioLevel: AudioLevel;
+  maxCacheMb: number;
+  closeToTray: boolean;
+}
+
+export interface PersistedPlaybackState {
+  queue: Track[];
+  currentIndex: number;
+  currentTime: number;
+  volume: number;
+  playMode: PlayMode;
+  fmMode: boolean;
+}
+
+export interface CacheStats {
+  usedBytes: number;
+  fileCount: number;
+  maxBytes: number;
+  cacheDir: string;
+}
+
+export type ActiveRoute =
+  | { kind: "discover" }
+  | { kind: "daily" }
+  | { kind: "fm" }
+  | { kind: "playlist"; id: number }
+  | { kind: "search"; keyword: string };
