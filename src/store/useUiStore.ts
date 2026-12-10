@@ -25,12 +25,15 @@ export interface RouteAmbient {
   tint: Rgb | null;
 }
 
-const REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
+const REDUCED_TRANSPARENCY_KEY = "encore:reduced-transparency";
+const LEGACY_REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
 const MAX_HISTORY = 40;
 
 function readReducedTransparency(): boolean {
   try {
-    return window.localStorage.getItem(REDUCED_TRANSPARENCY_KEY) === "1";
+    const current = window.localStorage.getItem(REDUCED_TRANSPARENCY_KEY);
+    if (current !== null) return current === "1";
+    return window.localStorage.getItem(LEGACY_REDUCED_TRANSPARENCY_KEY) === "1";
   } catch {
     return false;
   }

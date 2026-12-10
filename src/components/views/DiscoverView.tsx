@@ -213,7 +213,7 @@ export function DiscoverView() {
           <Sparkles className="w-8 h-8 text-white" />
         </div>
         <h1 className="text-[34px] font-bold tracking-[-0.032em] leading-tight">
-          欢迎使用 Music Lite
+          欢迎使用 Encore
         </h1>
         <p
           className="mt-3 text-[15px] leading-relaxed max-w-[440px] mx-auto"

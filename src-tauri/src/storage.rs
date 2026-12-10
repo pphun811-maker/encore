@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -86,13 +86,74 @@ impl Default for PersistedPlaybackState {
     }
 }
 
+const LEGACY_APP_DIR_NAME: &str = "com.musiclite.app";
+
 pub struct Storage {
     base_dir: PathBuf,
+}
+
+fn migrate_legacy_data_dir(base_dir: &Path) {
+    let has_existing_state = [
+        "cookies.json",
+        "settings.json",
+        "playback.json",
+        "local-library.json",
+        "audio-cache",
+    ]
+    .iter()
+    .any(|name| base_dir.join(name).exists());
+    if has_existing_state {
+        return;
+    }
+
+    let Some(parent) = base_dir.parent() else {
+        return;
+    };
+    let legacy_dir = parent.join(LEGACY_APP_DIR_NAME);
+    if legacy_dir == base_dir || !legacy_dir.is_dir() {
+        return;
+    }
+
+    for file_name in [
+        "cookies.json",
+        "settings.json",
+        "playback.json",
+        "local-library.json",
+    ] {
+        let src = legacy_dir.join(file_name);
+        let dst = base_dir.join(file_name);
+        if src.is_file() && !dst.exists() {
+            let _ = fs::copy(&src, &dst);
+        }
+    }
+
+    let legacy_covers = legacy_dir.join("local-covers");
+    let dst_covers = base_dir.join("local-covers");
+    if legacy_covers.is_dir() && fs::create_dir_all(&dst_covers).is_ok() {
+        if let Ok(entries) = fs::read_dir(&legacy_covers) {
+            for entry in entries.flatten() {
+                let src = entry.path();
+                if src.is_file() {
+                    let dst = dst_covers.join(entry.file_name());
+                    if !dst.exists() {
+                        let _ = fs::copy(&src, &dst);
+                    }
+                }
+            }
+        }
+    }
+
+    let legacy_cache = legacy_dir.join("audio-cache");
+    let dst_cache = base_dir.join("audio-cache");
+    if legacy_cache.is_dir() && !dst_cache.exists() {
+        let _ = fs::rename(&legacy_cache, &dst_cache);
+    }
 }
 
 impl Storage {
     pub fn new(base_dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&base_dir);
+        migrate_legacy_data_dir(&base_dir);
         Self { base_dir }
     }
 
@@ -154,5 +215,41 @@ impl Storage {
     pub fn save_playback(&self, state: &PersistedPlaybackState) -> Result<(), String> {
         let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
         fs::write(self.playback_path(), json).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn migrates_legacy_musiclite_data_once() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("encore-migrate-test-{stamp}"));
+        let legacy = root.join(LEGACY_APP_DIR_NAME);
+        let current = root.join("com.encore.app");
+
+        fs::create_dir_all(legacy.join("local-covers")).unwrap();
+        fs::create_dir_all(legacy.join("audio-cache")).unwrap();
+        fs::write(legacy.join("settings.json"), r#"{"maxCacheMb":5120}"#).unwrap();
+        fs::write(legacy.join("local-covers").join("42.jpg"), b"img").unwrap();
+        fs::write(legacy.join("audio-cache").join("sample.wav"), b"wav").unwrap();
+
+        let storage = Storage::new(current.clone());
+        assert_eq!(storage.load_settings().max_cache_mb, 5120);
+        assert_eq!(
+            fs::read(current.join("local-covers").join("42.jpg")).unwrap(),
+            b"img"
+        );
+        assert_eq!(
+            fs::read(current.join("audio-cache").join("sample.wav")).unwrap(),
+            b"wav"
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

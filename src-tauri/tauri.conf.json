@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Music Lite",
+  "productName": "Encore",
   "version": "0.1.0",
-  "identifier": "com.musiclite.app",
+  "identifier": "com.encore.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Music Lite",
+        "title": "Encore",
         "width": 1220,
         "height": 780,
         "minWidth": 940,

@@ -1,11 +1,11 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 03:11 +08:00
-Updated-by: Codex (GPT-5)
+Updated: 2026-12-11 03:58 +08:00
+Updated-by: Antigravity (Gemini)
 
 ## 项目一句话
-面向 Windows 个人日常使用的轻量网易云音乐客户端（Music Lite），现已同时支持网易云在线播放与用户自己的本地音乐库，继续保持 Apple Music 风格与低资源占用。
+面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
 
 ## 当前阶段目标
 完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
@@ -22,7 +22,8 @@ Updated-by: Codex (GPT-5)
 - **播放器接入**：`Track` 新增 `source/localPath/fileFormat/bitDepth/sampleRate/sizeBytes`；本地歌曲复用现有队列、待播清单、沉浸歌词页、封面取色与动态背景。新增本地格式徽标（ALAC/FLAC/MP3 等），隐藏网易云“喜欢/收藏到歌单/艺人/专辑跳转”等不适用操作，并跳过网易云听歌上报。
 - **歌词与持久化**：`loadLyricsForTrack` 改为按歌曲来源分流；本地歌曲读取同名 lrc，缺失时正常显示“暂无同步歌词”；播放队列、进度和音量继续写入 `playback.json`，重启后可恢复本地队列。
 - **开发预览**：`devPreview.ts` 增加 `?preview=local` 本地音乐视觉夹具，仅开发环境生效。
-- **打包与推送范围**：按用户要求只构建本地独立 exe，不生成 NSIS/MSI；代码推送到 GitHub `main`，但不创建 GitHub Release。旧 `bundle/msi`、`bundle/nsis` 目录仍是历史产物，本轮没有重新生成。
+- **打包与推送范围**：按用户要求只构建本地独立 exe，不生成 NSIS/MSI；旧 `bundle/msi`、`bundle/nsis` 目录仍是历史产物，未重新生成。
+- **项目正式更名为 Encore**：统一替换包名、产品名、窗口/HTML 标题、托盘菜单与提示、本地占位封面水印、欢迎页文案、开发预览、能力描述、临时文件名、烟测环境变量与参考文档中的 `Music Lite` / `music-lite`（`package.json`、`index.html`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`/`Cargo.lock`、`encore_lib`、`src-tauri/capabilities/default.json`、`src-tauri/src/{main,lib,tray,taskbar,audio_proxy/mod,local/mod}.rs`、`src/components/views/DiscoverView.tsx`、`src/lib/devPreview.ts`、`src/store/useUiStore.ts`、`docs/apple-music-reference-guide.md`）。应用标识改为 `com.encore.app`，`storage.rs` 新增首次启动自动迁移逻辑（当 `com.encore.app` 尚无状态时，从同级 `com.musiclite.app` 复制 `cookies/settings/playback/local-library.json` 与 `local-covers/`，并原地重命名迁移 `audio-cache/`），`useUiStore.ts` 同步兼容读取旧 `music-lite:reduced-transparency` 键。历史交接 `HANDOFF-1.md` 按规则未修改。
 
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
@@ -33,7 +34,10 @@ Updated-by: Codex (GPT-5)
 - 本地 HTTP 实测：`/local/5320048624845043` 首次转码后返回 `206 Partial Content`，`Content-Type: audio/wav`，`Content-Range: bytes 0-1023/124807748`；第二次请求缓存命中约 171 ms。`/local-cover/5320048624845043` 返回 493,916 字节 JPEG 与 CORS 头。
 - 开发版实际启动：原生文件夹选择器成功选中示例目录，扫描后本地库持久化；播放器显示本地 FLAC 徽标，开发日志确认多首本地 m4a 自动转码成功。
 - 桌面尺寸页面预览：侧栏入口、Hero 四宫格封面、筛选、曲目列表、本地格式徽标和播放岛布局均正常。
-- `pnpm tauri build --no-bundle`：Release 独立 exe 构建成功，产物 `src-tauri/target/release/music-lite.exe`，7,027,712 字节，构建耗时 2m02s。
+- **Encore 更名后复验**：
+  - `pnpm build`（`tsc && vite build`）通过；
+  - `cargo check --manifest-path src-tauri/Cargo.toml` 与 `cargo test --manifest-path src-tauri/Cargo.toml --lib` 通过（11 项通过，含 `storage::tests::migrates_legacy_musiclite_data_once`，3 项 ignored）；
+  - `pnpm tauri build --no-bundle`：Release 独立 exe 构建成功，产物 `src-tauri/target/release/encore.exe`，7,031,296 字节，构建耗时 2m01s。
 
 ## 未验证 / 待确认
 - 最新 Release exe 尚未实际启动复核；请用户直接用该 exe 播放一首 24-bit ALAC m4a，确认扬声器出声、暂停、拖动进度和长音频结束行为。
@@ -45,11 +49,12 @@ Updated-by: Codex (GPT-5)
 - **Symphonia 不提供 ALAC 位深**：`codec_params.bits_per_sample` 对 ALAC 常为 `None`，必须使用 Lofty 索引中的 `bitDepth` 决定输出 16/24-bit；不要把 MP4 `stsd` 的 `sample_size` 当作有效位深。
 - **内嵌歌词不可同步**：样本中的 `©lyr` 是无时间轴纯文本，必须优先 sidecar lrc；没有 lrc 时宁可显示无同步歌词。
 - **m4a 全量转码**：当前为稳妥支持 ALAC，所有 m4a 都走 WAV 转码；如果未来确认 AAC 可直接由 WebView2 播放，可仅对 ALAC 转码以降低等待。
-- **开发版会占用同一应用数据**：`local-library.json`、`playback.json` 与 release 版共用 `%APPDATA%\com.musiclite.app`，同时启动两个版本可能互相覆盖播放状态。
+- **开发版会占用同一应用数据**：`local-library.json`、`playback.json` 与 release 版共用 `%APPDATA%\com.encore.app`，同时启动两个版本可能互相覆盖播放状态。首次从旧版升级启动时会自动从 `%APPDATA%\com.musiclite.app` 迁移配置、登录态、本地库与缓存。
+- **工作区目录与远程仓库名未变更**：当前本地目录路径仍为 `E:\music-lite`、GitHub 远端仓库名未自动改名，如需统一可在外部手动重命名目录并更新 remote。
 - **打包与发布约定**：需要时正常推送 GitHub，但用户不需要 NSIS/MSI，也不需要 GitHub Release；后续独立 exe 只运行 `pnpm tauri build --no-bundle`。
 
 ## 下一步
-1. 用户启动 `E:\music-lite\src-tauri\target\release\music-lite.exe`，实测一首 ALAC m4a 的实际出声、暂停、拖动进度和切歌。
+1. 用户启动 `E:\music-lite\src-tauri\target\release\encore.exe`，确认窗口/托盘显示 **Encore**、旧配置与登录态自动迁移，并实测一首 ALAC m4a 的实际出声、暂停、拖动进度和切歌。
 2. 如首播等待过长，再评估仅对 ALAC 转码、16-bit 省空间模式或改用更小体积的无损转码格式。
 3. 如验证通过，后续新增功能继续在当前 Phase 2 交接文件上迭代；正常推送代码，但不生成安装包、不创建 GitHub Release。
 

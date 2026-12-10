@@ -195,7 +195,7 @@ fn make_button(id: u32, icon: HICON, tip: &str) -> THUMBBUTTON {
 }
 
 fn load_icon(bytes: &'static [u8], name: &str) -> HICON {
-    let path = std::env::temp_dir().join(format!("music-lite-taskbar-{name}.ico"));
+    let path = std::env::temp_dir().join(format!("encore-taskbar-{name}.ico"));
     let _ = std::fs::write(&path, bytes);
     let wide: Vec<u16> = OsStr::new(&path)
         .encode_wide()

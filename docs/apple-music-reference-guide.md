@@ -1,6 +1,6 @@
 # Apple Music 高仿实现参考手册（基于标杆开源真源码）
 
-> 本文档面向后续改造 `music-lite` 前端质感、动效与核心交互的 Agent，所有方案均直接提取自以下 4 个已克隆验证的开源仓库真实源码（本地临时目录：`%TEMP%\ref-repos\`，未放入项目目录）。
+> 本文档面向后续改造 `Encore` 前端质感、动效与核心交互的 Agent，所有方案均直接提取自以下 4 个已克隆验证的开源仓库真实源码（本地临时目录：`%TEMP%\ref-repos\`，未放入项目目录）。
 >
 > **目标原则**：优先直接引入或 1:1 移植开源界已经验证过的成熟实现，不再手写近似替代品。
 
@@ -13,13 +13,13 @@
 | **`qier222/YesPlayMusic`**（`yesplaymusic`，v2 架构） | 极简苹果美学音乐客户端 | `glass()` 反向求解最小透明色、`RoundedSuperellipse` 连续曲率圆角、4096 桶 `chroma²` 封面主色提取 + 灰度封面降级 |
 | **`ciderapp/Cider`**（`cider`，v1） | Apple Music 桌面版高还原第三方客户端 | 封面 `::after` 统一内描边阴影体系、曲目行与待播队列交互态、歌单/专辑/艺人页布局礼仪 |
 
-> **开源协议提示**：`@applemusic-like-lyrics/{core,react,lyric}` 为 `AGPL-3.0-only`。`music-lite` 当前为个人私有自用桌面端，直接 `pnpm add` 引入使用完全合规；若未来转为开源分发，需遵守 AGPL-3.0 或切换独立实现。
+> **开源协议提示**：`@applemusic-like-lyrics/{core,react,lyric}` 为 `AGPL-3.0-only`。`Encore` 当前为个人私有自用桌面端，直接 `pnpm add` 引入使用完全合规；若未来转为开源分发，需遵守 AGPL-3.0 或切换独立实现。
 
 ---
 
-## 2. 现状差距总览（`music-lite` vs 标杆源码）
+## 2. 现状差距总览（`Encore` vs 标杆源码）
 
-| 模块 | 当前 `music-lite` 现状 | 差距与痛点 | 照搬来源与落地方案 | 优先级 |
+| 模块 | 当前 `Encore` 现状 | 差距与痛点 | 照搬来源与落地方案 | 优先级 |
 | :--- | :--- | :--- | :--- | :---: |
 | **1. 沉浸页流体背景** | `FluidMeshBackdrop.tsx` 用 `96×96` 2D Canvas 画 4 个径向圆 + CSS `blur(36px)` 封面兜底 | 色彩过渡生硬、缺乏真实 Apple Music Hermite 曲面流动感与鼓点律动，易受网易云 CDN CORS 限制 | 直接接入 AMLL `MeshGradientRenderer`（+ 本地 Rust Axum `/cover` 同源代理彻底消除 CORS）+ SPlayer 低频 FFT 驱动 | **P0** |
 | **2. 逐字歌词与弹簧瀑布流** | `LyricsOverlay.tsx` 用 rAF 每帧改写 `--w-pos`、`Math.sin` 假上浮、`scrollTop` 跳变 + 手写欧拉积分补偿 | 主线程高频样式重算、快拖/切歌/缩放易错位、缺少背景人声 (`isBG`)、对唱左右对齐 (`isDuet`)、双层亮暗合成与 `plus-lighter` 通透感 | 直接接入 `@applemusic-like-lyrics/react` + `@applemusic-like-lyrics/core` + `@applemusic-like-lyrics/lyric`，照搬 SPlayer 生产避坑配置 | **P0** |

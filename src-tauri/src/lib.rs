@@ -446,7 +446,7 @@ pub fn run() {
             let data_dir = app
                 .path()
                 .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("music-lite"));
+                .unwrap_or_else(|_| std::env::temp_dir().join("encore"));
             let storage = Arc::new(Storage::new(data_dir));
             let cookies = storage.load_cookies();
             let settings = storage.load_settings();
@@ -539,5 +539,5 @@ pub fn run() {
             set_taskbar_playing,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Music Lite");
+        .expect("error while running Encore");
 }

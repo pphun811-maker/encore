@@ -778,9 +778,9 @@ mod tests {
     #[test]
     #[ignore]
     fn scan_reference_library_smoke() {
-        let root = std::env::var("MUSIC_LITE_LOCAL_SAMPLE")
-            .expect("set MUSIC_LITE_LOCAL_SAMPLE to a local music folder");
-        let cover_dir = std::env::temp_dir().join("music-lite-local-scan-smoke");
+        let root = std::env::var("ENCORE_LOCAL_SAMPLE")
+            .expect("set ENCORE_LOCAL_SAMPLE to a local music folder");
+        let cover_dir = std::env::temp_dir().join("encore-local-scan-smoke");
         let (snapshot, entries) =
             super::scan_library(Path::new(&root), &cover_dir).expect("scan should succeed");
         let alac_count = snapshot

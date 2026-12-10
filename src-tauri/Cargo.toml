@@ -1,12 +1,12 @@
 [package]
-name = "music-lite"
+name = "encore"
 version = "0.1.0"
-description = "Lightweight NetEase Cloud Music client for Windows"
-authors = ["Music Lite"]
+description = "Encore — lightweight music player for Windows"
+authors = ["Encore"]
 edition = "2021"
 
 [lib]
-name = "music_lite_lib"
+name = "encore_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

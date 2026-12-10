@@ -7,7 +7,7 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
     let prev = MenuItemBuilder::with_id("prev", "上一首").build(app)?;
     let next = MenuItemBuilder::with_id("next", "下一首").build(app)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let show = MenuItemBuilder::with_id("show", "显示 Music Lite").build(app)?;
+    let show = MenuItemBuilder::with_id("show", "显示 Encore").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "退出").build(app)?;
 
     let menu = MenuBuilder::new(app)
@@ -15,7 +15,7 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
         .build()?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
-        .tooltip("Music Lite")
+        .tooltip("Encore")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {

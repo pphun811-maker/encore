@@ -83,7 +83,7 @@ export function hydrateDevPreview(): void {
     trackCount: 32 + idx * 14,
     playCount: 185000 + idx * 94000,
     creatorId: 1001,
-    creatorName: "Music Lite",
+    creatorName: "Encore",
     subscribed: idx >= 4,
     specialType: idx === 0 ? 5 : 0,
   }));

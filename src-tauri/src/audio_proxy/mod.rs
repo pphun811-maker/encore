@@ -585,7 +585,7 @@ fn local_cover_placeholder_svg(album: &str, title: &str) -> String {
 <circle cx="486" cy="112" r="190" fill="rgba(255,255,255,.09)"/>
 <text x="54" y="435" fill="rgba(255,255,255,.95)" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="34" font-weight="700">{album}</text>
 <text x="54" y="486" fill="rgba(255,255,255,.62)" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="22">{title}</text>
-<text x="54" y="555" fill="rgba(255,255,255,.34)" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="17" letter-spacing="4">MUSIC LITE / LOCAL</text>
+<text x="54" y="555" fill="rgba(255,255,255,.34)" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="17" letter-spacing="4">ENCORE / LOCAL</text>
 </svg>"##
     )
 }
@@ -816,9 +816,9 @@ mod tests {
     #[test]
     #[ignore]
     fn transcode_reference_alac_smoke() {
-        let input = std::env::var("MUSIC_LITE_ALAC_SAMPLE")
-            .expect("set MUSIC_LITE_ALAC_SAMPLE to an Apple Music ALAC m4a");
-        let output = std::env::temp_dir().join("music-lite-alac-transcode-smoke.wav");
+        let input = std::env::var("ENCORE_ALAC_SAMPLE")
+            .expect("set ENCORE_ALAC_SAMPLE to an Apple Music ALAC m4a");
+        let output = std::env::temp_dir().join("encore-alac-transcode-smoke.wav");
         super::transcode_audio_to_wav(
             std::path::Path::new(&input),
             &output,
