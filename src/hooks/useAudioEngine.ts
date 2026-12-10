@@ -1,14 +1,111 @@
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { formatArtists, resizeCover } from "../lib/format";
-import { isTauriRuntime } from "../lib/tauri";
+import { api, isTauriRuntime } from "../lib/tauri";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
+
+let activeAudioElement: HTMLAudioElement | null = null;
+
+interface AudioAnalyserHandle {
+  ctx: AudioContext;
+  analyser: AnalyserNode;
+  bins: Uint8Array<ArrayBuffer>;
+}
+
+const audioAnalyserMap = new WeakMap<HTMLAudioElement, AudioAnalyserHandle>();
+let smoothedLowFreq = 0;
+
+function ensureAudioAnalyser(audio: HTMLAudioElement): AudioAnalyserHandle | null {
+  const existing = audioAnalyserMap.get(audio);
+  if (existing) {
+    if (existing.ctx.state === "suspended") {
+      void existing.ctx.resume().catch(() => {});
+    }
+    return existing;
+  }
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return null;
+    const ctx = new AudioCtx();
+    const source = ctx.createMediaElementSource(audio);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.55;
+    source.connect(analyser);
+    analyser.connect(ctx.destination);
+    const handle: AudioAnalyserHandle = {
+      ctx,
+      analyser,
+      bins: new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount)),
+    };
+    audioAnalyserMap.set(audio, handle);
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    return handle;
+  } catch {
+    return null;
+  }
+}
+
+function resumeExistingAudioContext(audio: HTMLAudioElement | null): void {
+  if (!audio) return;
+  const existing = audioAnalyserMap.get(audio);
+  if (existing && existing.ctx.state === "suspended") {
+    void existing.ctx.resume().catch(() => {});
+  }
+}
+
+/**
+ * Sample low-frequency bass energy (0-280Hz, first 3 FFT bins) using SPlayer's
+ * AudioEffectManager formula to drive AMLL MeshGradientRenderer beat reactivity.
+ */
+export function readLowFreqVolume(): number {
+  const audio = activeAudioElement;
+  if (!audio || !audio.src || audio.paused || audio.readyState < 2) {
+    smoothedLowFreq *= 0.82;
+    if (smoothedLowFreq < 0.002) smoothedLowFreq = 0;
+    return smoothedLowFreq;
+  }
+  const handle = ensureAudioAnalyser(audio);
+  if (!handle) return 0;
+
+  handle.analyser.getByteFrequencyData(handle.bins);
+  const avg = (handle.bins[0] + handle.bins[1] + handle.bins[2]) / 3;
+  const normalized = Math.max(0, (avg - 180) / (255 - 180));
+  const raw = normalized * normalized;
+  smoothedLowFreq += 0.28 * (raw - smoothedLowFreq);
+  return Math.max(0, Math.min(1, smoothedLowFreq));
+}
+
+/**
+ * Read high-precision playback position directly from the `<audio>` element
+ * (60fps-capable without React re-renders, used by word-by-word lyrics).
+ */
+export function getLiveAudioTime(): number {
+  if (activeAudioElement && activeAudioElement.src && activeAudioElement.readyState >= 1) {
+    return activeAudioElement.currentTime;
+  }
+  return usePlayerStore.getState().currentTime;
+}
 
 export function useAudioEngine() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const consecutiveErrorsRef = useRef(0);
   const lastSavedRef = useRef(0);
+
+  useEffect(() => {
+    activeAudioElement = audioRef.current;
+    return () => {
+      if (activeAudioElement === audioRef.current) {
+        activeAudioElement = null;
+      }
+    };
+  }, []);
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const queue = usePlayerStore((s) => s.queue);
@@ -41,6 +138,7 @@ export function useAudioEngine() {
       audio.src = nextSrc;
       audio.load();
       if (usePlayerStore.getState().isPlaying) {
+        resumeExistingAudioContext(audio);
         void audio.play().catch(() => {});
       }
     }
@@ -51,6 +149,7 @@ export function useAudioEngine() {
     const audio = audioRef.current;
     if (!audio || !audio.src) return;
     if (isPlaying) {
+      resumeExistingAudioContext(audio);
       void audio.play().catch(() => {});
     } else {
       audio.pause();
@@ -117,6 +216,11 @@ export function useAudioEngine() {
     navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
   }, [isPlaying]);
 
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void api.setTaskbarPlaying(isPlaying).catch(() => {});
+  }, [isPlaying]);
+
   // Listen to Tauri tray right-click playback controls
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -154,6 +258,7 @@ export function useAudioEngine() {
     }
     store.setTime(audio.currentTime, audio.duration);
     if (store.isPlaying) {
+      resumeExistingAudioContext(audio);
       void audio.play().catch(() => {});
     }
   };

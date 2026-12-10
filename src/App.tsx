@@ -34,6 +34,7 @@ export function App() {
   const route = useUiStore((s) => s.route);
   const loadSettings = useUiStore((s) => s.loadSettings);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
 
@@ -42,6 +43,7 @@ export function App() {
   const { audioRef, handlers } = useAudioEngine();
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const [mainScrolled, setMainScrolled] = useState(false);
+  const [heroScrolled, setHeroScrolled] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
 
   // Keep outer 28px rounded window corners in sync with maximized state (0px when maximized)
@@ -86,6 +88,7 @@ export function App() {
       mainScrollRef.current.scrollTop = 0;
     }
     setMainScrolled(false);
+    setHeroScrolled(false);
   }, [routeKey]);
 
   // Disable browser default context menu on blank UI (keep native menu inside inputs or text selection)
@@ -116,6 +119,12 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         window.dispatchEvent(new Event("am:focus-search"));
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        useUiStore.getState().toggleSidebarCollapsed();
         return;
       }
 
@@ -165,7 +174,9 @@ export function App() {
   const handleMainScroll = useCallback(() => {
     const top = mainScrollRef.current?.scrollTop ?? 0;
     const next = top > 20;
+    const nextHero = top > 210;
     setMainScrolled((prev) => (prev === next ? prev : next));
+    setHeroScrolled((prev) => (prev === nextHero ? prev : nextHero));
   }, []);
 
   // Forward wheel events from transparent top drag bar to the main scroll container
@@ -208,7 +219,7 @@ export function App() {
       }
     >
       {/* Hidden native audio element backed by Rust HTTP Range proxy + LRU cache */}
-      <audio ref={audioRef} preload="auto" {...handlers} />
+      <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />
 
       {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar */}
       {!reducedTransparency && auraCover && (
@@ -238,12 +249,18 @@ export function App() {
       {/* Floating Liquid Glass Sidebar (20px radius + 8px inset = 28px concentric with window) */}
       <Sidebar />
 
-      {/* Right Main Content Workspace (defines center axis for the floating Player Dock) */}
-      <div className="relative h-full ml-[264px] flex flex-col overflow-hidden z-10">
+      {/* Right Main Content Workspace (expands smoothly to full width when left sidebar rolls up) */}
+      <div
+        className={`relative h-full flex flex-col overflow-hidden z-10 transition-[margin-left] duration-300 ${
+          sidebarCollapsed ? "ml-0" : "ml-[264px]"
+        }`}
+        style={{ transitionTimingFunction: "var(--ease-apple)" }}
+      >
         {/* Transparent Sticky TitleBar with floating glass nav/window pills */}
         <TitleBar
           title={titleLabel}
           scrolled={mainScrolled}
+          heroScrolled={heroScrolled}
           onHeaderWheel={handleHeaderWheel}
         />
 
@@ -251,7 +268,7 @@ export function App() {
         <main
           ref={mainScrollRef}
           onScroll={handleMainScroll}
-          className="h-full w-full overflow-y-auto am-scroll pt-[58px] pb-[118px] scroll-pt-[64px] scroll-pb-[118px]"
+          className="h-full w-full overflow-y-auto am-scroll am-main-scroll pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
         >
           <div key={routeKey} className="am-route-stage min-h-full">
             {route.kind === "discover" && <DiscoverView />}

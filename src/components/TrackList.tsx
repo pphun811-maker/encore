@@ -12,12 +12,18 @@ interface TrackListProps {
   showReason?: boolean;
   /** Hide the Album column on AlbumView where every track belongs to the same album */
   hideAlbum?: boolean;
+  /** "album" mode removes repeated mini covers and uses Apple Music index/play/equalizer gutter */
+  variant?: "playlist" | "album";
+  /** Optional owning playlist ID so Sidebar can show a live equalizer on the active playlist */
+  sourcePlaylistId?: number | null;
 }
 
 export function TrackList({
   tracks,
   showReason = false,
   hideAlbum = false,
+  variant = "playlist",
+  sourcePlaylistId = null,
 }: TrackListProps) {
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -45,8 +51,10 @@ export function TrackList({
     );
   }
 
-  const gridCols = hideAlbum
-    ? "grid-cols-[36px_minmax(0,1fr)_148px]"
+  const isAlbumMode = variant === "album";
+  const effectiveHideAlbum = hideAlbum || isAlbumMode;
+  const gridCols = effectiveHideAlbum
+    ? "grid-cols-[40px_minmax(0,1fr)_148px]"
     : "grid-cols-[36px_minmax(0,1.45fr)_minmax(0,0.85fr)_148px]";
 
   return (
@@ -61,7 +69,7 @@ export function TrackList({
       >
         <div className="text-center">#</div>
         <div>歌曲</div>
-        {!hideAlbum && <div className="truncate">专辑</div>}
+        {!effectiveHideAlbum && <div className="truncate">专辑</div>}
         <div className="text-right pr-2">时长</div>
       </div>
 
@@ -75,14 +83,16 @@ export function TrackList({
             if (isCurrent) {
               togglePlay();
             } else {
-              playTrackList(tracks, idx, false);
+              playTrackList(tracks, idx, false, sourcePlaylistId);
             }
           };
 
           return (
             <div
               key={`${track.id}-${idx}`}
-              onDoubleClick={() => playTrackList(tracks, idx, false)}
+              onDoubleClick={() =>
+                playTrackList(tracks, idx, false, sourcePlaylistId)
+              }
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -94,74 +104,140 @@ export function TrackList({
                   trackIndex: idx,
                 });
               }}
-              className={`group grid ${gridCols} gap-3 items-center px-3.5 h-[56px] rounded-[10px] transition-colors duration-150 ${
+              className={`group grid ${gridCols} gap-3 items-center px-3.5 ${
+                isAlbumMode ? "h-[48px]" : "h-[56px]"
+              } rounded-[10px] transition-colors duration-150 ${
                 isCurrent
                   ? "bg-[var(--bg-active)]"
                   : "even:bg-[var(--bg-zebra)] hover:bg-[var(--bg-hover)]"
               }`}
             >
-              {/* Track Index */}
-              <div className="flex items-center justify-center">
-                <span
-                  className="text-[12.5px] font-medium tabular-nums"
-                  style={{
-                    color: isCurrent
-                      ? "var(--accent)"
-                      : "var(--text-tertiary)",
-                  }}
-                >
-                  {idx + 1}
-                </span>
+              {/* Track Index (in Album mode: swaps to Apple Music play button on hover or rose-red equalizer when playing) */}
+              <div className="relative flex items-center justify-center h-8">
+                {isAlbumMode ? (
+                  <>
+                    <div
+                      className={`flex items-center justify-center transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0`}
+                    >
+                      {isCurrent && isPlaying ? (
+                        <div className="flex items-end gap-[2.5px] h-3.5">
+                          <span
+                            className="w-[2.5px] h-full rounded-full am-eq-bar"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              animationDelay: "0ms",
+                            }}
+                          />
+                          <span
+                            className="w-[2.5px] h-full rounded-full am-eq-bar"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              animationDelay: "220ms",
+                            }}
+                          />
+                          <span
+                            className="w-[2.5px] h-full rounded-full am-eq-bar"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              animationDelay: "420ms",
+                            }}
+                          />
+                        </div>
+                      ) : (
+                        <span
+                          className="text-[13px] font-medium tabular-nums"
+                          style={{
+                            color: isCurrent
+                              ? "var(--accent)"
+                              : "var(--text-tertiary)",
+                          }}
+                        >
+                          {idx + 1}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handlePlayClick}
+                      aria-label={
+                        isCurrent && isPlaying
+                          ? `暂停 ${track.name}`
+                          : `播放 ${track.name}`
+                      }
+                      className="am-pressable absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      {isCurrent && isPlaying ? (
+                        <AmPauseIcon className="w-3.5 h-3.5" />
+                      ) : (
+                        <AmPlayIcon className="w-3.5 h-3.5 ml-0.5" />
+                      )}
+                    </button>
+                  </>
+                ) : (
+                  <span
+                    className="text-[12.5px] font-medium tabular-nums"
+                    style={{
+                      color: isCurrent
+                        ? "var(--accent)"
+                        : "var(--text-tertiary)",
+                    }}
+                  >
+                    {idx + 1}
+                  </span>
+                )}
               </div>
 
-              {/* Cover (with direct hover play / equalizer overlay) + Title + Artist */}
+              {/* Cover (playlist mode only) + Title + Artist */}
               <div className="flex items-center gap-3 min-w-0">
-                <button
-                  type="button"
-                  onClick={handlePlayClick}
-                  aria-label={
-                    isCurrent && isPlaying
-                      ? `暂停 ${track.name}`
-                      : `播放 ${track.name}`
-                  }
-                  className="am-pressable relative w-[42px] h-[42px] rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.22)] cursor-pointer"
-                >
-                  <img
-                    src={resizeCover(track.album.picUrl, 100)}
-                    alt=""
-                    loading="lazy"
-                    className="w-full h-full object-cover"
-                  />
+                {!isAlbumMode && (
+                  <button
+                    type="button"
+                    onClick={handlePlayClick}
+                    aria-label={
+                      isCurrent && isPlaying
+                        ? `暂停 ${track.name}`
+                        : `播放 ${track.name}`
+                    }
+                    className="am-pressable am-cover-hairline relative w-[42px] h-[42px] rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.22)] cursor-pointer"
+                  >
+                    <img
+                      src={resizeCover(track.album.picUrl, 100)}
+                      alt=""
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
 
-                  {/* Playing equalizer mask (visible when active & not hovered) */}
-                  {isCurrent && isPlaying && (
-                    <div className="absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150">
-                      <div className="flex items-end gap-[2.5px] h-3.5">
-                        <span
-                          className="w-[3px] h-full rounded-full bg-white am-eq-bar"
-                          style={{ animationDelay: "0ms" }}
-                        />
-                        <span
-                          className="w-[3px] h-full rounded-full bg-white am-eq-bar"
-                          style={{ animationDelay: "220ms" }}
-                        />
-                        <span
-                          className="w-[3px] h-full rounded-full bg-white am-eq-bar"
-                          style={{ animationDelay: "420ms" }}
-                        />
+                    {/* Playing equalizer mask (visible when active & not hovered) */}
+                    {isCurrent && isPlaying && (
+                      <div className="absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150">
+                        <div className="flex items-end gap-[2.5px] h-3.5">
+                          <span
+                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
+                            style={{ animationDelay: "0ms" }}
+                          />
+                          <span
+                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
+                            style={{ animationDelay: "220ms" }}
+                          />
+                          <span
+                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
+                            style={{ animationDelay: "420ms" }}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  )}
-
-                  {/* Hover play/pause overlay directly over artwork (Apple Music signature) */}
-                  <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
-                    {isCurrent && isPlaying ? (
-                      <AmPauseIcon className="w-4 h-4" />
-                    ) : (
-                      <AmPlayIcon className="w-4 h-4 ml-0.5" />
                     )}
-                  </div>
-                </button>
+
+                    {/* Hover play/pause overlay directly over artwork (Apple Music signature) */}
+                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+                      {isCurrent && isPlaying ? (
+                        <AmPauseIcon className="w-4 h-4" />
+                      ) : (
+                        <AmPlayIcon className="w-4 h-4 ml-0.5" />
+                      )}
+                    </div>
+                  </button>
+                )}
 
                 <div className="min-w-0 flex-1">
                   <div
@@ -195,7 +271,7 @@ export function TrackList({
               </div>
 
               {/* Album (clickable to AlbumView) */}
-              {!hideAlbum && (
+              {!effectiveHideAlbum && (
                 <div
                   className="text-[13px] truncate"
                   style={{ color: "var(--text-secondary)" }}

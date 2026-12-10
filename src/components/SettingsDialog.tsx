@@ -1,18 +1,58 @@
 import { useEffect, useRef, useState } from "react";
-import { LogOut, Trash2, X } from "lucide-react";
+import { Check, LogOut, Trash2, X } from "lucide-react";
 import { AUDIO_LEVEL_LABELS, formatBytes, resizeCover } from "../lib/format";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
 import type { AudioLevel, CacheStats, ThemeMode } from "../types/music";
+import { AmLosslessIcon } from "./AppleMusicIcons";
 
 const CACHE_LIMIT_OPTIONS = [
-  { label: "不缓存", mb: 0 },
+  { label: "关闭", mb: 0 },
   { label: "512 MB", mb: 512 },
   { label: "1 GB", mb: 1024 },
   { label: "2 GB", mb: 2048 },
   { label: "5 GB", mb: 5120 },
 ];
+
+const AUDIO_LEVELS: AudioLevel[] = ["standard", "exhigh", "lossless", "hires"];
+
+function AmSwitch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className="relative w-[42px] h-[24px] rounded-full shrink-0 transition-colors duration-200 cursor-pointer"
+      style={{
+        backgroundColor: checked ? "var(--accent)" : "var(--lg-inset-bg-hover)",
+        boxShadow: checked
+          ? "inset 0 1px 1px rgba(0,0,0,0.12)"
+          : "inset 0 0 0 1px var(--border-subtle)",
+      }}
+    >
+      <span
+        className="block w-[20px] h-[20px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.28)] transition-transform duration-200"
+        style={{
+          transform: checked
+            ? "translate3d(20px, 2px, 0)"
+            : "translate3d(2px, 2px, 0)",
+          transitionTimingFunction: "var(--ease-apple)",
+        }}
+      />
+    </button>
+  );
+}
 
 export function SettingsDialog() {
   const open = useUiStore((s) => s.settingsOpen);
@@ -58,6 +98,11 @@ export function SettingsDialog() {
     }
   };
 
+  const maxBytes = settings.maxCacheMb * 1024 * 1024;
+  const usedBytes = cacheStats?.usedBytes ?? 0;
+  const cachePct =
+    maxBytes > 0 ? Math.min(100, Math.round((usedBytes / maxBytes) * 100)) : 0;
+
   return (
     <dialog
       ref={dialogRef}
@@ -66,11 +111,15 @@ export function SettingsDialog() {
       className="am-dialog"
       {...({ closedby: "any" } as Record<string, string>)}
     >
-      <div className="p-6 max-h-[82vh] overflow-y-auto am-scroll space-y-6">
-        <div className="flex items-center justify-between">
+      <div className="flex flex-col max-h-[84vh] select-none">
+        {/* Sticky Apple Sheet Header (scrollbar strictly stays inside body below) */}
+        <div
+          className="px-6 py-4 flex items-center justify-between shrink-0"
+          style={{ borderBottom: "1px solid var(--border-subtle)" }}
+        >
           <h1
             id="settings-title"
-            className="text-[18px] font-bold tracking-[-0.02em]"
+            className="text-[17px] font-bold tracking-[-0.02em]"
           >
             设置
           </h1>
@@ -78,294 +127,365 @@ export function SettingsDialog() {
             type="button"
             onClick={() => setOpen(false)}
             aria-label="关闭设置"
-            className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)]"
-            style={{ color: "var(--text-secondary)" }}
+            className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              color: "var(--text-secondary)",
+            }}
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        {/* Account */}
-        <section className="space-y-2.5">
-          <h2
-            className="text-[12.5px] font-semibold"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            网易云账号
-          </h2>
-          {user ? (
-            <div
-              className="flex items-center justify-between p-3 rounded-xl"
-              style={{ backgroundColor: "var(--bg-card)" }}
+        {/* Inset Scrollable Content Area */}
+        <div className="flex-1 min-h-0 overflow-y-auto am-scroll am-scroll-compact px-6 py-5 space-y-5">
+          {/* Account Card */}
+          <section className="space-y-2">
+            <h2
+              className="px-1 text-[12px] font-semibold tracking-tight"
+              style={{ color: "var(--text-tertiary)" }}
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src={resizeCover(user.avatarUrl, 96)}
-                  alt={user.nickname}
-                  className="w-10 h-10 rounded-full object-cover"
-                />
-                <div className="min-w-0">
-                  <div className="text-[14px] font-semibold truncate">
-                    {user.nickname}
+              网易云账号
+            </h2>
+            {user ? (
+              <div
+                className="flex items-center justify-between gap-3 px-4 py-3 rounded-[14px]"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="am-cover-hairline w-10 h-10 rounded-full overflow-hidden shrink-0">
+                    <img
+                      src={resizeCover(user.avatarUrl, 96)}
+                      alt={user.nickname}
+                      className="w-full h-full object-cover"
+                    />
                   </div>
-                  <div
-                    className="text-[12px]"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {user.vipType > 0 ? "黑胶 VIP / SVIP" : "普通用户"}
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold truncate">
+                      {user.nickname}
+                    </div>
+                    <div
+                      className="text-[12px] mt-0.5"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {user.vipType > 0 ? "黑胶 VIP / SVIP" : "普通用户"}
+                    </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void logout();
+                    setOpen(false);
+                  }}
+                  className="am-pressable px-3 h-8 rounded-full text-[12.5px] font-semibold flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                  style={{ color: "var(--accent)" }}
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>退出登录</span>
+                </button>
               </div>
+            ) : (
               <button
                 type="button"
                 onClick={() => {
-                  void logout();
                   setOpen(false);
+                  setLoginOpen(true);
                 }}
-                className="px-3 py-1.5 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 hover:bg-[var(--bg-hover)]"
-                style={{ color: "var(--accent)" }}
+                className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold text-white cursor-pointer"
+                style={{
+                  background:
+                    "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                }}
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>退出登录</span>
+                登录网易云音乐账号
               </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                setLoginOpen(true);
-              }}
-              className="w-full py-2.5 rounded-xl text-[13.5px] font-semibold text-white"
-              style={{ backgroundColor: "var(--accent)" }}
+            )}
+          </section>
+
+          {/* Appearance & Glass */}
+          <section className="space-y-2">
+            <h2
+              className="px-1 text-[12px] font-semibold tracking-tight"
+              style={{ color: "var(--text-tertiary)" }}
             >
-              登录网易云音乐账号
-            </button>
-          )}
-        </section>
+              外观与玻璃质感
+            </h2>
+            <div
+              className="rounded-[14px] overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <span className="text-[13.5px] font-medium">外观主题</span>
+                <div
+                  className="inline-grid grid-cols-3 p-0.5 rounded-[10px] w-[228px]"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {(
+                    [
+                      { value: "system", label: "跟随系统" },
+                      { value: "light", label: "浅色" },
+                      { value: "dark", label: "深色" },
+                    ] as Array<{ value: ThemeMode; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => void updateSettings({ theme: opt.value })}
+                      className={`py-1 text-[12.5px] font-medium rounded-[8px] transition-colors duration-150 cursor-pointer ${
+                        settings.theme === opt.value
+                          ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-        {/* Theme */}
-        <section className="space-y-2.5">
-          <h2
-            className="text-[12.5px] font-semibold"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            外观主题
-          </h2>
-          <div
-            className="grid grid-cols-3 p-1 rounded-lg"
-            style={{ backgroundColor: "var(--bg-input)" }}
-          >
-            {(
-              [
-                { value: "system", label: "跟随系统" },
-                { value: "light", label: "浅色" },
-                { value: "dark", label: "深色" },
-              ] as Array<{ value: ThemeMode; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => void updateSettings({ theme: opt.value })}
-                className={`py-1.5 text-[13px] font-medium rounded-md transition-colors duration-150 ${
-                  settings.theme === opt.value
-                    ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)]"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </section>
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
 
-        {/* Audio Quality */}
-        <section className="space-y-2.5">
-          <h2
-            className="text-[12.5px] font-semibold"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            默认播放音质
-          </h2>
-          <div className="space-y-1.5">
-            {(["standard", "exhigh", "lossless", "hires"] as AudioLevel[]).map(
-              (lvl) => {
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    降低液态玻璃透明度
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    关闭边缘折射并提高面板不透明度，增强对比度
+                  </div>
+                </div>
+                <AmSwitch
+                  checked={reducedTransparency}
+                  onChange={setReducedTransparency}
+                  label="降低液态玻璃透明度"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Playback & Audio Quality (2x2 compact Apple cards + Lyrics Toggle) */}
+          <section className="space-y-2">
+            <h2
+              className="px-1 text-[12px] font-semibold tracking-tight"
+              style={{ color: "var(--text-tertiary)" }}
+            >
+              播放与默认音质
+            </h2>
+            <div className="grid grid-cols-2 gap-2">
+              {AUDIO_LEVELS.map((lvl) => {
                 const info = AUDIO_LEVEL_LABELS[lvl];
                 const checked = settings.audioLevel === lvl;
+                const isLossless = lvl === "lossless" || lvl === "hires";
                 return (
-                  <label
+                  <button
                     key={lvl}
-                    className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl cursor-pointer transition-colors duration-150 ${
-                      checked
-                        ? "bg-[var(--bg-active)]"
-                        : "hover:bg-[var(--bg-hover)]"
-                    }`}
+                    type="button"
+                    onClick={() => void updateSettings({ audioLevel: lvl })}
+                    className="am-pressable flex items-start justify-between gap-2 px-3.5 py-2.5 rounded-[13px] text-left cursor-pointer transition-colors duration-150"
+                    style={{
+                      backgroundColor: checked
+                        ? "var(--bg-active)"
+                        : "var(--bg-card)",
+                      border: checked
+                        ? "1px solid color-mix(in oklab, var(--accent) 42%, transparent)"
+                        : "1px solid var(--border-subtle)",
+                    }}
                   >
-                    <div>
-                      <div className="text-[13.5px] font-medium">
-                        {info.label}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[13px] font-semibold leading-snug">
+                        <span>{info.label}</span>
+                        {isLossless && (
+                          <AmLosslessIcon
+                            className="w-3.5 h-2.5 shrink-0 opacity-80"
+                            style={{
+                              color: checked ? "var(--accent)" : undefined,
+                            }}
+                          />
+                        )}
                       </div>
                       <div
-                        className="text-[12px]"
+                        className="text-[11px] mt-0.5 truncate"
                         style={{ color: "var(--text-secondary)" }}
                       >
                         {info.desc}
                       </div>
                     </div>
-                    <input
-                      type="radio"
-                      name="audio-level"
-                      checked={checked}
-                      onChange={() => void updateSettings({ audioLevel: lvl })}
-                      className="w-4 h-4"
-                    />
-                  </label>
+                    <span
+                      className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5"
+                      style={{
+                        backgroundColor: checked
+                          ? "var(--accent)"
+                          : "transparent",
+                        color: "#ffffff",
+                        border: checked
+                          ? "none"
+                          : "1.5px solid var(--border-subtle)",
+                      }}
+                    >
+                      {checked && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
+                    </span>
+                  </button>
                 );
-              },
-            )}
-          </div>
-        </section>
+              })}
+            </div>
+          </section>
 
-        {/* Audio Disk Cache */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h2
-              className="text-[12.5px] font-semibold"
-              style={{ color: "var(--text-tertiary)" }}
+          {/* Disk Cache & Window Behavior */}
+          <section className="space-y-2">
+            <div className="px-1 flex items-center justify-between">
+              <h2
+                className="text-[12px] font-semibold tracking-tight"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                缓存与通用
+              </h2>
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => void handleClearCache()}
+                className="text-[12px] font-semibold flex items-center gap-1 hover:opacity-75 transition-opacity duration-150 disabled:opacity-45 cursor-pointer"
+                style={{ color: "var(--accent)" }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{clearing ? "清理中…" : "清空缓存"}</span>
+              </button>
+            </div>
+
+            <div
+              className="rounded-[14px] overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                border: "1px solid var(--border-subtle)",
+              }}
             >
-              本地音频缓存（LRU 自动淘汰）
-            </h2>
-            <button
-              type="button"
-              disabled={clearing}
-              onClick={() => void handleClearCache()}
-              className="text-[12.5px] font-medium flex items-center gap-1 hover:opacity-75 transition-opacity duration-150 disabled:opacity-50"
-              style={{ color: "var(--accent)" }}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>{clearing ? "清理中…" : "清空缓存"}</span>
-            </button>
-          </div>
+              {/* Cache Usage Bar + Segmented Limit */}
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="flex items-center justify-between text-[13px]">
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    本地音频缓存（LRU 自动淘汰）
+                  </span>
+                  <span className="font-semibold tabular-nums">
+                    {cacheStats
+                      ? `${formatBytes(cacheStats.usedBytes)}（${cacheStats.fileCount} 首）`
+                      : "0 MB"}
+                  </span>
+                </div>
 
-          <div
-            className="p-3.5 rounded-xl space-y-3"
-            style={{ backgroundColor: "var(--bg-card)" }}
-          >
-            <div className="flex items-center justify-between text-[13px]">
-              <span style={{ color: "var(--text-secondary)" }}>当前已用</span>
-              <span className="font-medium tabular-nums">
-                {cacheStats
-                  ? `${formatBytes(cacheStats.usedBytes)}（${cacheStats.fileCount} 首）`
-                  : "0 MB"}
-              </span>
-            </div>
+                {maxBytes > 0 && (
+                  <div
+                    className="h-[5px] w-full rounded-full overflow-hidden"
+                    style={{ backgroundColor: "var(--bg-input)" }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-[width] duration-300"
+                      style={{
+                        width: `${Math.max(usedBytes > 0 ? 2 : 0, cachePct)}%`,
+                        backgroundColor: "var(--accent)",
+                      }}
+                    />
+                  </div>
+                )}
 
-            <div className="flex items-center justify-between gap-3">
-              <label
-                htmlFor="cache-limit-select"
-                className="text-[13px]"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                缓存上限
-              </label>
-              <select
-                id="cache-limit-select"
-                value={settings.maxCacheMb}
-                onChange={(e) => {
-                  const mb = Number(e.target.value);
-                  void updateSettings({ maxCacheMb: mb }).then(() => {
-                    if (isTauriRuntime()) {
-                      void api
-                        .getCacheStats()
-                        .then(setCacheStats)
-                        .catch(() => {});
-                    }
-                  });
-                }}
-                className="rounded-lg px-2.5 py-1.5 text-[13px] outline-none"
-                style={{
-                  backgroundColor: "var(--bg-window)",
-                  color: "var(--text-primary)",
-                  border: "1px solid var(--border-subtle)",
-                }}
-              >
-                {CACHE_LIMIT_OPTIONS.map((opt) => (
-                  <option key={opt.mb} value={opt.mb}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </section>
+                <div
+                  className="grid grid-cols-5 p-0.5 rounded-[10px]"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {CACHE_LIMIT_OPTIONS.map((opt) => {
+                    const active = settings.maxCacheMb === opt.mb;
+                    return (
+                      <button
+                        key={opt.mb}
+                        type="button"
+                        onClick={() => {
+                          void updateSettings({ maxCacheMb: opt.mb }).then(
+                            () => {
+                              if (isTauriRuntime()) {
+                                void api
+                                  .getCacheStats()
+                                  .then(setCacheStats)
+                                  .catch(() => {});
+                              }
+                            },
+                          );
+                        }}
+                        className={`py-1 text-[12px] font-medium rounded-[8px] tabular-nums transition-colors duration-150 cursor-pointer ${
+                          active
+                            ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-        {/* Window close & lyrics preferences */}
-        <section className="space-y-4 pt-1">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-[13.5px] font-medium">降低液态玻璃透明度</div>
               <div
-                className="text-[12px]"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                关闭液态玻璃边缘折射并提高面板不透明度，增强文字对比度
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={reducedTransparency}
-              onChange={(e) => setReducedTransparency(e.target.checked)}
-              aria-label="降低液态玻璃透明度"
-              className="w-4 h-4 cursor-pointer"
-            />
-          </div>
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
 
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-[13.5px] font-medium">显示歌词翻译</div>
-              <div
-                className="text-[12px]"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                在沉浸歌词页同步显示外语歌词中文翻译（自动记住上次状态）
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">显示歌词翻译</div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    在沉浸歌词页同步显示外语歌词中文翻译
+                  </div>
+                </div>
+                <AmSwitch
+                  checked={settings.showLyricTranslation}
+                  onChange={(next) =>
+                    void updateSettings({ showLyricTranslation: next })
+                  }
+                  label="显示歌词翻译"
+                />
               </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={settings.showLyricTranslation}
-              onChange={(e) =>
-                void updateSettings({
-                  showLyricTranslation: e.target.checked,
-                })
-              }
-              aria-label="显示歌词翻译"
-              className="w-4 h-4 cursor-pointer"
-            />
-          </div>
 
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-[13.5px] font-medium">
-                关闭窗口时最小化到系统托盘
-              </div>
               <div
-                className="text-[12px]"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                保持音乐在后台流畅播放，右键托盘图标可切歌或退出
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    关闭窗口时最小化到系统托盘
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    保持后台流畅播放，右键托盘图标可切歌或退出
+                  </div>
+                </div>
+                <AmSwitch
+                  checked={settings.closeToTray}
+                  onChange={(next) =>
+                    void updateSettings({ closeToTray: next })
+                  }
+                  label="关闭窗口时最小化到系统托盘"
+                />
               </div>
             </div>
-            <input
-              type="checkbox"
-              checked={settings.closeToTray}
-              onChange={(e) =>
-                void updateSettings({ closeToTray: e.target.checked })
-              }
-              aria-label="关闭窗口时最小化到系统托盘"
-              className="w-4 h-4 cursor-pointer"
-            />
-          </div>
-        </section>
+          </section>
+        </div>
       </div>
     </dialog>
   );

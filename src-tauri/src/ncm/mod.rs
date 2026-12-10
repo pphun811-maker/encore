@@ -722,8 +722,25 @@ impl NcmClient {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        let yrc = data
+            .get("yrc")
+            .and_then(|v| v.get("lyric"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let ytlrc = data
+            .get("ytlrc")
+            .and_then(|v| v.get("lyric"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
 
-        Ok(LyricData { lrc, tlyric })
+        Ok(LyricData {
+            lrc,
+            tlyric,
+            yrc,
+            ytlrc,
+        })
     }
 
     pub async fn song_url(&self, song_id: u64, level: &str) -> NcmResult<SongUrlData> {

@@ -28,6 +28,8 @@ export const api = {
   getPlaybackState: () => invoke<PersistedPlaybackState>("get_playback_state"),
   savePlaybackState: (playback: PersistedPlaybackState) =>
     invoke<void>("save_playback_state", { playback }),
+  setTaskbarPlaying: (playing: boolean) =>
+    invoke<void>("set_taskbar_playing", { playing }),
   getCacheStats: () => invoke<CacheStats>("get_cache_stats"),
   clearAudioCache: () => invoke<CacheStats>("clear_audio_cache"),
 

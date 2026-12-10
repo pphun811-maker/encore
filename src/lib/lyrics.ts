@@ -1,83 +1,137 @@
-import type { LyricData, LyricLine } from "../types/music";
+import type { LyricLine } from "@applemusic-like-lyrics/core";
+import { parseLrc, parseYrc } from "@applemusic-like-lyrics/lyric";
+import type { LyricData } from "../types/music";
 
-const TIME_TAG_RE = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+const ALIGN_TOLERANCE_MS = 300;
+const INVALID_TRANSLATION_PATTERNS = ["//", "作品的著作权"];
 
-function parseRawLrc(raw: string): Array<{ time: number; text: string }> {
-  if (!raw.trim()) return [];
-  const entries: Array<{ time: number; text: string }> = [];
-
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    const times: number[] = [];
-    let match: RegExpExecArray | null;
-    TIME_TAG_RE.lastIndex = 0;
-
-    while ((match = TIME_TAG_RE.exec(trimmed)) !== null) {
-      const minutes = Number(match[1]);
-      const seconds = Number(match[2]);
-      const msPart = match[3] || "0";
-      const fraction =
-        msPart.length === 3
-          ? Number(msPart) / 1000
-          : msPart.length === 2
-            ? Number(msPart) / 100
-            : Number(msPart) / 10;
-      times.push(minutes * 60 + seconds + fraction);
-    }
-
-    if (times.length === 0) continue;
-    const text = trimmed.replace(TIME_TAG_RE, "").trim();
-    if (!text) continue;
-
-    for (const time of times) {
-      entries.push({ time, text });
-    }
-  }
-
-  entries.sort((a, b) => a.time - b.time);
-  return entries;
+function stripJsonMetadataLines(raw: string): string {
+  return raw
+    .split(/\r?\n/)
+    .filter((line) => {
+      const trimmed = line.trim();
+      return !(trimmed.startsWith("{") && trimmed.endsWith("}"));
+    })
+    .join("\n");
 }
 
-export function parseLyrics(data: LyricData | null): LyricLine[] {
-  if (!data || !data.lrc) return [];
-  const primary = parseRawLrc(data.lrc);
-  if (primary.length === 0) return [];
+function getLineText(line: LyricLine): string {
+  return line.words
+    .map((w) => w.word)
+    .join("")
+    .trim();
+}
 
-  const translations = parseRawLrc(data.tlyric || "");
-  if (translations.length === 0) {
-    return primary;
-  }
+function isInvalidTranslation(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  return INVALID_TRANSLATION_PATTERNS.some((p) => trimmed.includes(p));
+}
 
-  // Merge translations by closest timestamp within 0.35s
-  return primary.map((line) => {
-    let best: string | undefined;
-    let bestDiff = 0.35;
-    for (const t of translations) {
-      const diff = Math.abs(t.time - line.time);
-      if (diff <= bestDiff) {
-        bestDiff = diff;
-        best = t.text;
-      }
+function normalizeParsedLines(lines: LyricLine[], isWordLevel: boolean): LyricLine[] {
+  const valid = lines
+    .filter((line) => getLineText(line).length > 0)
+    .sort((a, b) => a.startTime - b.startTime);
+
+  return valid.map((line, idx) => {
+    const next = valid[idx + 1];
+    let endTime = line.endTime;
+    if (!Number.isFinite(endTime) || endTime <= line.startTime) {
+      endTime = next
+        ? Math.max(line.startTime + 500, next.startTime)
+        : line.startTime + 6000;
     }
-    return best ? { ...line, translation: best } : line;
+
+    const words = isWordLevel
+      ? line.words.map((w) => ({
+          ...w,
+          endTime: Math.max(w.startTime + 30, w.endTime),
+        }))
+      : [
+          {
+            word: getLineText(line),
+            startTime: 0,
+            endTime: 0,
+          },
+        ];
+
+    return {
+      ...line,
+      startTime: Math.max(0, Math.round(line.startTime)),
+      endTime: Math.max(Math.round(line.startTime) + 100, Math.round(endTime)),
+      words,
+      translatedLyric: line.translatedLyric ?? "",
+      romanLyric: line.romanLyric ?? "",
+      isBG: Boolean(line.isBG),
+      isDuet: Boolean(line.isDuet),
+    };
   });
 }
 
-export function findActiveLyricIndex(lines: LyricLine[], currentTime: number): number {
-  if (lines.length === 0) return -1;
-  let lo = 0;
-  let hi = lines.length - 1;
-  let ans = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (lines[mid].time <= currentTime + 0.15) {
-      ans = mid;
-      lo = mid + 1;
+/**
+ * SPlayer O(N) two-pointer translation alignment with 300ms tolerance.
+ * Always returns a freshly cloned array so AMLL's internal state is never mutated.
+ */
+export function alignLyrics(
+  lyrics: readonly LyricLine[],
+  translations: readonly LyricLine[],
+  key: "translatedLyric" | "romanLyric" = "translatedLyric",
+): LyricLine[] {
+  const result = structuredClone(lyrics) as LyricLine[];
+  if (result.length === 0 || translations.length === 0) return result;
+
+  const sortedTrans = [...translations]
+    .filter((t) => !isInvalidTranslation(getLineText(t)))
+    .sort((a, b) => a.startTime - b.startTime);
+
+  let i = 0;
+  let j = 0;
+
+  while (i < result.length && j < sortedTrans.length) {
+    const line = result[i];
+    const other = sortedTrans[j];
+    const diff = line.startTime - other.startTime;
+
+    if (Math.abs(diff) <= ALIGN_TOLERANCE_MS) {
+      line[key] = getLineText(other);
+      i++;
+      j++;
+    } else if (diff < 0) {
+      i++;
     } else {
-      hi = mid - 1;
+      j++;
     }
   }
-  return ans;
+
+  return result;
+}
+
+/**
+ * Parse NetEase Cloud Music lyrics into AMLL `LyricLine[]`.
+ * Prefers word-by-word YRC (with automatic `isBG` vocal stripping and safe literal parens),
+ * falling back cleanly to line-by-line LRC.
+ */
+export function parseLyrics(data: LyricData | null): LyricLine[] {
+  if (!data) return [];
+
+  if (data.yrc && data.yrc.trim()) {
+    const rawYrc = stripJsonMetadataLines(data.yrc);
+    const parsedYrc = normalizeParsedLines(parseYrc(rawYrc), true);
+    if (parsedYrc.length > 0) {
+      const transRaw =
+        data.ytlrc && data.ytlrc.trim() ? data.ytlrc : data.tlyric || "";
+      if (!transRaw.trim()) return parsedYrc;
+      const transLines = parseLrc(stripJsonMetadataLines(transRaw));
+      return alignLyrics(parsedYrc, transLines, "translatedLyric");
+    }
+  }
+
+  if (!data.lrc || !data.lrc.trim()) return [];
+  const rawLrc = stripJsonMetadataLines(data.lrc);
+  const parsedLrc = normalizeParsedLines(parseLrc(rawLrc), false);
+  if (parsedLrc.length === 0) return [];
+
+  if (!data.tlyric || !data.tlyric.trim()) return parsedLrc;
+  const transLines = parseLrc(stripJsonMetadataLines(data.tlyric));
+  return alignLyrics(parsedLrc, transLines, "translatedLyric");
 }

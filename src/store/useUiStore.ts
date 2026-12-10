@@ -13,6 +13,12 @@ interface ToastMessage {
   text: string;
 }
 
+export interface PageHeaderContext {
+  title: string;
+  coverUrl?: string;
+  onPlay?: () => void;
+}
+
 const REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
 const MAX_HISTORY = 40;
 
@@ -40,6 +46,7 @@ interface UiState {
   searchInput: string;
   settings: AppSettings;
   reducedTransparency: boolean;
+  sidebarCollapsed: boolean;
   queueOpen: boolean;
   lyricsOpen: boolean;
   loginOpen: boolean;
@@ -47,6 +54,7 @@ interface UiState {
   addToPlaylistTrack: Track | null;
   contextMenu: TrackContextMenuState | null;
   toast: ToastMessage | null;
+  pageHeader: PageHeaderContext | null;
 
   setRoute: (route: ActiveRoute) => void;
   goBack: () => void;
@@ -56,6 +64,8 @@ interface UiState {
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setReducedTransparency: (enabled: boolean) => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebarCollapsed: () => void;
   setQueueOpen: (open: boolean) => void;
   toggleQueue: () => void;
   setLyricsOpen: (open: boolean) => void;
@@ -66,6 +76,7 @@ interface UiState {
   openTrackMenu: (menu: TrackContextMenuState) => void;
   closeTrackMenu: () => void;
   showToast: (text: string) => void;
+  setPageHeader: (header: PageHeaderContext | null) => void;
 }
 
 let toastTimer: number | null = null;
@@ -92,6 +103,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     showLyricTranslation: true,
   },
   reducedTransparency: readReducedTransparency(),
+  sidebarCollapsed: false,
   queueOpen: false,
   lyricsOpen: false,
   loginOpen: false,
@@ -99,6 +111,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   addToPlaylistTrack: null,
   contextMenu: null,
   toast: null,
+  pageHeader: null,
 
   setRoute: (route) =>
     set((state) => {
@@ -113,6 +126,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         historyIndex: nextHistory.length - 1,
         lyricsOpen: false,
         contextMenu: null,
+        pageHeader: null,
       };
     }),
 
@@ -126,6 +140,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         historyIndex: nextIndex,
         lyricsOpen: false,
         contextMenu: null,
+        pageHeader: null,
       };
     }),
 
@@ -139,6 +154,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         historyIndex: nextIndex,
         lyricsOpen: false,
         contextMenu: null,
+        pageHeader: null,
       };
     }),
 
@@ -187,6 +203,9 @@ export const useUiStore = create<UiState>((set, get) => ({
     set({ reducedTransparency });
   },
 
+  setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
+  toggleSidebarCollapsed: () =>
+    set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setQueueOpen: (queueOpen) => set({ queueOpen }),
   toggleQueue: () => set((s) => ({ queueOpen: !s.queueOpen })),
   setLyricsOpen: (lyricsOpen) => set({ lyricsOpen }),
@@ -196,6 +215,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   setAddToPlaylistTrack: (addToPlaylistTrack) => set({ addToPlaylistTrack }),
   openTrackMenu: (contextMenu) => set({ contextMenu }),
   closeTrackMenu: () => set({ contextMenu: null }),
+  setPageHeader: (pageHeader) => set({ pageHeader }),
 
   showToast: (text) => {
     if (toastTimer) {

@@ -47,6 +47,24 @@ export function resizeCover(url: string | undefined, size = 300): string {
   return `${safe}?param=${size}y${size}`;
 }
 
+/**
+ * Route external cover artwork through the local Rust Axum `/cover` CORS proxy
+ * so WebGL `MeshGradientRenderer` and Canvas color extraction never fail on NetEase CDN CORS.
+ */
+export function buildProxiedCoverUrl(
+  url: string | undefined,
+  proxyPort: number | null,
+  size = 256,
+): string {
+  if (!url) return "";
+  if (url.startsWith("data:") || url.startsWith("blob:")) return url;
+  const sized = resizeCover(url, size);
+  if (proxyPort && proxyPort > 0) {
+    return `http://127.0.0.1:${proxyPort}/cover?url=${encodeURIComponent(sized)}`;
+  }
+  return sized;
+}
+
 export const AUDIO_LEVEL_LABELS: Record<AudioLevel, { short: string; label: string; desc: string }> = {
   standard: { short: "标准", label: "标准音质", desc: "128 kbps MP3，最省流量" },
   exhigh: { short: "极高", label: "极高音质", desc: "320 kbps MP3，均衡清晰" },

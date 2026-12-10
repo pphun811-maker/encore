@@ -1,0 +1,483 @@
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import { resizeCover } from "../lib/format";
+import {
+  createSpring,
+  reducedMotion,
+  type SpringController,
+} from "../lib/liquid-glass.js";
+
+interface CoverStageProps {
+  coverUrl?: string;
+  trackId: number;
+  trackName: string;
+  previousCoverUrl?: string;
+  nextCoverUrl?: string;
+  isPlaying: boolean;
+  sizeClass: string;
+  onPrevious?: () => void;
+  onNext?: () => void;
+  onTogglePlay?: () => void;
+}
+
+type Side = "previous" | "next" | null;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+/**
+ * Generates an Apple continuous-curvature Squircle SVG path in normalized [0, 1] objectBoundingBox coords.
+ * Matches iOS/macOS cornerSmoothing ≈ 0.7 without requiring an external runtime dependency.
+ */
+function buildSquircleNormalizedPath(radiusRatio: number): string {
+  const r = clamp(radiusRatio, 0.02, 0.28);
+  const c = r * 1.528; // Apple continuous-corner bezier handle extension
+  const h = r * 0.48;
+  return [
+    `M ${c} 0`,
+    `L ${1 - c} 0`,
+    `C ${1 - h} 0, 1 ${h}, 1 ${c}`,
+    `L 1 ${1 - c}`,
+    `C 1 ${1 - h}, ${1 - h} 1, ${1 - c} 1`,
+    `L ${c} 1`,
+    `C ${h} 1, 0 ${1 - h}, 0 ${1 - c}`,
+    `L 0 ${c}`,
+    `C 0 ${h}, ${h} 0, ${c} 0`,
+    "Z",
+  ].join(" ");
+}
+
+/**
+ * 1:1 port of AMLL `react-full/Cover` 3D artwork stage:
+ * - Continuous-curvature Squircle corners + 1px specular hairline
+ * - Pause shrink (0.78) with hover wake-up (1.0 paused / 1.02 playing)
+ * - Magnetic cursor follow (±6px / ±4px) via damped springs
+ * - Left/right 25% prev/next artwork peek with 6% opposite shift & ±2deg rotateY
+ * - 3D directional swap with 0.16s exit opacity delay (eliminating 75% alpha flash-through)
+ * - Decoupled stationary shadow layer (zero drop-shadow on animated 3D layers)
+ */
+export function CoverStage({
+  coverUrl,
+  trackId,
+  trackName,
+  previousCoverUrl,
+  nextCoverUrl,
+  isPlaying,
+  sizeClass,
+  onPrevious,
+  onNext,
+  onTogglePlay,
+}: CoverStageProps) {
+  const clipId = useId().replace(/:/g, "");
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const assemblyRef = useRef<HTMLDivElement | null>(null);
+  const mainCoverRef = useRef<HTMLDivElement | null>(null);
+
+  const [hovered, setHovered] = useState(false);
+  const [side, setSide] = useState<Side>(null);
+  const [frameWidth, setFrameWidth] = useState(336);
+
+  // Track swap state: keep outgoing cover alive for 340ms with delayed opacity fade
+  const [swapState, setSwapState] = useState<{
+    current: { id: number; src: string; name: string };
+    exiting: { id: number; src: string } | null;
+    dir: 1 | -1;
+    seq: number;
+  }>(() => ({
+    current: { id: trackId, src: resizeCover(coverUrl, 640), name: trackName },
+    exiting: null,
+    dir: 1,
+    seq: 0,
+  }));
+
+  const pendingDirRef = useRef<1 | -1>(1);
+
+  // Spring refs for assembly (x, y, scale) and mainCover (edgeShift, edgeRotateY)
+  const asmStateRef = useRef({ x: 0, y: 0, scale: isPlaying ? 1 : 0.78 });
+  const edgeStateRef = useRef({ shift: 0, rotate: 0 });
+  const springsRef = useRef<{
+    x: SpringController;
+    y: SpringController;
+    scale: SpringController;
+    shift: SpringController;
+    rotate: SpringController;
+  } | null>(null);
+
+  // Observe frame width for proportional peek shift & squircle corner radius
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const update = () => {
+      if (el.clientWidth > 0) setFrameWidth(el.clientWidth);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Initialize AMLL-tuned spring controllers
+  useEffect(() => {
+    const paintAssembly = () => {
+      const el = assemblyRef.current;
+      if (!el) return;
+      const { x, y, scale } = asmStateRef.current;
+      el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+    };
+
+    const paintMainCover = () => {
+      const el = mainCoverRef.current;
+      if (!el) return;
+      const { shift, rotate } = edgeStateRef.current;
+      el.style.transform =
+        Math.abs(shift) < 0.05 && Math.abs(rotate) < 0.02
+          ? ""
+          : `translate3d(${shift.toFixed(2)}px, 0, 0) rotateY(${rotate.toFixed(2)}deg)`;
+    };
+
+    const sX = createSpring(
+      0,
+      (v) => {
+        asmStateRef.current.x = v;
+        paintAssembly();
+      },
+      { stiffness: 320, damping: 28, mass: 0.4 },
+    );
+    const sY = createSpring(
+      0,
+      (v) => {
+        asmStateRef.current.y = v;
+        paintAssembly();
+      },
+      { stiffness: 320, damping: 28, mass: 0.4 },
+    );
+    const sScale = createSpring(
+      isPlaying ? 1 : 0.78,
+      (v) => {
+        asmStateRef.current.scale = v;
+        paintAssembly();
+      },
+      { stiffness: 280, damping: 24, mass: 0.6 },
+    );
+    const sShift = createSpring(
+      0,
+      (v) => {
+        edgeStateRef.current.shift = v;
+        paintMainCover();
+      },
+      { stiffness: 260, damping: 26, mass: 0.6 },
+    );
+    const sRotate = createSpring(
+      0,
+      (v) => {
+        edgeStateRef.current.rotate = v;
+        paintMainCover();
+      },
+      { stiffness: 260, damping: 26, mass: 0.6 },
+    );
+
+    springsRef.current = {
+      x: sX,
+      y: sY,
+      scale: sScale,
+      shift: sShift,
+      rotate: sRotate,
+    };
+    paintAssembly();
+
+    return () => {
+      sX.stop();
+      sY.stop();
+      sScale.stop();
+      sShift.stop();
+      sRotate.stop();
+      springsRef.current = null;
+    };
+    // Mount once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Pause shrink (0.78) + hover wake-up (1.0 paused / 1.02 playing)
+  useEffect(() => {
+    const targetScale = hovered ? (isPlaying ? 1.02 : 1) : isPlaying ? 1 : 0.78;
+    const s = springsRef.current?.scale;
+    if (!s) return;
+    if (reducedMotion.matches) {
+      s.set(targetScale, { immediate: true });
+    } else {
+      s.set(targetScale);
+    }
+  }, [hovered, isPlaying]);
+
+  // Opposite 6% shift + ±2deg rotateY when peeking prev/next cover
+  useEffect(() => {
+    const springs = springsRef.current;
+    if (!springs) return;
+    if (reducedMotion.matches) {
+      springs.shift.set(0, { immediate: true });
+      springs.rotate.set(0, { immediate: true });
+      return;
+    }
+    const shiftPx = frameWidth * 0.06;
+    const canPrev = Boolean(previousCoverUrl);
+    const canNext = Boolean(nextCoverUrl);
+    const activeSide =
+      side === "previous" && canPrev
+        ? "previous"
+        : side === "next" && canNext
+          ? "next"
+          : null;
+    springs.shift.set(
+      activeSide === "previous" ? shiftPx : activeSide === "next" ? -shiftPx : 0,
+    );
+    springs.rotate.set(
+      activeSide === "previous" ? -2 : activeSide === "next" ? 2 : 0,
+    );
+  }, [side, frameWidth, previousCoverUrl, nextCoverUrl]);
+
+  // Trigger 3D directional swap when track changes
+  useEffect(() => {
+    const nextSrc = resizeCover(coverUrl, 640);
+    setSide(null);
+    setSwapState((prev) => {
+      if (prev.current.id === trackId && prev.current.src === nextSrc) {
+        return prev;
+      }
+      return {
+        current: { id: trackId, src: nextSrc, name: trackName },
+        exiting: prev.current.src
+          ? { id: prev.current.id, src: prev.current.src }
+          : null,
+        dir: pendingDirRef.current,
+        seq: prev.seq + 1,
+      };
+    });
+    pendingDirRef.current = 1;
+  }, [trackId, coverUrl, trackName]);
+
+  // Clean up exiting layer after exit animation finishes (340ms)
+  useEffect(() => {
+    if (!swapState.exiting) return;
+    const timer = window.setTimeout(() => {
+      setSwapState((prev) => (prev.exiting ? { ...prev, exiting: null } : prev));
+    }, 360);
+    return () => window.clearTimeout(timer);
+  }, [swapState.seq, swapState.exiting]);
+
+  const handlePointerMove = (evt: ReactPointerEvent<HTMLDivElement>) => {
+    const el = frameRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = (evt.clientX - rect.left) / rect.width;
+    const ny = (evt.clientY - rect.top) / rect.height;
+
+    if (!reducedMotion.matches && springsRef.current) {
+      springsRef.current.x.set(clamp((nx - 0.5) * 12, -6, 6));
+      springsRef.current.y.set(clamp((ny - 0.5) * 8, -4, 4));
+    }
+
+    const nextSide: Side = nx < 0.25 ? "previous" : nx > 0.75 ? "next" : null;
+    setSide((cur) => (cur === nextSide ? cur : nextSide));
+  };
+
+  const resetPointer = () => {
+    setHovered(false);
+    setSide(null);
+    springsRef.current?.x.set(0);
+    springsRef.current?.y.set(0);
+  };
+
+  const prevSrc = previousCoverUrl ? resizeCover(previousCoverUrl, 360) : "";
+  const nextSrc = nextCoverUrl ? resizeCover(nextCoverUrl, 360) : "";
+  const haloSrc = coverUrl ? resizeCover(coverUrl, 64) : "";
+  const cornerRatio = clamp(Math.max(0.048, 16 / Math.max(frameWidth, 240)), 0.042, 0.068);
+  const squirclePath = buildSquircleNormalizedPath(cornerRatio);
+
+  const showPrevPeek = side === "previous" && Boolean(prevSrc);
+  const showNextPeek = side === "next" && Boolean(nextSrc);
+
+  return (
+    <div
+      ref={frameRef}
+      onPointerEnter={() => setHovered(true)}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={resetPointer}
+      className={`relative select-none transition-[width,height] duration-400 ${sizeClass}`}
+      style={{ transitionTimingFunction: "var(--ease-apple)" }}
+    >
+      {/* Normalized objectBoundingBox Squircle clip-path */}
+      <svg
+        width="0"
+        height="0"
+        aria-hidden="true"
+        className="absolute pointer-events-none"
+      >
+        <defs>
+          <clipPath id={clipId} clipPathUnits="objectBoundingBox">
+            <path d={squirclePath} />
+          </clipPath>
+        </defs>
+      </svg>
+
+      {/* Breathing colored ambient cover halo behind assembly */}
+      {haloSrc && (
+        <img
+          key={`halo-${trackId}`}
+          src={haloSrc}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover rounded-[22px] blur-3xl pointer-events-none transition-[transform,opacity] duration-500"
+          style={{
+            transform: isPlaying
+              ? "translateY(18px) scale(0.96)"
+              : "translateY(8px) scale(0.76)",
+            opacity: isPlaying ? 0.52 : 0.2,
+            transitionTimingFunction: "var(--ease-apple)",
+          }}
+        />
+      )}
+
+      {/* Spring-driven assembly: magnetic follow + pause shrink + hover wake */}
+      <div
+        ref={assemblyRef}
+        className="absolute inset-0 will-change-transform"
+        style={{ perspective: "1200px" }}
+      >
+        {/* Previous Track Peek Cover (slides out left when cursor enters left 25%) */}
+        {prevSrc && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity] duration-300"
+            style={{
+              backgroundImage: `url(${prevSrc})`,
+              clipPath: `url(#${clipId})`,
+              transformOrigin: "center right",
+              opacity: showPrevPeek ? 0.92 : 0,
+              transform: showPrevPeek
+                ? "translate3d(-14%, 0, 0) rotateY(-3deg) scale(0.96)"
+                : "translate3d(-6%, 0, 0) rotateY(0deg) scale(0.94)",
+              transitionTimingFunction: "var(--ease-apple)",
+            }}
+          />
+        )}
+
+        {/* Next Track Peek Cover (slides out right when cursor enters right 25%) */}
+        {nextSrc && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity] duration-300"
+            style={{
+              backgroundImage: `url(${nextSrc})`,
+              clipPath: `url(#${clipId})`,
+              transformOrigin: "center left",
+              opacity: showNextPeek ? 0.92 : 0,
+              transform: showNextPeek
+                ? "translate3d(14%, 0, 0) rotateY(3deg) scale(0.96)"
+                : "translate3d(6%, 0, 0) rotateY(0deg) scale(0.94)",
+              transitionTimingFunction: "var(--ease-apple)",
+            }}
+          />
+        )}
+
+        {/* Main Cover Layer (shifts opposite during edge peek) */}
+        <div
+          ref={mainCoverRef}
+          className="absolute inset-0 z-[2] will-change-transform"
+          style={{ perspective: "1200px" }}
+        >
+          {/* Stationary Shadow Layer (decoupled from 3D swap to avoid Retina contentsScale bugs) */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 z-0 pointer-events-none rounded-[18px] transition-shadow duration-500"
+            style={{
+              boxShadow: isPlaying
+                ? "0 34px 76px -16px rgba(0,0,0,0.72)"
+                : "0 16px 36px -12px rgba(0,0,0,0.48)",
+            }}
+          />
+
+          {/* Outgoing Cover (underneath incoming, opacity delayed 0.16s to eliminate alpha flash) */}
+          {swapState.exiting && (
+            <div
+              key={`exit-${swapState.seq}-${swapState.exiting.id}`}
+              aria-hidden="true"
+              className={`absolute inset-0 z-[1] pointer-events-none ${
+                swapState.dir === 1 ? "am-cover-exit-next" : "am-cover-exit-prev"
+              }`}
+            >
+              <div
+                className="w-full h-full bg-black bg-cover bg-center"
+                style={{
+                  backgroundImage: `url(${swapState.exiting.src})`,
+                  clipPath: `url(#${clipId})`,
+                }}
+              />
+            </div>
+          )}
+
+          {/* Incoming / Active Cover */}
+          <div
+            key={`cur-${swapState.seq}-${swapState.current.id}`}
+            className={`absolute inset-0 z-[2] ${
+              swapState.seq > 0
+                ? swapState.dir === 1
+                  ? "am-cover-enter-next"
+                  : "am-cover-enter-prev"
+                : ""
+            }`}
+          >
+            <div
+              className="am-cover-hairline w-full h-full rounded-[16px] overflow-hidden bg-black/50"
+              style={{ clipPath: `url(#${clipId})` }}
+            >
+              {swapState.current.src && (
+                <img
+                  src={swapState.current.src}
+                  alt={swapState.current.name}
+                  className="w-full h-full object-cover"
+                  draggable={false}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Three invisible accessible click zones: Previous / Toggle Play / Next */}
+      <button
+        type="button"
+        aria-label="上一首"
+        title="上一首"
+        onClick={() => {
+          pendingDirRef.current = -1;
+          onPrevious?.();
+        }}
+        className="absolute top-0 bottom-0 left-0 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-w-resize focus-visible:outline-2 focus-visible:outline-white/80 rounded-l-[16px]"
+      />
+      <button
+        type="button"
+        aria-label={isPlaying ? "暂停" : "播放"}
+        title={isPlaying ? "暂停" : "播放"}
+        onClick={() => onTogglePlay?.()}
+        className="absolute top-0 bottom-0 left-1/3 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white/80"
+      />
+      <button
+        type="button"
+        aria-label="下一首"
+        title="下一首"
+        onClick={() => {
+          pendingDirRef.current = 1;
+          onNext?.();
+        }}
+        className="absolute top-0 bottom-0 right-0 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-e-resize focus-visible:outline-2 focus-visible:outline-white/80 rounded-r-[16px]"
+      />
+    </div>
+  );
+}

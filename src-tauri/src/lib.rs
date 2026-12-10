@@ -2,6 +2,8 @@ pub mod audio_proxy;
 pub mod ncm;
 pub mod state;
 pub mod storage;
+#[cfg(windows)]
+pub mod taskbar;
 pub mod tray;
 
 use std::sync::Arc;
@@ -51,6 +53,16 @@ fn save_playback_state(
     playback: PersistedPlaybackState,
 ) -> Result<(), String> {
     state.storage.save_playback(&playback)
+}
+
+#[tauri::command]
+fn set_taskbar_playing(app: tauri::AppHandle, playing: bool) {
+    #[cfg(windows)]
+    taskbar::set_playing(&app, playing);
+    #[cfg(not(windows))]
+    {
+        let _ = (app, playing);
+    }
 }
 
 #[tauri::command]
@@ -384,6 +396,8 @@ pub fn run() {
             });
 
             tray::setup_tray(app)?;
+            #[cfg(windows)]
+            taskbar::setup_taskbar(app);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -435,6 +449,7 @@ pub fn run() {
             ncm_song_url,
             ncm_artist_detail,
             ncm_album_detail,
+            set_taskbar_playing,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Music Lite");

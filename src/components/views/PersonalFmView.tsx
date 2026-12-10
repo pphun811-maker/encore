@@ -1,16 +1,17 @@
 import { useEffect } from "react";
-import {
-  Heart,
-  Loader2,
-  MessageSquareQuote,
-  Radio,
-  ThumbsDown,
-} from "lucide-react";
+import { Loader2, ThumbsDown } from "lucide-react";
 import { resizeCover } from "../../lib/format";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
-import { AmForwardIcon, AmPauseIcon, AmPlayIcon } from "../AppleMusicIcons";
+import {
+  AmForwardIcon,
+  AmHeartIcon,
+  AmLyricsIcon,
+  AmPauseIcon,
+  AmPlayIcon,
+  AmRadioIcon,
+} from "../AppleMusicIcons";
 import { ArtistLinks } from "../ArtistLinks";
 
 export function PersonalFmView() {
@@ -74,7 +75,7 @@ export function PersonalFmView() {
   if (!track) {
     return (
       <div className="py-24 text-center space-y-4">
-        <Radio
+        <AmRadioIcon
           className="w-10 h-10 mx-auto"
           style={{ color: "var(--accent)" }}
         />
@@ -160,7 +161,7 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={togglePlay}
-              className="am-pressable inline-flex items-center gap-2 px-7 h-[42px] rounded-full text-[14.5px] font-semibold text-white cursor-pointer"
+              className="am-pressable am-transport-btn inline-flex items-center gap-2 px-7 h-[42px] rounded-full text-[14.5px] font-semibold text-white cursor-pointer"
               style={{
                 background:
                   "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
@@ -186,10 +187,7 @@ export function PersonalFmView() {
                 color: liked ? "var(--accent)" : "var(--text-primary)",
               }}
             >
-              <Heart
-                className="w-4 h-4"
-                fill={liked ? "currentColor" : "none"}
-              />
+              <AmHeartIcon filled={liked} className="w-4 h-4" />
             </button>
 
             <button
@@ -211,7 +209,7 @@ export function PersonalFmView() {
               onClick={() => void nextTrack(false)}
               title="下一首"
               aria-label="下一首"
-              className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="am-pressable am-transport-btn w-[42px] h-[42px] rounded-full flex items-center justify-center cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-card)",
                 color: "var(--text-primary)",
@@ -231,7 +229,7 @@ export function PersonalFmView() {
                 color: "var(--text-secondary)",
               }}
             >
-              <MessageSquareQuote className="w-4 h-4" />
+              <AmLyricsIcon className="w-4 h-4" />
             </button>
           </div>
         </div>

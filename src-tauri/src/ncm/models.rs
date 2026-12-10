@@ -102,6 +102,10 @@ pub struct SongUrlData {
 pub struct LyricData {
     pub lrc: String,
     pub tlyric: String,
+    #[serde(default)]
+    pub yrc: String,
+    #[serde(default)]
+    pub ytlrc: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

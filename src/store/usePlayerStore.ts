@@ -22,12 +22,18 @@ interface PlayerState {
   lyrics: LyricLine[];
   lyricsTrackId: number | null;
   lyricsLoading: boolean;
+  sourcePlaylistId: number | null;
   hydrated: boolean;
 
   initPlayer: () => Promise<void>;
   currentTrack: () => Track | null;
-  playTrackList: (tracks: Track[], startIndex?: number, fmMode?: boolean) => void;
-  playShuffled: (tracks: Track[]) => void;
+  playTrackList: (
+    tracks: Track[],
+    startIndex?: number,
+    fmMode?: boolean,
+    sourcePlaylistId?: number | null,
+  ) => void;
+  playShuffled: (tracks: Track[], sourcePlaylistId?: number | null) => void;
   playNextInQueue: (track: Track) => void;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
@@ -41,6 +47,8 @@ interface PlayerState {
   setVolume: (volume: number) => void;
   toggleMute: () => void;
   cyclePlayMode: () => void;
+  toggleShuffle: () => void;
+  toggleLoopOne: () => void;
   nextTrack: (auto?: boolean) => Promise<void>;
   prevTrack: () => void;
   startPersonalFm: () => Promise<void>;
@@ -71,6 +79,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyrics: [],
   lyricsTrackId: null,
   lyricsLoading: false,
+  sourcePlaylistId: null,
   hydrated: false,
 
   initPlayer: async () => {
@@ -114,7 +123,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     return queue[currentIndex] ?? null;
   },
 
-  playTrackList: (tracks, startIndex = 0, fmMode = false) => {
+  playTrackList: (tracks, startIndex = 0, fmMode = false, sourcePlaylistId = null) => {
     if (tracks.length === 0) return;
     const clamped = Math.max(0, Math.min(startIndex, tracks.length - 1));
     const track = tracks[clamped];
@@ -125,17 +134,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: track.durationMs / 1000,
       fmMode,
+      sourcePlaylistId: fmMode ? null : sourcePlaylistId,
       pendingSeekTime: null,
     });
     void get().loadLyricsForTrack(track.id);
     get().persistNow();
   },
 
-  playShuffled: (tracks) => {
+  playShuffled: (tracks, sourcePlaylistId = null) => {
     if (tracks.length === 0) return;
     const startIdx = Math.floor(Math.random() * tracks.length);
     set({ playMode: "shuffle" });
-    get().playTrackList(tracks, startIdx, false);
+    get().playTrackList(tracks, startIdx, false, sourcePlaylistId);
   },
 
   playNextInQueue: (track) => {
@@ -273,6 +283,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       "loop-one": "单曲循环",
     };
     useUiStore.getState().showToast(labels[next]);
+    get().persistNow();
+  },
+
+  toggleShuffle: () => {
+    const next: PlayMode = get().playMode === "shuffle" ? "order" : "shuffle";
+    set({ playMode: next });
+    useUiStore.getState().showToast(next === "shuffle" ? "随机播放" : "列表循环");
+    get().persistNow();
+  },
+
+  toggleLoopOne: () => {
+    const next: PlayMode = get().playMode === "loop-one" ? "order" : "loop-one";
+    set({ playMode: next });
+    useUiStore.getState().showToast(next === "loop-one" ? "单曲循环" : "列表循环");
     get().persistNow();
   },
 

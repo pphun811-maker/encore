@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::header::{
-    ACCEPT_RANGES, ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
+    ACCEPT_RANGES, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, CACHE_CONTROL,
+    CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -43,6 +44,11 @@ struct StreamQuery {
     level: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct CoverQuery {
+    url: String,
+}
+
 pub async fn start_audio_proxy(ncm: NcmClient, cache: Arc<AudioCache>) -> Result<u16, String> {
     let state = ProxyState {
         ncm,
@@ -53,6 +59,7 @@ pub async fn start_audio_proxy(ncm: NcmClient, cache: Arc<AudioCache>) -> Result
 
     let app = Router::new()
         .route("/stream/{song_id}", get(stream_handler))
+        .route("/cover", get(cover_handler))
         .with_state(state);
 
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -131,6 +138,10 @@ async fn stream_handler(
     let mut builder = Response::builder()
         .status(status)
         .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            ACCESS_CONTROL_EXPOSE_HEADERS,
+            "Content-Range, Content-Length, Accept-Ranges",
+        )
         .header(ACCEPT_RANGES, "bytes");
 
     let content_type = upstream
@@ -325,6 +336,10 @@ async fn serve_local_file(
             return Response::builder()
                 .status(StatusCode::PARTIAL_CONTENT)
                 .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(
+                    ACCESS_CONTROL_EXPOSE_HEADERS,
+                    "Content-Range, Content-Length, Accept-Ranges",
+                )
                 .header(ACCEPT_RANGES, "bytes")
                 .header(CONTENT_TYPE, content_type)
                 .header(CONTENT_LENGTH, chunk_len.to_string())
@@ -344,6 +359,10 @@ async fn serve_local_file(
     Response::builder()
         .status(StatusCode::OK)
         .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            ACCESS_CONTROL_EXPOSE_HEADERS,
+            "Content-Range, Content-Length, Accept-Ranges",
+        )
         .header(ACCEPT_RANGES, "bytes")
         .header(CONTENT_TYPE, content_type)
         .header(CONTENT_LENGTH, total_size.to_string())
@@ -382,9 +401,99 @@ fn parse_byte_range(header: &str, total_size: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
+fn is_allowed_cover_url(raw: &str) -> Option<reqwest::Url> {
+    let parsed = reqwest::Url::parse(raw.trim()).ok()?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        _ => return None,
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let allowed = host == "music.126.net"
+        || host.ends_with(".music.126.net")
+        || host == "126.net"
+        || host.ends_with(".126.net");
+    if allowed {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+async fn cover_handler(
+    State(state): State<ProxyState>,
+    Query(query): Query<CoverQuery>,
+) -> Response {
+    let Some(target) = is_allowed_cover_url(&query.url) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            [(ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+            "不支持的封面域名",
+        )
+            .into_response();
+    };
+
+    let upstream = match state
+        .ncm
+        .http_client()
+        .get(target)
+        .header("Referer", "https://music.163.com")
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                [(ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+                format!("封面代理请求失败: {err}"),
+            )
+                .into_response();
+        }
+    };
+
+    if !upstream.status().is_success() {
+        let status = StatusCode::from_u16(upstream.status().as_u16())
+            .unwrap_or(StatusCode::BAD_GATEWAY);
+        return (
+            status,
+            [(ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+            "封面拉取失败",
+        )
+            .into_response();
+    }
+
+    let content_type = upstream
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .to_string();
+
+    let bytes = match upstream.bytes().await {
+        Ok(b) => b,
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                [(ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+                format!("读取封面字节失败: {err}"),
+            )
+                .into_response();
+        }
+    };
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(CACHE_CONTROL, "public, max-age=86400")
+        .header(CONTENT_TYPE, content_type)
+        .header(CONTENT_LENGTH, bytes.len().to_string())
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_byte_range;
+    use super::{is_allowed_cover_url, parse_byte_range};
 
     #[test]
     fn test_parse_byte_range_variants() {
@@ -393,5 +502,14 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=0-99999", 5000), Some((0, 4999)));
         assert_eq!(parse_byte_range("bytes=-500", 5000), Some((4500, 4999)));
         assert_eq!(parse_byte_range("bytes=5000-5001", 5000), None);
+    }
+
+    #[test]
+    fn test_cover_url_allowlist() {
+        assert!(is_allowed_cover_url("https://p1.music.126.net/abc/123.jpg?param=256y256").is_some());
+        assert!(is_allowed_cover_url("http://p4.music.126.net/xyz.png").is_some());
+        assert!(is_allowed_cover_url("https://img.126.net/cover.jpg").is_some());
+        assert!(is_allowed_cover_url("https://evil.example.com/music.126.net/a.jpg").is_none());
+        assert!(is_allowed_cover_url("file:///C:/Windows/win.ini").is_none());
     }
 }

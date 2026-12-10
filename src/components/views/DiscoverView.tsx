@@ -1,19 +1,23 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  Heart,
   Loader2,
   LogIn,
+  MoreHorizontal,
   Radio,
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { formatPlayCount, resizeCover } from "../../lib/format";
+import { resizeCover } from "../../lib/format";
+import { api, isTauriRuntime } from "../../lib/tauri";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import type { PlaylistSummary } from "../../types/music";
-import { AmPlayIcon } from "../AppleMusicIcons";
+import { AmPauseIcon, AmPlayIcon } from "../AppleMusicIcons";
+import { ArtistLinks } from "../ArtistLinks";
 
 function HorizontalShelf({
   title,
@@ -79,34 +83,56 @@ function PlaylistShelfCard({
   playlist,
   subtitle,
   onOpen,
+  onQuickPlay,
+  quickPlaying,
 }: {
   playlist: PlaylistSummary;
   subtitle: string;
   onOpen: () => void;
+  onQuickPlay: () => void;
+  quickPlaying: boolean;
 }) {
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
       className="group w-[184px] shrink-0 snap-start text-left cursor-pointer"
     >
-      <div className="relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.36)] mb-2.5">
+      <div className="am-cover-hairline relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.36)] mb-2.5">
         <img
           src={resizeCover(playlist.coverImgUrl, 400)}
           alt={playlist.name}
           loading="lazy"
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.035]"
         />
-        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-end p-3">
-          <span
-            className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.35)]"
+        {/* Apple Music macOS bottom-left quick-play circle (plays directly without leaving page) */}
+        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-start p-2.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onQuickPlay();
+            }}
+            aria-label={`播放歌单 ${playlist.name}`}
+            title="立即播放歌单"
+            className="am-pressable w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10"
             style={{
-              backgroundColor: "rgba(250, 35, 59, 0.92)",
               transitionTimingFunction: "var(--ease-apple)",
             }}
           >
-            <AmPlayIcon className="w-4 h-4 ml-0.5" />
-          </span>
+            {quickPlaying ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <AmPlayIcon className="w-4 h-4 ml-0.5" />
+            )}
+          </button>
         </div>
       </div>
       <div className="text-[13.5px] font-medium leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors duration-150">
@@ -118,7 +144,7 @@ function PlaylistShelfCard({
       >
         {subtitle}
       </div>
-    </button>
+    </div>
   );
 }
 
@@ -127,15 +153,41 @@ export function DiscoverView() {
   const initializing = useAuthStore((s) => s.initializing);
   const discoverLoading = useAuthStore((s) => s.discoverLoading);
   const dailySongs = useAuthStore((s) => s.dailySongs);
-  const recommendPlaylists = useAuthStore((s) => s.recommendPlaylists);
   const playlists = useAuthStore((s) => s.playlists);
+  const likedIds = useAuthStore((s) => s.likedIds);
+  const toggleLike = useAuthStore((s) => s.toggleLike);
   const refreshAccountData = useAuthStore((s) => s.refreshAccountData);
 
+  const queue = usePlayerStore((s) => s.queue);
+  const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const startPersonalFm = usePlayerStore((s) => s.startPersonalFm);
 
   const setRoute = useUiStore((s) => s.setRoute);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
+  const openTrackMenu = useUiStore((s) => s.openTrackMenu);
+  const showToast = useUiStore((s) => s.showToast);
+  const [quickPlayingId, setQuickPlayingId] = useState<number | null>(null);
+  const activeTrackId = queue[currentIndex]?.id ?? null;
+
+  const handleQuickPlayPlaylist = async (playlistId: number) => {
+    if (!isTauriRuntime() || quickPlayingId === playlistId) return;
+    setQuickPlayingId(playlistId);
+    try {
+      const detail = await api.ncmPlaylistDetail(playlistId);
+      if (detail.tracks.length > 0) {
+        playTrackList(detail.tracks, 0, false, playlistId);
+      } else {
+        showToast("该歌单暂无可播放歌曲");
+      }
+    } catch {
+      showToast("加载歌单歌曲失败");
+    } finally {
+      setQuickPlayingId((cur) => (cur === playlistId ? null : cur));
+    }
+  };
 
   if (initializing) {
     return (
@@ -333,22 +385,174 @@ export function DiscoverView() {
         </div>
       </section>
 
-      {/* Recommended Playlists Horizontal Shelf */}
-      {recommendPlaylists.length > 0 && (
-        <HorizontalShelf title="为你推荐的歌单">
-          {recommendPlaylists.slice(0, 14).map((pl) => (
-            <PlaylistShelfCard
-              key={pl.id}
-              playlist={pl}
-              subtitle={
-                pl.playCount > 0
-                  ? `${formatPlayCount(pl.playCount)} 次播放`
-                  : pl.creatorName
-              }
-              onOpen={() => setRoute({ kind: "playlist", id: pl.id })}
-            />
-          ))}
-        </HorizontalShelf>
+      {/* Apple Music Style Recommended Songs Grid (replaces Recommended Playlists) */}
+      {dailySongs.length > 0 && (
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-[20px] font-bold tracking-[-0.025em]">
+              为你推荐的歌曲
+            </h2>
+            <button
+              type="button"
+              onClick={() => setRoute({ kind: "daily" })}
+              className="inline-flex items-center gap-0.5 text-[13px] font-semibold cursor-pointer hover:opacity-75 transition-opacity duration-150"
+              style={{ color: "var(--accent)" }}
+            >
+              <span>查看全部</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-1.5">
+            {dailySongs.slice(0, 12).map((track, idx) => {
+              const isCurrent = track.id === activeTrackId;
+              const liked = likedIds.has(track.id);
+              const handlePlay = () => {
+                if (isCurrent) {
+                  togglePlay();
+                } else {
+                  playTrackList(dailySongs, idx, false);
+                }
+              };
+
+              return (
+                <div
+                  key={track.id}
+                  onDoubleClick={handlePlay}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openTrackMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      track,
+                      tracks: dailySongs,
+                      trackIndex: idx,
+                    });
+                  }}
+                  className={`group flex items-center gap-3 p-2 rounded-[12px] transition-colors duration-150 ${
+                    isCurrent
+                      ? "bg-[var(--bg-active)]"
+                      : "hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={handlePlay}
+                    aria-label={
+                      isCurrent && isPlaying
+                        ? `暂停 ${track.name}`
+                        : `播放 ${track.name}`
+                    }
+                    className="am-pressable am-cover-hairline relative w-[52px] h-[52px] rounded-[9px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
+                  >
+                    <img
+                      src={resizeCover(track.album.picUrl, 120)}
+                      alt={track.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
+                    {isCurrent && isPlaying && (
+                      <div className="absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150">
+                        <div className="flex items-end gap-[2.5px] h-3.5">
+                          <span
+                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
+                            style={{ animationDelay: "0ms" }}
+                          />
+                          <span
+                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
+                            style={{ animationDelay: "220ms" }}
+                          />
+                          <span
+                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
+                            style={{ animationDelay: "420ms" }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+                      {isCurrent && isPlaying ? (
+                        <AmPauseIcon className="w-4 h-4" />
+                      ) : (
+                        <AmPlayIcon className="w-4 h-4 ml-0.5" />
+                      )}
+                    </div>
+                  </button>
+
+                  <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={handlePlay}
+                      className="block max-w-full truncate text-left text-[14px] font-semibold leading-snug cursor-pointer"
+                      style={{
+                        color: isCurrent
+                          ? "var(--accent)"
+                          : "var(--text-primary)",
+                      }}
+                    >
+                      {track.name}
+                    </button>
+                    <div
+                      className="text-[12.5px] truncate mt-0.5"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <ArtistLinks artists={track.artists} />
+                    </div>
+                    {track.reason && (
+                      <div
+                        className="text-[11px] truncate mt-0.5"
+                        style={{ color: "var(--text-tertiary)" }}
+                      >
+                        {track.reason}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void toggleLike(track.id)}
+                      aria-label={liked ? "取消喜欢" : "喜欢"}
+                      className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition-opacity duration-150 ${
+                        liked
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                      }`}
+                      style={{
+                        color: liked ? "var(--accent)" : "var(--text-secondary)",
+                      }}
+                    >
+                      <Heart
+                        className="w-3.5 h-3.5"
+                        fill={liked ? "currentColor" : "none"}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        openTrackMenu({
+                          x: rect.right,
+                          y: rect.bottom + 4,
+                          track,
+                          tracks: dailySongs,
+                          trackIndex: idx,
+                        });
+                      }}
+                      aria-label="更多操作"
+                      title="更多操作"
+                      className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[var(--bg-hover)] transition-opacity duration-150 cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <MoreHorizontal className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* User Playlists Horizontal Shelf */}
@@ -360,6 +564,8 @@ export function DiscoverView() {
               playlist={pl}
               subtitle={`${pl.trackCount} 首歌曲`}
               onOpen={() => setRoute({ kind: "playlist", id: pl.id })}
+              onQuickPlay={() => void handleQuickPlayPlaylist(pl.id)}
+              quickPlaying={quickPlayingId === pl.id}
             />
           ))}
         </HorizontalShelf>

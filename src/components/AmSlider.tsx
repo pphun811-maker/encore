@@ -1,5 +1,10 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
+import {
+  createSpring,
+  reducedMotion,
+  type SpringController,
+} from "../lib/liquid-glass.js";
 
 interface AmSliderProps {
   value: number;
@@ -14,14 +19,30 @@ interface AmSliderProps {
   tone?: "accent" | "neutral";
   /** When true, drag updates preview smoothly and fires onChange only on pointer release */
   commitOnRelease?: boolean;
+  /** Track change key: fades fill out for 120ms, resets invisibly, then fades back in */
+  resetKey?: string | number;
+  /** Renders AMLL 100deg animated buffering sheen along track */
+  buffering?: boolean;
   /** Optional hover/drag tooltip formatter (e.g. timestamp preview) */
   formatTooltip?: (value: number) => string;
   onPreviewChange?: (value: number | null) => void;
   onChange: (value: number) => void;
   onCommit?: (value: number) => void;
+  /** Fired once when dragging hits min (0) or max (1) boundary (for speaker icon bounce) */
+  onEdgeHit?: (edge: "min" | "max") => void;
   className?: string;
 }
 
+const MAX_BOUNCE_DISTANCE = 12;
+
+/**
+ * Apple Music pure-capsule elastic slider (zero circular thumb dot),
+ * porting AMLL `BouncingSlider`:
+ * - Zero-reflow `clip-path: inset(Ypx 0px round 100px)` capsule expansion + spring collapse
+ * - Hyperbolic tangent (`Math.tanh(overscroll * 2) * 12`) rubber-band bounce past track bounds
+ * - Smooth fade-out -> invisible reset -> fade-in on track `resetKey` change
+ * - 100deg buffering sheen overlay
+ */
 export function AmSlider({
   value,
   min = 0,
@@ -32,48 +53,192 @@ export function AmSlider({
   variant = "theme",
   tone = "accent",
   commitOnRelease = false,
+  resetKey,
+  buffering = false,
   formatTooltip,
   onPreviewChange,
   onChange,
   onCommit,
+  onEdgeHit,
   className = "",
 }: AmSliderProps) {
-  const trackRef = useRef<HTMLDivElement | null>(null);
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const dragRectRef = useRef<DOMRect | null>(null);
+
+  const maxH = variant === "overlay" ? 14 : 10;
+  const minH = variant === "overlay" ? 6 : 4;
+  const initialInset = (maxH - minH) / 2;
+
   const [dragging, setDragging] = useState(false);
   const [dragValue, setDragValue] = useState<number | null>(null);
+  const [fillOpacity, setFillOpacity] = useState(1);
+  const [frozenRatio, setFrozenRatio] = useState<number | null>(null);
   const [hoverState, setHoverState] = useState<{
     value: number;
     pct: number;
   } | null>(null);
 
+  const hoveredRef = useRef(false);
+  const draggingRef = useRef(false);
+  const lastEdgeRef = useRef<"min" | "max" | null>(null);
+  const prevResetKeyRef = useRef(resetKey);
+  const insetSpringRef = useRef<SpringController | null>(null);
+  const bounceSpringRef = useRef<SpringController | null>(null);
+
   const safeMax = max > min ? max : min + 1;
   const activeValue = dragging && dragValue !== null ? dragValue : value;
   const clamped = Math.max(min, Math.min(safeMax, activeValue));
-  const pct = ((clamped - min) / (safeMax - min)) * 100;
+  const ratio = (clamped - min) / (safeMax - min);
+  const displayRatio = frozenRatio !== null ? frozenRatio : ratio;
+  const pct = displayRatio * 100;
+
+  // Keep latest display ratio accessible for track-change fade reset
+  const latestRatioRef = useRef(ratio);
+  latestRatioRef.current = ratio;
+
+  // Initialize AMLL-tuned clip-path inset & overscroll springs
+  useEffect(() => {
+    const inner = innerRef.current;
+    if (inner) {
+      inner.style.clipPath = `inset(${initialInset}px 0px round 100px)`;
+    }
+
+    const insetSpring = createSpring(
+      initialInset,
+      (val) => {
+        const el = innerRef.current;
+        if (!el) return;
+        const clampedInset = Math.max(0, Math.min(initialInset + 1.5, val));
+        el.style.clipPath = `inset(${clampedInset.toFixed(2)}px 0px round 100px)`;
+      },
+      { stiffness: 200, damping: 12, mass: 1 },
+    );
+
+    const bounceSpring = createSpring(
+      0,
+      (val) => {
+        const el = outerRef.current;
+        if (!el) return;
+        el.style.transform =
+          Math.abs(val) < 0.05 ? "" : `translate3d(${val.toFixed(2)}px, 0, 0)`;
+      },
+      { stiffness: 300, damping: 12, mass: 1 },
+    );
+
+    insetSpringRef.current = insetSpring;
+    bounceSpringRef.current = bounceSpring;
+
+    return () => {
+      insetSpring.stop();
+      bounceSpring.stop();
+      insetSpringRef.current = null;
+      bounceSpringRef.current = null;
+    };
+  }, [initialInset]);
+
+  const setExpanded = useCallback(
+    (expanded: boolean) => {
+      const spring = insetSpringRef.current;
+      if (!spring) return;
+      const target = expanded ? 0 : initialInset;
+      if (reducedMotion.matches) {
+        spring.set(target, { immediate: true });
+      } else {
+        spring.set(target);
+      }
+    },
+    [initialInset],
+  );
+
+  // Track-change smooth fade-out (120ms) -> invisible zero -> delay 40ms -> fade-in (300ms)
+  useEffect(() => {
+    if (resetKey === undefined || resetKey === prevResetKeyRef.current) return;
+    prevResetKeyRef.current = resetKey;
+    if (reducedMotion.matches) return;
+
+    setFrozenRatio(latestRatioRef.current);
+    setFillOpacity(0);
+
+    let fadeInTimer = 0;
+    const resetTimer = window.setTimeout(() => {
+      setFrozenRatio(null);
+      fadeInTimer = window.setTimeout(() => {
+        setFillOpacity(1);
+      }, 40);
+    }, 120);
+
+    return () => {
+      window.clearTimeout(resetTimer);
+      if (fadeInTimer) window.clearTimeout(fadeInTimer);
+      setFrozenRatio(null);
+      setFillOpacity(1);
+    };
+  }, [resetKey]);
 
   const computeFromClientX = useCallback(
-    (clientX: number) => {
-      const el = trackRef.current;
-      if (!el) return { val: clamped, ratio: pct / 100 };
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0) return { val: clamped, ratio: pct / 100 };
-      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      const raw = min + ratio * (safeMax - min);
+    (clientX: number, rectOverride?: DOMRect | null) => {
+      const rect = rectOverride ?? innerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) {
+        return { val: clamped, clampedRatio: ratio, rawRatio: ratio };
+      }
+      const rawRatio = (clientX - rect.left) / rect.width;
+      const clampedRatio = Math.max(0, Math.min(1, rawRatio));
+      const raw = min + clampedRatio * (safeMax - min);
       const snapped = step > 0 ? Math.round(raw / step) * step : raw;
       const val = Math.max(min, Math.min(safeMax, snapped));
-      return { val, ratio };
+      return { val, clampedRatio, rawRatio };
     },
-    [clamped, min, pct, safeMax, step],
+    [clamped, min, ratio, safeMax, step],
+  );
+
+  const updateOverscroll = useCallback(
+    (rawRatio: number) => {
+      if (reducedMotion.matches) return;
+      const spring = bounceSpringRef.current;
+      if (!spring) return;
+      const overscroll =
+        rawRatio < 0 ? rawRatio : rawRatio > 1 ? rawRatio - 1 : 0;
+      const bounceX =
+        overscroll === 0
+          ? 0
+          : Math.tanh(overscroll * 2) * MAX_BOUNCE_DISTANCE;
+      spring.set(bounceX);
+
+      if (rawRatio <= 0.002) {
+        if (lastEdgeRef.current !== "min") {
+          lastEdgeRef.current = "min";
+          onEdgeHit?.("min");
+        }
+      } else if (rawRatio >= 0.998) {
+        if (lastEdgeRef.current !== "max") {
+          lastEdgeRef.current = "max";
+          onEdgeHit?.("max");
+        }
+      } else {
+        lastEdgeRef.current = null;
+      }
+    },
+    [onEdgeHit],
   );
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (disabled || e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    const { val, ratio } = computeFromClientX(e.clientX);
+    const rect = innerRef.current?.getBoundingClientRect() ?? null;
+    dragRectRef.current = rect;
+    const { val, clampedRatio, rawRatio } = computeFromClientX(e.clientX, rect);
+
+    draggingRef.current = true;
+    lastEdgeRef.current = null;
     setDragging(true);
     setDragValue(val);
+    setExpanded(true);
+    updateOverscroll(rawRatio);
+
     if (formatTooltip) {
-      setHoverState({ value: val, pct: ratio * 100 });
+      setHoverState({ value: val, pct: clampedRatio * 100 });
     }
     if (commitOnRelease) {
       onPreviewChange?.(val);
@@ -84,12 +249,16 @@ export function AmSlider({
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
-    const { val, ratio } = computeFromClientX(e.clientX);
+    const { val, clampedRatio, rawRatio } = computeFromClientX(
+      e.clientX,
+      draggingRef.current ? dragRectRef.current : null,
+    );
     if (formatTooltip) {
-      setHoverState({ value: val, pct: ratio * 100 });
+      setHoverState({ value: val, pct: clampedRatio * 100 });
     }
-    if (!dragging) return;
+    if (!draggingRef.current) return;
     setDragValue(val);
+    updateOverscroll(rawRatio);
     if (commitOnRelease) {
       onPreviewChange?.(val);
     } else {
@@ -98,13 +267,22 @@ export function AmSlider({
   };
 
   const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+    if (!draggingRef.current) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    const { val } = computeFromClientX(e.clientX);
+    const { val } = computeFromClientX(e.clientX, dragRectRef.current);
+    draggingRef.current = false;
+    dragRectRef.current = null;
+    lastEdgeRef.current = null;
     setDragging(false);
     setDragValue(null);
+    bounceSpringRef.current?.set(0);
+    setExpanded(hoveredRef.current);
+
+    if (!hoveredRef.current) {
+      setHoverState(null);
+    }
     if (commitOnRelease) {
       onPreviewChange?.(null);
       onChange(val);
@@ -112,9 +290,17 @@ export function AmSlider({
     onCommit?.(val);
   };
 
+  const handlePointerEnter = () => {
+    if (disabled) return;
+    hoveredRef.current = true;
+    setExpanded(true);
+  };
+
   const handlePointerLeave = () => {
-    if (!dragging) {
+    hoveredRef.current = false;
+    if (!draggingRef.current) {
       setHoverState(null);
+      setExpanded(false);
     }
   };
 
@@ -136,14 +322,14 @@ export function AmSlider({
 
   const trackBg =
     variant === "overlay"
-      ? "rgba(255, 255, 255, 0.24)"
+      ? "rgba(255, 255, 255, 0.22)"
       : "var(--lg-inset-bg-hover)";
 
   const fillBg =
     variant === "overlay"
       ? dragging
         ? "rgba(255, 255, 255, 0.96)"
-        : "rgba(255, 255, 255, 0.8)"
+        : "rgba(255, 255, 255, 0.78)"
       : tone === "accent"
         ? "var(--accent)"
         : "var(--text-secondary)";
@@ -157,7 +343,7 @@ export function AmSlider({
 
   return (
     <div
-      ref={trackRef}
+      ref={outerRef}
       role="slider"
       tabIndex={disabled ? -1 : 0}
       aria-label={ariaLabel}
@@ -169,13 +355,14 @@ export function AmSlider({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
       onKeyDown={handleKeyDown}
-      className={`group relative h-5 flex items-center touch-none select-none rounded-full ${
+      className={`group relative h-5 flex items-center touch-none select-none rounded-full will-change-transform ${
         disabled ? "opacity-40 cursor-default" : "cursor-pointer"
       } ${className}`}
     >
-      {/* Hover / Drag Floating Time Preview Pill (solid/high-contrast, zero nested backdrop-filter) */}
+      {/* Hover / Drag Floating Time Preview Pill (zero nested backdrop-filter) */}
       {tooltipData && formatTooltip && (
         <div
           aria-hidden="true"
@@ -194,23 +381,30 @@ export function AmSlider({
         </div>
       )}
 
-      {/* Pure Apple Music capsule track (zero thumb dot, expands gently on hover/drag) */}
+      {/* Zero-reflow clip-path capsule track (zero circular thumb dot) */}
       <div
-        className={`relative w-full rounded-full overflow-hidden transition-[height] duration-160 ${
-          dragging ? "h-[7px]" : "h-[4px] group-hover:h-[6px]"
-        }`}
+        ref={innerRef}
+        className="relative w-full overflow-hidden"
         style={{
+          height: `${maxH}px`,
           backgroundColor: trackBg,
-          transitionTimingFunction: "var(--ease-apple)",
+          clipPath: `inset(${initialInset}px 0px round 100px)`,
         }}
       >
         <div
-          className="h-full rounded-full transition-[background-color,filter] duration-150 group-hover:brightness-110"
+          ref={fillRef}
+          className="w-full h-full origin-left group-hover:brightness-110"
           style={{
-            width: `${pct}%`,
             backgroundColor: fillBg,
+            transform: `scaleX(${Math.max(0, Math.min(1, displayRatio))})`,
+            opacity: fillOpacity,
+            transition:
+              fillOpacity === 0
+                ? "opacity 120ms ease-out, background-color 150ms ease"
+                : "opacity 300ms ease-out, background-color 150ms ease",
           }}
         />
+        {buffering && <div className="am-buffering-sheen" />}
       </div>
     </div>
   );

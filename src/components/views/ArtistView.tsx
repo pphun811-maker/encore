@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
 import { Loader2, Shuffle } from "lucide-react";
+import {
+  extractCoverPalette,
+  rgbToCss,
+  type CoverPalette,
+} from "../../lib/coverPalette";
 import { resizeCover } from "../../lib/format";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { usePlayerStore } from "../../store/usePlayerStore";
@@ -16,13 +21,20 @@ type ArtistTab = "songs" | "albums" | "about";
 
 export function ArtistView({ artistId }: ArtistViewProps) {
   const [detail, setDetail] = useState<ArtistDetail | null>(null);
+  const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<ArtistTab>("songs");
+  const [quickPlayingAlbumId, setQuickPlayingAlbumId] = useState<number | null>(
+    null,
+  );
 
+  const proxyPort = usePlayerStore((s) => s.proxyPort);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setRoute = useUiStore((s) => s.setRoute);
+  const setPageHeader = useUiStore((s) => s.setPageHeader);
+  const showToast = useUiStore((s) => s.showToast);
 
   useEffect(() => {
     setActiveTab("songs");
@@ -33,6 +45,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     let cancelled = false;
     setLoading(true);
     setError("");
+    setPalette(null);
     void api
       .ncmArtistDetail(artistId)
       .then((res) => {
@@ -52,11 +65,69 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     };
   }, [artistId]);
 
+  useEffect(() => {
+    if (!detail?.picUrl) return;
+    let cancelled = false;
+    void extractCoverPalette(detail.picUrl, proxyPort).then((pal) => {
+      if (!cancelled) setPalette(pal);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.picUrl, proxyPort]);
+
+  useEffect(() => {
+    if (!detail) {
+      setPageHeader(null);
+      return;
+    }
+    setPageHeader({
+      title: detail.name,
+      coverUrl: detail.picUrl,
+      onPlay:
+        detail.hotSongs.length > 0
+          ? () => playTrackList(detail.hotSongs, 0, false)
+          : undefined,
+    });
+    return () => setPageHeader(null);
+  }, [detail, playTrackList, setPageHeader]);
+
+  const handleQuickPlayAlbum = async (albumId: number) => {
+    if (!isTauriRuntime() || quickPlayingAlbumId === albumId) return;
+    setQuickPlayingAlbumId(albumId);
+    try {
+      const album = await api.ncmAlbumDetail(albumId);
+      if (album.tracks.length > 0) {
+        playTrackList(album.tracks, 0, false);
+      } else {
+        showToast("该专辑暂无可播放歌曲");
+      }
+    } catch {
+      showToast("加载专辑歌曲失败");
+    } finally {
+      setQuickPlayingAlbumId((cur) => (cur === albumId ? null : cur));
+    }
+  };
+
   if (loading) {
     return (
-      <div className="h-[60vh] flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
-        <Loader2 className="w-5 h-5 animate-spin" />
-        <span>正在加载艺人主页…</span>
+      <div className="px-8 pt-3 pb-10 max-w-[1360px] mx-auto animate-pulse">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-8 pb-8">
+          <div className="w-[176px] h-[176px] rounded-full bg-[var(--bg-card)] shrink-0" />
+          <div className="flex-1 space-y-3">
+            <div className="h-9 w-1/3 rounded-lg bg-[var(--bg-card)]" />
+            <div className="h-4 w-1/4 rounded-md bg-[var(--bg-card)]" />
+            <div className="flex gap-3 pt-2">
+              <div className="h-10 w-28 rounded-full bg-[var(--bg-card)]" />
+              <div className="h-10 w-28 rounded-full bg-[var(--bg-card)]" />
+            </div>
+          </div>
+        </div>
+        <div className="space-y-2 mt-6">
+          {Array.from({ length: 7 }).map((_, i) => (
+            <div key={i} className="h-14 rounded-[10px] bg-[var(--bg-card)]/65" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -77,10 +148,10 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     <div className="pb-8">
       {/* Apple Music Seamless Artist Hero + Top Tab Bar */}
       <div className="relative px-8 pt-3">
-        {ambientThumb && (
+        {(ambientThumb || palette?.fromImage) && (
           <div
             aria-hidden="true"
-            className="absolute -top-[58px] inset-x-0 h-[320px] pointer-events-none overflow-hidden"
+            className="absolute -top-[58px] inset-x-0 h-[340px] pointer-events-none overflow-hidden"
             style={{
               contain: "strict",
               maskImage:
@@ -89,14 +160,24 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                 "linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.45) 55%, transparent 100%)",
             }}
           >
-            <div
-              className="absolute -inset-8 bg-cover bg-center opacity-22"
-              style={{
-                backgroundImage: `url(${ambientThumb})`,
-                filter: "blur(24px) saturate(175%)",
-                transform: "translateZ(0) scale(1.1)",
-              }}
-            />
+            {palette?.fromImage && (
+              <div
+                className="absolute inset-0 transition-opacity duration-700"
+                style={{
+                  background: `radial-gradient(ellipse 80% 75% at 22% 15%, ${rgbToCss(palette.deep, 0.34)} 0%, transparent 72%)`,
+                }}
+              />
+            )}
+            {ambientThumb && (
+              <div
+                className="absolute -inset-8 bg-cover bg-center opacity-20"
+                style={{
+                  backgroundImage: `url(${ambientThumb})`,
+                  filter: "blur(24px) saturate(175%)",
+                  transform: "translateZ(0) scale(1.1)",
+                }}
+              />
+            )}
           </div>
         )}
 
@@ -245,28 +326,44 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                       ? new Date(al.publishTime).getFullYear()
                       : null;
                   return (
-                    <button
+                    <div
                       key={al.id}
-                      type="button"
                       onClick={() => setRoute({ kind: "album", id: al.id })}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setRoute({ kind: "album", id: al.id });
+                        }
+                      }}
                       className="group text-left cursor-pointer"
                     >
-                      <div className="relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
+                      <div className="am-cover-hairline relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
                         <img
                           src={resizeCover(al.picUrl, 400)}
                           alt={al.name}
                           loading="lazy"
                           className="w-full h-full object-cover group-hover:scale-[1.035] transition-transform duration-300"
                         />
-                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-end p-3">
-                          <span
-                            className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-lg"
-                            style={{
-                              backgroundColor: "rgba(250, 35, 59, 0.92)",
+                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-start p-2.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleQuickPlayAlbum(al.id);
                             }}
+                            aria-label={`播放专辑 ${al.name}`}
+                            title="立即播放专辑"
+                            className="am-pressable w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10"
+                            style={{ transitionTimingFunction: "var(--ease-apple)" }}
                           >
-                            <AmPlayIcon className="w-4 h-4 ml-0.5" />
-                          </span>
+                            {quickPlayingAlbumId === al.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <AmPlayIcon className="w-4 h-4 ml-0.5" />
+                            )}
+                          </button>
                         </div>
                       </div>
                       <div className="text-[13.5px] font-medium leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors duration-150">
@@ -279,7 +376,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                         {year && <span>{year}</span>}
                         {al.size > 0 && <span>{al.size} 首</span>}
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>

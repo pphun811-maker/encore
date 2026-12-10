@@ -196,7 +196,15 @@ export function LiquidGlass({
     if (!host || !glassLayer) return;
 
     if (!useSvgRefraction) {
-      // Tier-2 frosted or reduced transparency: zero SVG filters, zero ResizeObserver work
+      // Tier-2 frosted or reduced transparency: reset any leftover Tier-1 inline box dimensions
+      for (const layer of [shadowRef.current, tintRef.current, glassLayer]) {
+        if (!layer) continue;
+        layer.style.width = "";
+        layer.style.height = "";
+        layer.style.left = "";
+        layer.style.top = "";
+        layer.style.transform = "";
+      }
       glassLayer.style.clipPath = "";
       if (reducedTransparency) {
         glassLayer.style.backdropFilter = "none";

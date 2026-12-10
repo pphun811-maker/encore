@@ -1,19 +1,23 @@
-import { useEffect, useRef, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  Compass,
-  Heart,
-  ListMusic,
+  ChevronDown,
+  ChevronUp,
   LogIn,
-  Music2,
-  Radio,
   Search,
   Settings,
-  Sparkles,
   X,
 } from "lucide-react";
 import { resizeCover } from "../lib/format";
 import { useAuthStore } from "../store/useAuthStore";
+import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
+import {
+  AmDailyIcon,
+  AmHeartIcon,
+  AmListenNowIcon,
+  AmPlaylistIcon,
+  AmRadioIcon,
+} from "./AppleMusicIcons";
 import { LiquidGlass } from "./LiquidGlass";
 
 export function Sidebar() {
@@ -28,11 +32,28 @@ export function Sidebar() {
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const setSidebarCollapsed = useUiStore((s) => s.setSidebarCollapsed);
+  const toggleSidebarCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
+
+  const sourcePlaylistId = usePlayerStore((s) => s.sourcePlaylistId);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+
+  const [createdCollapsed, setCreatedCollapsed] = useState(false);
+  const [subscribedCollapsed, setSubscribedCollapsed] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const onFocusSearch = () => {
+      if (useUiStore.getState().sidebarCollapsed) {
+        useUiStore.getState().setSidebarCollapsed(false);
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 120);
+        return;
+      }
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
     };
@@ -72,6 +93,13 @@ export function Sidebar() {
         : "border-transparent text-[var(--text-primary)] font-medium hover:bg-[var(--lg-inset-bg)]"
     }`;
 
+  const playlistBtnClass = (active: boolean) =>
+    `am-pressable w-full flex items-center gap-2.5 px-2 py-1.5 rounded-[11px] text-left cursor-pointer border ${
+      active
+        ? "text-[var(--accent)]"
+        : "border-transparent text-[var(--text-primary)] hover:bg-[var(--lg-inset-bg)]"
+    }`;
+
   const navBtnStyle = (active: boolean) =>
     active
       ? {
@@ -81,90 +109,131 @@ export function Sidebar() {
       : undefined;
 
   return (
-    <aside className="absolute left-2 top-2 bottom-2 w-[248px] z-30 select-none">
+    <aside
+      aria-label="侧边导航栏"
+      className="absolute z-30 select-none transition-[top,left,width,height] duration-300"
+      style={{
+        left: sidebarCollapsed ? "12px" : "8px",
+        top: sidebarCollapsed ? "11px" : "8px",
+        width: sidebarCollapsed ? "112px" : "248px",
+        height: sidebarCollapsed ? "34px" : "calc(100vh - 16px)",
+        transitionTimingFunction: "var(--ease-apple)",
+      }}
+    >
       <LiquidGlass
         variant="sidebar"
-        radius={20}
+        radius={sidebarCollapsed ? 17 : 20}
         reducedTransparency={reducedTransparency}
         className="h-full w-full"
       >
-        {/* Brand + Window Drag Region */}
-        <div
-          data-tauri-drag-region
-          className="h-[50px] px-4 flex items-center gap-2.5 shrink-0"
-        >
-          <div
-            data-tauri-drag-region
-            className="w-[26px] h-[26px] rounded-[7px] flex items-center justify-center shrink-0"
-            style={{
-              background:
-                "linear-gradient(155deg, #ff546b 0%, #fa233b 62%, #dc1931 100%)",
-              boxShadow:
-                "inset 0 1px 0 rgba(255,255,255,0.42), 0 4px 10px -2px rgba(250,35,59,0.45)",
-            }}
-          >
-            <Music2 className="w-3.5 h-3.5 text-white" strokeWidth={2.5} />
-          </div>
-          <span
-            data-tauri-drag-region
-            className="text-[15.5px] font-semibold tracking-[-0.028em]"
-          >
-            Music Lite
-          </span>
-        </div>
-
-        {/* Capsule Search Input (pure translucent inset — NO nested backdrop-filter) */}
-        <form onSubmit={handleSearch} className="px-3 pb-3 shrink-0">
-          <div
-            className="group relative flex items-center rounded-full h-[34px] px-3 transition-[background-color,border-color,box-shadow] duration-150 focus-within:ring-2 focus-within:ring-[var(--accent)]/40"
-            style={{
-              backgroundColor: "var(--lg-inset-bg)",
-              border: "1px solid var(--lg-inset-border)",
-            }}
-          >
-            <Search
-              className="w-3.5 h-3.5 shrink-0 mr-2"
-              style={{ color: "var(--text-tertiary)" }}
-            />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="搜索"
-              aria-label="搜索歌曲、歌手或歌单"
-              className="w-full bg-transparent border-0 outline-none focus-visible:outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
+        {sidebarCollapsed ? (
+          <div className="h-full flex items-center px-1 gap-0.5">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              aria-label="向下展开导航栏"
+              title="展开导航栏 (Ctrl+B)"
+              className="am-pressable flex-1 h-7 px-2 rounded-full flex items-center justify-center gap-1 text-[12.5px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-primary)" }}
+            >
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+              <span>导航</span>
+            </button>
+            <div
+              aria-hidden="true"
+              className="w-px h-3.5 shrink-0"
+              style={{ backgroundColor: "var(--border-subtle)" }}
             />
-            {searchInput ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarCollapsed(false);
+                window.setTimeout(() => {
+                  searchInputRef.current?.focus();
+                  searchInputRef.current?.select();
+                }, 140);
+              }}
+              aria-label="搜索"
+              title="搜索 (Ctrl+K)"
+              className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Top Search Capsule + Upward Roll-Up Toggle (brand icon & name removed) */}
+            <div
+              data-tauri-drag-region
+              className="pt-3 px-3 pb-3 flex items-center gap-1.5 shrink-0"
+            >
+              <form onSubmit={handleSearch} className="flex-1 min-w-0">
+                <div
+                  className="group relative flex items-center rounded-full h-[34px] px-3 transition-[background-color,border-color,box-shadow] duration-150 focus-within:ring-2 focus-within:ring-[var(--accent)]/40"
+                  style={{
+                    backgroundColor: "var(--lg-inset-bg)",
+                    border: "1px solid var(--lg-inset-border)",
+                  }}
+                >
+                  <Search
+                    className="w-3.5 h-3.5 shrink-0 mr-2"
+                    style={{ color: "var(--text-tertiary)" }}
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder="搜索"
+                    aria-label="搜索歌曲、歌手或歌单"
+                    className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
+                    style={{ color: "var(--text-primary)" }}
+                  />
+                  {searchInput ? (
+                    <button
+                      type="button"
+                      onClick={() => setSearchInput("")}
+                      aria-label="清空搜索"
+                      className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
+                      style={{ color: "var(--text-tertiary)" }}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  ) : (
+                    <kbd
+                      aria-hidden="true"
+                      className="text-[10px] font-medium px-1.5 py-0.5 rounded-full shrink-0 opacity-60 group-focus-within:opacity-0 transition-opacity duration-150 pointer-events-none"
+                      style={{
+                        color: "var(--text-tertiary)",
+                        backgroundColor: "var(--lg-inset-bg)",
+                      }}
+                    >
+                      Ctrl K
+                    </kbd>
+                  )}
+                </div>
+              </form>
+
               <button
                 type="button"
-                onClick={() => setSearchInput("")}
-                aria-label="清空搜索"
-                className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                <X className="w-3 h-3" />
-              </button>
-            ) : (
-              <kbd
-                aria-hidden="true"
-                className="text-[10.5px] font-medium px-1.5 py-0.5 rounded-full shrink-0 opacity-65 group-focus-within:opacity-0 transition-opacity duration-150 pointer-events-none"
+                onClick={toggleSidebarCollapsed}
+                aria-label="向上收起导航栏"
+                title="向上收起导航栏 (Ctrl+B)"
+                className="am-pressable w-[32px] h-[32px] rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
                 style={{
-                  color: "var(--text-tertiary)",
                   backgroundColor: "var(--lg-inset-bg)",
+                  color: "var(--text-secondary)",
                 }}
               >
-                Ctrl K
-              </kbd>
-            )}
-          </div>
-        </form>
+                <ChevronUp className="w-4 h-4" strokeWidth={2.2} />
+              </button>
+            </div>
 
-        {/* Scrollable Apple Music Source List */}
+        {/* Scrollable Apple Music Source List (inset hover-reveal scrollbar, never touches rounded edges) */}
         <nav
           aria-label="主导航"
-          className="flex-1 min-h-0 overflow-y-auto am-scroll px-2.5 pb-3 space-y-4"
+          className="flex-1 min-h-0 overflow-y-auto am-scroll am-scroll-compact pl-2.5 pr-1.5 mr-1 pb-3 space-y-4"
         >
           {/* Discover */}
           <div>
@@ -181,7 +250,7 @@ export function Sidebar() {
                 className={navBtnClass(route.kind === "discover")}
                 style={navBtnStyle(route.kind === "discover")}
               >
-                <Compass
+                <AmListenNowIcon
                   className="w-[17px] h-[17px] shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
@@ -193,7 +262,7 @@ export function Sidebar() {
                 className={navBtnClass(route.kind === "daily")}
                 style={navBtnStyle(route.kind === "daily")}
               >
-                <Sparkles
+                <AmDailyIcon
                   className="w-[17px] h-[17px] shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
@@ -205,7 +274,7 @@ export function Sidebar() {
                 className={navBtnClass(route.kind === "fm")}
                 style={navBtnStyle(route.kind === "fm")}
               >
-                <Radio
+                <AmRadioIcon
                   className="w-[17px] h-[17px] shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
@@ -235,102 +304,210 @@ export function Sidebar() {
                   route.kind === "playlist" && route.id === likedPlaylist.id,
                 )}
               >
-                <Heart
+                <AmHeartIcon
+                  filled
                   className="w-[17px] h-[17px] shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
-                <span className="truncate">我喜欢的音乐</span>
+                <span className="truncate flex-1">我喜欢的音乐</span>
+                {isPlaying && sourcePlaylistId === likedPlaylist.id && (
+                  <span
+                    aria-label="正在播放"
+                    className="flex items-end gap-[2px] h-3 shrink-0"
+                  >
+                    <span
+                      className="w-[2px] h-full rounded-full am-eq-bar"
+                      style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
+                    />
+                    <span
+                      className="w-[2px] h-full rounded-full am-eq-bar"
+                      style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
+                    />
+                    <span
+                      className="w-[2px] h-full rounded-full am-eq-bar"
+                      style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
+                    />
+                  </span>
+                )}
               </button>
             </div>
           )}
 
-          {/* Created playlists */}
+          {/* Created playlists (collapsible Apple Music sidebar group) */}
           {createdPlaylists.length > 0 && (
             <div>
-              <div
-                className="px-2.5 pb-1.5 text-[11.5px] font-semibold tracking-[-0.01em]"
+              <button
+                type="button"
+                onClick={() => setCreatedCollapsed((v) => !v)}
+                aria-expanded={!createdCollapsed}
+                className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                创建的歌单
-              </div>
-              <div className="space-y-0.5">
-                {createdPlaylists.map((pl) => {
-                  const active = route.kind === "playlist" && route.id === pl.id;
-                  return (
-                    <button
-                      key={pl.id}
-                      type="button"
-                      onClick={() => setRoute({ kind: "playlist", id: pl.id })}
-                      className={navBtnClass(active)}
-                      style={navBtnStyle(active)}
-                    >
-                      {pl.coverImgUrl ? (
-                        <img
-                          src={resizeCover(pl.coverImgUrl, 64)}
-                          alt=""
-                          loading="lazy"
-                          className="w-[22px] h-[22px] rounded-[5px] object-cover shrink-0 bg-[var(--bg-card)] shadow-[0_1px_3px_rgba(0,0,0,0.18)]"
-                        />
-                      ) : (
-                        <ListMusic
-                          className="w-4 h-4 shrink-0"
-                          style={{
-                            color: active
-                              ? "var(--accent)"
-                              : "var(--text-tertiary)",
-                          }}
-                        />
-                      )}
-                      <span className="truncate">{pl.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                <span>创建的歌单</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    createdCollapsed ? "-rotate-90" : "rotate-0"
+                  }`}
+                />
+              </button>
+              {!createdCollapsed && (
+                <div className="space-y-1">
+                  {createdPlaylists.map((pl) => {
+                    const active = route.kind === "playlist" && route.id === pl.id;
+                    const playingThis = isPlaying && sourcePlaylistId === pl.id;
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+                        className={playlistBtnClass(active)}
+                        style={navBtnStyle(active)}
+                      >
+                        {pl.coverImgUrl ? (
+                          <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
+                            <img
+                              src={resizeCover(pl.coverImgUrl, 96)}
+                              alt=""
+                              loading="lazy"
+                              className="w-full h-full object-cover"
+                            />
+                          </span>
+                        ) : (
+                          <span className="w-[36px] h-[36px] rounded-[8px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
+                            <AmPlaylistIcon
+                              className="w-4 h-4"
+                              style={{
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-tertiary)",
+                              }}
+                            />
+                          </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-medium truncate leading-snug">
+                            {pl.name}
+                          </div>
+                          <div
+                            className="text-[11px] truncate tabular-nums mt-0.5"
+                            style={{ color: "var(--text-tertiary)" }}
+                          >
+                            {pl.trackCount} 首歌曲
+                          </div>
+                        </div>
+                        {playingThis && (
+                          <span
+                            aria-label="正在播放"
+                            className="flex items-end gap-[2px] h-3 shrink-0"
+                          >
+                            <span
+                              className="w-[2px] h-full rounded-full am-eq-bar"
+                              style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
+                            />
+                            <span
+                              className="w-[2px] h-full rounded-full am-eq-bar"
+                              style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
+                            />
+                            <span
+                              className="w-[2px] h-full rounded-full am-eq-bar"
+                              style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
+                            />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
-          {/* Subscribed playlists */}
+          {/* Subscribed playlists (collapsible Apple Music sidebar group) */}
           {subscribedPlaylists.length > 0 && (
             <div>
-              <div
-                className="px-2.5 pb-1.5 text-[11.5px] font-semibold tracking-[-0.01em]"
+              <button
+                type="button"
+                onClick={() => setSubscribedCollapsed((v) => !v)}
+                aria-expanded={!subscribedCollapsed}
+                className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                收藏的歌单
-              </div>
-              <div className="space-y-0.5">
-                {subscribedPlaylists.map((pl) => {
-                  const active = route.kind === "playlist" && route.id === pl.id;
-                  return (
-                    <button
-                      key={pl.id}
-                      type="button"
-                      onClick={() => setRoute({ kind: "playlist", id: pl.id })}
-                      className={navBtnClass(active)}
-                      style={navBtnStyle(active)}
-                    >
-                      {pl.coverImgUrl ? (
-                        <img
-                          src={resizeCover(pl.coverImgUrl, 64)}
-                          alt=""
-                          loading="lazy"
-                          className="w-[22px] h-[22px] rounded-[5px] object-cover shrink-0 bg-[var(--bg-card)] shadow-[0_1px_3px_rgba(0,0,0,0.18)]"
-                        />
-                      ) : (
-                        <ListMusic
-                          className="w-4 h-4 shrink-0"
-                          style={{
-                            color: active
-                              ? "var(--accent)"
-                              : "var(--text-tertiary)",
-                          }}
-                        />
-                      )}
-                      <span className="truncate">{pl.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                <span>收藏的歌单</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    subscribedCollapsed ? "-rotate-90" : "rotate-0"
+                  }`}
+                />
+              </button>
+              {!subscribedCollapsed && (
+                <div className="space-y-1">
+                  {subscribedPlaylists.map((pl) => {
+                    const active = route.kind === "playlist" && route.id === pl.id;
+                    const playingThis = isPlaying && sourcePlaylistId === pl.id;
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+                        className={playlistBtnClass(active)}
+                        style={navBtnStyle(active)}
+                      >
+                        {pl.coverImgUrl ? (
+                          <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
+                            <img
+                              src={resizeCover(pl.coverImgUrl, 96)}
+                              alt=""
+                              loading="lazy"
+                              className="w-full h-full object-cover"
+                            />
+                          </span>
+                        ) : (
+                          <span className="w-[36px] h-[36px] rounded-[8px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
+                            <AmPlaylistIcon
+                              className="w-4 h-4"
+                              style={{
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-tertiary)",
+                              }}
+                            />
+                          </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-medium truncate leading-snug">
+                            {pl.name}
+                          </div>
+                          <div
+                            className="text-[11px] truncate tabular-nums mt-0.5"
+                            style={{ color: "var(--text-tertiary)" }}
+                          >
+                            {pl.trackCount} 首歌曲
+                          </div>
+                        </div>
+                        {playingThis && (
+                          <span
+                            aria-label="正在播放"
+                            className="flex items-end gap-[2px] h-3 shrink-0"
+                          >
+                            <span
+                              className="w-[2px] h-full rounded-full am-eq-bar"
+                              style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
+                            />
+                            <span
+                              className="w-[2px] h-full rounded-full am-eq-bar"
+                              style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
+                            />
+                            <span
+                              className="w-[2px] h-full rounded-full am-eq-bar"
+                              style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
+                            />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </nav>
@@ -391,6 +568,8 @@ export function Sidebar() {
             <Settings className="w-4 h-4" />
           </button>
         </div>
+          </>
+        )}
       </LiquidGlass>
     </aside>
   );

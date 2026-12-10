@@ -1,8 +1,8 @@
 # HANDOFF-1
 Phase: 1
-Status: in-progress
-Updated: 2026-12-10 19:36 +08:00
-Updated-by: Antigravity (Gemini 4 Neon)
+Status: done
+Updated: 2026-12-10 23:02 +08:00
+Updated-by: Codex
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量网易云音乐客户端（Music Lite），接入用户自己的网易云 SVIP 账号，采用 Apple Music（macOS / Web 版）视觉风格，解决官方客户端内存与性能占用过高的问题。
@@ -49,17 +49,53 @@ Updated-by: Antigravity (Gemini 4 Neon)
   - 辅助渲染减负：`PlayerBar.tsx` 抽离独立 `PlayerScrubber` 隔离播放进度高频重渲染；各视图 Hero 顶部环境光与封面投影改用 `64px` 缩略图 + 轻量 `blur(24px)` + `contain: strict`；`FluidMeshBackdrop.tsx` 降至 `96×96` 画布并限帧 `30fps`。
   - **细节精修**：移除 `LyricsOverlay.tsx` 右上角收起按钮，改由顶部居中白条承担点击收起（加大热区与悬停展开反馈）；开放歌单名/创建者/简介、专辑名/简介、艺人名/别名/简介、沉浸播放页及私人 FM 歌曲名的 `select-text` 选中复制，并在 `App.tsx` 放行文本选区时的原生右键复制；将 `src-tauri/tauri.conf.json` 切为 `"transparent": true` + `"shadow": false`，`App.tsx` 外壳改用 `28px` 大圆角（最大化时自动切回 `0px`），与 `Sidebar`（`20px` 圆角 + `8px` 边距 = 严格 `28px` 同心弧）、`TitleBar` 胶囊（`999px` 全圆角 + `11px` 边距 = `28px` 同心弧）、`PlayerBar`（`24px` 圆角）及 `QueueDrawer`（`20px`）保持 macOS 26 大圆角同心对齐。
   - **GitHub 私有仓库**：新建私有仓库 `https://github.com/pphun811-maker/music-lite` 并绑定 `origin` 推送 `main` 分支。
+- **Apple Music 灵魂精修 · 第一批（逐字歌词 / 居中 LCD 播放岛 / SF Symbols 统一）**：
+  - **逐字歌词全链路**：`src-tauri/src/ncm/models.rs` 与 `mod.rs` 从 `/api/song/lyric/v1` 透出网易云 `yrc`（逐字歌词）与 `ytlrc`（逐字翻译）；`src/lib/lyrics.ts` 新增 YRC 解析器（跳过 JSON 制作人头、提取音节起止毫秒、对齐翻译并自动回退标准 LRC）及前奏/长间奏检测（`findInterludeState`）；`src/hooks/useAudioEngine.ts` 暴露零重渲染 `getLiveAudioTime()` 供 60fps 逐字扫光直读 `<audio>` 时钟。
+  - **沉浸歌词页升级**：`LyricsOverlay.tsx` 升级为 AMLL / Apple Music 风格——60fps 逐字渐变遮罩扫光 + 音节微浮/长音辉光（暂停且弹簧静止时自动停帧 0% CPU）、每行独立多米诺错峰弹簧瀑布流（`44ms` 阶梯延迟，不阻塞手动滚轮）、前奏/间奏三点呼吸倒计时（`InterludeDots`）、大封面暂停阴影收敛呼吸与 1px 内嵌高光描边、底部胶囊切换「歌词 / 嵌入式待播清单 / 纯唱片舞台」三视图；`FluidMeshBackdrop.tsx` 叠加极细电影噪点（`.am-film-grain`）消除暗部渐变色带；`devPreview.ts` 补齐 YRC 示例数据。
+  - **居中 LCD 播放岛与图标语言统一**：新增 `src/components/AmMarquee.tsx`（超长歌名边缘渐隐平滑跑马灯）；扩充 `src/components/AppleMusicIcons.tsx` 补齐原生 SF Symbols 风格图标（`quote.bubble` 歌词气泡、带播放三角待播清单、双波浪 Lossless 无损图标、多档音量、随机/单曲循环、侧边栏探索/每日/电台/歌单等）；`usePlayerStore.ts` 新增 `toggleShuffle` / `toggleLoopOne`；`PlayerBar.tsx` 重构为 Apple Music macOS 26 标志性的「左 5 键播控 + 中居中 LCD 唱片信息舱（封面淡入/内嵌描边/跑马灯/Lossless 徽标/喜欢与更多菜单/贴底无圆点进度条）+ 右音量/歌词/待播」布局，并同步统一 `Sidebar.tsx`、`PersonalFmView.tsx` 图标。
+- **按 `docs/apple-music-reference-guide.md` 完成 P0 → P1 → P2 全三阶段落地**：
+  - **P0 · WebGL 流体背景 + CORS 代理 + AMLL 弹簧逐字歌词**：
+    - `src-tauri/src/audio_proxy/mod.rs` 新增 `/cover?url=...` 封面同源代理（域名白名单校验 `*.music.126.net`/`*.126.net`、附 `Access-Control-Allow-Origin: *` 与 24h `Cache-Control`）并为 `/stream/{song_id}` 补 `Access-Control-Expose-Headers`；新增 `buildProxiedCoverUrl`（`src/lib/format.ts`）。
+    - 安装 `@applemusic-like-lyrics/{core,react,lyric}`，在 `src/main.tsx` 引入 `@applemusic-like-lyrics/core/style.css`；`src/App.tsx` 给 `<audio>` 补 `crossOrigin="anonymous"`，`src/hooks/useAudioEngine.ts` 新增惰性 `AudioContext + AnalyserNode(fftSize=512)` 移植 SPlayer 低频鼓点能量算法（`readLowFreqVolume`）。
+    - `src/components/FluidMeshBackdrop.tsx` 替换为 AMLL `MeshGradientRenderer`（`fps=30`、`renderScale=0.5`、30fps 低频律动驱动、关闭即 `pause()` 且卸载延迟 `500ms` 才 `dispose()` 防收起闪黑，保留无 WebGL 环境降级）。
+    - `src/lib/lyrics.ts` 与 `src/types/music.ts` 接入 `@applemusic-like-lyrics/lyric` 的 `parseYrc`/`parseLrc`（自动识别 `isBG` 背景人声且不截断词内括号）并移植 SPlayer `O(N)` 双指针 `alignLyrics`（300ms 容差 + 过滤 `"//"`/`"作品的著作权"`）；`src/components/LyricsOverlay.tsx` 右侧替换为 AMLL `<LyricPlayer>`（`isolation: isolate`、切译前 `structuredClone`、60fps rAF 直推整数毫秒、点击歌词 `isSeek=true` 跳转、仅显式 seek/暂停时触发 `isSeek`）。
+  - **P1 · 弹性胶囊滑块 + 3D 封面舞台 + 播控图标微动效**：
+    - `src/components/AmSlider.tsx` 照搬 AMLL `BouncingSlider`：`clip-path: inset(...)` 零重排胶囊膨胀与弹簧回弹（保留零圆点纯胶囊约束）、`Math.tanh(overscroll * 2) * 12` 越界拖拽橡皮筋回弹、`resetKey` 切歌 120ms 淡出归零、`100deg` 缓冲高光（`.am-buffering-sheen`）及 `onEdgeHit` 音量极值喇叭回弹。
+    - 新增 `src/components/CoverStage.tsx` 照搬 AMLL `Cover`：SVG 连续曲率 Squircle、暂停缩至 `0.78` + 悬停弹回 `1.0`/`1.02`、光标磁吸跟随（`±6px/±4px`）、左右 25% 预窥上一首/下一首封面与主封面 `6%` 反向避让+`±2deg` 旋转、3D 切歌翻页（旧封面延迟 `0.16s` 淡出防 75% 透明闪屏）、独立静止阴影层与左/中/右三热区。
+    - `src/components/AppleMusicIcons.tsx` 与 `src/index.css` 移植 AMLL 3 三角滑动变形切歌动画与 `am-media-bounce` 弹性播放按压，全量接入 `PlayerBar.tsx` 与 `LyricsOverlay.tsx`。
+  - **P2 · 封面取色 + 专辑列表礼仪 + 主界面打磨**：
+    - `src/lib/coverPalette.ts` 移植 YesPlayMusic 4096 桶 `chroma²` 主色提取（含 `<4%` 黑白封面灰度降级与 `±18°` 色相二次均值）及 `solveGlassColor` 最小透明度求解，经本地 `/cover` 代理为 `AlbumView`/`PlaylistView`/`ArtistView` 提供真实封面色 Hero 环境光。
+    - `src/components/TrackList.tsx` 新增 `variant="album"`（去每行重复小封面，左列静息序号/播放中玫瑰红音浪/悬停 Apple Music 播放三角）；`AlbumView.tsx` 接入专辑模式并补齐发行日期、总时长与版权落款（零 `·` 分隔符）。
+    - `useUiStore.ts` + `TitleBar.tsx` + `App.tsx` + 三大详情页实现滚过 Hero 后顶栏液态玻璃胶囊动态展示「迷你封面 + 标题 + 一键播放」；`DiscoverView.tsx` 与 `ArtistView.tsx` 卡片封面统一套用 `.am-cover-hairline` 并改为左下角一键播放圆钮（直播不跳页）；`Sidebar.tsx` + `usePlayerStore.ts` 支持创建的歌单/收藏的歌单点击折叠与正在播放来源歌单迷你音浪指示；详情页补齐骨架屏。
+- **UI 实测细节修复（滚动条 / 播控间距 / 音质弹层 / 设置页 / 搜索框）**：
+  - `src/index.css`、`App.tsx`、`Sidebar.tsx`、`QueueDrawer.tsx`：移除 Windows 原生带箭头 `scrollbar-width: thin`，改用无箭头按需悬停显现的圆润胶囊滚动条；主工作区轨道上下内缩至 `58px–104px`（严格避开顶栏与底部播放岛），侧边栏/抽屉/设置弹窗均内缩至滚动内容区内部。
+  - `src/components/PlayerBar.tsx`：底栏高度微调至 `80px`、居中 LCD 舱 `64px`、封面 `48px`，移除 `PlayerScrubber` 负上边距，拉开歌手名与进度条间距。
+  - 新增 `src/components/AudioQualityPopover.tsx`（Portal 锚定防裁剪），接入 `PlayerBar.tsx` 与 `LyricsOverlay.tsx` 音质徽标，点击直接弹出原地音质切换菜单不再跳转设置；重写 `src/components/SettingsDialog.tsx` 为固定顶栏 + Apple 胶囊开关（`AmSwitch`）+ 2×2 音质卡片 + 缓存进度条与分段胶囊上限。
+  - `src/index.css` 将全局 `:focus-visible` 规则归入 `@layer base` 并为 `Sidebar.tsx` 搜索 `<input>` 添加 `.am-no-focus-ring`，消除聚焦时搜索胶囊内部出现的红色矩形框。
+  - `src/components/QueueDrawer.tsx` 新增向上收起/展开交互；`src/components/views/DiscoverView.tsx` 移除「为你推荐的歌单」改为多列「为你推荐的歌曲」网格；`src/components/Sidebar.tsx` 放大歌单封面至 `36×36px`。
+  - `src/components/Sidebar.tsx`、`src/store/useUiStore.ts`、`src/App.tsx`、`src/components/TitleBar.tsx`：移除左侧导航栏顶部的品牌图标与名称，新增向上收起/展开交互（点击搜索框右侧箭头或 `Ctrl+B` 平滑向上卷起为与顶栏齐平的 `34px` 液态玻璃胶囊，含展开与快捷搜索键；主内容区自动全宽展开，顶栏自动避让）。
+  - `src/components/LiquidGlass.tsx` 与 `src/components/Sidebar.tsx`：修复侧边栏收起/展开切换 `variant` 时残留内联尺寸导致左上角胶囊残影的 Bug，并重新完成 Windows Release 正式打包（`pnpm tauri build`），生成 NSIS 安装包（`2.24 MiB`）、MSI 安装包（`2.93 MiB`）及独立可执行文件 `music-lite.exe`。
+- **播控与队列交互修复（本轮追加）**：
+  - 新增 `.am-transport-btn` 统一播控反馈：播放/暂停、上一首/下一首、随机/循环等按钮悬停与键盘聚焦时只做缩放提亮，移除圆形悬停底板和焦点 outline，不再出现任何外圈框。
+  - 新增 `src-tauri/src/taskbar.rs` 与 `icons/taskbar/*.ico`：在 Windows 任务栏缩略图工具栏中加入「上一首 / 播放暂停 / 下一首」三个原生按钮，点击通过已有 `tray:*` 事件驱动播放器；播放状态变化时中间按钮图标与提示在播放/暂停之间同步，另有 2 秒兜底对齐，避免任务栏预览缓存旧图标。`Cargo.toml` 增加 Windows 版 `windows` crate 依赖。
+  - `QueueDrawer.tsx` 与 `LyricsOverlay.tsx` 的待播清单改为一条完整队列：歌曲结束后只把当前高亮下标前移，上一首继续留在原位置；抽屉/歌词队列打开或切歌时自动把当前项滚到视野中央。
 
 ## 已验证
-- `pnpm build`（`tsc && vite build`）：Liquid Glass 帧率深度优化后零错误通过（2.56s）；全站正则检查确认 0 处 UI `·` 分隔符、0 处 `hover:underline`、0 处 `transition-all`、0 处嵌套 `backdrop-blur`。
-- `cargo test`（`src-tauri`）：3/3 单元测试通过（`weapi`、`eapi`、`parse_byte_range`），零警告。
+- `pnpm build`（`tsc && vite build`）：P0/P1/P2 全三阶段落地后零错误通过（3.58s）；全站检索确认 0 处 UI `·` 分隔符、0 处 `hover:underline`、0 处嵌套 `backdrop-blur`。
+- `cargo test`（`src-tauri`）：新增 `/cover` 路由与域名白名单校验后 4/4 单元测试通过（含 `test_cover_url_allowlist`），零警告。
 - `cargo test --lib -- --ignored live_qr_and_search`：针对真实 `music.163.com` 线上实测通过（0.75s），确认 `eapi` 二维码生成、`eapi` 搜索（`/api/cloudsearch/pc`）、`eapi` 歌词拉取、`artist_detail`（艺人详情+热门歌曲+专辑列表）与 `album_detail`（专辑详情+曲目）均正常工作。
-- `cargo build`（`src-tauri`）：完成 Windows 桌面可执行文件 `music-lite.exe` 完整编译链接。
+- `pnpm tauri build`：完整编译 Release（LTO 优化）并成功产出 Windows 安装包与单文件程序：
+  - `src-tauri/target/release/bundle/nsis/Music Lite_0.1.0_x64-setup.exe`（2.24 MiB）
+  - `src-tauri/target/release/bundle/msi/Music Lite_0.1.0_x64_en-US.msi`（2.93 MiB）
+  - `src-tauri/target/release/music-lite.exe`
+- 本轮播控/队列/任务栏修复后：`pnpm build`、`cargo check`、`pnpm tauri build` 全部通过；真实账号窗口确认播控按钮悬停无外框且放大，待播清单切歌后上一首仍可见、当前高亮只前进一行。
+- Windows 任务栏缩略图工具栏实测通过：悬停任务栏 Music Lite 图标可见三个播控按钮；点「下一首」使 `playback.json` 的 `currentIndex` 从 3 前进到 4，点「播放/暂停」在播放与暂停间切换且中间按钮图标同步变化；冷启动后从暂停点播放，图标也在 2 秒内切换为暂停。
 - Rust 工具链（`rustc 1.100.1` / `cargo 1.100.1` + VS 2022 MSVC + WebView2 `158.0.4370.61`）已在本机完整跑通 Tauri v2 编译。
 
 ## 未验证 / 待确认
 - 需使用用户本人的网易云 SVIP 账号启动 `pnpm tauri dev` 实测完整交互链路：扫码/Cookie 登录、个人歌单与日推拉取、无损（FLAC）/ Hi-Res 音频通过本地 Range 代理播放与进度拖拽、二次播放磁盘缓存命中、红心/收藏歌单写回、点 X 缩托盘与托盘右键切歌，以及实际内存占用表现。
 - 若遇到登录后的部分接口（如 `daily_songs` / `personal_fm` / `like_song`）返回非 200 风控码，需按实际返回码微调对应接口的 `eapi`/`weapi` 路由或 header 参数。
+- Windows Explorer 重启后任务栏缩略图按钮是否自动恢复尚未验证；当前实现依赖窗口子类与 `ITaskbarList3`，如遇到 Explorer 崩溃重启可能需要重启 Music Lite。
 
 ## 已知问题与坑
 - **界面文案与交互硬约束**：界面 UI 中**禁止出现任何 `·` 符号**（歌曲名称、歌手名、专辑名等原始数据豁免）；进度条/音量条不显示小圆点；艺人/专辑等链接悬浮仅高亮不加下划线；艺人页不做 MV 与相似歌手；空白区屏蔽浏览器默认右键菜单。后续 UI 大改时请继续遵守。
@@ -68,6 +104,5 @@ Updated-by: Antigravity (Gemini 4 Neon)
 - **已配置国内 Cargo/Rustup 镜像**（USTC，`C:\Users\uu03\.cargo\config.toml` 与用户环境变量 `RUSTUP_DIST_SERVER` / `RUSTUP_UPDATE_ROOT`），C 盘如吃紧可设 `CARGO_TARGET_DIR` 到 E 盘。
 
 ## 下一步
-1. 在 Tauri 客户端（`pnpm tauri dev`）实机验收第 3、4 步全部视觉与交互：横向歌单货架、歌单/专辑/艺人/日推/私人 FM/搜索页、斑马纹 `TrackList` 封面悬停播放、沉浸歌词流光背景（含网易云真实封面 CORS 表现）与弹簧滚动/翻译切换/手动滚轮、液态玻璃右键菜单与待播抽屉；如有细节微调需求再做定向精修。
-2. 在 `e:\music-lite` 运行 `pnpm tauri dev` 实测新修复的滑块流畅度、Apple Music 原生按键、点击艺人/专辑跳转，以及任务管理器内存与 CPU 占用。
-3. 验收无误后运行 `pnpm tauri build` 打出 Windows 安装包（NSIS / MSI）或单文件分发版。
+1. 后续只构建独立 exe：运行 `pnpm tauri build --no-bundle`，产物为 `src-tauri/target/release/music-lite.exe`；用户明确不需要 NSIS/MSI 安装包。
+2. 如后续需要新增功能（如网易云动态视频封面、自定义全局快捷键），可开新阶段继续迭代。

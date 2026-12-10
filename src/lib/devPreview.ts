@@ -1,3 +1,4 @@
+import { parseLyrics } from "./lyrics";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import type { PlaylistSummary, Track } from "../types/music";
@@ -100,12 +101,26 @@ export function hydrateDevPreview(): void {
     likedIds: new Set([tracks[0].id, tracks[2].id]),
   });
 
+  const sampleYrc = [
+    "[5000,3600](5000,520,0)Mid(5520,640,0)night (6160,540,0)ci(6700,480,0)ty (7180,680,0)lights (7860,740,0)glow",
+    "[9000,3400](9000,560,0)Drift(9560,520,0)ing (10080,620,0)through (10700,640,0)the (11340,1060,0)glass",
+    "[18400,3800](18400,600,0)Eve(19000,580,0)ry (19580,720,0)note (20300,720,0)re(21020,1180,0)mains",
+  ].join("\n");
+
+  const sampleTlyric = [
+    "[00:05.00]午夜霓虹在窗外微亮",
+    "[00:09.00]穿过液态玻璃悄然流淌",
+    "[00:18.40]每一个音符仍在回响",
+  ].join("\n");
+
   usePlayerStore.setState({
     hydrated: true,
     queue: tracks,
     currentIndex: 0,
     isPlaying: true,
-    currentTime: 74,
+    currentTime: 6.4,
     duration: tracks[0].durationMs / 1000,
+    lyrics: parseLyrics({ lrc: "", tlyric: sampleTlyric, yrc: sampleYrc }),
+    lyricsTrackId: tracks[0].id,
   });
 }

@@ -1,3 +1,8 @@
+import type {
+  LyricLine as AmllLyricLine,
+  LyricWord as AmllLyricWord,
+} from "@applemusic-like-lyrics/core";
+
 export type ThemeMode = "system" | "light" | "dark";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
 export type PlayMode = "order" | "shuffle" | "loop-one";
@@ -84,13 +89,12 @@ export interface SongUrlData {
 export interface LyricData {
   lrc: string;
   tlyric: string;
+  yrc?: string;
+  ytlrc?: string;
 }
 
-export interface LyricLine {
-  time: number;
-  text: string;
-  translation?: string;
-}
+export type LyricWord = AmllLyricWord;
+export type LyricLine = AmllLyricLine;
 
 export interface SearchResult {
   songs: Track[];

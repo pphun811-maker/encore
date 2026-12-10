@@ -1,47 +1,50 @@
-import { useState, type WheelEvent } from "react";
-import {
-  Heart,
-  ListMusic,
-  Loader2,
-  Maximize2,
-  MessageSquareQuote,
-  Plus,
-  Repeat,
-  Repeat1,
-  Shuffle,
-  ThumbsDown,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
-import {
-  AUDIO_LEVEL_LABELS,
-  formatSeconds,
-  resizeCover,
-} from "../lib/format";
+import { useState, type MouseEvent, type WheelEvent } from "react";
+import { Loader2, Maximize2, ThumbsDown } from "lucide-react";
+import { formatSeconds, resizeCover } from "../lib/format";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
+import { AmMarquee } from "./AmMarquee";
 import { AmSlider } from "./AmSlider";
 import {
   AmBackwardIcon,
   AmForwardIcon,
+  AmHeartIcon,
+  AmLyricsIcon,
+  AmMoreIcon,
   AmPauseIcon,
   AmPlayIcon,
+  AmPlaylistIcon,
+  AmQueueIcon,
+  AmRepeatIcon,
+  AmRepeatOneIcon,
+  AmShuffleIcon,
+  AmVolumeIcon,
 } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
+import { AudioQualityTrigger } from "./AudioQualityPopover";
 import { LiquidGlass } from "./LiquidGlass";
 
-function PlayerScrubber({ disabled }: { disabled: boolean }) {
+function PlayerScrubber({
+  disabled,
+  resetKey,
+  buffering,
+}: {
+  disabled: boolean;
+  resetKey?: number;
+  buffering?: boolean;
+}) {
   const currentTime = usePlayerStore((s) => s.currentTime);
   const duration = usePlayerStore((s) => s.duration);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   const displayTime = scrubPreview ?? currentTime;
+  const remaining = Math.max(0, (duration || 0) - displayTime);
 
   return (
-    <div className="w-full flex items-center gap-2">
+    <div className="w-full flex items-center gap-2 mt-1">
       <span
-        className="text-[11px] tabular-nums w-9 text-right"
+        className="text-[10px] font-medium tabular-nums w-8 text-right shrink-0 opacity-80 leading-none"
         style={{ color: "var(--text-tertiary)" }}
       >
         {formatSeconds(displayTime)}
@@ -55,23 +58,37 @@ function PlayerScrubber({ disabled }: { disabled: boolean }) {
         variant="theme"
         tone="accent"
         commitOnRelease
+        resetKey={resetKey}
+        buffering={buffering}
         formatTooltip={formatSeconds}
         onPreviewChange={setScrubPreview}
         onChange={(val) => seekTo(val)}
-        className="flex-1"
+        className="flex-1 !h-3.5"
       />
       <span
-        className="text-[11px] tabular-nums w-9"
+        className="text-[10px] font-medium tabular-nums w-9 shrink-0 opacity-80 leading-none"
         style={{ color: "var(--text-tertiary)" }}
       >
-        {formatSeconds(duration)}
+        -{formatSeconds(remaining)}
       </span>
     </div>
   );
 }
 
+function getVolumeLevel(
+  volume: number,
+  muted: boolean,
+): "muted" | "low" | "mid" | "high" {
+  if (muted || volume <= 0.005) return "muted";
+  if (volume < 0.34) return "low";
+  if (volume < 0.68) return "mid";
+  return "high";
+}
+
 export function PlayerBar() {
-  const track = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
+  const queue = usePlayerStore((s) => s.queue);
+  const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const track = queue[currentIndex] ?? null;
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isBuffering = usePlayerStore((s) => s.isBuffering);
   const volume = usePlayerStore((s) => s.volume);
@@ -84,22 +101,25 @@ export function PlayerBar() {
   const prevTrack = usePlayerStore((s) => s.prevTrack);
   const setVolume = usePlayerStore((s) => s.setVolume);
   const toggleMute = usePlayerStore((s) => s.toggleMute);
-  const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
+  const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
+  const toggleLoopOne = usePlayerStore((s) => s.toggleLoopOne);
   const trashCurrentFm = usePlayerStore((s) => s.trashCurrentFm);
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const toggleLike = useAuthStore((s) => s.toggleLike);
 
-  const audioLevel = useUiStore((s) => s.settings.audioLevel);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const toggleLyrics = useUiStore((s) => s.toggleLyrics);
   const queueOpen = useUiStore((s) => s.queueOpen);
   const toggleQueue = useUiStore((s) => s.toggleQueue);
-  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
-  const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
+  const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
   const [heartPopKey, setHeartPopKey] = useState(0);
+  const [prevAnimKey, setPrevAnimKey] = useState(0);
+  const [nextAnimKey, setNextAnimKey] = useState(0);
+  const [playBounceKey, setPlayBounceKey] = useState(0);
+  const [volBumpKey, setVolBumpKey] = useState(0);
 
   const liked = track ? likedIds.has(track.id) : false;
 
@@ -107,6 +127,18 @@ export function PlayerBar() {
     if (!track) return;
     setHeartPopKey((k) => k + 1);
     void toggleLike(track.id);
+  };
+
+  const handleOpenMore = (e: MouseEvent<HTMLButtonElement>) => {
+    if (!track) return;
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    openTrackMenu({
+      x: rect.right,
+      y: rect.top - 8,
+      track,
+      queueIndex: currentIndex,
+    });
   };
 
   const handleVolumeWheel = (e: WheelEvent<HTMLDivElement>) => {
@@ -117,254 +149,275 @@ export function PlayerBar() {
   };
 
   return (
-    <footer className="absolute bottom-3.5 left-1/2 -translate-x-1/2 w-[min(calc(100%-36px),900px)] z-30 select-none">
+    <footer className="absolute bottom-3.5 left-1/2 -translate-x-1/2 w-[min(calc(100%-32px),960px)] z-30 select-none">
       <LiquidGlass
         variant="dock"
         radius={24}
         reducedTransparency={reducedTransparency}
         className="w-full"
       >
-        <div className="h-[72px] px-4 flex items-center justify-between gap-4">
-          {/* Left: Artwork + Track Info + Like/Add */}
-          <div className="w-[31%] min-w-[196px] flex items-center gap-3">
+        <div className="h-[80px] px-3.5 flex items-center justify-between gap-3.5">
+          {/* LEFT: Native Apple Music 5-Button Transport Cluster */}
+          <div className="flex items-center gap-1 shrink-0">
+            {fmMode ? (
+              <button
+                type="button"
+                onClick={() => void trashCurrentFm()}
+                disabled={!track}
+                title="不喜欢并跳过"
+                aria-label="不喜欢并跳过"
+                className="am-pressable am-transport-btn w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <ThumbsDown className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={toggleShuffle}
+                title={playMode === "shuffle" ? "关闭随机播放" : "随机播放"}
+                aria-label="随机播放"
+                aria-pressed={playMode === "shuffle"}
+                className="am-pressable am-transport-btn w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                style={{
+                  color:
+                    playMode === "shuffle"
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  backgroundColor:
+                    playMode === "shuffle"
+                      ? "var(--lg-sidebar-active-bg)"
+                      : undefined,
+                }}
+              >
+                <AmShuffleIcon className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setPrevAnimKey((k) => k + 1);
+                prevTrack();
+              }}
+              disabled={!track}
+              aria-label="上一首"
+              className="am-pressable am-transport-btn w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <AmBackwardIcon animKey={prevAnimKey} className="w-[21px] h-[17px]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPlayBounceKey((k) => k + 1);
+                togglePlay();
+              }}
+              disabled={!track}
+              aria-label={isPlaying ? "暂停" : "播放"}
+              className="am-pressable am-transport-btn w-9 h-9 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {isBuffering && isPlaying ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <span
+                  key={playBounceKey}
+                  className={`inline-flex items-center justify-center ${
+                    playBounceKey > 0 ? "am-media-bounce" : ""
+                  }`}
+                >
+                  {isPlaying ? (
+                    <AmPauseIcon className="w-[22px] h-[22px]" />
+                  ) : (
+                    <AmPlayIcon className="w-[22px] h-[22px] ml-0.5" />
+                  )}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setNextAnimKey((k) => k + 1);
+                void nextTrack(false);
+              }}
+              disabled={!track}
+              aria-label="下一首"
+              className="am-pressable am-transport-btn w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <AmForwardIcon animKey={nextAnimKey} className="w-[21px] h-[17px]" />
+            </button>
+
+            {!fmMode && (
+              <button
+                type="button"
+                onClick={toggleLoopOne}
+                title={playMode === "loop-one" ? "单曲循环中" : "单曲循环"}
+                aria-label="单曲循环"
+                aria-pressed={playMode === "loop-one"}
+                className="am-pressable am-transport-btn w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                style={{
+                  color:
+                    playMode === "loop-one"
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  backgroundColor:
+                    playMode === "loop-one"
+                      ? "var(--lg-sidebar-active-bg)"
+                      : undefined,
+                }}
+              >
+                {playMode === "loop-one" ? (
+                  <AmRepeatOneIcon className="w-3.5 h-3.5" />
+                ) : (
+                  <AmRepeatIcon className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {/* CENTER: Iconic Apple Music Now Playing LCD Capsule (zero nested backdrop-filter) */}
+          <div
+            className="flex-1 min-w-[260px] max-w-[504px] h-[64px] rounded-[16px] px-2.5 flex items-center gap-3 overflow-hidden"
+            style={{
+              backgroundColor: "var(--lg-inset-bg)",
+              border: "1px solid var(--lg-inset-border)",
+            }}
+          >
             {track ? (
               <>
                 <button
                   type="button"
                   onClick={toggleLyrics}
                   aria-label="展开全屏歌词"
-                  className="am-pressable group relative w-[48px] h-[48px] rounded-[10px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_6px_16px_-4px_rgba(0,0,0,0.32)] cursor-pointer"
+                  className="am-pressable am-cover-hairline group relative w-[48px] h-[48px] rounded-[10px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                 >
                   <img
+                    key={track.id}
                     src={resizeCover(track.album.picUrl, 160)}
                     alt={track.name}
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    className="am-cover-fade w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center">
-                    <Maximize2 className="w-4 h-4 text-white" />
+                  <div className="absolute inset-0 bg-black/42 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center z-10">
+                    <Maximize2 className="w-3.5 h-3.5 text-white" />
                   </div>
                 </button>
 
-                <div className="min-w-0 flex-1">
-                  <button
-                    type="button"
-                    onClick={toggleLyrics}
-                    className="block text-[13.5px] font-semibold tracking-[-0.01em] truncate max-w-full hover:text-[var(--accent)] transition-colors duration-150 text-left cursor-pointer leading-snug"
-                  >
-                    {track.name}
-                  </button>
-                  <div
-                    className="text-[12px] truncate mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <ArtistLinks artists={track.artists} />
+                <div className="flex-1 min-w-0 flex flex-col justify-center pr-0.5">
+                  {/* Top Info Row: Marquee Title & Artist + Inline Audio Quality Popover + Heart + More */}
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={toggleLyrics}
+                        className="block max-w-full w-full text-left cursor-pointer hover:text-[var(--accent)] transition-colors duration-150"
+                      >
+                        <AmMarquee
+                          text={track.name}
+                          className="text-[13px] font-semibold tracking-[-0.012em] leading-[17px]"
+                        />
+                      </button>
+                      <div
+                        className="text-[11.5px] truncate leading-[15px] mt-[2px]"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <ArtistLinks artists={track.artists} />
+                      </div>
+                    </div>
+
+                    {/* Apple Music Inline LCD Badges & Micro Actions */}
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <AudioQualityTrigger variant="theme" />
+
+                      <button
+                        type="button"
+                        onClick={handleToggleLike}
+                        aria-label={liked ? "取消喜欢" : "喜欢"}
+                        className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
+                        style={{
+                          color: liked
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        <AmHeartIcon
+                          key={heartPopKey}
+                          filled={liked}
+                          className={`w-3.5 h-3.5 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleOpenMore}
+                        aria-label="更多操作"
+                        title="更多操作"
+                        className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <AmMoreIcon className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleToggleLike}
-                    aria-label={liked ? "取消喜欢" : "喜欢"}
-                    className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
-                    style={{
-                      color: liked ? "var(--accent)" : "var(--text-secondary)",
-                    }}
-                  >
-                    <Heart
-                      key={heartPopKey}
-                      className={`w-4 h-4 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
-                      fill={liked ? "currentColor" : "none"}
-                    />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setAddToPlaylistTrack(track)}
-                    aria-label="收藏到歌单"
-                    title="收藏到歌单"
-                    className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
+                  {/* Integrated Apple Music Capsule Scrubber */}
+                  <PlayerScrubber
+                    disabled={false}
+                    resetKey={track.id}
+                    buffering={isBuffering && isPlaying}
+                  />
                 </div>
               </>
             ) : (
-              <div className="flex items-center gap-3">
+              <div className="w-full flex items-center justify-center gap-2.5">
                 <div
-                  className="w-[46px] h-[46px] rounded-[10px] shrink-0 flex items-center justify-center"
+                  className="w-8 h-8 rounded-[8px] shrink-0 flex items-center justify-center"
                   style={{
-                    backgroundColor: "var(--lg-inset-bg)",
-                    border: "1px solid var(--lg-inset-border)",
+                    backgroundColor: "var(--lg-inset-bg-hover)",
                     color: "var(--text-tertiary)",
                   }}
                 >
-                  <ListMusic className="w-5 h-5 opacity-60" />
+                  <AmPlaylistIcon className="w-4 h-4 opacity-70" />
                 </div>
-                <div
-                  className="text-[13px] font-medium"
+                <span
+                  className="text-[12.5px] font-medium"
                   style={{ color: "var(--text-tertiary)" }}
                 >
                   暂未播放歌曲
-                </div>
+                </span>
               </div>
             )}
           </div>
 
-          {/* Center: Native Apple Music Transport + Capsule Scrubber */}
-          <div className="flex-1 min-w-[230px] max-w-[430px] flex flex-col items-center justify-center gap-0.5">
-            <div className="flex items-center gap-3">
-              {fmMode ? (
-                <button
-                  type="button"
-                  onClick={() => void trashCurrentFm()}
-                  disabled={!track}
-                  title="不喜欢并跳过"
-                  aria-label="不喜欢并跳过"
-                  className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <ThumbsDown className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={cyclePlayMode}
-                  title={
-                    playMode === "order"
-                      ? "列表循环"
-                      : playMode === "shuffle"
-                        ? "随机播放"
-                        : "单曲循环"
-                  }
-                  aria-label="切换播放模式"
-                  className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
-                  style={{
-                    color:
-                      playMode === "order"
-                        ? "var(--text-secondary)"
-                        : "var(--accent)",
-                  }}
-                >
-                  {playMode === "shuffle" ? (
-                    <Shuffle className="w-3.5 h-3.5" />
-                  ) : playMode === "loop-one" ? (
-                    <Repeat1 className="w-3.5 h-3.5" />
-                  ) : (
-                    <Repeat className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={prevTrack}
-                disabled={!track}
-                aria-label="上一首"
-                className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer"
-              >
-                <AmBackwardIcon className="w-[22px] h-[18px]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={togglePlay}
-                disabled={!track}
-                aria-label={isPlaying ? "暂停" : "播放"}
-                className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {isBuffering && isPlaying ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : isPlaying ? (
-                  <AmPauseIcon className="w-[22px] h-[22px]" />
-                ) : (
-                  <AmPlayIcon className="w-[22px] h-[22px]" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void nextTrack(false)}
-                disabled={!track}
-                aria-label="下一首"
-                className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer"
-              >
-                <AmForwardIcon className="w-[22px] h-[18px]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleLyrics}
-                disabled={!track}
-                aria-label="歌词"
-                title="沉浸歌词"
-                className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer"
-                style={{
-                  color: lyricsOpen ? "var(--accent)" : "var(--text-secondary)",
-                  backgroundColor: lyricsOpen
-                    ? "var(--lg-sidebar-active-bg)"
-                    : undefined,
-                }}
-              >
-                <MessageSquareQuote className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Capsule Scrubber isolated from PlayerBar renders */}
-            <PlayerScrubber disabled={!track} />
-          </div>
-
-          {/* Right: Quality Pill, Queue Toggle, Wheel-enabled Volume */}
-          <div className="w-[27%] min-w-[178px] flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              title="切换音质"
-              className="am-pressable px-2.5 h-[24px] rounded-full text-[11px] font-semibold tracking-[-0.01em] hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer shrink-0"
-              style={{
-                color: "var(--text-secondary)",
-                backgroundColor: "var(--lg-inset-bg)",
-                border: "1px solid var(--lg-inset-border)",
-              }}
-            >
-              {AUDIO_LEVEL_LABELS[audioLevel].short}
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleQueue}
-              aria-label="待播清单"
-              title="待播清单"
-              className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
-              style={{
-                color: queueOpen ? "var(--accent)" : "var(--text-secondary)",
-                backgroundColor: queueOpen
-                  ? "var(--lg-sidebar-active-bg)"
-                  : undefined,
-              }}
-            >
-              <ListMusic className="w-4 h-4" />
-            </button>
-
+          {/* RIGHT: Volume Slider + SF Symbols Lyrics & Up Next Queue */}
+          <div className="flex items-center justify-end gap-1.5 shrink-0">
             <div
               onWheel={handleVolumeWheel}
               title="滚动滚轮可微调音量"
-              className="flex items-center gap-1.5 w-[108px]"
+              className="flex items-center gap-1.5 w-[108px] mr-1"
             >
               <button
                 type="button"
-                onClick={toggleMute}
+                onClick={() => {
+                  setVolBumpKey((k) => k + 1);
+                  toggleMute();
+                }}
                 aria-label={muted ? "取消静音" : "静音"}
                 className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
                 style={{ color: "var(--text-secondary)" }}
               >
-                {muted || volume === 0 ? (
-                  <VolumeX className="w-4 h-4" />
-                ) : (
-                  <Volume2 className="w-4 h-4" />
-                )}
+                <span
+                  key={volBumpKey}
+                  className={`inline-flex ${volBumpKey > 0 ? "am-volume-bump" : ""}`}
+                >
+                  <AmVolumeIcon
+                    level={getVolumeLevel(volume, muted)}
+                    className="w-[17px] h-[17px]"
+                  />
+                </span>
               </button>
               <AmSlider
                 value={muted ? 0 : volume}
@@ -374,9 +427,45 @@ export function PlayerBar() {
                 variant="theme"
                 tone="neutral"
                 onChange={(val) => setVolume(val)}
+                onEdgeHit={() => setVolBumpKey((k) => k + 1)}
                 className="flex-1"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={toggleLyrics}
+              disabled={!track}
+              aria-label="沉浸歌词"
+              title="沉浸歌词"
+              aria-pressed={lyricsOpen}
+              className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer shrink-0"
+              style={{
+                color: lyricsOpen ? "var(--accent)" : "var(--text-secondary)",
+                backgroundColor: lyricsOpen
+                  ? "var(--lg-sidebar-active-bg)"
+                  : undefined,
+              }}
+            >
+              <AmLyricsIcon filled={lyricsOpen} className="w-[17px] h-[17px]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleQueue}
+              aria-label="待播清单"
+              title="待播清单"
+              aria-pressed={queueOpen}
+              className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
+              style={{
+                color: queueOpen ? "var(--accent)" : "var(--text-secondary)",
+                backgroundColor: queueOpen
+                  ? "var(--lg-sidebar-active-bg)"
+                  : undefined,
+              }}
+            >
+              <AmQueueIcon className="w-[17px] h-[17px]" />
+            </button>
           </div>
         </div>
       </LiquidGlass>
