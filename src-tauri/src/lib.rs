@@ -1,4 +1,5 @@
 pub mod audio_proxy;
+pub mod bpm;
 pub mod local;
 pub mod ncm;
 pub mod state;
@@ -66,6 +67,106 @@ async fn scan_local_music(
 #[tauri::command]
 fn local_lyric(state: State<'_, AppState>, track_id: u64) -> Result<LyricData, String> {
     state.local_library.get_lyrics(track_id)
+}
+
+#[tauri::command]
+async fn get_track_bpm(
+    state: State<'_, AppState>,
+    track_id: u64,
+    is_local: bool,
+    level: Option<String>,
+) -> Result<Option<u16>, String> {
+    // 1. Instant persistent cache hit (0ms)
+    if let Some(&cached_bpm) = state.bpm_cache.read().await.get(&track_id) {
+        return Ok(Some(cached_bpm));
+    }
+
+    let detected = if is_local {
+        let Some(entry) = state.local_library.resolve(track_id) else {
+            return Ok(None);
+        };
+        let path = entry.audio_path;
+        tokio::task::spawn_blocking(move || bpm::analyze_file_bpm(&path))
+            .await
+            .map_err(|err| format!("BPM 分析线程失败: {err}"))?
+    } else {
+        // 2. Check if already in local disk audio-cache (40-100ms, zero network)
+        let preferred = level.as_deref().unwrap_or("lossless");
+        let candidate_levels = [preferred, "standard", "exhigh", "lossless", "hires"];
+        let cached_path = candidate_levels
+            .iter()
+            .find_map(|lvl| state.cache.lookup(track_id, lvl).map(|c| c.path));
+
+        if let Some(path) = cached_path {
+            tokio::task::spawn_blocking(move || bpm::analyze_file_bpm(&path))
+                .await
+                .map_err(|err| format!("BPM 分析线程失败: {err}"))?
+        } else {
+            // 3. Fast path for uncached NetEase tracks (even 200MB Hi-Res FLAC):
+            //    request a lightweight ~960KB slice of the 128kbps MP3 stream (~60s of audio)
+            //    so BPM resolves in ~150-350ms instead of waiting for real-time playback.
+            let url_info = match state.ncm.song_url(track_id, "standard").await {
+                Ok(info) if info.url.is_some() => Ok(info),
+                _ => state.ncm.song_url(track_id, preferred).await,
+            };
+            let Ok(info) = url_info else {
+                return Ok(None);
+            };
+            let Some(url) = info.url else {
+                return Ok(None);
+            };
+
+            let resp = state
+                .ncm
+                .http_client()
+                .get(&url)
+                .header("Referer", "https://music.163.com")
+                .header("Range", "bytes=0-983039")
+                .send()
+                .await;
+            let Ok(mut resp) = resp else {
+                return Ok(None);
+            };
+            if !resp.status().is_success() {
+                return Ok(None);
+            }
+
+            let mut bytes = Vec::<u8>::with_capacity(262_144);
+            while let Ok(Some(chunk)) = resp.chunk().await {
+                let remaining = 1_048_576usize.saturating_sub(bytes.len());
+                if remaining == 0 {
+                    break;
+                }
+                let take = chunk.len().min(remaining);
+                bytes.extend_from_slice(&chunk[..take]);
+                if bytes.len() >= 1_048_576 {
+                    break;
+                }
+            }
+
+            let ext = info.file_type;
+            tokio::task::spawn_blocking(move || bpm::analyze_bytes_bpm(bytes, Some(&ext)))
+                .await
+                .map_err(|err| format!("BPM 分析线程失败: {err}"))?
+        }
+    };
+
+    if let Some(bpm_val) = detected {
+        let mut guard = state.bpm_cache.write().await;
+        if guard.len() > 2000 {
+            guard.clear();
+        }
+        guard.insert(track_id, bpm_val);
+        let snapshot = guard.clone();
+        drop(guard);
+        let storage = state.storage.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = storage.save_bpm_cache(&snapshot);
+        })
+        .await;
+    }
+
+    Ok(detected)
 }
 
 #[tauri::command]
@@ -468,6 +569,8 @@ pub fn run() {
             ))
             .expect("failed to start local audio proxy");
 
+            let bpm_cache = storage.load_bpm_cache();
+
             app.manage(AppState {
                 ncm,
                 cache,
@@ -475,6 +578,7 @@ pub fn run() {
                 proxy_port,
                 storage,
                 settings: RwLock::new(settings),
+                bpm_cache: RwLock::new(bpm_cache),
             });
 
             tray::setup_tray(app)?;
@@ -538,6 +642,7 @@ pub fn run() {
             pick_local_music_folder,
             scan_local_music,
             local_lyric,
+            get_track_bpm,
             ncm_qr_key,
             ncm_qr_check,
             ncm_open_web_login,

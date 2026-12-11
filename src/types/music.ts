@@ -6,6 +6,8 @@ import type {
 export type ThemeMode = "system" | "light" | "dark";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
 export type PlayMode = "order" | "shuffle" | "loop-one";
+export type DynamicBgStyle = 1 | 2 | 3 | 4 | 5;
+export type DynamicBgSpeed = 1 | 2 | 3;
 
 export interface UserProfile {
   userId: number;
@@ -159,6 +161,9 @@ export interface AppSettings {
   closeToTray: boolean;
   showLyricTranslation: boolean;
   dynamicBackground: boolean;
+  dynamicBgStyle: DynamicBgStyle;
+  dynamicBgSpeed: DynamicBgSpeed;
+  dynamicBgBpmSync: boolean;
 }
 
 export interface TrackContextMenuState {

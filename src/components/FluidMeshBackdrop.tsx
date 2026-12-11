@@ -1,64 +1,172 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BackgroundRender,
+  IsolationRenderer,
   MeshGradientRenderer,
+  TitaniumRenderer,
   type AbstractBaseRenderer,
 } from "@applemusic-like-lyrics/core";
+import { getActiveAudioElement } from "../hooks/useAudioEngine";
+import {
+  getCachedTrackBpm,
+  LiveAudioTempoMonitor,
+  setCachedTrackBpm,
+} from "../lib/audioTempo";
+import {
+  AuroraCurtainRenderer,
+  LiquidOrbsRenderer,
+} from "../lib/customBgRenderers";
 import { buildProxiedCoverUrl, resizeCover } from "../lib/format";
 import { reducedMotion } from "../lib/liquid-glass.js";
+import { api, isTauriRuntime } from "../lib/tauri";
 import { usePlayerStore } from "../store/usePlayerStore";
+import type { AudioLevel, DynamicBgSpeed, DynamicBgStyle } from "../types/music";
 
 interface FluidMeshBackdropProps {
   coverUrl?: string;
   trackId: number;
+  isLocal?: boolean;
+  audioLevel?: AudioLevel;
   isPlaying: boolean;
   hasLyric?: boolean;
   active?: boolean;
   dynamicBackground?: boolean;
+  style?: DynamicBgStyle;
+  speed?: DynamicBgSpeed;
+  bpmSync?: boolean;
   windowVisible?: boolean;
   windowFocused?: boolean;
+  onBpmChange?: (bpm: number | null) => void;
 }
 
-const FLOW_SPEED_PLAYING = 3.2;
+interface StyleConfig {
+  baseFlowSpeed: number;
+  renderScale: number;
+  supportsLowFreq: boolean;
+  needsReadabilityScrim: boolean;
+}
+
+const STYLE_CONFIG: Record<DynamicBgStyle, StyleConfig> = {
+  // Style 1: AMLL MeshGradientRenderer (fluid warped cover mesh)
+  1: {
+    baseFlowSpeed: 3.2,
+    renderScale: 0.28,
+    supportsLowFreq: false,
+    needsReadabilityScrim: false,
+  },
+  // Style 2: AMLL IsolationRenderer (4-color OkLab wavy gradient + lightWave)
+  2: {
+    baseFlowSpeed: 1.15,
+    renderScale: 0.34,
+    supportsLowFreq: false,
+    needsReadabilityScrim: true,
+  },
+  // Style 3: AMLL TitaniumRenderer (metallic flowing sand + luminous crest)
+  3: {
+    baseFlowSpeed: 1.0,
+    renderScale: 0.58,
+    supportsLowFreq: true,
+    needsReadabilityScrim: false,
+  },
+  // Style 4: Custom AuroraCurtainRenderer (layered silk aurora curtains)
+  4: {
+    baseFlowSpeed: 1.0,
+    renderScale: 0.42,
+    supportsLowFreq: true,
+    needsReadabilityScrim: false,
+  },
+  // Style 5: Custom LiquidOrbsRenderer (floating liquid bokeh orbs & caustic halos)
+  5: {
+    baseFlowSpeed: 1.0,
+    renderScale: 0.38,
+    supportsLowFreq: true,
+    needsReadabilityScrim: false,
+  },
+};
+
+const SPEED_MULTIPLIER: Record<DynamicBgSpeed, number> = {
+  1: 0.55,
+  2: 1.0,
+  3: 1.85,
+};
+
 // ~31 FPS (32.26ms interval) cuts GPU/ANGLE submissions by ~2.4x vs 75 FPS while
 // avoiding AMLL's 60Hz modulo frame-drop judder on 60/120/144Hz displays.
 const RENDER_FPS_CAP = 31;
-// Soft blurred ambient gradient looks identical at 0.28 scale while cutting FBO pixel fill ~2.6x.
-const RENDER_SCALE = 0.28;
 // Safety settle timeout so static mode is guaranteed to stop WebGL rAF even if a cover fails to load.
 const STATIC_SETTLE_MS = 1400;
+const TEMPO_APPLY_INTERVAL_MS = 32;
+
+function createRendererForStyle(style: DynamicBgStyle): AbstractBaseRenderer | null {
+  try {
+    if (style === 2 && IsolationRenderer.isSupported()) {
+      const render = BackgroundRender.new(IsolationRenderer);
+      render.getRenderer().setOptions({ lightWave: true, dithering: true });
+      return render;
+    }
+    if (style === 3 && TitaniumRenderer.isSupported()) {
+      return BackgroundRender.new(TitaniumRenderer);
+    }
+    if (style === 4 && AuroraCurtainRenderer.isSupported()) {
+      return BackgroundRender.new(AuroraCurtainRenderer);
+    }
+    if (style === 5 && LiquidOrbsRenderer.isSupported()) {
+      return BackgroundRender.new(LiquidOrbsRenderer);
+    }
+    if (MeshGradientRenderer.isSupported()) {
+      return BackgroundRender.new(MeshGradientRenderer);
+    }
+    return null;
+  } catch (err) {
+    console.warn(`[dynamic-bg] style ${style} init failed, falling back`, err);
+    try {
+      if (style !== 1 && MeshGradientRenderer.isSupported()) {
+        return BackgroundRender.new(MeshGradientRenderer);
+      }
+    } catch {
+      // Ignore fallback error
+    }
+    return null;
+  }
+}
 
 /**
- * Apple Music fluid WebGL mesh gradient backdrop powered by AMLL `MeshGradientRenderer`.
+ * Multi-style WebGL dynamic backdrop for the immersive player overlay.
  *
- * Stability & performance safeguards:
- * 1. Routes NetEase CDN artwork through local Rust Axum `/cover` CORS proxy.
- * 2. Keeps `lowFreqVolume` pinned at 0 — AMLL's MeshGradientRenderer passes raw unsmoothed
- *    `volume` into `(uTime + volume) * 2`, `1 - volume * 2`, and `alpha`, which caused
- *    back-and-forth rotational jerking, UV zoom thrashing, and alpha strobing on bass hits.
- * 3. Only animates continuously when actively playing AND the window is visible & focused;
- *    switches to static mode (0% GPU/CPU once cover crossfade completes) when paused,
- *    unfocused, `dynamicBackground=false`, or `prefers-reduced-motion` is enabled.
- * 4. Hard-pauses WebGL immediately when hidden/minimized/closed to tray, and uses a safety
- *    settle timer in static mode so missing/failed covers can never spin rAF indefinitely.
- * 5. Pauses immediately on close and delays WebGL `dispose()` by 500ms on unmount to
- *    eliminate black-frame flashes during the 300ms exit transition.
+ * Styles 1–3 use AMLL's built-in renderers (MeshGradient / Isolation / Titanium);
+ * Styles 4–5 use custom low-power WebGL1 procedural shaders (Aurora Curtains / Liquid Orbs).
+ * Speed presets (1 / 2 / 3) can optionally combine with real-time Web Audio BPM & rhythm tracking.
  */
 export function FluidMeshBackdrop({
   coverUrl,
+  trackId,
+  isLocal = false,
+  audioLevel = "lossless",
   isPlaying,
   hasLyric = true,
   active = true,
   dynamicBackground = true,
+  style = 1,
+  speed = 2,
+  bpmSync = true,
   windowVisible = true,
   windowFocused = true,
+  onBpmChange,
 }: FluidMeshBackdropProps) {
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const bgRef = useRef<AbstractBaseRenderer | null>(null);
   const staticSettleTimerRef = useRef<number | null>(null);
+  const tempoMonitorRef = useRef<LiveAudioTempoMonitor | null>(null);
+  const lastReportedBpmRef = useRef<number | null>(null);
+  const onBpmChangeRef = useRef(onBpmChange);
+  onBpmChangeRef.current = onBpmChange;
+
   const [webglReady, setWebglReady] = useState(true);
   const [albumReady, setAlbumReady] = useState(false);
+
+  const styleConfig = STYLE_CONFIG[style] ?? STYLE_CONFIG[1];
+  const speedMult = SPEED_MULTIPLIER[speed] ?? 1.0;
 
   const canRender = active && windowVisible;
   const shouldFlow =
@@ -68,19 +176,39 @@ export function FluidMeshBackdrop({
     windowFocused &&
     !reducedMotion.matches;
   const isStatic = !shouldFlow;
-  const targetFlowSpeed = shouldFlow ? FLOW_SPEED_PLAYING : 0;
+  // When BPM sync is enabled: default smoothly to Speed 1 while detecting, then let BPM
+  // take full control once detected. When off, manual Speed 1/2/3 drives constant speed.
+  const undetectedFallbackSpeed = styleConfig.baseFlowSpeed * SPEED_MULTIPLIER[1];
+  const baseTargetFlowSpeed = shouldFlow
+    ? bpmSync
+      ? undetectedFallbackSpeed
+      : styleConfig.baseFlowSpeed * speedMult
+    : 0;
 
   const proxiedCover = buildProxiedCoverUrl(coverUrl, proxyPort, 256);
   const fallbackCover = coverUrl ? resizeCover(coverUrl, 128) : "";
 
   const canRenderRef = useRef(canRender);
   const isStaticRef = useRef(isStatic);
-  const flowSpeedRef = useRef(targetFlowSpeed);
+  const flowSpeedRef = useRef(baseTargetFlowSpeed);
   const hasCoverRef = useRef(Boolean(proxiedCover));
+  const hasLyricRef = useRef(hasLyric);
+  const proxiedCoverRef = useRef(proxiedCover);
+  const isUnmountingRef = useRef(false);
+
   canRenderRef.current = canRender;
   isStaticRef.current = isStatic;
-  flowSpeedRef.current = targetFlowSpeed;
+  flowSpeedRef.current = baseTargetFlowSpeed;
   hasCoverRef.current = Boolean(proxiedCover);
+  hasLyricRef.current = hasLyric;
+  proxiedCoverRef.current = proxiedCover;
+
+  useEffect(() => {
+    isUnmountingRef.current = false;
+    return () => {
+      isUnmountingRef.current = true;
+    };
+  }, []);
 
   const clearStaticSettleTimer = () => {
     if (staticSettleTimerRef.current !== null) {
@@ -103,23 +231,18 @@ export function FluidMeshBackdrop({
     }, STATIC_SETTLE_MS);
   };
 
-  // Mount AMLL MeshGradientRenderer once for overlay lifetime
+  // Mount (or hot-swap) the selected WebGL renderer when `style` changes
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    if (!MeshGradientRenderer.isSupported()) {
+
+    const bg = createRendererForStyle(style);
+    if (!bg) {
       setWebglReady(false);
       return;
     }
 
-    let bg: AbstractBaseRenderer;
-    try {
-      bg = BackgroundRender.new(MeshGradientRenderer);
-    } catch {
-      setWebglReady(false);
-      return;
-    }
-
+    const cfg = STYLE_CONFIG[style] ?? STYLE_CONFIG[1];
     const el = bg.getElement();
     el.style.width = "100%";
     el.style.height = "100%";
@@ -131,13 +254,17 @@ export function FluidMeshBackdrop({
     el.style.zIndex = "0";
 
     bg.setFPS(RENDER_FPS_CAP);
-    bg.setRenderScale(RENDER_SCALE);
+    bg.setRenderScale(cfg.renderScale);
     bg.setLowFreqVolume(0);
     bg.setFlowSpeed(flowSpeedRef.current);
-    bg.setHasLyric(hasLyric);
+    bg.setHasLyric(hasLyricRef.current);
     bg.setStaticMode(isStaticRef.current);
 
-    if (!canRenderRef.current || document.hidden || (isStaticRef.current && !hasCoverRef.current)) {
+    if (
+      !canRenderRef.current ||
+      document.hidden ||
+      (isStaticRef.current && !hasCoverRef.current)
+    ) {
       bg.pause();
     } else {
       bg.resume();
@@ -149,6 +276,32 @@ export function FluidMeshBackdrop({
     host.appendChild(el);
     bgRef.current = bg;
     setWebglReady(true);
+
+    // Feed current cover immediately if we just switched styles mid-playback
+    const currentCover = proxiedCoverRef.current;
+    let cancelled = false;
+    if (currentCover) {
+      void bg
+        .setAlbum(currentCover, false)
+        .then(() => {
+          if (cancelled || bgRef.current !== bg) return;
+          setAlbumReady(true);
+          if (canRenderRef.current && !document.hidden) {
+            bg.setStaticMode(isStaticRef.current);
+            bg.resume();
+            if (isStaticRef.current) {
+              scheduleStaticSettlePause(bg);
+            }
+          } else {
+            bg.pause();
+          }
+        })
+        .catch(() => {
+          if (!cancelled && isStaticRef.current && bgRef.current === bg) {
+            bg.pause();
+          }
+        });
+    }
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -173,28 +326,39 @@ export function FluidMeshBackdrop({
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
+      cancelled = true;
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       clearStaticSettleTimer();
-      bgRef.current = null;
-      // Freeze last frame immediately; release WebGL context after the 300ms exit transition
+      if (bgRef.current === bg) {
+        bgRef.current = null;
+      }
       try {
         bg.pause();
       } catch {
         // Ignore if already disposed
       }
-      window.setTimeout(() => {
+
+      // On overlay exit unmount, keep the last frame visible for 500ms so the
+      // 300ms exit animation never flashes black; on live style switch, swap immediately.
+      if (isUnmountingRef.current) {
+        window.setTimeout(() => {
+          try {
+            bg.dispose();
+          } catch {
+            // Ignore duplicate dispose
+          }
+        }, 500);
+      } else {
         try {
           bg.dispose();
         } catch {
           // Ignore duplicate dispose
         }
-      }, 500);
+      }
     };
-    // Intentionally mount once per overlay lifecycle; reactive props synced in dedicated effects below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [style]);
 
-  // Sync album artwork through CORS-safe local proxy
+  // Sync album artwork through CORS-safe local proxy when track cover changes
   useEffect(() => {
     const bg = bgRef.current;
     if (!bg || !proxiedCover) return;
@@ -236,8 +400,10 @@ export function FluidMeshBackdrop({
     const bg = bgRef.current;
     if (!bg) return;
     bg.setHasLyric(hasLyric);
-    bg.setLowFreqVolume(0);
-    bg.setFlowSpeed(targetFlowSpeed);
+    if (!shouldFlow || !bpmSync || !styleConfig.supportsLowFreq) {
+      bg.setLowFreqVolume(0);
+    }
+    bg.setFlowSpeed(baseTargetFlowSpeed);
 
     if (!canRender || document.hidden) {
       clearStaticSettleTimer();
@@ -257,12 +423,145 @@ export function FluidMeshBackdrop({
       return;
     }
 
-    // Calling setStaticMode resets lastFrameTime = performance.now() inside MeshGradientRenderer
+    // Calling setStaticMode resets lastFrameTime inside AMLL & custom renderers
     // so resuming from pause/hidden never jumps frameTime forward.
     clearStaticSettleTimer();
     bg.setStaticMode(false);
     bg.resume();
-  }, [canRender, hasLyric, isStatic, proxiedCover, targetFlowSpeed]);
+  }, [
+    canRender,
+    hasLyric,
+    isStatic,
+    proxiedCover,
+    baseTargetFlowSpeed,
+    shouldFlow,
+    bpmSync,
+    styleConfig.supportsLowFreq,
+  ]);
+
+  // Reset tempo monitor cleanly on track change & immediately query fast Rust Symphonia BPM (~50-300ms)
+  useEffect(() => {
+    if (!tempoMonitorRef.current) {
+      tempoMonitorRef.current = new LiveAudioTempoMonitor();
+    }
+    const monitor = tempoMonitorRef.current;
+    monitor.reset(trackId);
+
+    const cached = getCachedTrackBpm(trackId);
+    lastReportedBpmRef.current = cached;
+    onBpmChangeRef.current?.(cached);
+
+    if (!bpmSync || cached !== null || !isTauriRuntime()) {
+      return;
+    }
+
+    let cancelled = false;
+    void api
+      .getTrackBpm(trackId, isLocal, audioLevel)
+      .then((bpm) => {
+        if (cancelled || bpm === null || !Number.isFinite(bpm)) return;
+        setCachedTrackBpm(trackId, bpm);
+        const telemetry = monitor.setKnownBpm(trackId, bpm);
+        if (lastReportedBpmRef.current !== telemetry.bpm) {
+          lastReportedBpmRef.current = telemetry.bpm;
+          onBpmChangeRef.current?.(telemetry.bpm);
+        }
+        const bg = bgRef.current;
+        if (bg && !isStaticRef.current) {
+          bg.setFlowSpeed(styleConfig.baseFlowSpeed * telemetry.speedMultiplier);
+        }
+      })
+      .catch(() => {
+        // Live Web Audio fallback continues seamlessly if offline analysis fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [trackId, isLocal, audioLevel, bpmSync, styleConfig.baseFlowSpeed]);
+
+  // Real-time BPM & rhythm modulation loop (only active when playing, visible, focused, and bpmSync=true)
+  useEffect(() => {
+    if (!shouldFlow || !bpmSync) {
+      const bg = bgRef.current;
+      if (bg) {
+        bg.setLowFreqVolume(0);
+        bg.setFlowSpeed(baseTargetFlowSpeed);
+      }
+      if (!bpmSync && lastReportedBpmRef.current !== null) {
+        lastReportedBpmRef.current = null;
+        onBpmChangeRef.current?.(null);
+      }
+      return;
+    }
+
+    if (!tempoMonitorRef.current) {
+      tempoMonitorRef.current = new LiveAudioTempoMonitor();
+    }
+    const monitor = tempoMonitorRef.current;
+
+    // Immediately apply cached/known BPM speed or Speed-1 fallback on frame 0
+    const initialCached = getCachedTrackBpm(trackId);
+    if (initialCached !== null) {
+      const initTelemetry = monitor.setKnownBpm(trackId, initialCached);
+      if (lastReportedBpmRef.current !== initTelemetry.bpm) {
+        lastReportedBpmRef.current = initTelemetry.bpm;
+        onBpmChangeRef.current?.(initTelemetry.bpm);
+      }
+      bgRef.current?.setFlowSpeed(
+        styleConfig.baseFlowSpeed * initTelemetry.speedMultiplier,
+      );
+    } else {
+      bgRef.current?.setFlowSpeed(undetectedFallbackSpeed);
+    }
+
+    let rafId = 0;
+    let lastApplyMs = 0;
+
+    const tick = (now: number) => {
+      rafId = requestAnimationFrame(tick);
+
+      // Sample audio at native rAF (~16ms floor inside LiveAudioTempoMonitor) to eliminate
+      // grid resampling aliasing, while only pushing WebGL uniforms at ~31 Hz.
+      const telemetry = monitor.sample(getActiveAudioElement(), trackId, now);
+      if (now - lastApplyMs < TEMPO_APPLY_INTERVAL_MS) return;
+      lastApplyMs = now;
+
+      const bg = bgRef.current;
+      if (!bg) return;
+
+      // Default to Speed 1 while BPM is still undetected so background never freezes
+      const dynamicSpeed =
+        telemetry.bpm !== null
+          ? styleConfig.baseFlowSpeed * telemetry.speedMultiplier
+          : undetectedFallbackSpeed;
+      bg.setFlowSpeed(dynamicSpeed);
+
+      if (styleConfig.supportsLowFreq) {
+        bg.setLowFreqVolume(telemetry.energy);
+      } else {
+        bg.setLowFreqVolume(0);
+      }
+
+      if (telemetry.bpm !== lastReportedBpmRef.current) {
+        lastReportedBpmRef.current = telemetry.bpm;
+        onBpmChangeRef.current?.(telemetry.bpm);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [
+    shouldFlow,
+    bpmSync,
+    trackId,
+    baseTargetFlowSpeed,
+    undetectedFallbackSpeed,
+    styleConfig.baseFlowSpeed,
+    styleConfig.supportsLowFreq,
+  ]);
 
   return (
     <div
@@ -283,8 +582,20 @@ export function FluidMeshBackdrop({
         />
       )}
 
-      {/* AMLL WebGL Hermite MeshGradientRenderer (includes built-in IGN dithering & vignette) */}
+      {/* Active WebGL renderer canvas (AMLL styles 1-3 or custom shaders 4-5) */}
       <div ref={hostRef} className="absolute inset-0 w-full h-full" />
+
+      {/* Subtle readability scrim for renderers that don't self-darken bright album covers */}
+      {styleConfig.needsReadabilityScrim && (
+        <div
+          className="absolute inset-0 pointer-events-none transition-opacity duration-500"
+          style={{
+            opacity: hasLyric ? 1 : 0.55,
+            background:
+              "radial-gradient(ellipse 85% 80% at 50% 48%, rgba(10, 10, 14, 0.18) 0%, rgba(10, 10, 14, 0.48) 100%)",
+          }}
+        />
+      )}
     </div>
   );
 }

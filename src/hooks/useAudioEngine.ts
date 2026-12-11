@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCachedTrackBpm, setCachedTrackBpm } from "../lib/audioTempo";
 import { formatArtists, resizeCover } from "../lib/format";
 import { localAudioUrl } from "../lib/localMedia";
 import { api, isTauriRuntime } from "../lib/tauri";
@@ -41,6 +42,10 @@ export function getLiveAudioTime(): number {
     return activeAudioElement.currentTime;
   }
   return usePlayerStore.getState().currentTime;
+}
+
+export function getActiveAudioElement(): HTMLAudioElement | null {
+  return activeAudioElement;
 }
 
 export function useAudioEngine() {
@@ -140,10 +145,29 @@ export function useAudioEngine() {
   const seekNonce = usePlayerStore((s) => s.seekNonce);
   const pendingSeekTime = usePlayerStore((s) => s.pendingSeekTime);
   const audioLevel = useUiStore((s) => s.settings.audioLevel);
+  const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
 
   const currentTrack = queue[currentIndex] ?? null;
   const trackId = currentTrack?.id ?? null;
   const isLocal = isLocalTrack(currentTrack);
+
+  // Prefetch track BPM via Rust Symphonia on track change so opening immersive view is instant (0ms)
+  useEffect(() => {
+    if (!trackId || !dynamicBgBpmSync || !isTauriRuntime()) return;
+    if (getCachedTrackBpm(trackId) !== null) return;
+    let cancelled = false;
+    void api
+      .getTrackBpm(trackId, isLocal, audioLevel)
+      .then((bpm) => {
+        if (!cancelled && bpm !== null && Number.isFinite(bpm)) {
+          setCachedTrackBpm(trackId, bpm);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [trackId, isLocal, audioLevel, dynamicBgBpmSync]);
 
   // Flush the previous track's real listening time when the queue position changes.
   useEffect(() => {

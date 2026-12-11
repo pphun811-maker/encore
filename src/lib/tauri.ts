@@ -42,6 +42,12 @@ export const api = {
     invoke<LocalLibrarySnapshot>("scan_local_music", { folder: folder ?? null }),
   localLyric: (trackId: number) =>
     invoke<LyricData>("local_lyric", { trackId }),
+  getTrackBpm: (trackId: number, isLocal: boolean, level?: string) =>
+    invoke<number | null>("get_track_bpm", {
+      trackId,
+      isLocal,
+      level: level ?? null,
+    }),
 
   ncmQrKey: () => invoke<QrKeyResponse>("ncm_qr_key"),
   ncmQrCheck: (key: string) => invoke<QrCheckResponse>("ncm_qr_check", { key }),

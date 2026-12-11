@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio::sync::RwLock;
@@ -14,4 +15,5 @@ pub struct AppState {
     pub proxy_port: u16,
     pub storage: Arc<Storage>,
     pub settings: RwLock<AppSettings>,
+    pub bpm_cache: RwLock<HashMap<u64, u16>>,
 }

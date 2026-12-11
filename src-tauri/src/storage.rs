@@ -21,6 +21,12 @@ pub struct AppSettings {
     pub show_lyric_translation: bool,
     #[serde(default = "default_true")]
     pub dynamic_background: bool,
+    #[serde(default = "default_dynamic_bg_style")]
+    pub dynamic_bg_style: u8,
+    #[serde(default = "default_dynamic_bg_speed")]
+    pub dynamic_bg_speed: u8,
+    #[serde(default = "default_true")]
+    pub dynamic_bg_bpm_sync: bool,
 }
 
 fn default_theme() -> String {
@@ -35,6 +41,12 @@ fn default_max_cache_mb() -> u64 {
 fn default_true() -> bool {
     true
 }
+fn default_dynamic_bg_style() -> u8 {
+    1
+}
+fn default_dynamic_bg_speed() -> u8 {
+    2
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -45,6 +57,9 @@ impl Default for AppSettings {
             close_to_tray: true,
             show_lyric_translation: true,
             dynamic_background: true,
+            dynamic_bg_style: default_dynamic_bg_style(),
+            dynamic_bg_speed: default_dynamic_bg_speed(),
+            dynamic_bg_bpm_sync: true,
         }
     }
 }
@@ -181,6 +196,10 @@ impl Storage {
         self.base_dir.join("playback.json")
     }
 
+    fn bpm_cache_path(&self) -> PathBuf {
+        self.base_dir.join("bpm-cache.json")
+    }
+
     pub fn load_cookies(&self) -> HashMap<String, String> {
         fs::read_to_string(self.cookies_path())
             .ok()
@@ -215,6 +234,18 @@ impl Storage {
     pub fn save_playback(&self, state: &PersistedPlaybackState) -> Result<(), String> {
         let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
         fs::write(self.playback_path(), json).map_err(|e| e.to_string())
+    }
+
+    pub fn load_bpm_cache(&self) -> HashMap<u64, u16> {
+        fs::read_to_string(self.bpm_cache_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_bpm_cache(&self, map: &HashMap<u64, u16>) -> Result<(), String> {
+        let json = serde_json::to_string(map).map_err(|e| e.to_string())?;
+        fs::write(self.bpm_cache_path(), json).map_err(|e| e.to_string())
     }
 }
 
@@ -251,5 +282,18 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn loads_legacy_settings_with_dynamic_bg_defaults() {
+        let parsed: AppSettings = serde_json::from_str(
+            r#"{"theme":"dark","dynamicBackground":true}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.theme, "dark");
+        assert!(parsed.dynamic_background);
+        assert_eq!(parsed.dynamic_bg_style, 1);
+        assert_eq!(parsed.dynamic_bg_speed, 2);
+        assert!(parsed.dynamic_bg_bpm_sync);
     }
 }

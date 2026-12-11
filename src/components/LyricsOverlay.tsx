@@ -23,7 +23,6 @@ import { AmSlider } from "./AmSlider";
 import {
   AmBackwardIcon,
   AmCoverStageIcon,
-  AmDynamicBgIcon,
   AmForwardIcon,
   AmHeartIcon,
   AmLyricsIcon,
@@ -39,6 +38,7 @@ import {
 import { ArtistLinks } from "./ArtistLinks";
 import { AudioQualityTrigger } from "./AudioQualityPopover";
 import { CoverStage } from "./CoverStage";
+import { DynamicBgTrigger } from "./DynamicBgPopover";
 import { FluidMeshBackdrop } from "./FluidMeshBackdrop";
 import { LocalFormatBadge } from "./LocalFormatBadge";
 
@@ -51,7 +51,11 @@ export function LyricsOverlay() {
   const showLyricTranslation = useUiStore(
     (s) => s.settings.showLyricTranslation,
   );
+  const audioLevel = useUiStore((s) => s.settings.audioLevel);
   const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
+  const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
+  const dynamicBgSpeed = useUiStore((s) => s.settings.dynamicBgSpeed);
+  const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
   const updateSettings = useUiStore((s) => s.updateSettings);
 
   const queue = usePlayerStore((s) => s.queue);
@@ -88,6 +92,7 @@ export function LyricsOverlay() {
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
   const [stageMode, setStageMode] = useState<StageMode>("lyrics");
+  const [detectedBpm, setDetectedBpm] = useState<number | null>(null);
   const [lyricWake, setLyricWake] = useState(false);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   const [heartPopKey, setHeartPopKey] = useState(0);
@@ -316,16 +321,22 @@ export function LyricsOverlay() {
         transitionTimingFunction: "var(--ease-apple)",
       }}
     >
-      {/* AMLL WebGL MeshGradientRenderer (smooth fluid drift or static cover wash) */}
+      {/* Multi-style WebGL dynamic backdrop (Styles 1-5 + Speed 1-3 + instant Rust BPM sync) */}
       <FluidMeshBackdrop
         coverUrl={track.album.picUrl}
         trackId={track.id}
+        isLocal={localTrack}
+        audioLevel={audioLevel}
         isPlaying={isPlaying}
         hasLyric={lyrics.length > 0}
         active={visible}
         dynamicBackground={dynamicBackground}
+        style={dynamicBgStyle}
+        speed={dynamicBgSpeed}
+        bpmSync={dynamicBgBpmSync}
         windowVisible={windowVisible}
         windowFocused={windowFocused}
+        onBpmChange={setDetectedBpm}
       />
 
       {/* Top Drag Bar + Center Collapse Bar */}
@@ -784,25 +795,7 @@ export function LyricsOverlay() {
             className="w-px h-4 bg-white/18 mx-0.5"
           />
 
-          <button
-            type="button"
-            onClick={() =>
-              void updateSettings({
-                dynamicBackground: !dynamicBackground,
-              })
-            }
-            title={dynamicBackground ? "关闭动态背景" : "开启动态背景"}
-            aria-label="动态背景"
-            aria-pressed={dynamicBackground}
-            className={`am-pressable h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
-              dynamicBackground
-                ? "bg-white/24 text-white"
-                : "text-white/55 hover:bg-white/12 hover:text-white/90"
-            }`}
-          >
-            <AmDynamicBgIcon className="w-4 h-4" />
-            <span>动态</span>
-          </button>
+          <DynamicBgTrigger detectedBpm={detectedBpm} isPlaying={isPlaying} />
 
           {stageMode === "lyrics" && (
             <button

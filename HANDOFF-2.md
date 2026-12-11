@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 18:06 +08:00
-Updated-by: Codex
+Updated: 2026-12-11 19:15 +08:00
+Updated-by: Antigravity (Gemini)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -41,6 +41,23 @@ Updated-by: Codex
 - **搜索结果单曲插播**：`TrackList` 增加 `playbackMode="insert-next"`，搜索页点击或右键“立即播放”时由 `playTrackAfterCurrent` 把歌曲插到当前歌曲之后并立即播放，不再用全部搜索结果替换原队列；其他歌单/专辑页面仍保持整列播放语义。
 - **大歌单加载优化**：`song_details_batch` 的 400 首分块由严格串行改为最多 3 路有限并发、按原顺序合并，失败分块自动串行重试；`TrackList` 增加 `memo` 与 `content-visibility`，并移除 `ArtistLinks` 每行一份的 Zustand 订阅，降低千行列表挂载和调色盘更新后的重复渲染。
 - **移除歌单 1000 首截断**：`song_details_batch` 不再使用 `ids[..1000]`，会按全部 `trackIds` 分块取详情并保持原顺序；超过 1000 首的歌单现在能完整载入、播放和参与歌单内搜索。
+- **动态背景多样式、速度档位与实时 BPM 律动**：
+  - 扩展设置持久化（`src-tauri/src/storage.rs`、`src/types/music.ts`、`src/store/useUiStore.ts`）：新增 `dynamicBgStyle`（`1–5`，默认 `1`）、`dynamicBgSpeed`（`1–3`，默认 `2`）、`dynamicBgBpmSync`（默认 `true`），向后兼容旧 `settings.json`。
+  - 新增 2 套自定义低功耗 WebGL1 着色器渲染器（`src/lib/customBgRenderers.ts`）：`AuroraCurtainRenderer`（样式 4，多层丝绸极光光幕）与 `LiquidOrbsRenderer`（样式 5，液态浮光球与焦散光晕），继承 AMLL `BaseRenderer`、复用 `createPaletteFromImage` + OkLab 平滑过渡、IGN 抖动与歌词压暗。
+  - 重构 `src/components/FluidMeshBackdrop.tsx` 支持 5 套样式热切换（样式 1 `MeshGradientRenderer`、样式 2 `IsolationRenderer` + 护眼暗角、样式 3 `TitaniumRenderer`、样式 4/5 自定义着色器），按样式标定基础流速与 `RENDER_SCALE`，保留 31 FPS 上限及失焦/暂停/后台零占用停帧机制。
+  - 新增实时音频 BPM 与节拍能量追踪器（`src/lib/audioTempo.ts`，复用 `useAudioEngine.ts` 的 `crossOrigin="anonymous"` `<audio>`）：延迟挂载单份 `AnalyserNode`，通过 50 Hz 频谱通量 + 谐波增强/次谐波抑制自相关与感知先验实时识别 64–178 BPM，平滑调制背景 `flowSpeed` 与低频律动（仅前台播放且开启 BPM 律动时采样）。
+  - 沉浸页底部 Dock 新增浮动设置面板（`src/components/DynamicBgPopover.tsx`，接入 `LyricsOverlay.tsx`），并在 `SettingsDialog.tsx` 同步提供「样式 1–5」「速度 1–3」「随歌曲 BPM 变化」与实时 BPM 状态显示。
+- **修复实时 BPM 识别趋近 150 BPM 的混叠 Bug（`src/lib/audioTempo.ts`、`src/components/FluidMeshBackdrop.tsx`）**：
+  - 根因：原实现按 ~32ms 节流采样却往 20ms（50 Hz）网格写入 `[flux, flux * 0.25]`，叠加连续音乐底噪制造出 `LCM(33.3ms, 20ms) = 100ms` 伪周期锯齿，再加上 `lagMin` 处的非对称次谐波惩罚，把大量歌曲拉向 400ms（150 BPM）或 500ms（120 BPM）。
+  - 修复：改为原生 rAF 采样（内部按 `16ms` 步进计算对数压缩多频段频谱通量）+ 连续时间线性插值重采样到 50 Hz 网格（彻底消除锯齿混叠），自相关前加 ±180ms 局部均值白化去底噪/副歌坡度，使用归一化自相关 `R[lag]/R[0]`、对称 `1x/2x/3x` 梳状打分与真实周期性门限（白噪声/无鼓点段落返回 `null` 不瞎猜），并改用对称的峰值后倍频/半频消歧。
+- **优化 BPM 锁定速度与防回退「识别中」（`src/lib/audioTempo.ts`、`src/components/FluidMeshBackdrop.tsx`）**：最小评估窗口由 3.5s 缩至 2.2s（未锁定时每 320ms 评估一次）、白化后加 3-tap 高斯平滑 `[0.25, 0.5, 0.25]` 容忍真人演奏 ±20ms 抖动，并引入 Bartlett 样本量自适应门限 + 歌曲级粘性锁定与 `trackBpmCache` 缓存；一旦同曲锁定 BPM，遇鼓花/间奏/收起再打开沉浸页均不再闪回「识别中」。
+- **修复现代响度曲目 `-30 dB` 削顶与开发热更新失效（`src/lib/audioTempo.ts`）**：
+  - `getByteFrequencyData()` 默认在 `-30 dB` 削顶且本身已是对数 dB，现代响度曲目（如 Hi-Res/独立摇滚）低中频大量顶满 `255` 且被二次 `log1p` 压扁导致长时间卡在「识别中」；已改用不削顶的 `getFloatFrequencyData()` + 6 频段尺度不变 `power^0.25` 能量通量（`computeSixBandFlux`），不受音量与响度影响。
+  - 将 `MediaElementAudioSourceNode` / `AnalyserNode` 缓存提升至 `globalThis`（`__encoreAudioTempoNodes__`），避免 Vite HMR 重载模块后重复调用 `createMediaElementSource` 触发 `InvalidStateError` 导致 BPM 静默失效。
+- **「随 BPM 变化」改为完全接管流速（`src/lib/audioTempo.ts`、`src/components/FluidMeshBackdrop.tsx`、`src/components/DynamicBgPopover.tsx`、`src/components/SettingsDialog.tsx`）**：开启 BPM 同步后不再叠加手动 `速度 1–3`，Dock 面板与设置页中的手动速度项同步置灰禁用并提示「已由 BPM 接管」；同时拉大 BPM 映射曲线（以 100 BPM 为基准 `^1.45`，叠加 `0.78–1.40x` 能量起伏，总范围 `0.35x–2.9x`），让快慢歌与主副歌的速度反差更直观。
+- **Rust 原生离线 BPM 极速识别 + 未检出默认速度 1 兜底**：
+  - 后端新增 `src-tauri/src/bpm.rs`（开启 Symphonia `flac/mp3/ogg/vorbis/wav` 解码），暴露 `get_track_bpm` 命令并在 `storage.rs`/`state.rs` 持久化 `bpm-cache.json`：优先 0ms 读缓存、再 0.5ms 读内嵌 BPM 标签；本地与已缓存曲目直接跳至中段解码 18s（高采样率自动 stride 降采样），未缓存网易云曲目拉取 `standard` 128kbps 约 960KB 切片在内存解码，绕过实时播放等待与慢核/前奏无鼓点卡「识别中」问题。
+  - 前端 `useAudioEngine.ts` 切歌即后台预取 BPM，`FluidMeshBackdrop.tsx` 立即接入权威 BPM；在 BPM 尚未检出前强制以 `速度 1` 平滑流动（绝不静止），`DynamicBgPopover.tsx` 在暂停态也保持显示已识别的 BPM 数值。
 
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
@@ -78,6 +95,19 @@ Updated-by: Codex
 - 1000 首以上歌单复验：公开 1366 首歌单返回 1366 个 `trackIds`、10 首内联曲目；按 400/400/400/166 分块请求共返回 1366 首，确认接口本身没有 1000 首上限。`cargo check` 与 `cargo test --lib` 通过。
 - 本轮 Release 构建：`pnpm tauri build --no-bundle` 成功（2m11s），产物 `src-tauri/target/release/encore.exe`，7,044,096 字节，SHA256 `2457EBFBB60B5738A479908177196425B4C04DE9623A960614A8712B07C5FAE1`；未生成安装包，旧进程已关闭，新版未启动，等待用户实机验收。
 
+- **动态背景升级复验（2026-12-11 18:26）**：
+  - `pnpm build`（`tsc && vite build`）与 `cargo test --manifest-path src-tauri/Cargo.toml --lib`（12 passed, 0 failed, 3 ignored，含新增旧配置兼容单测 `loads_legacy_settings_with_dynamic_bg_defaults`）均通过；
+  - `BpmEstimator` 算法验证：在 31 FPS 采样下对 72/76/92/100/118/124/140/152/168 BPM 共 9 组合成节拍序列全部锁定在 ±2 BPM 内（置信度 0.99），`speedMultiplier` 单调映射 `0.64x–1.42x`；
+  - 浏览器开发预览（`?preview=1`，1440×900）实测：5 套样式（样式 1–5）均正常编译渲染、视觉差异清晰且白字歌词可读性良好，控制台零 WebGL/JS 报错；Dock 弹出面板、速度 1–3 切换、Esc 分级关闭（先关面板再关沉浸页）以及设置弹窗同步均正常。
+- **BPM 混叠修复复验（2026-12-11 18:45）**：`pnpm build` 通过；重构后的 `BpmEstimator` 在 8.33/16.67/20.83/25.0/33.33/34.72/40.0ms 共 7 种帧间隔下对纯白噪声全部输出 `bpm: null`（零误锁），对含底鼓+军鼓+八分踩镲+连续底噪+1.45× 副歌音量跳变的 68/74/86/98/112/128/146/162 BPM 8 组多乐器模拟曲目（及 80 BPM 抒情民谣）跨刷新率全部准确锁定在目标 BPM ±2–3 内，不再向 150 BPM 收敛。
+- **BPM 快速锁定与防掉锁复验（2026-12-11 18:52）**：`pnpm build` 通过；带 ±18ms 演奏抖动与 5 秒无鼓间奏的 72/86/102/120/138/156 BPM 6 组曲目均在 **2.18–2.52s** 内首次锁定，间奏期间掉锁次数均为 **0**，最终读数误差 ≤1 BPM。
+- **浮点 6 频段通量复验（2026-12-11 18:58）**：`pnpm build` 通过；在模拟 -10 dBFS 现代响度独立摇滚曲目上，旧 `getByteFrequencyData` + 二次对数方案通量完全削顶为 `0.0000`，新 `getFloatFrequencyData` + 6 频段 `power^0.25` 方案峰值均值比达 `22.65`，68/92（软鼓与 -30 dB 低音量）/118/145 BPM 均准确锁定且掉锁 `0` 次。
+- **BPM 完全接管复验（2026-12-11 19:02）**：`pnpm build`（`tsc && vite build`）通过。
+- **Rust 原生 BPM 识别复验（2026-12-11 19:12）**：
+  - `pnpm build` 与 `cargo test --manifest-path src-tauri/Cargo.toml --lib`（13 passed, 0 failed, 4 ignored）通过；
+  - 真实样本烟测（`real_sample_folder_bpm_speed_smoke`，8 首真实 FLAC 与 96kHz 24-bit ALAC 曲目）：8/8 全部准确检出（如 `Chaos Space Marine` 167 BPM、`Concorde` 130 BPM、`Bread Song` 95 BPM、`The Boy With the Arab Strap` 71 BPM），Debug 未优化构建单曲耗时仅 ~1.0–1.1s（Release 下预计 <100ms，命中 `bpm-cache.json` 后 0ms）。
+- **本轮 Release 独立 exe 构建（2026-12-11 19:14）**：`pnpm tauri build --no-bundle` 成功（2m06s），产物 `src-tauri/target/release/encore.exe`，7,487,488 字节，SHA256 `A53E830FCD8B47082CFADFF0C3AA972A8435E2BF450779F81D54AEA4D21B2CCC`；未生成安装包。
+
 ## 未验证 / 待确认
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
 - 未验证多声道 m4a、带复杂 MP4 加密的异常文件、网络盘/移动硬盘断连后的重新扫描行为。
@@ -85,6 +115,7 @@ Updated-by: Codex
 - 新的“10 秒切歌 / 暂停 60 秒”上报时机尚未在真实 UI 验证；新版已启动，等待实测。
 - 便携包未在另一台 Windows 电脑上实测 WebView2 运行时、SmartScreen 提示与解压目录启动。
 - 搜索结果插播后的实际播放顺序、原队列续航，以及大歌单在真实 WebView2 中的首屏速度/滚动表现尚未实机验证。
+- 新的 5 套动态背景样式、Rust `get_track_bpm` 在线切片分析（未缓存网易云曲目）与 Release `encore.exe` 实机观感待用户最终验收。
 
 ## 已知问题与坑
 - **ALAC 转码缓存体积较大**：19 个样本全部转 24-bit WAV 约 2.87 GB；当前沿用现有 `audio-cache` 的 LRU 上限，用户当前设置为 5 GB。缓存清空后下次播放需要重新转码。

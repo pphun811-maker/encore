@@ -4,6 +4,8 @@ import { api, isTauriRuntime } from "../lib/tauri";
 import type {
   ActiveRoute,
   AppSettings,
+  DynamicBgSpeed,
+  DynamicBgStyle,
   ThemeMode,
   Track,
   TrackContextMenuState,
@@ -92,6 +94,28 @@ interface UiState {
 
 let toastTimer: number | null = null;
 
+function normalizeDynamicBgStyle(value: unknown): DynamicBgStyle {
+  const num = Number(value);
+  if (num === 1 || num === 2 || num === 3 || num === 4 || num === 5) return num;
+  return 1;
+}
+
+function normalizeDynamicBgSpeed(value: unknown): DynamicBgSpeed {
+  const num = Number(value);
+  if (num === 1 || num === 2 || num === 3) return num;
+  return 2;
+}
+
+function normalizeSettings(raw: AppSettings): AppSettings {
+  return {
+    ...raw,
+    dynamicBgStyle: normalizeDynamicBgStyle(raw.dynamicBgStyle),
+    dynamicBgSpeed: normalizeDynamicBgSpeed(raw.dynamicBgSpeed),
+    dynamicBgBpmSync:
+      typeof raw.dynamicBgBpmSync === "boolean" ? raw.dynamicBgBpmSync : true,
+  };
+}
+
 export function applyThemeToDocument(mode: ThemeMode): void {
   const root = document.documentElement;
   if (mode === "system") {
@@ -113,6 +137,9 @@ export const useUiStore = create<UiState>((set, get) => ({
     closeToTray: true,
     showLyricTranslation: true,
     dynamicBackground: true,
+    dynamicBgStyle: 1,
+    dynamicBgSpeed: 2,
+    dynamicBgBpmSync: true,
   },
   reducedTransparency: readReducedTransparency(),
   sidebarCollapsed: false,
@@ -187,7 +214,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     if (!isTauriRuntime()) return;
     try {
       const loaded = await api.getSettings();
-      const settings: AppSettings = { ...get().settings, ...loaded };
+      const settings = normalizeSettings({ ...get().settings, ...loaded });
       applyThemeToDocument(settings.theme);
       set({ settings });
     } catch {
@@ -196,7 +223,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   updateSettings: async (patch) => {
-    const next: AppSettings = { ...get().settings, ...patch };
+    const next = normalizeSettings({ ...get().settings, ...patch });
     applyThemeToDocument(next.theme);
     set({ settings: next });
     if (isTauriRuntime()) {

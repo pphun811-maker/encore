@@ -12,6 +12,8 @@ import { useUiStore } from "../store/useUiStore";
 import type {
   AudioLevel,
   CacheStats,
+  DynamicBgSpeed,
+  DynamicBgStyle,
   ListenStats,
   ThemeMode,
 } from "../types/music";
@@ -26,6 +28,8 @@ const CACHE_LIMIT_OPTIONS = [
 ];
 
 const AUDIO_LEVELS: AudioLevel[] = ["standard", "exhigh", "lossless", "hires"];
+const BG_STYLES: DynamicBgStyle[] = [1, 2, 3, 4, 5];
+const BG_SPEEDS: DynamicBgSpeed[] = [1, 2, 3];
 
 function AmSwitch({
   checked,
@@ -426,7 +430,7 @@ export function SettingsDialog() {
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    沉浸播放页展示柔缓流动的专辑色背景，关闭后保持静止画面
+                    沉浸播放页展示动态专辑色背景，关闭后保持静止画面
                   </div>
                 </div>
                 <AmSwitch
@@ -437,6 +441,113 @@ export function SettingsDialog() {
                   label="播放页动态背景"
                 />
               </div>
+
+              {settings.dynamicBackground && (
+                <>
+                  <div
+                    className="mx-4 h-px"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                  />
+
+                  <div className="px-4 py-3 space-y-2">
+                    <div className="text-[13px] font-medium">背景样式</div>
+                    <div
+                      className="grid grid-cols-5 p-0.5 rounded-[10px]"
+                      style={{ backgroundColor: "var(--bg-input)" }}
+                    >
+                      {BG_STYLES.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() =>
+                            void updateSettings({ dynamicBgStyle: s })
+                          }
+                          className={`py-1 text-[12px] font-medium rounded-[8px] transition-colors duration-150 cursor-pointer ${
+                            settings.dynamicBgStyle === s
+                              ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          样式 {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div
+                    className="mx-4 h-px"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                  />
+
+                  <div className="px-4 py-3 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium">
+                        随歌曲 BPM 变化
+                      </div>
+                      <div
+                        className="text-[11.5px] mt-0.5"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        开启后由实时识别的歌曲节拍与强弱完全接管流速
+                      </div>
+                    </div>
+                    <AmSwitch
+                      checked={settings.dynamicBgBpmSync}
+                      onChange={(next) =>
+                        void updateSettings({ dynamicBgBpmSync: next })
+                      }
+                      label="随歌曲 BPM 变化"
+                    />
+                  </div>
+
+                  <div
+                    className="mx-4 h-px"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                  />
+
+                  <div
+                    className={`px-4 py-3 flex items-center justify-between gap-4 transition-opacity duration-150 ${
+                      settings.dynamicBgBpmSync ? "opacity-45" : "opacity-100"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className="text-[13px] font-medium">运动速度</span>
+                      {settings.dynamicBgBpmSync && (
+                        <div
+                          className="text-[11px] mt-0.5"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          已由 BPM 接管，关闭上方开关后可手动选择
+                        </div>
+                      )}
+                    </div>
+                    <div
+                      className="inline-grid grid-cols-3 p-0.5 rounded-[10px] w-[228px] shrink-0"
+                      style={{ backgroundColor: "var(--bg-input)" }}
+                    >
+                      {BG_SPEEDS.map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          disabled={settings.dynamicBgBpmSync}
+                          onClick={() =>
+                            void updateSettings({ dynamicBgSpeed: sp })
+                          }
+                          className={`py-1 text-[12px] font-medium rounded-[8px] transition-colors duration-150 ${
+                            settings.dynamicBgBpmSync
+                              ? "cursor-not-allowed text-[var(--text-secondary)]"
+                              : settings.dynamicBgSpeed === sp
+                                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)] cursor-pointer"
+                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          }`}
+                        >
+                          速度 {sp}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           </section>
 
