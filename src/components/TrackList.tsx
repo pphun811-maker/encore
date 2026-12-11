@@ -125,7 +125,7 @@ export const TrackList = memo(function TrackList({
               data-compact={isAlbumMode ? "true" : undefined}
               className={`am-track-row group grid ${gridCols} gap-3 items-center px-3.5 ${
                 isAlbumMode ? "h-[48px]" : "h-[56px]"
-              } rounded-[10px] transition-colors duration-150 ${
+              } rounded-[14px] transition-colors duration-150 ${
                 isCurrent
                   ? "bg-[var(--bg-active)]"
                   : "even:bg-[var(--bg-zebra)] hover:bg-[var(--bg-hover)]"

@@ -122,6 +122,9 @@ pub struct LyricData {
     pub yrc: String,
     #[serde(default)]
     pub ytlrc: String,
+    /// 逐行罗马音（与 `lrc` 时间轴对应的 LRC 文本）
+    #[serde(default)]
+    pub romalrc: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

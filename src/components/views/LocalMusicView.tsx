@@ -100,7 +100,7 @@ export function LocalMusicView() {
     return (
       <div className="max-w-[1360px] mx-auto px-8 pt-3 pb-10 animate-pulse">
         <div className="flex items-end gap-8">
-          <div className="w-[228px] h-[228px] rounded-[14px] bg-[var(--bg-card)]" />
+          <div className="w-[228px] h-[228px] rounded-[18px] bg-[var(--bg-card)]" />
           <div className="flex-1 space-y-3 pb-2">
             <div className="h-8 w-[280px] rounded-lg bg-[var(--bg-card)]" />
             <div className="h-4 w-[420px] rounded bg-[var(--bg-card)]" />
@@ -123,10 +123,10 @@ export function LocalMusicView() {
                 src={resizeCover(leadCover, 500)}
                 alt=""
                 aria-hidden="true"
-                className="absolute inset-0 w-full h-full object-cover rounded-[16px] translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
+                className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
               />
             )}
-            <div className="am-cover-hairline relative z-10 w-full h-full rounded-[14px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
+            <div className="am-cover-hairline relative z-10 w-full h-full rounded-[18px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
               {covers.length > 0 ? (
                 <div className="grid grid-cols-2 grid-rows-2 w-full h-full gap-0.5 bg-black/10">
                   {Array.from({ length: 4 }).map((_, index) => {
@@ -285,14 +285,14 @@ export function LocalMusicView() {
       <div className="px-6 max-w-[1360px] mx-auto">
         {!hasLibrary || tracks.length === 0 ? (
           <div
-            className="mt-1 px-8 py-16 rounded-[16px] flex flex-col items-center justify-center text-center"
+            className="mt-1 px-8 py-16 rounded-[20px] flex flex-col items-center justify-center text-center"
             style={{
               backgroundColor: "var(--bg-card)",
               border: "1px solid var(--border-subtle)",
             }}
           >
             <div
-              className="w-16 h-16 rounded-[16px] flex items-center justify-center mb-4"
+              className="w-16 h-16 rounded-[20px] flex items-center justify-center mb-4"
               style={{
                 background:
                   "linear-gradient(145deg, rgba(250,45,72,.2), rgba(250,45,72,.06))",

@@ -154,15 +154,22 @@ export function alignLyrics(
 export function parseLyrics(data: LyricData | null): LyricLine[] {
   if (!data) return [];
 
+  const appendRoman = (lines: LyricLine[], romanRaw: string | undefined): LyricLine[] => {
+    if (!romanRaw || !romanRaw.trim()) return lines;
+    const romanLines = parseLrc(stripJsonMetadataLines(romanRaw));
+    return alignLyrics(lines, romanLines, "romanLyric");
+  };
+
   if (data.yrc && data.yrc.trim()) {
     const rawYrc = stripJsonMetadataLines(data.yrc);
     const parsedYrc = normalizeParsedLines(parseYrc(rawYrc), true);
     if (parsedYrc.length > 0) {
       const transRaw =
         data.ytlrc && data.ytlrc.trim() ? data.ytlrc : data.tlyric || "";
-      if (!transRaw.trim()) return parsedYrc;
+      const withRoman = appendRoman(parsedYrc, data.romalrc);
+      if (!transRaw.trim()) return withRoman;
       const transLines = parseLrc(stripJsonMetadataLines(transRaw));
-      return alignLyrics(parsedYrc, transLines, "translatedLyric");
+      return alignLyrics(withRoman, transLines, "translatedLyric");
     }
   }
 
@@ -171,7 +178,8 @@ export function parseLyrics(data: LyricData | null): LyricLine[] {
   const parsedLrc = normalizeParsedLines(parseLrc(rawLrc), false);
   if (parsedLrc.length === 0) return [];
 
-  if (!data.tlyric || !data.tlyric.trim()) return parsedLrc;
+  const withRoman = appendRoman(parsedLrc, data.romalrc);
+  if (!data.tlyric || !data.tlyric.trim()) return withRoman;
   const transLines = parseLrc(stripJsonMetadataLines(data.tlyric));
-  return alignLyrics(parsedLrc, transLines, "translatedLyric");
+  return alignLyrics(withRoman, transLines, "translatedLyric");
 }

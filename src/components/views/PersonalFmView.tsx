@@ -113,10 +113,10 @@ export function PersonalFmView() {
               src={ambientThumb}
               alt=""
               aria-hidden="true"
-              className="absolute inset-0 w-full h-full object-cover rounded-[18px] translate-y-5 scale-[0.9] blur-2xl opacity-52 pointer-events-none"
+              className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-5 scale-[0.9] blur-2xl opacity-52 pointer-events-none"
             />
           )}
-          <div className="am-cover-hairline relative z-10 w-full h-full rounded-[16px] overflow-hidden shadow-[0_22px_52px_-16px_rgba(0,0,0,0.48)] bg-[var(--bg-card)]">
+          <div className="am-cover-hairline relative z-10 w-full h-full rounded-[20px] overflow-hidden shadow-[0_22px_52px_-16px_rgba(0,0,0,0.48)] bg-[var(--bg-card)]">
             <img
               src={cover}
               alt={track.name}

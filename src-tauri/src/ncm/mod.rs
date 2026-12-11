@@ -870,12 +870,19 @@ impl NcmClient {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        let romalrc = data
+            .get("romalrc")
+            .and_then(|v| v.get("lyric"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
 
         Ok(LyricData {
             lrc,
             tlyric,
             yrc,
             ytlrc,
+            romalrc,
         })
     }
 

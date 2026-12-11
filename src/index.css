@@ -815,11 +815,26 @@ dialog.am-dialog::backdrop {
   transition: opacity 180ms var(--ease-apple);
 }
 
+.am-amll-lyrics [data-amll-role="romanization"] {
+  margin-top: 0.3em;
+  transition: opacity 180ms var(--ease-apple);
+}
+
 .am-amll-lyrics [data-amll-role="translation"]:empty {
   margin-top: 0;
 }
 
+.am-amll-lyrics [data-amll-role="romanization"]:empty {
+  margin-top: 0;
+}
+
 .am-lyrics-mask[data-show-translation="false"] [data-amll-role="translation"] {
+  opacity: 0 !important;
+}
+
+/* The romanization row follows the translation switch: it stays in flow (so line heights do not
+   change when toggling) but becomes invisible, exactly like the translation row above. */
+.am-lyrics-mask[data-show-translation="false"] [data-amll-role="romanization"] {
   opacity: 0 !important;
 }
 

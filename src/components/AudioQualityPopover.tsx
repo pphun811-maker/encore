@@ -151,7 +151,7 @@ export function AudioQualityTrigger({
             ref={popRef}
             role="menu"
             aria-label="切换播放音质"
-            className="am-menu-pop fixed z-[70] w-[228px] rounded-[16px] p-1.5 select-none"
+            className="am-menu-pop fixed z-[70] w-[228px] rounded-[20px] p-1.5 select-none"
             style={{
               left: `${pos.left}px`,
               bottom: `${pos.bottom}px`,
@@ -190,7 +190,7 @@ export function AudioQualityTrigger({
                     role="menuitemradio"
                     aria-checked={active}
                     onClick={() => handleSelect(lvl)}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] text-left cursor-pointer transition-colors duration-150 ${
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-150 ${
                       isOverlay
                         ? active
                           ? "bg-white/14"

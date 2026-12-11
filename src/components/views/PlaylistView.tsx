@@ -25,7 +25,7 @@ function PlaylistSkeleton() {
   return (
     <div className="px-8 pt-3 pb-10 max-w-[1360px] mx-auto animate-pulse">
       <div className="flex flex-col sm:flex-row sm:items-end gap-8 pb-8">
-        <div className="w-[228px] h-[228px] rounded-[14px] bg-[var(--bg-card)] shrink-0" />
+        <div className="w-[228px] h-[228px] rounded-[18px] bg-[var(--bg-card)] shrink-0" />
         <div className="flex-1 space-y-3 pb-1">
           <div className="h-8 w-2/5 rounded-lg bg-[var(--bg-card)]" />
           <div className="h-5 w-1/3 rounded-md bg-[var(--bg-card)]" />
@@ -38,7 +38,7 @@ function PlaylistSkeleton() {
       </div>
       <div className="space-y-2 mt-4">
         {Array.from({ length: 8 }).map((_, i) => (
-          <div key={i} className="h-14 rounded-[10px] bg-[var(--bg-card)]/65" />
+          <div key={i} className="h-14 rounded-[14px] bg-[var(--bg-card)]/65" />
         ))}
       </div>
     </div>
@@ -161,10 +161,10 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                 src={ambientThumb}
                 alt=""
                 aria-hidden="true"
-                className="absolute inset-0 w-full h-full object-cover rounded-[16px] translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
+                className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
               />
             )}
-            <div className="am-cover-hairline relative z-10 w-full h-full rounded-[14px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
+            <div className="am-cover-hairline relative z-10 w-full h-full rounded-[18px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
               <img
                 src={cover}
                 alt={detail.name}

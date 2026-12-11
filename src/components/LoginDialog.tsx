@@ -227,7 +227,7 @@ export function LoginDialog() {
 
         {/* Apple-style segmented control */}
         <div
-          className="grid grid-cols-3 p-0.5 rounded-[10px] mb-6"
+          className="grid grid-cols-3 p-0.5 rounded-[14px] mb-6"
           style={{ backgroundColor: "var(--bg-input)" }}
           role="tablist"
         >
@@ -244,7 +244,7 @@ export function LoginDialog() {
               role="tab"
               aria-selected={tab === item.id}
               onClick={() => setTab(item.id)}
-              className={`py-1.5 text-[12.5px] font-medium rounded-[8px] transition-colors duration-150 cursor-pointer ${
+              className={`py-1.5 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
                 tab === item.id
                   ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)]"
@@ -257,7 +257,7 @@ export function LoginDialog() {
 
         {tab === "qr" && (
           <div className="flex flex-col items-center py-2">
-            <div className="relative w-[228px] h-[228px] rounded-[14px] bg-white p-3 shadow-sm flex items-center justify-center overflow-hidden border border-black/10">
+            <div className="relative w-[228px] h-[228px] rounded-[18px] bg-white p-3 shadow-sm flex items-center justify-center overflow-hidden border border-black/10">
               {qrLoading ? (
                 <Loader2 className="w-7 h-7 animate-spin text-neutral-400" />
               ) : qrSvg ? (
@@ -365,7 +365,7 @@ export function LoginDialog() {
               value={cookieInput}
               onChange={(e) => setCookieInput(e.target.value)}
               placeholder="MUSIC_U=xxxx; __csrf=yyyy"
-              className="w-full rounded-[12px] p-3 text-[13px] outline-none resize-none select-text focus:ring-2 focus:ring-[var(--accent)]/40"
+              className="w-full rounded-[16px] p-3 text-[13px] outline-none resize-none select-text focus:ring-2 focus:ring-[var(--accent)]/40"
               style={{
                 backgroundColor: "var(--bg-input)",
                 color: "var(--text-primary)",

@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 04:30 +08:00
+Updated: 2026-12-12 05:35 +08:00
 Updated-by: Codex (gpt-5.6)
 
 ## 项目一句话
@@ -75,7 +75,16 @@ Updated-by: Codex (gpt-5.6)
   - 第 4 轮：`MAP_AREA_BUDGET` 由 `110_000` 调到 `74_000`（实机验证过的下限，见「已知问题与坑」）。播放栏贴图由 1127×98 变为 924×80；小玻璃面积远低于上限，仍是 2 倍超采样，不受影响。
 - **修复歌单滚动后顶栏下方的「隔断」**：用户反馈歌单往下滚时，侧栏右侧会出现一条明暗分界。实测原因：滚动后出现的顶栏渐隐遮罩（`am-header-scrim`）位于 `<header>` 内，只能覆盖右侧主内容区（从 `x=264` 起），**不覆盖侧栏和它右侧 8px 的间隙**，于是 `x=263` 与 `x=264` 两侧亮度差约 13 级，形成纵向分界；同时遮罩只有 76px 高、58% 处仍有 42% 不透明度，内容在胶囊下方缺少过渡。修复：把遮罩从 `TitleBar.tsx` 移到 `App.tsx` 的全窗口层（`inset-x-0`、`z-[15]`、124px 高），`src/index.css` 中改为缓出的多段渐变。修复后同位置两侧亮度差降到 1 级以内，分界消失；未滚动时遮罩透明度为 0，不影响歌单头图。侧栏、胶囊、播放栏的液态玻璃均未改动。
 
+- **合并朋友分支 `origin/moment` 的可用部分（2026-12-12）**：朋友的分支从旧提交 `66644d1` 分出，直接合并会有 4 个文件冲突，且他在 `LiquidGlass.tsx` / `index.css` / `LyricsOverlay.tsx` / `PlayerBar.tsx` 里把液态玻璃换成了纯 CSS 方案、重写了沉浸页 Dock 与播放栏布局，与本仓库之后的滚动性能优化和 Dock 收起修复方向相反。用户决定：**保留本仓库的 SVG 液态玻璃与全部优化成果，玻璃面板本身（侧栏 / 待播抽屉 / 右键菜单 / 播放栏）的圆角不改**。因此不使用 `git merge`，改为逐文件取用，共 17 个文件：15 个文件只取圆角数值（`AddToPlaylistDialog`、`AudioQualityPopover`、`LoginDialog`、`QueueDrawer`、`SettingsDialog`、`TrackContextMenu`、`TrackList`、`Sidebar` 及 `views/` 下 8 个视图），另取 `CoverStage.tsx` 的「暂停时封面不再缩小到 0.78，仅播放中悬停放大到 1.02」。**明确不采用**：CSS 玻璃方案、`package-lock.json`（项目用 pnpm）、Dock 细横条悬停展开、删除「唱片」按钮、歌词字号固定 27px、沉浸页留白调整、播放栏 66px 重排、`CoverStage` 阴影层圆角系数 1.15→1.6、`HANDOFF-2.md` 中 `Status: done` 的改动。
+- **接入歌词罗马音（2026-12-12，用户要求，因为朋友也要用这个软件）**：此前的结论是「本仓库没有罗马音，所以行距问题不存在」；用户随后要求把罗马音接进来并保证行距正确。实现：后端 `ncm/mod.rs` 的 `lyric()` 从 `/api/song/lyric/v1` 的返回里多读取 `romalrc`（接口路径与请求参数原本就带 `rv=0`，无需改动），`ncm/models.rs` 的 `LyricData` 新增 `romalrc`（带 `#[serde(default)]`，本地歌曲返回空串）；前端 `types/music.ts` 与 `lib/lyrics.ts` 把 `romalrc` 用 `parseLrc` 解析后按时间对齐到主歌词行（逐字歌词与逐行歌词两条路径都接上），`index.css` 让罗马音行与翻译行遵守同一套规则：开启时显示、关闭时透明但保留占位、内容为空时高度为 0。
+  - **只接入逐行罗马音 `romalrc`，不使用逐字罗马音 `yromalrc`**：实测 5 首日语歌，`romalrc` 全部有时间轴且与 `lrc` 逐行一致；`yromalrc` 只有 1 首返回，且行数（53 对 44）与时间戳都对不上，不可用。
+  - **行距验证（浏览器开发预览，带罗马音的日文歌词夹具）**：四行分别为「翻译+罗马音」「翻译+罗马音」「仅罗马音」「仅翻译」。翻译开关开启与关闭两种状态下，各行高度与行距完全一致（行高 104.51 / 101.38 / 72.93 / 75.11px，行距 118.17 / 116.06 / 87.23px），关闭后翻译与罗马音均变为透明（`opacity: 0`），行高不变，即既不会出现「关闭翻译后间距不恢复」，也保留了「切换翻译歌词不跳动」。
+  - **未采用朋友重写行距的做法**：他把翻译改成 `display: none` 并让行盒按内容定高，这与「切换时行高不变」的既有要求互斥，因此没有带入。
+
 ## 已验证
+- **Debug 版实机确认（2026-12-12 05:28，用户验收通过）**：`pnpm tauri build --debug --no-bundle` 成功（31s），产物 `src-tauri/target/debug/encore.exe`（30,176,256 字节），已启动并由用户目视确认「可以了，不错」。启动后停在沉浸播放页（恢复上次关闭时的状态），封面、歌名、红心与歌词渲染正常，暂停时封面保持原大小。Release 版 exe 未重新构建，仍是 2026-12-12 04:29 的旧文件；用户未要求重新打包 Release。
+- **罗马音接入复验（2026-12-12 05:45）**：`pnpm build`（`tsc && vite build`）通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored。用后端真实的 eapi 加密通道对《夜に駆ける》(1409311773) 做联网测试，`romalrc` 正确返回（首行为 `[by:K8SAY]`，其后为带时间轴的罗马音，含一条空时间行）；解析逻辑用脚本验证了「逐字歌词 + 罗马音」「逐行歌词 + 罗马音」「无罗马音 / 空字符串」「元数据行与空时间行」等情况，空行被过滤、无罗马音的行保持为空。**未验证**：未重新构建 Release exe，未在真实 WebView2 窗口中播放日语歌目视确认；逐字歌词下罗马音是按 300ms 容差对齐 `yrc` 行时间的，只抽查过 1 首歌，个别歌曲可能出现罗马音错行或不显示。
+- **朋友分支合并复验（2026-12-12 05:15，浏览器开发预览，非 Release 实机）**：`pnpm build`（`tsc && vite build`）通过。逐文件比对确认 `LiquidGlass.tsx`、`lib/liquid-glass.js`、`liquid-glass.d.ts`、`LyricsOverlay.tsx`、`PlayerBar.tsx`、`DynamicBgPopover.tsx`、`App.tsx`、`index.css`、`TitleBar.tsx`、`AutoHideScrollbar.tsx` 与 `main` 完全一致；侧栏、待播抽屉、右键菜单、播放栏的外层玻璃圆角保持 20 / 20 / 16 / 24px。预览实测：沉浸页播放中主封面缩放 1（344px），暂停后仍为 344px、缩放 1（改动前会缩到 0.78）；设置弹窗分组 18px、分段选中块 12px、右键菜单项 14px 观感正常；歌单滚动后的顶栏渐隐、侧栏与播放栏玻璃均正常。未重新构建 Release exe；歌单页歌曲行圆角（14px）在浏览器预览中无法加载真实列表，未做截图确认。
 - **底部 Dock 即时收起复验（2026-12-12 04:30，Release exe + DevTools 协议）**：`pnpm build` 与 `pnpm tauri build --no-bundle` 通过（2m08s），`encore.exe` 7,491,584 字节，SHA256 `997BEA8630618A1AAADB8548EB5C836BDBA636DD10C0B5E09D15DAD659E953C9`。真实鼠标轨迹验证：胶囊实际约 362×41px；在胶囊左侧 20px 仍保持，45px 时收起；胶囊上方 9px 收起；窗口底边胶囊正下方保持 2.5s；窗口左下角收起；回到胶囊立即出现。首屏 2.4s 自动展示保留，鼠标移出胶囊区域会提前收起。
 - `pnpm build`：`tsc && vite build` 通过。
 - `cargo check --manifest-path src-tauri/Cargo.toml` 通过。

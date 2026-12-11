@@ -108,6 +108,8 @@ export interface LyricData {
   tlyric: string;
   yrc?: string;
   ytlrc?: string;
+  /** 逐行罗马音（LRC 时间轴，对应 `lrc`） */
+  romalrc?: string;
 }
 
 export type LyricWord = AmllLyricWord;

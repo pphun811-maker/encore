@@ -128,6 +128,7 @@ impl LocalLibrary {
             tlyric: String::new(),
             yrc: String::new(),
             ytlrc: String::new(),
+            romalrc: String::new(),
         })
     }
 
@@ -731,6 +732,7 @@ fn empty_lyrics() -> LyricData {
         tlyric: String::new(),
         yrc: String::new(),
         ytlrc: String::new(),
+        romalrc: String::new(),
     }
 }
 
