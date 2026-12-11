@@ -123,65 +123,69 @@ export function TitleBar({
         </LiquidGlass>
       </div>
 
-      {/* Center: Scroll-revealed Liquid Glass Context Pill (mounted only when visible to avoid idle SVG backdrop filters) */}
+      {/* Center: Scroll-revealed Liquid Glass Context Pill (truly centered regardless of asymmetric side pills) */}
       {(() => {
         const hasRichContext = Boolean(pageHeader?.title);
         const showPill = hasRichContext ? heroScrolled : Boolean(scrolled && title);
-        if (!showPill) return <div aria-hidden="true" />;
+        if (!showPill) return null;
         const pillTitle = pageHeader?.title || title || "";
         const pillCover = pageHeader?.coverUrl
           ? resizeCover(pageHeader.coverUrl, 64)
           : "";
         return (
           <div
-            className={`relative z-10 am-menu-pop ${
-              pageHeader?.onPlay ? "pointer-events-auto" : "pointer-events-none"
-            }`}
+            className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 ${
+              sidebarCollapsed
+                ? "max-w-[min(360px,calc(100%-432px))]"
+                : "max-w-[min(360px,calc(100%-264px))]"
+            } ${pageHeader?.onPlay ? "pointer-events-auto" : "pointer-events-none"}`}
           >
-            <LiquidGlass
-              variant="pill"
-              radius={999}
-              reducedTransparency={reducedTransparency}
-              className="h-[34px] max-w-[360px]"
-            >
-              <div
-                className={`h-full flex items-center gap-2 ${
-                  pillCover || pageHeader?.onPlay ? "pl-1.5 pr-1.5" : "px-4"
-                }`}
+            <div className="am-menu-pop">
+              <LiquidGlass
+                variant="pill"
+                radius={999}
+                reducedTransparency={reducedTransparency}
+                className="h-[34px] max-w-full"
               >
-                {pillCover && (
-                  <div className="am-cover-hairline w-[22px] h-[22px] rounded-full overflow-hidden shrink-0 bg-[var(--bg-card)]">
-                    <img
-                      src={pillCover}
-                      alt=""
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                )}
-                <span
-                  className={`text-[13px] font-semibold tracking-[-0.015em] truncate ${
-                    !pillCover && pageHeader?.onPlay ? "pl-2.5" : ""
-                  } ${pillCover && !pageHeader?.onPlay ? "pr-2.5" : ""}`}
+                <div
+                  className={`h-full flex items-center gap-2 ${
+                    pillCover || pageHeader?.onPlay ? "pl-1.5 pr-1.5" : "px-4"
+                  }`}
                 >
-                  {pillTitle}
-                </span>
-                {pageHeader?.onPlay && (
-                  <button
-                    type="button"
-                    onClick={pageHeader.onPlay}
-                    aria-label={`播放 ${pillTitle}`}
-                    title="播放全部"
-                    className="am-pressable w-[24px] h-[24px] rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer"
-                    style={{
-                      background:
-                        "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
-                    }}
+                  {pillCover && (
+                    <div className="am-cover-hairline w-[22px] h-[22px] rounded-full overflow-hidden shrink-0 bg-[var(--bg-card)]">
+                      <img
+                        src={pillCover}
+                        alt=""
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
+                  <span
+                    className={`text-[13px] font-semibold tracking-[-0.015em] truncate ${
+                      !pillCover && pageHeader?.onPlay ? "pl-2.5" : ""
+                    } ${pillCover && !pageHeader?.onPlay ? "pr-2.5" : ""}`}
                   >
-                    <AmPlayIcon className="w-3 h-3 ml-0.5" />
-                  </button>
-                )}
-              </div>
-            </LiquidGlass>
+                    {pillTitle}
+                  </span>
+                  {pageHeader?.onPlay && (
+                    <button
+                      type="button"
+                      onClick={pageHeader.onPlay}
+                      aria-label={`播放 ${pillTitle}`}
+                      title="播放全部"
+                      className="am-pressable w-[24px] h-[24px] rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer"
+                      style={{
+                        background:
+                          "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                      }}
+                    >
+                      <AmPlayIcon className="w-3 h-3 ml-0.5" />
+                    </button>
+                  )}
+                </div>
+              </LiquidGlass>
+            </div>
           </div>
         );
       })()}

@@ -158,6 +158,7 @@ export function AudioQualityTrigger({
               backgroundColor: isOverlay
                 ? "rgba(26, 26, 32, 0.94)"
                 : "var(--bg-window)",
+              backgroundClip: "padding-box",
               color: isOverlay ? "#ffffff" : "var(--text-primary)",
               border: isOverlay
                 ? "1px solid rgba(255, 255, 255, 0.14)"
@@ -189,7 +190,7 @@ export function AudioQualityTrigger({
                     role="menuitemradio"
                     aria-checked={active}
                     onClick={() => handleSelect(lvl)}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[11px] text-left cursor-pointer transition-colors duration-150 ${
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] text-left cursor-pointer transition-colors duration-150 ${
                       isOverlay
                         ? active
                           ? "bg-white/14"

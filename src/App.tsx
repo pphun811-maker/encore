@@ -229,14 +229,14 @@ export function App() {
   return (
     <div
       data-animations-paused={pauseAmbientAnimations ? "true" : undefined}
-      className={`relative h-screen w-screen overflow-hidden bg-[var(--bg-window)] ${
+      className={`relative h-screen w-screen overflow-hidden bg-[var(--bg-window)] isolate ${
         windowMaximized ? "rounded-none" : "rounded-[28px]"
       }`}
       style={
         windowMaximized
           ? undefined
           : {
-              boxShadow: "inset 0 0 0 1px var(--window-edge)",
+              backgroundClip: "padding-box",
             }
       }
     >
@@ -341,6 +341,17 @@ export function App() {
       <SettingsDialog />
       <TrackContextMenu />
       <Toast />
+
+      {/* Top-most anti-aliased window edge stroke (never covered by RouteAmbient or LyricsOverlay) */}
+      {!windowMaximized && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[100] rounded-[inherit]"
+          style={{
+            boxShadow: "inset 0 0 0 1px var(--window-edge)",
+          }}
+        />
+      )}
     </div>
   );
 }

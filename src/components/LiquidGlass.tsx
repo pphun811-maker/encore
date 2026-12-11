@@ -79,7 +79,7 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
       specular: 0.62,
       specularWidth: 2,
       lightAngle: -120,
-      mapScale: 0.5,
+      mapScale: 0,
     },
   },
   dock: {
@@ -98,7 +98,7 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
       specular: 0.82,
       specularWidth: 2.2,
       lightAngle: -120,
-      mapScale: 0.75,
+      mapScale: 0,
     },
   },
   pill: {
@@ -117,15 +117,15 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
       specular: 0.86,
       specularWidth: 2,
       lightAngle: -120,
-      mapScale: 1,
+      mapScale: 0,
     },
   },
   drawer: {
     tier: "frosted",
     radius: 20,
     backdropPrefix: "",
-    frostedFilter: "blur(24px) saturate(185%)",
-    fallback: "blur(24px) saturate(185%)",
+    frostedFilter: "blur(28px) saturate(190%)",
+    fallback: "blur(28px) saturate(190%)",
     optics: {
       refraction: 20,
       bezel: 0.22,
@@ -136,7 +136,7 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
       specular: 0.65,
       specularWidth: 2,
       lightAngle: -120,
-      mapScale: 0.5,
+      mapScale: 0,
     },
   },
   menu: {
@@ -155,17 +155,10 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
       specular: 0.72,
       specularWidth: 1.8,
       lightAngle: -120,
-      mapScale: 0.75,
+      mapScale: 0,
     },
   },
 };
-
-function placeBox(el: HTMLElement | null, w: number, h: number, r: number) {
-  if (!el) return;
-  el.style.width = `${w}px`;
-  el.style.height = `${h}px`;
-  el.style.borderRadius = `${r}px`;
-}
 
 export function LiquidGlass({
   variant = "dock",
@@ -183,9 +176,7 @@ export function LiquidGlass({
   const useSvgRefraction = preset.tier === "refract" && !reducedTransparency;
 
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const shadowRef = useRef<HTMLSpanElement | null>(null);
   const glassLayerRef = useRef<HTMLSpanElement | null>(null);
-  const tintRef = useRef<HTMLSpanElement | null>(null);
   const glassRef = useRef<GlassController | null>(null);
 
   const opticsKey = optics ? JSON.stringify(optics) : "";
@@ -196,16 +187,8 @@ export function LiquidGlass({
     if (!host || !glassLayer) return;
 
     if (!useSvgRefraction) {
-      // Tier-2 frosted or reduced transparency: reset any leftover Tier-1 inline box dimensions
-      for (const layer of [shadowRef.current, tintRef.current, glassLayer]) {
-        if (!layer) continue;
-        layer.style.width = "";
-        layer.style.height = "";
-        layer.style.left = "";
-        layer.style.top = "";
-        layer.style.transform = "";
-      }
       glassLayer.style.clipPath = "";
+      glassLayer.style.filter = "";
       if (reducedTransparency) {
         glassLayer.style.backdropFilter = "none";
         glassLayer.style.setProperty("-webkit-backdrop-filter", "none");
@@ -216,8 +199,17 @@ export function LiquidGlass({
           preset.frostedFilter,
         );
       }
-      return;
+      return () => {
+        glassLayer.style.backdropFilter = "";
+        glassLayer.style.removeProperty("-webkit-backdrop-filter");
+      };
     }
+
+    // Clear stale reduced/frosted inline rules and show native blur immediately until SVG map decodes
+    glassLayer.style.clipPath = "";
+    glassLayer.style.filter = "";
+    glassLayer.style.backdropFilter = preset.fallback;
+    glassLayer.style.setProperty("-webkit-backdrop-filter", preset.fallback);
 
     const mergedOptics: GlassOptics = {
       ...preset.optics,
@@ -237,9 +229,6 @@ export function LiquidGlass({
       lastH = H;
 
       const r = Math.min(targetRadius, W / 2, H / 2);
-      placeBox(shadowRef.current, W, H, r);
-      placeBox(tintRef.current, W, H, r);
-
       glassRef.current?.update({
         x: 0,
         y: 0,
@@ -253,7 +242,7 @@ export function LiquidGlass({
     glassRef.current = createGlass(glassLayer, {
       ...mergedOptics,
       mode: "backdrop",
-      clip: true,
+      clip: false,
       backdropPrefix: preset.backdropPrefix,
       fallback: preset.fallback,
     });
@@ -304,37 +293,16 @@ export function LiquidGlass({
       {/* Dedicated decorative glass stack behind interactive children */}
       <span aria-hidden="true" className="lg-body-stack">
         {/* Unclipped ambient elevation shadow */}
-        <span
-          ref={shadowRef}
-          className={`lg-body-shadow lg-shadow-${variant}`}
-          style={
-            !useSvgRefraction
-              ? { inset: 0, borderRadius: radiusCss }
-              : undefined
-          }
-        />
+        <span className={`lg-body-shadow lg-shadow-${variant}`} />
 
         {/* Glass layer (Tier-1 single-pass SVG refraction OR Tier-2 GPU frosted blur) */}
-        <span
-          ref={glassLayerRef}
-          className="lg-body-glass"
-          style={{
-            inset: 0,
-            borderRadius: radiusCss,
-          }}
-        />
+        <span ref={glassLayerRef} className="lg-body-glass" />
 
         {/* Sheer readability tint (+ directional -120° Fresnel CSS rim for Tier-2 panels) */}
         <span
-          ref={tintRef}
           className={`lg-body-tint lg-tint-${variant} ${
             !useSvgRefraction && !reducedTransparency ? "lg-frosted-rim" : ""
           }`}
-          style={
-            !useSvgRefraction
-              ? { inset: 0, borderRadius: radiusCss }
-              : undefined
-          }
         />
       </span>
 

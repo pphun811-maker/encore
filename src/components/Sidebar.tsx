@@ -98,7 +98,7 @@ export function Sidebar() {
     }`;
 
   const playlistBtnClass = (active: boolean) =>
-    `am-pressable w-full flex items-center gap-2.5 px-2 py-1.5 rounded-[11px] text-left cursor-pointer border ${
+    `am-pressable w-full flex items-center gap-2.5 px-2 py-1.5 rounded-[10px] text-left cursor-pointer border ${
       active
         ? "text-[var(--accent)]"
         : "border-transparent text-[var(--text-primary)] hover:bg-[var(--lg-inset-bg)]"
@@ -125,8 +125,9 @@ export function Sidebar() {
       }}
     >
       <LiquidGlass
-        variant="sidebar"
-        radius={sidebarCollapsed ? 17 : 20}
+        variant={sidebarCollapsed ? "pill" : "sidebar"}
+        radius={sidebarCollapsed ? 999 : 20}
+        pressSquish={sidebarCollapsed}
         reducedTransparency={reducedTransparency}
         className="h-full w-full"
       >
@@ -408,7 +409,7 @@ export function Sidebar() {
                         style={navBtnStyle(active)}
                       >
                         {pl.coverImgUrl ? (
-                          <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
+                          <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[6px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
                             <img
                               src={resizeCover(pl.coverImgUrl, 96)}
                               alt=""
@@ -417,7 +418,7 @@ export function Sidebar() {
                             />
                           </span>
                         ) : (
-                          <span className="w-[36px] h-[36px] rounded-[8px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
+                          <span className="w-[36px] h-[36px] rounded-[6px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
                             <AmPlaylistIcon
                               className="w-4 h-4"
                               style={{
@@ -497,7 +498,7 @@ export function Sidebar() {
                         style={navBtnStyle(active)}
                       >
                         {pl.coverImgUrl ? (
-                          <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
+                          <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[6px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
                             <img
                               src={resizeCover(pl.coverImgUrl, 96)}
                               alt=""
@@ -506,7 +507,7 @@ export function Sidebar() {
                             />
                           </span>
                         ) : (
-                          <span className="w-[36px] h-[36px] rounded-[8px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
+                          <span className="w-[36px] h-[36px] rounded-[6px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
                             <AmPlaylistIcon
                               className="w-4 h-4"
                               style={{
@@ -565,7 +566,7 @@ export function Sidebar() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="am-pressable flex items-center gap-2.5 min-w-0 flex-1 px-2 py-1.5 rounded-[12px] hover:bg-[var(--lg-inset-bg)] text-left cursor-pointer"
+              className="am-pressable flex items-center gap-2.5 min-w-0 flex-1 px-2 py-1.5 rounded-[10px] hover:bg-[var(--lg-inset-bg)] text-left cursor-pointer"
             >
               <img
                 src={resizeCover(user.avatarUrl, 96)}

@@ -569,11 +569,12 @@ export function SettingsDialog() {
                     key={lvl}
                     type="button"
                     onClick={() => void updateSettings({ audioLevel: lvl })}
-                    className="am-pressable flex items-start justify-between gap-2 px-3.5 py-2.5 rounded-[13px] text-left cursor-pointer transition-colors duration-150"
+                    className="am-pressable flex items-start justify-between gap-2 px-3.5 py-2.5 rounded-[12px] text-left cursor-pointer transition-colors duration-150"
                     style={{
                       backgroundColor: checked
                         ? "var(--bg-active)"
                         : "var(--bg-card)",
+                      backgroundClip: "padding-box",
                       border: checked
                         ? "1px solid color-mix(in oklab, var(--accent) 42%, transparent)"
                         : "1px solid var(--border-subtle)",

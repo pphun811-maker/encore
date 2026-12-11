@@ -215,16 +215,19 @@ export function LoginDialog() {
             type="button"
             onClick={() => setOpen(false)}
             aria-label="关闭登录窗口"
-            className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors duration-150"
-            style={{ color: "var(--text-secondary)" }}
+            className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors duration-150 cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              color: "var(--text-secondary)",
+            }}
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
         {/* Apple-style segmented control */}
         <div
-          className="grid grid-cols-3 p-1 rounded-lg mb-6"
+          className="grid grid-cols-3 p-0.5 rounded-[10px] mb-6"
           style={{ backgroundColor: "var(--bg-input)" }}
           role="tablist"
         >
@@ -241,7 +244,7 @@ export function LoginDialog() {
               role="tab"
               aria-selected={tab === item.id}
               onClick={() => setTab(item.id)}
-              className={`py-1.5 text-[12.5px] font-medium rounded-md transition-colors duration-150 ${
+              className={`py-1.5 text-[12.5px] font-medium rounded-[8px] transition-colors duration-150 cursor-pointer ${
                 tab === item.id
                   ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)]"
@@ -254,7 +257,7 @@ export function LoginDialog() {
 
         {tab === "qr" && (
           <div className="flex flex-col items-center py-2">
-            <div className="relative w-[228px] h-[228px] rounded-2xl bg-white p-3 shadow-sm flex items-center justify-center overflow-hidden border border-black/10">
+            <div className="relative w-[228px] h-[228px] rounded-[14px] bg-white p-3 shadow-sm flex items-center justify-center overflow-hidden border border-black/10">
               {qrLoading ? (
                 <Loader2 className="w-7 h-7 animate-spin text-neutral-400" />
               ) : qrSvg ? (
@@ -328,7 +331,7 @@ export function LoginDialog() {
             <button
               type="button"
               onClick={() => void handleOpenWebLogin()}
-              className="inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-[14px] font-semibold text-white hover:opacity-95 transition-opacity duration-150"
+              className="am-pressable inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-full text-[14px] font-semibold text-white hover:opacity-95 transition-opacity duration-150 cursor-pointer"
               style={{ backgroundColor: "var(--accent)" }}
             >
               <ExternalLink className="w-4 h-4" />
@@ -362,7 +365,7 @@ export function LoginDialog() {
               value={cookieInput}
               onChange={(e) => setCookieInput(e.target.value)}
               placeholder="MUSIC_U=xxxx; __csrf=yyyy"
-              className="w-full rounded-xl p-3 text-[13px] outline-none resize-none select-text focus:ring-2 focus:ring-[var(--accent)]/40"
+              className="w-full rounded-[12px] p-3 text-[13px] outline-none resize-none select-text focus:ring-2 focus:ring-[var(--accent)]/40"
               style={{
                 backgroundColor: "var(--bg-input)",
                 color: "var(--text-primary)",
@@ -377,7 +380,7 @@ export function LoginDialog() {
               type="button"
               disabled={cookieSubmitting}
               onClick={() => void handleCookieLogin()}
-              className="w-full py-2.5 rounded-xl text-[14px] font-semibold text-white transition-opacity duration-150 disabled:opacity-50"
+              className="am-pressable w-full py-2.5 rounded-full text-[14px] font-semibold text-white transition-opacity duration-150 disabled:opacity-50 cursor-pointer"
               style={{ backgroundColor: "var(--accent)" }}
             >
               {cookieSubmitting ? "正在验证 Cookie…" : "验证并登录"}

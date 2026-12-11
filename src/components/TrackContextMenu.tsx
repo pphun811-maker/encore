@@ -124,7 +124,7 @@ export function TrackContextMenu() {
     : track.artists.filter((a) => a.id > 0);
 
   const itemClass =
-    "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[9px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";
+    "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[10px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";
 
   const handlePlayNow = () => {
     if (queueIndex !== undefined) {

@@ -283,7 +283,7 @@ export function DiscoverView() {
           {/* Daily Recommendation Showcase Card */}
           <div
             onClick={() => setRoute({ kind: "daily" })}
-            className="group relative h-[228px] rounded-[18px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
+            className="group relative h-[228px] rounded-[16px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
             style={{ backgroundColor: "var(--bg-card)" }}
           >
             {dailyCover && (
@@ -337,7 +337,7 @@ export function DiscoverView() {
               setRoute({ kind: "fm" });
               void startPersonalFm();
             }}
-            className="group relative h-[228px] rounded-[18px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
+            className="group relative h-[228px] rounded-[16px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
             style={{
               background:
                 "linear-gradient(135deg, #272730 0%, #17171d 52%, #4a1929 100%)",
@@ -444,7 +444,7 @@ export function DiscoverView() {
                         ? `暂停 ${track.name}`
                         : `播放 ${track.name}`
                     }
-                    className="am-pressable am-cover-hairline relative w-[52px] h-[52px] rounded-[9px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
+                    className="am-pressable am-cover-hairline relative w-[52px] h-[52px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                   >
                     <img
                       src={resizeCover(track.album.picUrl, 120)}

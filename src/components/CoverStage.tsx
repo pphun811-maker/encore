@@ -321,7 +321,7 @@ export function CoverStage({
       >
         <defs>
           <clipPath id={clipId} clipPathUnits="objectBoundingBox">
-            <path d={squirclePath} />
+            <path d={squirclePath} shapeRendering="geometricPrecision" />
           </clipPath>
         </defs>
       </svg>
@@ -395,8 +395,9 @@ export function CoverStage({
           {/* Stationary Shadow Layer (decoupled from 3D swap to avoid Retina contentsScale bugs) */}
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-0 pointer-events-none rounded-[18px] transition-shadow duration-500"
+            className="absolute inset-0 z-0 pointer-events-none transition-shadow duration-500"
             style={{
+              borderRadius: `${Math.round(frameWidth * cornerRatio * 1.15)}px`,
               boxShadow: isPlaying
                 ? "0 34px 76px -16px rgba(0,0,0,0.72)"
                 : "0 16px 36px -12px rgba(0,0,0,0.48)",
@@ -434,7 +435,7 @@ export function CoverStage({
             }`}
           >
             <div
-              className="am-cover-hairline w-full h-full rounded-[16px] overflow-hidden bg-black/50"
+              className="relative w-full h-full overflow-hidden bg-black/50"
               style={{ clipPath: `url(#${clipId})` }}
             >
               {swapState.current.src && (
@@ -445,6 +446,22 @@ export function CoverStage({
                   draggable={false}
                 />
               )}
+              {/* Squircle-matched specular hairline (avoids circular border-radius conflict with squircle clip) */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 1 1"
+                preserveAspectRatio="none"
+                className="pointer-events-none absolute inset-0 w-full h-full z-[2]"
+              >
+                <path
+                  d={squirclePath}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.16)"
+                  strokeWidth="1.5"
+                  vectorEffect="non-scaling-stroke"
+                  shapeRendering="geometricPrecision"
+                />
+              </svg>
             </div>
           </div>
         </div>

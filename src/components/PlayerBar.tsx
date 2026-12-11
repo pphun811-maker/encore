@@ -299,7 +299,7 @@ export function PlayerBar() {
                   type="button"
                   onClick={toggleLyrics}
                   aria-label="展开全屏歌词"
-                  className="am-pressable am-cover-hairline group relative w-[48px] h-[48px] rounded-[10px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
+                  className="am-pressable am-cover-hairline group relative w-[48px] h-[48px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                 >
                   <img
                     key={track.id}

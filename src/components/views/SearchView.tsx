@@ -132,7 +132,7 @@ export function SearchView({ keyword }: SearchViewProps) {
             onClick={() => setRoute({ kind: "playlist", id: pl.id })}
             className="group text-left cursor-pointer"
           >
-            <div className="relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
+            <div className="am-cover-hairline relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
               <img
                 src={resizeCover(pl.coverImgUrl, 400)}
                 alt={pl.name}

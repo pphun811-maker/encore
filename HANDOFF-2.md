@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 19:15 +08:00
-Updated-by: Antigravity (Gemini)
+Updated: 2026-12-11 19:44 +08:00
+Updated-by: Antigravity (Gemini 4 Neon)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -58,6 +58,11 @@ Updated-by: Antigravity (Gemini)
 - **Rust 原生离线 BPM 极速识别 + 未检出默认速度 1 兜底**：
   - 后端新增 `src-tauri/src/bpm.rs`（开启 Symphonia `flac/mp3/ogg/vorbis/wav` 解码），暴露 `get_track_bpm` 命令并在 `storage.rs`/`state.rs` 持久化 `bpm-cache.json`：优先 0ms 读缓存、再 0.5ms 读内嵌 BPM 标签；本地与已缓存曲目直接跳至中段解码 18s（高采样率自动 stride 降采样），未缓存网易云曲目拉取 `standard` 128kbps 约 960KB 切片在内存解码，绕过实时播放等待与慢核/前奏无鼓点卡「识别中」问题。
   - 前端 `useAudioEngine.ts` 切歌即后台预取 BPM，`FluidMeshBackdrop.tsx` 立即接入权威 BPM；在 BPM 尚未检出前强制以 `速度 1` 平滑流动（绝不静止），`DynamicBgPopover.tsx` 在暂停态也保持显示已识别的 BPM 数值。
+- **修复液态玻璃透明度切换失效、待播清单毛玻璃缺失及圆角抗锯齿/弧度统一**：
+  - 根因：`LiquidGlass.tsx` 在 `!useSvgRefraction` 分支（含 Tier-2 面板首次挂载与开启「降低液态玻璃透明度」）清空了 `.lg-body-glass` 的内联 `left`/`top`，而 CSS 中 `.lg-body-glass` 未声明 `inset: 0`，导致 `.lg-body-glass` 塌缩为 `0×0`；关闭「降低透明度」后 React 因 `style.inset` 未变化不会重设 `left`/`top`，且残留 `-webkit-backdrop-filter: none`，致使所有玻璃组件（含非播放器界面待播清单与关闭降透明后的 Dock/胶囊/侧栏）失去模糊与折射变成透明。
+  - 修复（`src/components/LiquidGlass.tsx`、`src/lib/liquid-glass.js`、`src/index.css`）：由 CSS 统一为 `.lg-body-stack`/`.lg-body-shadow`/`.lg-body-glass`/`.lg-body-tint` 提供 `inset: 0; border-radius: inherit;`，移除破坏性内联尺寸清空；补齐 `!useSvgRefraction` cleanup 与 `webkitBackdropFilter` 同步，切回折射时先以 `fallback` 兜底避免瞬闪；待播清单（`drawer`）提升为 `blur(28px) saturate(190%)` 并微调深浅 tint 提升对比度。
+  - 圆角抗锯齿与弧度统一（`src/App.tsx`、`src/index.css`、`src/components/LiquidGlass.tsx`、`src/lib/liquid-glass.js`、`src/components/CoverStage.tsx` 及各弹窗/面板/视图）：Tier-1 关闭冗余 `clip-path` 双重裁剪（消除 `-0.333px` 亚像素切角）、`mapScale` 改为 `0` 并 2× 超采样 + `smoothstep` 边缘 AA；Tier-2 `.lg-frosted-rim` 用原生 Skia 解析圆角多向 `inset box-shadow` + 斜向高光替代 `mask-composite: exclude`（消除 45° 圆角锯齿）；引入 DPI 自适应 `--am-hairline`（1×–1.75× 用 `1px`，≥2× 用 `0.5px`）；窗口 `1px` 描边提升为顶层 `z-[100]` 独立覆盖层并加 `background-clip: padding-box`；`CoverStage` 改用同路径 SVG squircle 描边消除圆形 `rounded-[16px]` 与超椭圆裁剪冲突；全站对齐同心圆角层级（侧栏 `20px→10px→6px`、底栏 `24px→16px→8px`、待播清单 `20px→10px`、右键/音质菜单 `16px→10px`、登录/收藏弹窗统一圆形关闭钮与胶囊主按钮、各页 Hero 封面统一 `14px`/`16px`）。
+  - 收起态导航胶囊与顶栏滚动胶囊居中（`src/components/Sidebar.tsx`、`src/components/TitleBar.tsx`）：侧栏收起为 `112×34` 胶囊时切换 `LiquidGlass` 为 `variant="pill"`、`radius={999}`、`pressSquish`，与旁侧前进/后退与窗口控制胶囊统一为 Tier-1 液态玻璃折射；顶栏滚动显现的上下文胶囊改为外层 `absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2` 绝对居中（内层保留 `am-menu-pop` 并按收起/展开态限制最大宽度防碰撞），消除左右按钮区宽度不对称导致的偏移。
 
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
@@ -107,6 +112,10 @@ Updated-by: Antigravity (Gemini)
   - `pnpm build` 与 `cargo test --manifest-path src-tauri/Cargo.toml --lib`（13 passed, 0 failed, 4 ignored）通过；
   - 真实样本烟测（`real_sample_folder_bpm_speed_smoke`，8 首真实 FLAC 与 96kHz 24-bit ALAC 曲目）：8/8 全部准确检出（如 `Chaos Space Marine` 167 BPM、`Concorde` 130 BPM、`Bread Song` 95 BPM、`The Boy With the Arab Strap` 71 BPM），Debug 未优化构建单曲耗时仅 ~1.0–1.1s（Release 下预计 <100ms，命中 `bpm-cache.json` 后 0ms）。
 - **本轮 Release 独立 exe 构建（2026-12-11 19:14）**：`pnpm tauri build --no-bundle` 成功（2m06s），产物 `src-tauri/target/release/encore.exe`，7,487,488 字节，SHA256 `A53E830FCD8B47082CFADFF0C3AA972A8435E2BF450779F81D54AEA4D21B2CCC`；未生成安装包。
+- **液态玻璃与圆角修复复验（2026-12-11 19:44）**：
+  - `pnpm build`（`tsc && vite build`）通过；
+  - 浏览器开发预览（`?preview=1`，1280×800）实测：待播清单在非播放器界面（发现页）展开后 `.lg-body-glass` 全尺寸生效，背后卡片与文字平滑毛玻璃虚化；设置内开启「降低液态玻璃透明度」再关闭后，侧栏、顶栏胶囊、底栏 Dock 与待播清单全部完整恢复液态玻璃折射/模糊与方向高光；收起侧栏后「导航」胶囊切至 Tier-1 折射液态玻璃并正常折射下方卡片；顶栏滚动胶囊在侧栏收起（中心 `640.00px` vs header `640px`）与展开（中心 `772.00px` vs header `772px`）下误差均 `<0.01px`、完全居中；控制台零报错。
+  - **本轮 Release 独立 exe 构建**：`pnpm tauri build --no-bundle` 成功（2m17s），产物 `src-tauri/target/release/encore.exe`，7,491,584 字节，SHA256 `358C2E6D0E64FF2BA0AA75F01CB0D2CC6E6FBB4BC3A3609354C4C90951F6AD70`；未生成安装包。
 
 ## 未验证 / 待确认
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。

@@ -113,7 +113,7 @@ export function renderLensMap(options = {}, scale = 1) {
   const table = profileTable(p.curvature, p.ior);
   const N = table.length - 1;
   const rimWidth = Math.max(0.5, p.specularWidth);
-  const aa = Math.max(sx, sy); // one map pixel of anti-aliasing at the rim
+  const aa = Math.max(sx, sy) * 1.25; // smoothstep anti-aliasing band at the curved rim
   const angle = (p.lightAngle * Math.PI) / 180;
   const lx = Math.cos(angle);
   const ly = Math.sin(angle);
@@ -135,7 +135,8 @@ export function renderLensMap(options = {}, scale = 1) {
       const oy = Math.max(qy, 0);
       const corner = Math.hypot(ox, oy);
       const dist = corner + Math.min(Math.max(qx, qy), 0) - r; // < 0 inside
-      const alpha = Math.min(1, Math.max(0, 0.5 - dist / aa));
+      const t = Math.min(1, Math.max(0, 0.5 - dist / aa));
+      const alpha = t * t * (3 - 2 * t);
       if (alpha <= 0) continue; // transparent: composited over neutral grey in the filter
 
       // Outward normal on |p| (points away from the centre).
@@ -427,8 +428,12 @@ export function createGlass(target, options = {}) {
     frame = 0;
     if (destroyed || !active) return;
     if (flags.hidden) {
-      if (useBackdropURL) target.style.backdropFilter = '';
-      else target.style.filter = '';
+      if (useBackdropURL) {
+        target.style.backdropFilter = '';
+        target.style.webkitBackdropFilter = '';
+      } else {
+        target.style.filter = '';
+      }
       if (flags.clip) target.style.clipPath = 'inset(50%)';
       return;
     }
@@ -452,7 +457,8 @@ export function createGlass(target, options = {}) {
     }
 
     const dpr = window.devicePixelRatio || 1;
-    const scale = p.mapScale > 0 ? p.mapScale : Math.min(dpr, 2);
+    // Supersample at 2x minimum when mapScale === 0 for smooth curved corner AA even on 100%/125% displays
+    const scale = p.mapScale > 0 ? p.mapScale : Math.min(Math.max(dpr, 2), 2);
     // Snap the lens to device pixels: fractional sub-regions shimmer while the lens moves.
     const snap = (v) => Math.round(v * dpr) / dpr;
     const x = snap(p.x);
@@ -494,7 +500,9 @@ export function createGlass(target, options = {}) {
     filter.id = `${base}-v${++version}`;
     const ref = `url(#${filter.id})`;
     if (useBackdropURL) {
-      target.style.backdropFilter = backdropPrefix ? `${backdropPrefix} ${ref}` : ref;
+      const value = backdropPrefix ? `${backdropPrefix} ${ref}` : ref;
+      target.style.backdropFilter = value;
+      target.style.webkitBackdropFilter = value;
     } else {
       target.style.filter = ref;
     }

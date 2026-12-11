@@ -80,7 +80,7 @@ export function QueueDrawer() {
           queueIndex: idx,
         });
       }}
-      className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-[11px] transition-colors duration-150 ${
+      className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] transition-colors duration-150 ${
         active ? "" : "hover:bg-[var(--lg-inset-bg)]"
       }`}
       style={

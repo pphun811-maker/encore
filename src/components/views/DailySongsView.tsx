@@ -51,14 +51,14 @@ export function DailySongsView() {
           <div className="relative w-[212px] h-[212px] shrink-0">
             <div
               aria-hidden="true"
-              className="absolute inset-0 rounded-[18px] translate-y-4 scale-[0.9] blur-2xl opacity-45 pointer-events-none"
+              className="absolute inset-0 rounded-[16px] translate-y-4 scale-[0.9] blur-2xl opacity-45 pointer-events-none"
               style={{
                 background:
                   "linear-gradient(155deg, #ff4e66 0%, #d91431 100%)",
               }}
             />
             <div
-              className="relative z-10 w-full h-full rounded-[16px] flex flex-col items-center justify-center text-white"
+              className="am-cover-hairline relative z-10 w-full h-full rounded-[14px] flex flex-col items-center justify-center text-white"
               style={{
                 background:
                   "linear-gradient(155deg, #ff546b 0%, #fa233b 55%, #cf102a 100%)",

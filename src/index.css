@@ -9,6 +9,9 @@
   /* Gradient interpolation helper (Modern Web Guidance) */
   --in-oklab: ;
 
+  /* DPI-aware hairline stroke width (1px on 1x-1.75x avoids broken curved arcs, 0.5px on >=2x) */
+  --am-hairline: 1px;
+
   /* Motion & Apple Spring Tokens */
   --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring-fallback: cubic-bezier(0.34, 1.4, 0.64, 1);
@@ -41,13 +44,19 @@
   --lg-sidebar-tint-light: rgba(248, 248, 252, 0.38);
   --lg-dock-tint-light: rgba(255, 255, 255, 0.26);
   --lg-pill-tint-light: rgba(255, 255, 255, 0.28);
-  --lg-drawer-tint-light: rgba(250, 250, 253, 0.44);
+  --lg-drawer-tint-light: rgba(250, 250, 253, 0.52);
   --lg-menu-tint-light: rgba(252, 252, 255, 0.56);
   --lg-reduced-bg-light: rgba(246, 246, 249, 0.96);
 
   /* Ultra-delicate edge hairline so clear glass reads cleanly even on pure white canvas */
-  --lg-hairline-light: rgba(0, 0, 0, 0.07);
+  --lg-hairline-light: rgba(0, 0, 0, 0.065);
   --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
+  --lg-frosted-border-light: rgba(255, 255, 255, 0.68);
+  --lg-frosted-top-light: rgba(255, 255, 255, 0.88);
+  --lg-frosted-side-light: rgba(255, 255, 255, 0.46);
+  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.28);
+  --lg-sheen-start-light: rgba(255, 255, 255, 0.26);
+  --lg-sheen-end-light: rgba(255, 255, 255, 0.06);
 
   /* Internal inset controls inside Liquid Glass (zero nested backdrop-filter) */
   --lg-inset-bg-light: rgba(0, 0, 0, 0.045);
@@ -59,15 +68,15 @@
   --lg-shadow-sidebar-light:
     0 12px 34px -10px rgba(0, 0, 0, 0.12),
     0 2px 8px -2px rgba(0, 0, 0, 0.06),
-    0 0 0 0.5px var(--lg-hairline-light);
+    0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --lg-shadow-dock-light:
     0 18px 46px -10px rgba(0, 0, 0, 0.16),
     0 4px 14px -4px rgba(0, 0, 0, 0.08),
-    0 0 0 0.5px var(--lg-hairline-light);
+    0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --lg-shadow-pill-light:
     0 8px 22px -6px rgba(0, 0, 0, 0.12),
     0 2px 6px -2px rgba(0, 0, 0, 0.06),
-    0 0 0 0.5px var(--lg-hairline-light);
+    0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --ambient-aura-opacity-light: 0.22;
 
   /* =====================================================================
@@ -94,12 +103,18 @@
   --lg-sidebar-tint-dark: rgba(26, 26, 32, 0.42);
   --lg-dock-tint-dark: rgba(24, 24, 30, 0.32);
   --lg-pill-tint-dark: rgba(28, 28, 35, 0.30);
-  --lg-drawer-tint-dark: rgba(24, 24, 30, 0.48);
+  --lg-drawer-tint-dark: rgba(24, 24, 30, 0.56);
   --lg-menu-tint-dark: rgba(28, 28, 34, 0.58);
   --lg-reduced-bg-dark: rgba(30, 30, 34, 0.96);
 
-  --lg-hairline-dark: rgba(0, 0, 0, 0.48);
-  --lg-inner-rim-dark: rgba(255, 255, 255, 0.11);
+  --lg-hairline-dark: rgba(0, 0, 0, 0.42);
+  --lg-inner-rim-dark: rgba(255, 255, 255, 0.10);
+  --lg-frosted-border-dark: rgba(255, 255, 255, 0.11);
+  --lg-frosted-top-dark: rgba(255, 255, 255, 0.22);
+  --lg-frosted-side-dark: rgba(255, 255, 255, 0.09);
+  --lg-frosted-bottom-dark: rgba(255, 255, 255, 0.05);
+  --lg-sheen-start-dark: rgba(255, 255, 255, 0.055);
+  --lg-sheen-end-dark: rgba(255, 255, 255, 0.02);
 
   --lg-inset-bg-dark: rgba(255, 255, 255, 0.075);
   --lg-inset-bg-hover-dark: rgba(255, 255, 255, 0.13);
@@ -110,15 +125,15 @@
   --lg-shadow-sidebar-dark:
     0 18px 44px -10px rgba(0, 0, 0, 0.62),
     0 4px 14px -4px rgba(0, 0, 0, 0.38),
-    0 0 0 0.5px var(--lg-hairline-dark);
+    0 0 0 var(--am-hairline) var(--lg-hairline-dark);
   --lg-shadow-dock-dark:
     0 24px 56px -10px rgba(0, 0, 0, 0.72),
     0 6px 18px -4px rgba(0, 0, 0, 0.44),
-    0 0 0 0.5px var(--lg-hairline-dark);
+    0 0 0 var(--am-hairline) var(--lg-hairline-dark);
   --lg-shadow-pill-dark:
     0 10px 28px -6px rgba(0, 0, 0, 0.56),
     0 2px 8px -2px rgba(0, 0, 0, 0.34),
-    0 0 0 0.5px var(--lg-hairline-dark);
+    0 0 0 var(--am-hairline) var(--lg-hairline-dark);
   --ambient-aura-opacity-dark: 0.32;
 
   /* =====================================================================
@@ -149,6 +164,12 @@
   --lg-menu-tint: var(--lg-menu-tint-light);
   --lg-reduced-bg: var(--lg-reduced-bg-light);
   --lg-inner-rim: var(--lg-inner-rim-light);
+  --lg-frosted-border: var(--lg-frosted-border-light);
+  --lg-frosted-top: var(--lg-frosted-top-light);
+  --lg-frosted-side: var(--lg-frosted-side-light);
+  --lg-frosted-bottom: var(--lg-frosted-bottom-light);
+  --lg-sheen-start: var(--lg-sheen-start-light);
+  --lg-sheen-end: var(--lg-sheen-end-light);
   --lg-inset-bg: var(--lg-inset-bg-light);
   --lg-inset-bg-hover: var(--lg-inset-bg-hover-light);
   --lg-inset-border: var(--lg-inset-border-light);
@@ -185,6 +206,12 @@
     --lg-menu-tint: var(--lg-menu-tint-dark);
     --lg-reduced-bg: var(--lg-reduced-bg-dark);
     --lg-inner-rim: var(--lg-inner-rim-dark);
+    --lg-frosted-border: var(--lg-frosted-border-dark);
+    --lg-frosted-top: var(--lg-frosted-top-dark);
+    --lg-frosted-side: var(--lg-frosted-side-dark);
+    --lg-frosted-bottom: var(--lg-frosted-bottom-dark);
+    --lg-sheen-start: var(--lg-sheen-start-dark);
+    --lg-sheen-end: var(--lg-sheen-end-dark);
     --lg-inset-bg: var(--lg-inset-bg-dark);
     --lg-inset-bg-hover: var(--lg-inset-bg-hover-dark);
     --lg-inset-border: var(--lg-inset-border-dark);
@@ -222,6 +249,12 @@
     --lg-menu-tint: light-dark(var(--lg-menu-tint-light), var(--lg-menu-tint-dark));
     --lg-reduced-bg: light-dark(var(--lg-reduced-bg-light), var(--lg-reduced-bg-dark));
     --lg-inner-rim: light-dark(var(--lg-inner-rim-light), var(--lg-inner-rim-dark));
+    --lg-frosted-border: light-dark(var(--lg-frosted-border-light), var(--lg-frosted-border-dark));
+    --lg-frosted-top: light-dark(var(--lg-frosted-top-light), var(--lg-frosted-top-dark));
+    --lg-frosted-side: light-dark(var(--lg-frosted-side-light), var(--lg-frosted-side-dark));
+    --lg-frosted-bottom: light-dark(var(--lg-frosted-bottom-light), var(--lg-frosted-bottom-dark));
+    --lg-sheen-start: light-dark(var(--lg-sheen-start-light), var(--lg-sheen-start-dark));
+    --lg-sheen-end: light-dark(var(--lg-sheen-end-light), var(--lg-sheen-end-dark));
     --lg-inset-bg: light-dark(var(--lg-inset-bg-light), var(--lg-inset-bg-dark));
     --lg-inset-bg-hover: light-dark(var(--lg-inset-bg-hover-light), var(--lg-inset-bg-hover-dark));
     --lg-inset-border: light-dark(var(--lg-inset-border-light), var(--lg-inset-border-dark));
@@ -235,6 +268,12 @@
 @supports (background: linear-gradient(in oklab, white, black)) {
   :root {
     --in-oklab: in oklab;
+  }
+}
+
+@media (min-resolution: 2dppx) {
+  :root {
+    --am-hairline: 0.5px;
   }
 }
 
@@ -396,21 +435,21 @@ body,
 .lg-body-stack {
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   pointer-events: none;
   z-index: 0;
 }
 
 .lg-body-shadow,
+.lg-body-glass,
 .lg-body-tint {
   position: absolute;
-  left: 0;
-  top: 0;
+  inset: 0;
+  border-radius: inherit;
   pointer-events: none;
 }
 
 .lg-body-glass {
-  position: absolute;
-  pointer-events: none;
   transform: translateZ(0);
 }
 
@@ -422,28 +461,31 @@ body,
   transform: scaleX(1.035) scaleY(0.955);
 }
 
-/* Directional -120° Fresnel specular rim for Tier-2 GPU frosted panels (matches SVG rim lighting) */
+/*
+ * Directional -120° Fresnel specular rim for Tier-2 GPU frosted panels.
+ * Uses native Skia analytic RRect box-shadow strokes + diagonal sheen instead of
+ * mask-composite: exclude, eliminating 45-degree corner Moiré/stair-stepping artifacts.
+ */
+.lg-body-tint.lg-frosted-rim {
+  box-shadow:
+    inset 0 0 0 var(--am-hairline) var(--lg-frosted-border),
+    inset 0 1px 0 0 var(--lg-frosted-top),
+    inset 1px 0 0 0 var(--lg-frosted-side),
+    inset 0 -1px 0 0 var(--lg-frosted-bottom);
+}
+
 .lg-frosted-rim::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1px;
   background: linear-gradient(
     145deg,
-    rgba(255, 255, 255, 0.34) 0%,
-    rgba(255, 255, 255, 0.1) 34%,
-    rgba(255, 255, 255, 0.04) 68%,
-    rgba(255, 255, 255, 0.18) 100%
+    var(--lg-sheen-start) 0%,
+    transparent 38%,
+    transparent 74%,
+    var(--lg-sheen-end) 100%
   );
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  mask-composite: exclude;
   pointer-events: none;
 }
 
@@ -463,7 +505,7 @@ body,
 
 /* Sheer readability tint + whisper-thin inner edge (lets SVG blue-channel specular rim dominate) */
 .lg-body-tint {
-  box-shadow: inset 0 0 0 0.5px var(--lg-inner-rim);
+  box-shadow: inset 0 0 0 var(--am-hairline) var(--lg-inner-rim);
   transition: background-color 200ms var(--ease-apple);
 }
 
@@ -622,10 +664,11 @@ dialog.am-dialog {
   border: 1px solid var(--border-subtle);
   border-radius: 20px;
   background: var(--bg-window);
+  background-clip: padding-box;
   color: var(--text-primary);
   box-shadow:
     0 32px 72px -16px rgba(0, 0, 0, 0.5),
-    0 0 0 0.5px var(--lg-inner-rim) inset;
+    0 0 0 var(--am-hairline) var(--lg-inner-rim) inset;
   max-width: min(92vw, 520px);
   width: 100%;
   margin: auto;
@@ -713,13 +756,14 @@ dialog.am-dialog::backdrop {
 /* Apple Music physical album cover 1px specular hairline border */
 .am-cover-hairline {
   position: relative;
+  transform: translateZ(0);
 }
 .am-cover-hairline::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 0.5px var(--lg-hairline-light);
+  box-shadow: inset 0 0 0 var(--am-hairline) var(--lg-hairline-light);
   pointer-events: none;
   z-index: 2;
 }
@@ -735,11 +779,11 @@ dialog.am-dialog::backdrop {
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .am-cover-hairline::after {
-    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 0 0 var(--am-hairline) rgba(255, 255, 255, 0.12);
   }
 }
 :root[data-theme="dark"] .am-cover-hairline::after {
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 var(--am-hairline) rgba(255, 255, 255, 0.12);
 }
 
 /* Apple Music edge-fade smooth marquee */

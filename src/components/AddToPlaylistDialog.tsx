@@ -72,10 +72,13 @@ export function AddToPlaylistDialog() {
             type="button"
             onClick={() => setTrack(null)}
             aria-label="关闭"
-            className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)]"
-            style={{ color: "var(--text-secondary)" }}
+            className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              color: "var(--text-secondary)",
+            }}
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
@@ -93,7 +96,7 @@ export function AddToPlaylistDialog() {
                 setTrack(null);
                 setLoginOpen(true);
               }}
-              className="px-4 py-2 rounded-lg text-[13px] font-semibold text-white"
+              className="am-pressable px-5 py-2 rounded-full text-[13px] font-semibold text-white cursor-pointer"
               style={{ backgroundColor: "var(--accent)" }}
             >
               前往登录
@@ -107,16 +110,18 @@ export function AddToPlaylistDialog() {
                 type="button"
                 disabled={submittingId !== null}
                 onClick={() => void handleSelect(pl.id, pl.name)}
-                className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors duration-150 text-left disabled:opacity-50"
+                className="w-full flex items-center gap-3 p-2 rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors duration-150 text-left disabled:opacity-50 cursor-pointer"
               >
                 {pl.coverImgUrl ? (
-                  <img
-                    src={resizeCover(pl.coverImgUrl, 96)}
-                    alt=""
-                    className="w-10 h-10 rounded-lg object-cover shrink-0 bg-[var(--bg-card)]"
-                  />
+                  <span className="am-cover-hairline block w-10 h-10 rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)]">
+                    <img
+                      src={resizeCover(pl.coverImgUrl, 96)}
+                      alt=""
+                      className="w-full h-full object-cover"
+                    />
+                  </span>
                 ) : (
-                  <div className="w-10 h-10 rounded-lg bg-[var(--bg-card)] flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-[7px] bg-[var(--bg-card)] flex items-center justify-center shrink-0">
                     <ListMusic className="w-4 h-4" />
                   </div>
                 )}
