@@ -110,7 +110,7 @@ export function AddToPlaylistDialog() {
                 type="button"
                 disabled={submittingId !== null}
                 onClick={() => void handleSelect(pl.id, pl.name)}
-                className="w-full flex items-center gap-3 p-2 rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors duration-150 text-left disabled:opacity-50 cursor-pointer"
+                className="w-full flex items-center gap-3 p-2 rounded-[14px] hover:bg-[var(--bg-hover)] transition-colors duration-150 text-left disabled:opacity-50 cursor-pointer"
               >
                 {pl.coverImgUrl ? (
                   <span className="am-cover-hairline block w-10 h-10 rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)]">

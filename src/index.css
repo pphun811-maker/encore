@@ -50,11 +50,11 @@
 
   /* Ultra-delicate edge hairline so clear glass reads cleanly even on pure white canvas */
   --lg-hairline-light: rgba(0, 0, 0, 0.065);
-  --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
-  --lg-frosted-border-light: rgba(255, 255, 255, 0.68);
-  --lg-frosted-top-light: rgba(255, 255, 255, 0.88);
-  --lg-frosted-side-light: rgba(255, 255, 255, 0.46);
-  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.28);
+  --lg-inner-rim-light: rgba(255, 255, 255, 0.18);
+  --lg-frosted-border-light: rgba(255, 255, 255, 0.20);
+  --lg-frosted-top-light: rgba(255, 255, 255, 0.34);
+  --lg-frosted-side-light: rgba(255, 255, 255, 0.16);
+  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.09);
   --lg-sheen-start-light: rgba(255, 255, 255, 0.26);
   --lg-sheen-end-light: rgba(255, 255, 255, 0.06);
 
@@ -108,11 +108,11 @@
   --lg-reduced-bg-dark: rgba(30, 30, 34, 0.96);
 
   --lg-hairline-dark: rgba(0, 0, 0, 0.42);
-  --lg-inner-rim-dark: rgba(255, 255, 255, 0.10);
-  --lg-frosted-border-dark: rgba(255, 255, 255, 0.11);
-  --lg-frosted-top-dark: rgba(255, 255, 255, 0.22);
-  --lg-frosted-side-dark: rgba(255, 255, 255, 0.09);
-  --lg-frosted-bottom-dark: rgba(255, 255, 255, 0.05);
+  --lg-inner-rim-dark: rgba(255, 255, 255, 0.06);
+  --lg-frosted-border-dark: rgba(255, 255, 255, 0.07);
+  --lg-frosted-top-dark: rgba(255, 255, 255, 0.12);
+  --lg-frosted-side-dark: rgba(255, 255, 255, 0.05);
+  --lg-frosted-bottom-dark: rgba(255, 255, 255, 0.03);
   --lg-sheen-start-dark: rgba(255, 255, 255, 0.055);
   --lg-sheen-end-dark: rgba(255, 255, 255, 0.02);
 
@@ -277,6 +277,8 @@
   }
 }
 
+/* Corners use the default circular-arc curve everywhere. */
+
 :root[data-theme="light"] {
   color-scheme: light;
   --lg-shadow-sidebar: var(--lg-shadow-sidebar-light);
@@ -425,7 +427,7 @@ body,
 }
 
 /* =========================================================================
- * Liquid Glass Surface Stack (powered by liquidglass.dev createGlass engine)
+ * Liquid Glass Surface Stack (GPU-only: native backdrop-filter + CSS rims)
  * ========================================================================= */
 .lg-host {
   position: relative;
@@ -436,21 +438,47 @@ body,
   position: absolute;
   inset: 0;
   border-radius: inherit;
+  corner-shape: inherit;
   pointer-events: none;
   z-index: 0;
 }
 
 .lg-body-shadow,
 .lg-body-glass,
+.lg-body-lens,
 .lg-body-tint {
   position: absolute;
   inset: 0;
   border-radius: inherit;
+  corner-shape: inherit;
   pointer-events: none;
 }
 
 .lg-body-glass {
   transform: translateZ(0);
+  backdrop-filter: var(--lg-blur, none);
+  -webkit-backdrop-filter: var(--lg-blur, none);
+}
+
+/*
+ * Edge-lens band. Its backdrop is the already-frosted glass layer, so the band only needs to
+ * brighten and saturate. The band is feathered by intersecting four plain linear gradients —
+ * no rounded-rect mask layers, so corners stay anti-aliased at any corner shape.
+ */
+.lg-body-lens {
+  transform: translateZ(0);
+  backdrop-filter: var(--lg-lens, none);
+  -webkit-backdrop-filter: var(--lg-lens, none);
+  mask-image:
+    linear-gradient(to bottom, #000 var(--lg-lens-width, 8px), transparent calc(var(--lg-lens-width, 8px) * 2.4)),
+    linear-gradient(to top, #000 var(--lg-lens-width, 8px), transparent calc(var(--lg-lens-width, 8px) * 2.4)),
+    linear-gradient(to right, #000 var(--lg-lens-width, 8px), transparent calc(var(--lg-lens-width, 8px) * 2.4)),
+    linear-gradient(to left, #000 var(--lg-lens-width, 8px), transparent calc(var(--lg-lens-width, 8px) * 2.4));
+  mask-composite: intersect;
+}
+
+.lg-host[data-lg-reduced="true"] .lg-body-lens {
+  display: none;
 }
 
 /* Pure GPU press-squish for compact Liquid Glass pills (zero per-frame PNG rebuilds) */
@@ -462,11 +490,23 @@ body,
 }
 
 /*
- * Directional -120° Fresnel specular rim for Tier-2 GPU frosted panels.
- * Uses native Skia analytic RRect box-shadow strokes + diagonal sheen instead of
- * mask-composite: exclude, eliminating 45-degree corner Moiré/stair-stepping artifacts.
+ * Directional -120° Fresnel specular rim (lit top / top-left, dim reflection opposite).
+ * Native Skia analytic box-shadow strokes: anti-aliased on every corner shape.
+ * Refract tier: crisp line + soft inner glow scaled by --lg-specular.
+ * Frosted tier: soft lines from the theme tokens, plus a diagonal sheen.
  */
-.lg-body-tint.lg-frosted-rim {
+.lg-host[data-lg-tier="refract"] .lg-body-tint {
+  box-shadow:
+    inset 0 0 0 var(--am-hairline) rgba(255, 255, 255, calc(0.015 + var(--lg-specular) * 0.04)),
+    inset 0 0 calc(var(--lg-specular) * 9px) calc(var(--lg-specular) * 1.5px)
+      rgba(255, 255, 255, calc(var(--lg-specular) * 0.08)),
+    inset 0 1px 0 0 rgba(255, 255, 255, calc(var(--lg-specular) * 0.26)),
+    inset 1px 0 0 0 rgba(255, 255, 255, calc(var(--lg-specular) * 0.14)),
+    inset 0 -1px 0 0 rgba(255, 255, 255, calc(var(--lg-specular) * 0.06)),
+    inset -1px 0 0 0 rgba(255, 255, 255, calc(var(--lg-specular) * 0.04));
+}
+
+.lg-host[data-lg-tier="frosted"] .lg-body-tint {
   box-shadow:
     inset 0 0 0 var(--am-hairline) var(--lg-frosted-border),
     inset 0 1px 0 0 var(--lg-frosted-top),
@@ -474,7 +514,7 @@ body,
     inset 0 -1px 0 0 var(--lg-frosted-bottom);
 }
 
-.lg-frosted-rim::after {
+.lg-host[data-lg-tier="frosted"] .lg-body-tint::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -503,10 +543,19 @@ body,
   box-shadow: var(--lg-shadow-pill);
 }
 
-/* Sheer readability tint + whisper-thin inner edge (lets SVG blue-channel specular rim dominate) */
+/* Sheer readability tint */
 .lg-body-tint {
-  box-shadow: inset 0 0 0 var(--am-hairline) var(--lg-inner-rim);
   transition: background-color 200ms var(--ease-apple);
+}
+
+.lg-host[data-lg-reduced="true"] .lg-body-tint {
+  box-shadow:
+    inset 0 0 0 var(--am-hairline) var(--lg-inner-rim),
+    inset 0 1px 0 0 var(--lg-frosted-top);
+}
+
+.lg-host[data-lg-reduced="true"] .lg-body-tint::after {
+  display: none;
 }
 
 .lg-tint-sidebar {
@@ -715,17 +764,30 @@ dialog.am-dialog::backdrop {
   );
 }
 
-.am-amll-lyrics [data-amll-role="translation"] {
-  margin-top: 0.45em;
-  transition: opacity 180ms var(--ease-apple);
+.am-amll-lyrics [data-amll-role="line-wrapper"] {
+  height: auto;
+  min-height: 0;
+  box-sizing: border-box;
+  padding-block: 16px;
+  gap: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.am-amll-lyrics [data-amll-role="translation"]:empty {
-  margin-top: 0;
+.am-amll-lyrics [data-amll-role="translation"],
+.am-amll-lyrics [data-amll-role="romanization"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.am-lyrics-mask[data-show-translation="false"] [data-amll-role="translation"] {
-  opacity: 0 !important;
+.am-amll-lyrics [data-amll-role="translation"]:empty,
+.am-amll-lyrics [data-amll-role="romanization"]:empty {
+  display: none;
+}
+
+.am-lyrics-mask[data-show-translation="false"] [data-amll-role="translation"],
+.am-lyrics-mask[data-show-translation="false"] [data-amll-role="romanization"] {
+  display: none !important;
 }
 
 .am-lyric-line {

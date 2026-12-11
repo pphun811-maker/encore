@@ -3,6 +3,7 @@ import {
   useId,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { resizeCover } from "../lib/format";
@@ -56,7 +57,7 @@ function buildSquircleNormalizedPath(radiusRatio: number): string {
 /**
  * 1:1 port of AMLL `react-full/Cover` 3D artwork stage:
  * - Continuous-curvature Squircle corners + 1px specular hairline
- * - Pause shrink (0.78) with hover wake-up (1.0 paused / 1.02 playing)
+ * - Full-size paused cover with a slight 1.02 hover lift while playing
  * - Magnetic cursor follow (±6px / ±4px) via damped springs
  * - Left/right 25% prev/next artwork peek with 6% opposite shift & ±2deg rotateY
  * - 3D directional swap with 0.16s exit opacity delay (eliminating 75% alpha flash-through)
@@ -99,7 +100,7 @@ export function CoverStage({
   const pendingDirRef = useRef<1 | -1>(1);
 
   // Spring refs for assembly (x, y, scale) and mainCover (edgeShift, edgeRotateY)
-  const asmStateRef = useRef({ x: 0, y: 0, scale: isPlaying ? 1 : 0.78 });
+  const asmStateRef = useRef({ x: 0, y: 0, scale: 1 });
   const edgeStateRef = useRef({ shift: 0, rotate: 0 });
   const springsRef = useRef<{
     x: SpringController;
@@ -158,7 +159,7 @@ export function CoverStage({
       { stiffness: 320, damping: 28, mass: 0.4 },
     );
     const sScale = createSpring(
-      isPlaying ? 1 : 0.78,
+      1,
       (v) => {
         asmStateRef.current.scale = v;
         paintAssembly();
@@ -203,9 +204,9 @@ export function CoverStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Pause shrink (0.78) + hover wake-up (1.0 paused / 1.02 playing)
+  // Keep the cover full-size while paused; only lift it slightly on hover during playback.
   useEffect(() => {
-    const targetScale = hovered ? (isPlaying ? 1.02 : 1) : isPlaying ? 1 : 0.78;
+    const targetScale = hovered && isPlaying ? 1.02 : 1;
     const s = springsRef.current?.scale;
     if (!s) return;
     if (reducedMotion.matches) {
@@ -396,12 +397,15 @@ export function CoverStage({
           <div
             aria-hidden="true"
             className="absolute inset-0 z-0 pointer-events-none transition-shadow duration-500"
-            style={{
-              borderRadius: `${Math.round(frameWidth * cornerRatio * 1.15)}px`,
-              boxShadow: isPlaying
-                ? "0 34px 76px -16px rgba(0,0,0,0.72)"
-                : "0 16px 36px -12px rgba(0,0,0,0.48)",
-            }}
+            style={
+              {
+                borderRadius: `${Math.round(frameWidth * cornerRatio * 1.6)}px`,
+                cornerShape: "round",
+                boxShadow: isPlaying
+                  ? "0 34px 76px -16px rgba(0,0,0,0.72)"
+                  : "0 16px 36px -12px rgba(0,0,0,0.48)",
+              } as CSSProperties
+            }
           />
 
           {/* Outgoing Cover (underneath incoming, opacity delayed 0.16s to eliminate alpha flash) */}

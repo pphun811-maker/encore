@@ -22,7 +22,6 @@ import { AmMarquee } from "./AmMarquee";
 import { AmSlider } from "./AmSlider";
 import {
   AmBackwardIcon,
-  AmCoverStageIcon,
   AmForwardIcon,
   AmHeartIcon,
   AmLyricsIcon,
@@ -92,6 +91,9 @@ export function LyricsOverlay() {
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
   const [stageMode, setStageMode] = useState<StageMode>("lyrics");
+  const [dockHovered, setDockHovered] = useState(false);
+  const [dockFocused, setDockFocused] = useState(false);
+  const dockOpen = dockHovered || dockFocused;
   const [detectedBpm, setDetectedBpm] = useState<number | null>(null);
   const [lyricWake, setLyricWake] = useState(false);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
@@ -358,22 +360,24 @@ export function LyricsOverlay() {
 
       {/* Main Apple Music Stage (Two-Column Lyrics/Queue or Centered Pure Cover Stage) */}
       <div
-        className={`relative z-10 flex-1 min-h-0 w-full pb-6 flex items-center ${
-          isArtworkOnly ? "justify-center" : ""
+        className={`relative z-10 flex-1 min-h-0 w-full pb-6 grid items-center ${
+          isArtworkOnly
+            ? "grid-cols-1"
+            : "grid-cols-2 max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]"
         }`}
         style={{
-          paddingLeft: "clamp(64px, 10.5vh, 92px)",
-          paddingRight: "clamp(64px, 10.5vh, 92px)",
-          columnGap: isArtworkOnly ? undefined : "clamp(48px, 4vw, 72px)",
+          paddingLeft: "clamp(32px, 5vw, 96px)",
+          paddingRight: "clamp(32px, 5vw, 96px)",
+          columnGap: isArtworkOnly ? undefined : "clamp(24px, 3vw, 56px)",
         }}
       >
         {/* Left: Artwork Stage & Native Apple Music Player Controls */}
         <div
-          className="shrink-0 flex flex-col transition-[width] duration-400"
+          className="shrink-0 justify-self-center flex flex-col transition-[width] duration-400"
           style={{
             width: isArtworkOnly
-              ? "clamp(360px, 47vh, 424px)"
-              : "clamp(344px, 44vh, 404px)",
+              ? "min(clamp(360px, 47vh, 424px), calc(100vw - 64px))"
+              : "min(clamp(344px, 44vh, 404px), calc(100vw - 64px))",
             transitionTimingFunction: "var(--ease-apple)",
           }}
         >
@@ -624,7 +628,7 @@ export function LyricsOverlay() {
         {/* Right Panel: AMLL Spring-Physics Word-by-Word Lyrics */}
         {stageMode === "lyrics" && (
           <div
-            className="relative flex-1 min-w-0 h-full flex justify-center"
+            className="relative min-w-0 w-full h-full flex justify-center"
             onWheel={() => {
               if (!isPlaying) wakeLyrics(2500);
             }}
@@ -656,7 +660,7 @@ export function LyricsOverlay() {
                   style={
                     {
                       "--amll-lp-color": "#ffffff",
-                      "--amll-lp-font-size": "clamp(24px, 2.35vw, 33px)",
+                      "--amll-lp-font-size": "27px",
                       "--amll-lp-hover-bg-color": "rgba(255, 255, 255, 0.08)",
                       "--amll-lp-line-padding-x": "0.65em",
                     } as CSSProperties
@@ -679,7 +683,7 @@ export function LyricsOverlay() {
 
         {/* Right Panel: Embedded Immersive Up Next Queue */}
         {stageMode === "queue" && (
-          <div className="flex-1 min-w-0 h-[82%] max-h-[620px] flex flex-col">
+          <div className="min-w-0 w-full h-[82%] max-h-[620px] flex flex-col justify-self-center">
             <div className="flex items-baseline justify-between px-3 pb-3 border-b border-white/12 shrink-0">
               <h2 className="text-[19px] font-bold tracking-[-0.02em] text-white">
                 待播清单
@@ -698,13 +702,13 @@ export function LyricsOverlay() {
                     ref={isCur ? activeQueueRowRef : undefined}
                     aria-current={isCur ? "true" : undefined}
                     onClick={() => (isCur ? togglePlay() : selectQueueIndex(idx))}
-                    className={`am-pressable group w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-colors duration-150 ${
+                    className={`am-pressable group w-full flex items-center gap-3 px-3 py-2.5 rounded-[18px] text-left cursor-pointer transition-colors duration-150 ${
                       isCur
                         ? "bg-white/16 border border-white/15"
                         : "hover:bg-white/10"
                     }`}
                   >
-                    <div className="am-cover-hairline relative w-11 h-11 rounded-[8px] overflow-hidden shrink-0 bg-white/10">
+                    <div className="am-cover-hairline relative w-11 h-11 rounded-[12px] overflow-hidden shrink-0 bg-white/10">
                       <img
                         src={resizeCover(item.album.picUrl, 120)}
                         alt=""
@@ -740,13 +744,48 @@ export function LyricsOverlay() {
       </div>
 
       {/* Bottom Apple Music Immersive Mode Dock (Lyrics / Queue / Pure Cover / Translation) */}
-      <div className="relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0">
-        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.11] border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.35)]">
+      <div className="relative z-10 h-14 shrink-0">
+        <div
+          className={`fixed z-[60] bottom-2 left-1/2 -translate-x-1/2 flex items-center justify-center ${
+            dockOpen ? "w-max h-10" : "w-[72px] h-6"
+          }`}
+          onMouseEnter={() => setDockHovered(true)}
+          onMouseLeave={() => setDockHovered(false)}
+          onFocusCapture={() => setDockFocused(true)}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setDockFocused(false);
+            }
+          }}
+        >
           <button
             type="button"
-            onClick={() => setStageMode("lyrics")}
-            title="歌词视图"
-            aria-label="歌词视图"
+            aria-label={dockOpen ? "底部控制栏已展开" : "显示底部控制栏"}
+            aria-expanded={dockOpen}
+            title="悬停以显示底部控制栏"
+            onFocus={() => setDockFocused(true)}
+            className={`group absolute left-1/2 -translate-x-1/2 w-[72px] h-6 flex items-center justify-center cursor-pointer rounded-full transition-opacity duration-200 ${
+              dockOpen ? "opacity-0 pointer-events-none" : "opacity-100"
+            }`}
+          >
+            <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 transition-all duration-200" />
+          </button>
+          <div
+            aria-hidden={!dockOpen}
+            className={`transition-[opacity,transform] duration-200 ease-out ${
+              dockOpen
+                ? "relative opacity-100 scale-100 visible"
+                : "absolute left-1/2 bottom-0 -translate-x-1/2 opacity-0 scale-95 invisible pointer-events-none"
+            }`}
+          >
+          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.11] border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.35)]">
+          <button
+            type="button"
+              onClick={() =>
+                setStageMode((mode) => mode === "lyrics" ? "artwork" : "lyrics")
+              }
+              title={stageMode === "lyrics" ? "隐藏歌词" : "显示歌词"}
+              aria-label="歌词"
             aria-pressed={stageMode === "lyrics"}
             className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
               stageMode === "lyrics"
@@ -760,9 +799,11 @@ export function LyricsOverlay() {
 
           <button
             type="button"
-            onClick={() => setStageMode("queue")}
-            title="待播清单"
-            aria-label="待播清单"
+              onClick={() =>
+                setStageMode((mode) => mode === "queue" ? "artwork" : "queue")
+              }
+              title={stageMode === "queue" ? "隐藏待播清单" : "显示待播清单"}
+              aria-label="待播清单"
             aria-pressed={stageMode === "queue"}
             className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
               stageMode === "queue"
@@ -772,22 +813,6 @@ export function LyricsOverlay() {
           >
             <AmQueueIcon className="w-4 h-4" />
             <span>待播</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStageMode("artwork")}
-            title="纯唱片舞台"
-            aria-label="纯唱片舞台"
-            aria-pressed={stageMode === "artwork"}
-            className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
-              stageMode === "artwork"
-                ? "bg-white/24 text-white"
-                : "text-white/62 hover:text-white hover:bg-white/10"
-            }`}
-          >
-            <AmCoverStageIcon className="w-4 h-4" />
-            <span>唱片</span>
           </button>
 
           <div
@@ -817,6 +842,8 @@ export function LyricsOverlay() {
               译
             </button>
           )}
+          </div>
+        </div>
         </div>
       </div>
     </div>

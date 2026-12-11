@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type WheelEvent } from "react";
+import { useState, type CSSProperties, type MouseEvent, type WheelEvent } from "react";
 import { Loader2, Maximize2, ThumbsDown } from "lucide-react";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { formatSeconds, resizeCover } from "../lib/format";
@@ -45,7 +45,7 @@ function PlayerScrubber({
   const remaining = Math.max(0, (duration || 0) - displayTime);
 
   return (
-    <div className="w-full flex items-center gap-2 mt-1">
+    <div className="w-full flex items-center gap-2">
       <span
         className="text-[10px] font-medium tabular-nums w-8 text-right shrink-0 opacity-80 leading-none"
         style={{ color: "var(--text-tertiary)" }}
@@ -161,8 +161,14 @@ export function PlayerBar() {
         radius={24}
         reducedTransparency={reducedTransparency}
         className="w-full"
+        style={
+          {
+            borderRadius: "var(--player-radius)",
+            "--player-radius": "24px",
+          } as CSSProperties
+        }
       >
-        <div className="h-[80px] px-3.5 flex items-center justify-between gap-3.5">
+        <div className="h-[66px] px-3.5 flex items-center justify-between gap-3.5">
           {/* LEFT: Native Apple Music 5-Button Transport Cluster */}
           <div className="flex items-center gap-1 shrink-0">
             {fmMode ? (
@@ -285,37 +291,31 @@ export function PlayerBar() {
             )}
           </div>
 
-          {/* CENTER: Iconic Apple Music Now Playing LCD Capsule (zero nested backdrop-filter) */}
-          <div
-            className="flex-1 min-w-[260px] max-w-[504px] h-[64px] rounded-[16px] px-2.5 flex items-center gap-3 overflow-hidden"
-            style={{
-              backgroundColor: "var(--lg-inset-bg)",
-              border: "1px solid var(--lg-inset-border)",
-            }}
-          >
+          {/* CENTER: Song Info (single glass layer — no nested capsule) */}
+          <div className="flex-1 min-w-[260px] max-w-[504px] px-2.5 flex items-center gap-3">
             {track ? (
               <>
                 <button
                   type="button"
                   onClick={toggleLyrics}
                   aria-label="展开全屏歌词"
-                  className="am-pressable am-cover-hairline group relative w-[48px] h-[48px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
+                  className="am-pressable am-cover-hairline group relative w-[50px] h-[50px] rounded-[10px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                 >
-                  <img
-                    key={track.id}
-                    src={resizeCover(track.album.picUrl, 160)}
-                    alt={track.name}
-                    className="am-cover-fade w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                  <div className="absolute inset-0 bg-black/42 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center z-10">
-                    <Maximize2 className="w-3.5 h-3.5 text-white" />
-                  </div>
-                </button>
+                    <img
+                      key={track.id}
+                      src={resizeCover(track.album.picUrl, 160)}
+                      alt={track.name}
+                      className="am-cover-fade w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-black/42 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center z-10">
+                      <Maximize2 className="w-3.5 h-3.5 text-white" />
+                    </div>
+                  </button>
 
-                <div className="flex-1 min-w-0 flex flex-col justify-center pr-0.5">
-                  {/* Top Info Row: Marquee Title & Artist + Inline Audio Quality Popover + Heart + More */}
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div className="min-w-0 flex-1">
+                  {/* Track name + artist as one unit with the scrubber right under them */}
+                  <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={toggleLyrics}
@@ -379,20 +379,18 @@ export function PlayerBar() {
                         <AmMoreIcon className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    </div>
+                    <PlayerScrubber
+                      disabled={false}
+                      resetKey={track.id}
+                      buffering={isBuffering && isPlaying}
+                    />
                   </div>
-
-                  {/* Integrated Apple Music Capsule Scrubber */}
-                  <PlayerScrubber
-                    disabled={false}
-                    resetKey={track.id}
-                    buffering={isBuffering && isPlaying}
-                  />
-                </div>
               </>
             ) : (
               <div className="w-full flex items-center justify-center gap-2.5">
                 <div
-                  className="w-8 h-8 rounded-[8px] shrink-0 flex items-center justify-center"
+                  className="w-8 h-8 rounded-[16px] shrink-0 flex items-center justify-center"
                   style={{
                     backgroundColor: "var(--lg-inset-bg-hover)",
                     color: "var(--text-tertiary)",

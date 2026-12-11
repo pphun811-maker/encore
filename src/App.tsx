@@ -304,7 +304,7 @@ export function App() {
           <main
             ref={mainScrollRef}
             onScroll={handleMainScroll}
-            className="h-full w-full overflow-y-auto am-scroll am-main-scroll pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
+            className="h-full w-full overflow-y-auto am-scroll am-main-scroll pt-[58px] pb-[112px] scroll-pt-[64px] scroll-pb-[112px]"
           >
             <div key={routeKey} className="am-route-stage min-h-full">
               {route.kind === "discover" && <DiscoverView />}

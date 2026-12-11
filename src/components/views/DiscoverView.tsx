@@ -105,7 +105,7 @@ function PlaylistShelfCard({
       }}
       className="group w-[184px] shrink-0 snap-start text-left cursor-pointer"
     >
-      <div className="am-cover-hairline relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.36)] mb-2.5">
+      <div className="am-cover-hairline relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.36)] mb-2.5">
         <img
           src={resizeCover(playlist.coverImgUrl, 400)}
           alt={playlist.name}
@@ -202,7 +202,7 @@ export function DiscoverView() {
     return (
       <div className="max-w-[640px] mx-auto pt-24 px-6 text-center">
         <div
-          className="w-[68px] h-[68px] rounded-[18px] mx-auto mb-6 flex items-center justify-center"
+          className="w-[68px] h-[68px] rounded-[20px] mx-auto mb-6 flex items-center justify-center"
           style={{
             background:
               "linear-gradient(150deg, #ff546b 0%, #fa233b 62%, #d8162d 100%)",
@@ -283,7 +283,7 @@ export function DiscoverView() {
           {/* Daily Recommendation Showcase Card */}
           <div
             onClick={() => setRoute({ kind: "daily" })}
-            className="group relative h-[228px] rounded-[16px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
+            className="group relative h-[228px] rounded-[20px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
             style={{ backgroundColor: "var(--bg-card)" }}
           >
             {dailyCover && (
@@ -337,7 +337,7 @@ export function DiscoverView() {
               setRoute({ kind: "fm" });
               void startPersonalFm();
             }}
-            className="group relative h-[228px] rounded-[16px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
+            className="group relative h-[228px] rounded-[20px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
             style={{
               background:
                 "linear-gradient(135deg, #272730 0%, #17171d 52%, #4a1929 100%)",
@@ -430,7 +430,7 @@ export function DiscoverView() {
                       trackIndex: idx,
                     });
                   }}
-                  className={`group flex items-center gap-3 p-2 rounded-[12px] transition-colors duration-150 ${
+                  className={`group flex items-center gap-3 p-2 rounded-[16px] transition-colors duration-150 ${
                     isCurrent
                       ? "bg-[var(--bg-active)]"
                       : "hover:bg-[var(--bg-hover)]"
@@ -444,7 +444,7 @@ export function DiscoverView() {
                         ? `暂停 ${track.name}`
                         : `播放 ${track.name}`
                     }
-                    className="am-pressable am-cover-hairline relative w-[52px] h-[52px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
+                    className="am-pressable am-cover-hairline relative w-[52px] h-[52px] rounded-[12px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                   >
                     <img
                       src={resizeCover(track.album.picUrl, 120)}

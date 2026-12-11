@@ -150,7 +150,7 @@ export function DynamicBgTrigger({
             ref={popRef}
             role="dialog"
             aria-label="动态背景设置"
-            className="am-menu-pop fixed z-[70] w-[340px] rounded-[18px] p-3.5 space-y-3.5 select-none text-white"
+            className="am-menu-pop fixed z-[70] w-[340px] rounded-[20px] p-3.5 space-y-3.5 select-none text-white"
             style={{
               left: `${pos.left}px`,
               bottom: `${pos.bottom}px`,
@@ -187,7 +187,7 @@ export function DynamicBgTrigger({
                 <div className="text-[11.5px] font-medium text-white/60">
                   样式
                 </div>
-                <div className="grid grid-cols-5 gap-1 p-0.5 rounded-[10px] bg-white/[0.08]">
+                <div className="grid grid-cols-5 gap-1 p-0.5 rounded-[14px] bg-white/[0.08]">
                   {BG_STYLES.map((s) => {
                     const active = dynamicBgStyle === s;
                     return (
@@ -198,7 +198,7 @@ export function DynamicBgTrigger({
                         onClick={() =>
                           void updateSettings({ dynamicBgStyle: s })
                         }
-                        className={`py-1.5 rounded-[8px] text-[11.5px] font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
+                        className={`py-1.5 rounded-[12px] text-[11.5px] font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
                           active
                             ? "bg-white/24 text-white shadow-sm"
                             : "text-white/62 hover:text-white hover:bg-white/[0.08]"
@@ -251,7 +251,7 @@ export function DynamicBgTrigger({
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[10px] bg-white/[0.08]">
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[14px] bg-white/[0.08]">
                   {BG_SPEEDS.map((sp) => {
                     const active = !dynamicBgBpmSync && dynamicBgSpeed === sp;
                     return (
@@ -263,7 +263,7 @@ export function DynamicBgTrigger({
                         onClick={() =>
                           void updateSettings({ dynamicBgSpeed: sp })
                         }
-                        className={`py-1.5 rounded-[8px] text-[12px] font-semibold transition-colors duration-150 ${
+                        className={`py-1.5 rounded-[12px] text-[12px] font-semibold transition-colors duration-150 ${
                           dynamicBgBpmSync
                             ? "cursor-not-allowed text-white/50"
                             : active

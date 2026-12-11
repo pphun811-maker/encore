@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 19:44 +08:00
-Updated-by: Antigravity (Gemini 4 Neon)
+Updated: 2026-12-12 07:28 +11:00
+Updated-by: Codex (GPT-6 Luna)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -64,6 +64,15 @@ Updated-by: Antigravity (Gemini 4 Neon)
   - 圆角抗锯齿与弧度统一（`src/App.tsx`、`src/index.css`、`src/components/LiquidGlass.tsx`、`src/lib/liquid-glass.js`、`src/components/CoverStage.tsx` 及各弹窗/面板/视图）：Tier-1 关闭冗余 `clip-path` 双重裁剪（消除 `-0.333px` 亚像素切角）、`mapScale` 改为 `0` 并 2× 超采样 + `smoothstep` 边缘 AA；Tier-2 `.lg-frosted-rim` 用原生 Skia 解析圆角多向 `inset box-shadow` + 斜向高光替代 `mask-composite: exclude`（消除 45° 圆角锯齿）；引入 DPI 自适应 `--am-hairline`（1×–1.75× 用 `1px`，≥2× 用 `0.5px`）；窗口 `1px` 描边提升为顶层 `z-[100]` 独立覆盖层并加 `background-clip: padding-box`；`CoverStage` 改用同路径 SVG squircle 描边消除圆形 `rounded-[16px]` 与超椭圆裁剪冲突；全站对齐同心圆角层级（侧栏 `20px→10px→6px`、底栏 `24px→16px→8px`、待播清单 `20px→10px`、右键/音质菜单 `16px→10px`、登录/收藏弹窗统一圆形关闭钮与胶囊主按钮、各页 Hero 封面统一 `14px`/`16px`）。
   - 收起态导航胶囊与顶栏滚动胶囊居中（`src/components/Sidebar.tsx`、`src/components/TitleBar.tsx`）：侧栏收起为 `112×34` 胶囊时切换 `LiquidGlass` 为 `variant="pill"`、`radius={999}`、`pressSquish`，与旁侧前进/后退与窗口控制胶囊统一为 Tier-1 液态玻璃折射；顶栏滚动显现的上下文胶囊改为外层 `absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2` 绝对居中（内层保留 `am-menu-pop` 并按收起/展开态限制最大宽度防碰撞），消除左右按钮区宽度不对称导致的偏移。
 
+- **本轮播放器渲染与沉浸页交互修复**：`src/components/LiquidGlass.tsx` 移除 Chromium 无 GPU 加速的 SVG `feDisplacementMap` 折射，改为原生 `backdrop-filter` 模糊、边缘渐变透镜带与高光，玻璃滚动合成从多次 GPU↔CPU 同步改为纯 GPU；此前该文件未提交的 SVG 生命周期/几何同步优化被整体 GPU-only 实现取代。`src/index.css` 通过 `corner-shape: superellipse(2.5)` 统一全站连续曲率，胶囊/圆形控件保留圆形；AMLL 歌词字号定为 27px，翻译关闭时行盒为 64px、开启时为 80px，并缩小主歌词行间距。`LyricsOverlay.tsx` 移除“唱片”按钮；歌词与待播分别可开关，再次关闭两者时回到无右侧面板的居中封面舞台。
+- **沉浸页布局、圆角与底部 Dock 微调**：`LyricsOverlay.tsx` 将主体改为对称 Grid 列布局，左侧播放器左右留白一致且随窗口增大；底部 Dock 默认收起为与顶部相同高度的细横条，悬停或键盘聚焦时展开并增高底栏，让主体随可用空间收缩，失焦/离开后收起；`src/index.css` 将连续曲率从视觉偏方的 `superellipse(4)` 调整为更圆润的 `superellipse(2.5)`；`PlayerBar.tsx` 增大主页底栏及内部控件圆角，弱化玻璃白边，`CoverStage.tsx` 暂停时保持封面原尺寸并减弱阴影。
+- **第二轮播放器视觉与歌词布局修复**：`PlayerBar.tsx` 将主页播放器外圆角改为响应式 `40–46px`，内层胶囊按外层半径扣除垂直留白计算圆角；`LyricsOverlay.tsx` 保持底部占位恒为 56px，Dock 改为底部定点覆盖层，仅横条附近约 `72×24px` 区域触发，展开后替换横条并渐入，不再挤压主体；宽度不超过 760px 时改为上下排列并限制播放器宽度，避免播放器侵入歌词列；`src/index.css` 翻译关闭时将翻译节点设为不参与布局，行盒改为 `height:auto`/最小高度以容纳换行，歌词字号按视口缩放。
+- **歌词间距最终方案（Apple Music 式）**：阅读 `@applemusic-like-lyrics/core`（哈希类名版）确认其按 ResizeObserver 实测每行高度做前缀和排版，因此移除行盒上的 `min-height: 64px/80px` 双档固定高度（正是翻译开关间距不恢复的根因），行盒完全按内容定高；上下内边距各 12px 构成恒定 24px 句间隙，翻译开关、换行都不改变该间隙；翻译关闭时 `display:none`、空翻译节点同样隐藏；`--amll-lp-font-size` 固定 27px（撤销上一轮按视口缩放的 clamp），窄屏只换行不缩字。
+- **封面阴影角、句间隙与日文罗马音修复**：`CoverStage.tsx` 将底部阴影层圆角从 `cornerRatio×1.15`（约 20px，小于封面 squircle 角跨度约 26.8px）增大到 `×1.6` 并显式 `corner-shape: round`，避免全局 `superellipse(2.5)` 把阴影角拉方后从封面底部两角戳出（用户看到的“透明角”）；`src/index.css` 歌词行盒上下内边距增至 16px（句间隙 24→32px）；AMLL 每行除翻译子行外还有独立罗马音子行（`data-amll-role="romanization"`），关闭翻译时现在与翻译一起隐藏、空节点同样隐藏，修复日文歌关闭翻译后间距不恢复。
+- **连续曲率尝试后按用户要求还原**：曾恢复全局 `corner-shape: superellipse(2.5)` 并把玻璃 crisp 描边从 box-shadow 环改为 tint 上的真实 border（border 跟随 corner-shape），用户看后决定改回。已完全还原：`src/index.css` 删除全局 corner-shape 块（全站默认圆弧）、恢复 `--lg-shadow-*` 六个令牌中的 `0 0 0 var(--am-hairline)` 描边分量、移除 tint 的 border 与 `--lg-hairline` 令牌。全站圆角数值（本轮加大的侧栏 24px、底栏 24px 等）保持不变。
+- **此前一轮的圆角数值加大（仍生效）**：`LiquidGlass.tsx` 预设 sidebar 24、dock 28、drawer 24、menu 18，`Sidebar.tsx` 显式 radius 24；全站 tsx 小组件圆角统一加大（播放列表封面 10、导航行 14、卡片 18/20 等）。
+- **主页播放器重新排版**：`PlayerBar.tsx` 去掉歌曲信息区的内层液态玻璃背景（Now Playing 胶囊），只保留外层一层玻璃；歌名+歌手作为一个整体垂直居中；底栏高度 88→66px（约原来的 75%），外圆角回归 24px 与其他玻璃表面一致（放弃整端胶囊形）；`App.tsx` 主内容底部留白同步 134→112px。最终布局：左侧封面放大到 50px（上下距玻璃边缘各 8px，接近顶边，圆角 10px）；封面右侧一列 = 歌名/歌手（+音质/喜欢/更多徽标）在上、进度条在其正下方（0:06/滑块/-3:08），右侧功能区只有音量+沉浸歌词+待播清单。
+
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
 - `cargo check --manifest-path src-tauri/Cargo.toml` 通过。
@@ -117,7 +126,18 @@ Updated-by: Antigravity (Gemini 4 Neon)
   - 浏览器开发预览（`?preview=1`，1280×800）实测：待播清单在非播放器界面（发现页）展开后 `.lg-body-glass` 全尺寸生效，背后卡片与文字平滑毛玻璃虚化；设置内开启「降低液态玻璃透明度」再关闭后，侧栏、顶栏胶囊、底栏 Dock 与待播清单全部完整恢复液态玻璃折射/模糊与方向高光；收起侧栏后「导航」胶囊切至 Tier-1 折射液态玻璃并正常折射下方卡片；顶栏滚动胶囊在侧栏收起（中心 `640.00px` vs header `640px`）与展开（中心 `772.00px` vs header `772px`）下误差均 `<0.01px`、完全居中；控制台零报错。
   - **本轮 Release 独立 exe 构建**：`pnpm tauri build --no-bundle` 成功（2m17s），产物 `src-tauri/target/release/encore.exe`，7,491,584 字节，SHA256 `358C2E6D0E64FF2BA0AA75F01CB0D2CC6E6FBB4BC3A3609354C4C90951F6AD70`；未生成安装包。
 
+- **本轮 UI 复验**：`pnpm build`（`tsc && vite build`）通过；Vite 报主 JS chunk 超过 500 kB 提示。`git diff --check` 通过。开发预览 1440×900 滚动采样 2.2s：旧 SVG 折射帧间隔中位数 24.4/30.2ms，改后 6.1/6.1ms、p90 6.2ms，`svg filter` 数量由 3 降至 0。1280×800、1440×900、1920×1080 歌词行盒均为 64px、字号均为 27px；沉浸页歌词开关/待播切换及再次关闭回封面舞台均正常；浏览器确认 `corner-shape: squircle` 支持。
+
+- **Dock 与圆角复验**：本轮 `pnpm build`（`tsc && vite build`）通过；1440×900 预览中，底部横条悬停时 Dock 控件显示且可移动指针进入控件区，移开指针后 Dock 隐藏；键盘聚焦也会展开。隐藏时顶部与底部预留区各 56px，展开时底栏增至 96px 并压缩主体区域。截图确认隐藏态上下间距对称、底部横条与顶部样式协调；全站角形由指数 4 降至 2.5。Vite 仍提示主 JS chunk 超过 500 kB。
+- **第二轮播放器与歌词修复复验**：`pnpm build` 与 `git diff --check` 通过（Vite 保留主 JS chunk 大于 500 kB 提示）；1440×900 预览确认外角加大、Dock 只在横条附近触发、展开 Dock 替换横条并保持主体位置；520×900 预览切为上下排列后不再横向重叠，歌词与翻译换行时行与行之间未重叠，关闭翻译后翻译文本从可访问树消失。
+- **歌词间距复验**：`pnpm build` 通过。1026×830 预览实测：翻译开启时行盒 77px、关闭时恢复 56px，两种状态下句间隙均为 24px，关闭后可见翻译数为 0；340×900 极窄预览字号仍为 27px，换行后行盒增高至约 109px、句间隙仍为 24px。
+- **封面阴影角与日文罗马音复验**：`pnpm build` 通过。阴影层圆角 28px、`corner-shape` 计算值为 `superellipse(1)`（即普通圆弧）；句间隙升至 32px（翻译开 85px/关 64px 行盒）。向罗马音子行注入文本模拟日文歌：翻译开时翻译与罗马音均显示（行盒 105px），关闭后两者 `display:none`、行盒恢复 64px。
+- **圆角全站复验**：`pnpm build` 通过。预览实测：侧栏玻璃主机、阴影层、tint 层圆角全部 24px 且计算角形一致（`superellipse(1)`，即默认圆弧）——阴影描边与玻璃边缘不再错开；底栏玻璃 88px 高、圆角 44px（整端胶囊），Now Playing 胶囊 72px、圆角 36px；主内容底部留白 134px 与底栏增高同步；已截图存档（`call_00_…edd40f96.png`）。
+- **主页播放器排版复验**：`pnpm build` 通过。预览实测：底栏 66px 高、圆角 24px；歌曲信息容器透明无边框；封面 50px，距玻璃上下缘各 8px（接近顶边）；进度条位于封面右侧、歌名/歌手正下方（x=592、y=795），音量控件在进度条右侧；截图存档 `call_00_…1ce879fe.png`。
+- **连续曲率还原复验**：`pnpm build` 与 `git diff --check` 通过。预览实测：侧栏玻璃主机/tint/阴影层角形全部回到 `superellipse(1)`（默认圆弧）@ 24px，tint 无 border，阴影层 box-shadow 恢复含 crisp 描边环；圆角数值保持不变。
+
 ## 未验证 / 待确认
+- 本轮的 ≤760px 上下重排与窄屏歌词只在开发预览中检查，尚未在真实小尺寸 Windows WebView2 窗口复测；未重新构建 Release exe，也未在独立 Encore 窗口复测不同 GPU/显示缩放下的帧率与圆角。
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
 - 未验证多声道 m4a、带复杂 MP4 加密的异常文件、网络盘/移动硬盘断连后的重新扫描行为。
 - 退出或托盘退出时，`beforeunload` 的异步上报是否来得及完成，尚未验证。
@@ -135,6 +155,7 @@ Updated-by: Antigravity (Gemini 4 Neon)
 - **目录迁名后的首次编译提示**：本地目录由 `E:\music-lite` 改为 `E:\encore` 后，`src-tauri/target` 缓存中保留旧绝对路径，下次首次运行 `cargo` 或 `pnpm tauri build --no-bundle` 可能触发一次全量重编（约 2 分钟），之后恢复增量编译。
 - **旧线程“网易云完全不上报”结论已过时**：当前代码已有 `ncm_report_play` → `/api/feedback/weblog` 的 `startplay`/`play` 日志（`src-tauri/src/lib.rs:410`、`src-tauri/src/ncm/mod.rs:1059`、`src/hooks/useAudioEngine.ts:64`），切歌、播完和 `beforeunload` 时按实际有效播放秒数上报，本地歌曲跳过。后续排查不要沿用 `E:\music-lite` 旧会话的旧结论。
 - **上报来源字段未按页面类型传入**：`resolvePlaySource` 只区分私人 FM 与歌单；专辑、艺人、每日推荐等入口调用 `playTrackList` 时没有传来源，统一上报 `source="list"`、`sourceId=歌曲 ID`。后端虽支持 `album`/`dailySongRecommend`，前端从未发送，可能影响网易云的来源归类。
+- **不要再给玻璃描边用 box-shadow 环**：Chromium 的 box-shadow 按默认圆弧曲线绘制，不跟随 `corner-shape`；若未来再启用连续曲率，crisp 外描边必须用真实 border（border 跟随 corner-shape），否则描边会在角尖处与玻璃边缘错开约 1px，重现“透明角”件影（封面阴影角、侧栏顶部角都曾由此引起）。封面阴影层需要贴合 squircle 裁剪时，显式 `corner-shape: round` 且圆角半径不小于裁剪角跨度。当前全站为默认圆弧圆角（用户最终选择）。
 - **打包与发布约定**：每次收工后直接提交并推送至 GitHub，但用户不需要 NSIS/MSI，也不需要 GitHub Release；后续独立 exe 只运行 `pnpm tauri build --no-bundle`。
 
 ## 下一步

@@ -124,7 +124,7 @@ export function TrackContextMenu() {
     : track.artists.filter((a) => a.id > 0);
 
   const itemClass =
-    "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[10px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";
+    "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[14px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";
 
   const handlePlayNow = () => {
     if (queueIndex !== undefined) {
@@ -173,7 +173,7 @@ export function TrackContextMenu() {
             <img
               src={resizeCover(track.album.picUrl, 80)}
               alt=""
-              className="w-8 h-8 rounded-[6px] object-cover shrink-0 bg-[var(--bg-card)] shadow-sm"
+              className="w-8 h-8 rounded-[10px] object-cover shrink-0 bg-[var(--bg-card)] shadow-sm"
             />
             <div className="min-w-0 flex-1">
               <div className="text-[12.5px] font-semibold truncate leading-tight">

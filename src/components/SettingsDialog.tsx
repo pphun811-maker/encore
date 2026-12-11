@@ -181,7 +181,7 @@ export function SettingsDialog() {
             </h2>
             {user ? (
               <div
-                className="flex items-center justify-between gap-3 px-4 py-3 rounded-[14px]"
+                className="flex items-center justify-between gap-3 px-4 py-3 rounded-[18px]"
                 style={{
                   backgroundColor: "var(--bg-card)",
                   border: "1px solid var(--border-subtle)",
@@ -240,7 +240,7 @@ export function SettingsDialog() {
             </h2>
             {user ? (
               <div
-                className="rounded-[14px] overflow-hidden"
+                className="rounded-[18px] overflow-hidden"
                 style={{
                   backgroundColor: "var(--bg-card)",
                   border: "1px solid var(--border-subtle)",
@@ -336,7 +336,7 @@ export function SettingsDialog() {
               </div>
             ) : (
               <div
-                className="px-4 py-3 rounded-[14px] text-[12.5px]"
+                className="px-4 py-3 rounded-[18px] text-[12.5px]"
                 style={{
                   backgroundColor: "var(--bg-card)",
                   border: "1px solid var(--border-subtle)",
@@ -357,7 +357,7 @@ export function SettingsDialog() {
               外观与玻璃质感
             </h2>
             <div
-              className="rounded-[14px] overflow-hidden"
+              className="rounded-[18px] overflow-hidden"
               style={{
                 backgroundColor: "var(--bg-card)",
                 border: "1px solid var(--border-subtle)",
@@ -366,7 +366,7 @@ export function SettingsDialog() {
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <span className="text-[13.5px] font-medium">外观主题</span>
                 <div
-                  className="inline-grid grid-cols-3 p-0.5 rounded-[10px] w-[228px]"
+                  className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[228px]"
                   style={{ backgroundColor: "var(--bg-input)" }}
                 >
                   {(
@@ -380,7 +380,7 @@ export function SettingsDialog() {
                       key={opt.value}
                       type="button"
                       onClick={() => void updateSettings({ theme: opt.value })}
-                      className={`py-1 text-[12.5px] font-medium rounded-[8px] transition-colors duration-150 cursor-pointer ${
+                      className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
                         settings.theme === opt.value
                           ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -452,7 +452,7 @@ export function SettingsDialog() {
                   <div className="px-4 py-3 space-y-2">
                     <div className="text-[13px] font-medium">背景样式</div>
                     <div
-                      className="grid grid-cols-5 p-0.5 rounded-[10px]"
+                      className="grid grid-cols-5 p-0.5 rounded-[14px]"
                       style={{ backgroundColor: "var(--bg-input)" }}
                     >
                       {BG_STYLES.map((s) => (
@@ -462,7 +462,7 @@ export function SettingsDialog() {
                           onClick={() =>
                             void updateSettings({ dynamicBgStyle: s })
                           }
-                          className={`py-1 text-[12px] font-medium rounded-[8px] transition-colors duration-150 cursor-pointer ${
+                          className={`py-1 text-[12px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
                             settings.dynamicBgStyle === s
                               ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
                               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -522,7 +522,7 @@ export function SettingsDialog() {
                       )}
                     </div>
                     <div
-                      className="inline-grid grid-cols-3 p-0.5 rounded-[10px] w-[228px] shrink-0"
+                      className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[228px] shrink-0"
                       style={{ backgroundColor: "var(--bg-input)" }}
                     >
                       {BG_SPEEDS.map((sp) => (
@@ -533,7 +533,7 @@ export function SettingsDialog() {
                           onClick={() =>
                             void updateSettings({ dynamicBgSpeed: sp })
                           }
-                          className={`py-1 text-[12px] font-medium rounded-[8px] transition-colors duration-150 ${
+                          className={`py-1 text-[12px] font-medium rounded-[12px] transition-colors duration-150 ${
                             settings.dynamicBgBpmSync
                               ? "cursor-not-allowed text-[var(--text-secondary)]"
                               : settings.dynamicBgSpeed === sp
@@ -569,7 +569,7 @@ export function SettingsDialog() {
                     key={lvl}
                     type="button"
                     onClick={() => void updateSettings({ audioLevel: lvl })}
-                    className="am-pressable flex items-start justify-between gap-2 px-3.5 py-2.5 rounded-[12px] text-left cursor-pointer transition-colors duration-150"
+                    className="am-pressable flex items-start justify-between gap-2 px-3.5 py-2.5 rounded-[16px] text-left cursor-pointer transition-colors duration-150"
                     style={{
                       backgroundColor: checked
                         ? "var(--bg-active)"
@@ -641,7 +641,7 @@ export function SettingsDialog() {
             </div>
 
             <div
-              className="rounded-[14px] overflow-hidden"
+              className="rounded-[18px] overflow-hidden"
               style={{
                 backgroundColor: "var(--bg-card)",
                 border: "1px solid var(--border-subtle)",
@@ -676,7 +676,7 @@ export function SettingsDialog() {
                 )}
 
                 <div
-                  className="grid grid-cols-5 p-0.5 rounded-[10px]"
+                  className="grid grid-cols-5 p-0.5 rounded-[14px]"
                   style={{ backgroundColor: "var(--bg-input)" }}
                 >
                   {CACHE_LIMIT_OPTIONS.map((opt) => {
@@ -697,7 +697,7 @@ export function SettingsDialog() {
                             },
                           );
                         }}
-                        className={`py-1 text-[12px] font-medium rounded-[8px] tabular-nums transition-colors duration-150 cursor-pointer ${
+                        className={`py-1 text-[12px] font-medium rounded-[12px] tabular-nums transition-colors duration-150 cursor-pointer ${
                           active
                             ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
                             : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

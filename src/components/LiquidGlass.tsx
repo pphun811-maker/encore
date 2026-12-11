@@ -1,15 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  type CSSProperties,
-  type HTMLAttributes,
-  type ReactNode,
-} from "react";
-import {
-  createGlass,
-  type GlassController,
-  type GlassOptics,
-} from "../lib/liquid-glass.js";
+import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
 
 export type LiquidGlassVariant = "sidebar" | "dock" | "pill" | "drawer" | "menu";
 
@@ -17,153 +6,86 @@ interface LiquidGlassProps extends HTMLAttributes<HTMLDivElement> {
   variant?: LiquidGlassVariant;
   /** Corner radius in CSS px (999 or Infinity for full capsule pill) */
   radius?: number;
-  /** Optional optics overrides passed directly to liquid-glass.js */
-  optics?: Partial<GlassOptics>;
-  /** Enable GPU-only press-squish feedback (no per-frame PNG map rebuilds) */
+  /** Enable GPU-only press-squish feedback */
   pressSquish?: boolean;
-  /** Disable refraction and use solid high-contrast tint */
+  /** Disable blur and use solid high-contrast tint */
   reducedTransparency?: boolean;
   children: ReactNode;
 }
 
 interface VariantPreset {
   /**
-   * Performance tiering:
-   * - "refract": Real single-pass SVG feDisplacementMap refraction (compact chrome over scrolling content)
-   * - "frosted": Hardware-accelerated native CSS blur + directional -120° Fresnel rim (large panels like Sidebar/Drawer)
+   * Both tiers are pure GPU compositing (native CSS backdrop-filter only):
+   * - "refract": compact chrome over scrolling content. Light frost plus a bright, saturated
+   *   edge-lens band and a strong specular rim (dock / pills / menus).
+   * - "frosted": large panels. Deep frost and a soft directional rim (sidebar / drawer).
    */
   tier: "refract" | "frosted";
   radius: number;
-  backdropPrefix: string;
-  frostedFilter: string;
-  fallback: string;
-  optics: Required<
-    Pick<
-      GlassOptics,
-      | "refraction"
-      | "bezel"
-      | "curvature"
-      | "ior"
-      | "chroma"
-      | "blur"
-      | "specular"
-      | "specularWidth"
-      | "lightAngle"
-      | "mapScale"
-    >
-  >;
+  /** Interior frost */
+  blur: string;
+  /** Edge-lens band drawn over the frost; null for frosted panels */
+  lens: string | null;
+  /** Width of the edge-lens band in px before it fades out */
+  lensWidth: number;
+  /** Specular rim strength, 0..1 */
+  specular: number;
 }
 
 /**
- * Performance-calibrated Liquid Glass presets for Chromium/WebView2:
- * - chroma = 0 & SVG blur = 0 on backdrop mode -> reduces 12 SVG primitives down to 1 single
- *   feDisplacementMap pass + directional blue-channel Fresnel rim; light frost runs via native
- *   GPU CSS backdrop-filter prefix before url(#...).
- * - Large panels (sidebar/drawer) use Tier-2 GPU frosted glass + matching -120° Fresnel CSS rim,
- *   saving 500k+ pixels of SVG filter rasterization every scroll frame.
+ * Liquid Glass presets for Chromium/WebView2.
+ *
+ * No SVG filters here on purpose: `backdrop-filter: url(#…)` with feDisplacementMap has no GPU
+ * implementation in Chromium, so every frame with changing content behind the glass forces a
+ * GPU→CPU readback per element (measured: scrolling dropped to ~35 FPS with three such filters,
+ * versus a 6 ms median frame with native filters only).
  */
 const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
   sidebar: {
     tier: "frosted",
-    radius: 20,
-    backdropPrefix: "",
-    frostedFilter: "blur(22px) saturate(185%)",
-    fallback: "blur(22px) saturate(185%)",
-    optics: {
-      refraction: 20,
-      bezel: 0.24,
-      curvature: 4,
-      ior: 1.5,
-      chroma: 0,
-      blur: 0,
-      specular: 0.62,
-      specularWidth: 2,
-      lightAngle: -120,
-      mapScale: 0,
-    },
+    radius: 24,
+    blur: "blur(22px) saturate(185%)",
+    lens: null,
+    lensWidth: 0,
+    specular: 0.3,
   },
   dock: {
     tier: "refract",
-    radius: 24,
-    backdropPrefix: "blur(3px) saturate(1.55)",
-    frostedFilter: "blur(18px) saturate(185%)",
-    fallback: "blur(18px) saturate(185%)",
-    optics: {
-      refraction: 22,
-      bezel: 0.58,
-      curvature: 3.2,
-      ior: 1.52,
-      chroma: 0,
-      blur: 0,
-      specular: 0.82,
-      specularWidth: 2.2,
-      lightAngle: -120,
-      mapScale: 0,
-    },
+    radius: 28,
+    blur: "blur(3px) saturate(1.55)",
+    lens: "saturate(1.5) brightness(1.12)",
+    lensWidth: 9,
+    specular: 0.82,
   },
   pill: {
     tier: "refract",
     radius: 999,
-    backdropPrefix: "blur(1.5px) saturate(1.45)",
-    frostedFilter: "blur(14px) saturate(180%)",
-    fallback: "blur(14px) saturate(180%)",
-    optics: {
-      refraction: 18,
-      bezel: 0.92,
-      curvature: 2.6,
-      ior: 1.52,
-      chroma: 0,
-      blur: 0,
-      specular: 0.86,
-      specularWidth: 2,
-      lightAngle: -120,
-      mapScale: 0,
-    },
+    blur: "blur(1.5px) saturate(1.45)",
+    lens: "saturate(1.45) brightness(1.1)",
+    lensWidth: 7,
+    specular: 0.86,
   },
   drawer: {
     tier: "frosted",
-    radius: 20,
-    backdropPrefix: "",
-    frostedFilter: "blur(28px) saturate(190%)",
-    fallback: "blur(28px) saturate(190%)",
-    optics: {
-      refraction: 20,
-      bezel: 0.22,
-      curvature: 4,
-      ior: 1.5,
-      chroma: 0,
-      blur: 0,
-      specular: 0.65,
-      specularWidth: 2,
-      lightAngle: -120,
-      mapScale: 0,
-    },
+    radius: 24,
+    blur: "blur(28px) saturate(190%)",
+    lens: null,
+    lensWidth: 0,
+    specular: 0.26,
   },
   menu: {
     tier: "refract",
-    radius: 16,
-    backdropPrefix: "blur(10px) saturate(1.65)",
-    frostedFilter: "blur(18px) saturate(185%)",
-    fallback: "blur(18px) saturate(185%)",
-    optics: {
-      refraction: 16,
-      bezel: 0.3,
-      curvature: 4,
-      ior: 1.5,
-      chroma: 0,
-      blur: 0,
-      specular: 0.72,
-      specularWidth: 1.8,
-      lightAngle: -120,
-      mapScale: 0,
-    },
+    radius: 18,
+    blur: "blur(10px) saturate(1.65)",
+    lens: "saturate(1.4) brightness(1.08)",
+    lensWidth: 8,
+    specular: 0.72,
   },
 };
 
 export function LiquidGlass({
   variant = "dock",
   radius,
-  optics,
   pressSquish = false,
   reducedTransparency = false,
   className = "",
@@ -173,120 +95,26 @@ export function LiquidGlass({
 }: LiquidGlassProps) {
   const preset = VARIANT_PRESETS[variant];
   const targetRadius = radius ?? preset.radius;
-  const useSvgRefraction = preset.tier === "refract" && !reducedTransparency;
+  const isPill = targetRadius >= 999;
+  const showLens = preset.lens !== null && !reducedTransparency;
 
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const glassLayerRef = useRef<HTMLSpanElement | null>(null);
-  const glassRef = useRef<GlassController | null>(null);
-
-  const opticsKey = optics ? JSON.stringify(optics) : "";
-
-  useEffect(() => {
-    const host = hostRef.current;
-    const glassLayer = glassLayerRef.current;
-    if (!host || !glassLayer) return;
-
-    if (!useSvgRefraction) {
-      glassLayer.style.clipPath = "";
-      glassLayer.style.filter = "";
-      if (reducedTransparency) {
-        glassLayer.style.backdropFilter = "none";
-        glassLayer.style.setProperty("-webkit-backdrop-filter", "none");
-      } else {
-        glassLayer.style.backdropFilter = preset.frostedFilter;
-        glassLayer.style.setProperty(
-          "-webkit-backdrop-filter",
-          preset.frostedFilter,
-        );
-      }
-      return () => {
-        glassLayer.style.backdropFilter = "";
-        glassLayer.style.removeProperty("-webkit-backdrop-filter");
-      };
-    }
-
-    // Clear stale reduced/frosted inline rules and show native blur immediately until SVG map decodes
-    glassLayer.style.clipPath = "";
-    glassLayer.style.filter = "";
-    glassLayer.style.backdropFilter = preset.fallback;
-    glassLayer.style.setProperty("-webkit-backdrop-filter", preset.fallback);
-
-    const mergedOptics: GlassOptics = {
-      ...preset.optics,
-      ...(opticsKey ? (JSON.parse(opticsKey) as Partial<GlassOptics>) : {}),
-    };
-
-    let resizeTimer: number | null = null;
-    let lastW = 0;
-    let lastH = 0;
-
-    const syncGeometry = () => {
-      const W = host.offsetWidth;
-      const H = host.offsetHeight;
-      if (W < 2 || H < 2) return;
-      if (Math.abs(W - lastW) < 2 && Math.abs(H - lastH) < 2) return;
-      lastW = W;
-      lastH = H;
-
-      const r = Math.min(targetRadius, W / 2, H / 2);
-      glassRef.current?.update({
-        x: 0,
-        y: 0,
-        width: W,
-        height: H,
-        radius: r,
-        hidden: false,
-      });
-    };
-
-    glassRef.current = createGlass(glassLayer, {
-      ...mergedOptics,
-      mode: "backdrop",
-      clip: false,
-      backdropPrefix: preset.backdropPrefix,
-      fallback: preset.fallback,
-    });
-
-    const observer = new ResizeObserver(() => {
-      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => {
-        resizeTimer = null;
-        syncGeometry();
-      }, 100);
-    });
-    observer.observe(host, { box: "border-box" });
-    syncGeometry();
-
-    return () => {
-      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
-      observer.disconnect();
-      glassRef.current?.destroy();
-      glassRef.current = null;
-    };
-  }, [
-    useSvgRefraction,
-    reducedTransparency,
-    targetRadius,
-    opticsKey,
-    preset.backdropPrefix,
-    preset.fallback,
-    preset.frostedFilter,
-    preset.optics,
-  ]);
-
-  const radiusCss = targetRadius >= 999 ? "9999px" : `${targetRadius}px`;
-  const mergedStyle: CSSProperties = {
-    borderRadius: radiusCss,
+  const mergedStyle = {
+    "--lg-blur": reducedTransparency ? "none" : preset.blur,
+    "--lg-lens": preset.lens ?? "none",
+    "--lg-lens-width": `${preset.lensWidth}px`,
+    "--lg-specular": reducedTransparency ? 0.3 : preset.specular,
+    borderRadius: isPill ? "9999px" : `${targetRadius}px`,
     ...style,
-  };
+  } as CSSProperties;
 
   return (
     <div
-      ref={hostRef}
       data-lg-variant={variant}
       data-lg-tier={preset.tier}
       data-lg-reduced={reducedTransparency ? "true" : undefined}
-      className={`lg-host lg-host-${variant} ${pressSquish ? "lg-press-squish" : ""} ${className}`}
+      className={`lg-host lg-host-${variant} ${isPill ? "am-shape-round" : ""} ${
+        pressSquish ? "lg-press-squish" : ""
+      } ${className}`}
       style={mergedStyle}
       {...rest}
     >
@@ -295,15 +123,14 @@ export function LiquidGlass({
         {/* Unclipped ambient elevation shadow */}
         <span className={`lg-body-shadow lg-shadow-${variant}`} />
 
-        {/* Glass layer (Tier-1 single-pass SVG refraction OR Tier-2 GPU frosted blur) */}
-        <span ref={glassLayerRef} className="lg-body-glass" />
+        {/* Frost layer (native GPU backdrop-filter) */}
+        <span className="lg-body-glass" />
 
-        {/* Sheer readability tint (+ directional -120° Fresnel CSS rim for Tier-2 panels) */}
-        <span
-          className={`lg-body-tint lg-tint-${variant} ${
-            !useSvgRefraction && !reducedTransparency ? "lg-frosted-rim" : ""
-          }`}
-        />
+        {/* Edge-lens band: brightens and saturates the backdrop near the rim, fading inward */}
+        {showLens && <span className="lg-body-lens" />}
+
+        {/* Sheer readability tint + directional -120° specular rim */}
+        <span className={`lg-body-tint lg-tint-${variant}`} />
       </span>
 
       {/* Crisp foreground content layer */}

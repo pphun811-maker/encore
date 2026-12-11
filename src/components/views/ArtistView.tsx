@@ -127,7 +127,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
         </div>
         <div className="space-y-2 mt-6">
           {Array.from({ length: 7 }).map((_, i) => (
-            <div key={i} className="h-14 rounded-[10px] bg-[var(--bg-card)]/65" />
+            <div key={i} className="h-14 rounded-[14px] bg-[var(--bg-card)]/65" />
           ))}
         </div>
       </div>
@@ -308,7 +308,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                       }}
                       className="group text-left cursor-pointer"
                     >
-                      <div className="am-cover-hairline relative aspect-square rounded-[12px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
+                      <div className="am-cover-hairline relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
                         <img
                           src={resizeCover(al.picUrl, 400)}
                           alt={al.name}
