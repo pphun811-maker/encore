@@ -152,12 +152,12 @@ export function LyricsOverlay() {
   const handleImmersivePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (!mounted) return;
-      if (event.clientY >= window.innerHeight - 96) {
+      const inDockHotZone = event.clientY >= window.innerHeight - 96;
+      if (inDockHotZone) {
         revealDock();
-        return;
       }
       if (!dockHoveredRef.current && !dynamicMenuOpenRef.current) {
-        scheduleDockHide(1500);
+        scheduleDockHide(inDockHotZone ? 1800 : 1500);
       }
     },
     [mounted, revealDock, scheduleDockHide],
