@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 04:12 +08:00
+Updated: 2026-12-12 04:23 +08:00
 Updated-by: Codex (gpt-5.6)
 
 ## 项目一句话
@@ -66,8 +66,8 @@ Updated-by: Codex (gpt-5.6)
 - **唱片模式改为左右分栏**：`src/components/LyricsOverlay.tsx` 的纯唱片舞台由封面与播控纵向居中，改为左侧封面、右侧曲名/艺人/进度/播控/音量的双栏布局；两栏按视口宽高自适应并整体居中，唱片区曲名与艺人字号略微放大。歌词与待播模式保持原布局。
 - **修复唱片模式文字下缘裁切**：`LyricsOverlay.tsx` 将唱片区曲名行高由 `1.08` 提至 `1.2` 并增加 `0.1em` 下内边距，艺人行高改为 `1.35`，避免 `g/y/p` 等下伸字母被 `overflow-hidden` 截断。
 - **歌单页与歌词页新增自动隐藏滚动条**：新增 `src/components/AutoHideScrollbar.tsx`。歌单页使用自定义原生滚动条并隐藏原 WebKit 滚动条；歌词页通过 AMLL 内部滚动范围驱动同一套滑块。两者平时透明，滚轮或指针接近右侧滑轨时淡入，支持轨道点击、拖动与滚轮，轨道线仅在悬停/拖动时出现。`App.tsx` 仅在 playlist 路由挂载歌单滚动条。
-- **沉浸页底部 Dock 自动收起**：Dock 打开播放页后短暂显示，随后下滑隐藏；指针进入窗口底部 96px 热区时重新拉起，悬停、焦点或拖动期间保持显示。`DynamicBgPopover.tsx` 新增 `onOpenChange`，动态背景面板打开时锁定 Dock，面板关闭后恢复自动收起。
-- **修复底部 Dock 在鼠标停留热区时永不收起**：`LyricsOverlay.tsx` 的 `handleImmersivePointerMove` 原先在窗口底部 96px 热区内只 `revealDock()` 后直接 `return`，从播放栏打开播放页、鼠标仍停在底部时不会再排隐藏定时器，Dock 会一直常驻。现在热区内也会重新计时（1800ms），只有指针真正悬停在 Dock 上或动态背景面板打开时才保持；离开内容区后 1500ms 收起。
+- **沉浸页底部 Dock 自动收起**：Dock 打开播放页后短暂显示，随后下滑隐藏；鼠标进入窗口底部 56px Dock 区域时重新拉起，离开即收起。`DynamicBgPopover.tsx` 新增 `onOpenChange`，动态背景面板打开时锁定 Dock，面板关闭后立即按鼠标位置收起。
+- **修复底部 Dock 离开后仍常驻**：此前 96px 热区内只 `revealDock()` 后直接 `return`，且胶囊在鼠标下凭空出现时浏览器不会补发 `pointerenter`，导致鼠标离开后没有 `pointerleave` 可触发。现在 `LyricsOverlay.tsx` 的 `handleImmersivePointerMove` 按 `clientY >= innerHeight - 56` 判断是否在 Dock 区域，离开即 `scheduleDockHide(0)`，并用坐标同步 `dockHoveredRef`；动态背景面板打开期间保持，关闭后立即收起。
 - **歌单滚动卡顿排查与修复**：
   - 第 1 轮：在 `src/index.css` 新增 `.am-track-row .am-cover-hairline { transform: none; }`，让歌单/专辑等列表行里的封面不再各自占一个合成层（其它位置的封面描边不变）。**实测证明这一项只是小头**，见下方「已知问题与坑」。原计划的「列表窗口化」经实测判定收益有限，暂不做。
   - 第 2 轮（主修复）：`src/lib/liquid-glass.js` 新增 `MAP_AREA_BUDGET = 110_000`，给折射贴图（`feImage` 的位移图）的像素总数设上限；超过时自动降低超采样倍数。底部播放栏的贴图由 1848×160 降到约 1127×98，顶部胶囊、收起态导航胶囊等小玻璃仍在 2 倍超采样、不受影响。**未改变任何观感**：像素对比显示差异明显的像素只有 47 个、全部在四个圆角弧线上，直线边缘与折射区域无差异，圆角放大 8 倍对比无可见锯齿。
@@ -76,7 +76,7 @@ Updated-by: Codex (gpt-5.6)
 - **修复歌单滚动后顶栏下方的「隔断」**：用户反馈歌单往下滚时，侧栏右侧会出现一条明暗分界。实测原因：滚动后出现的顶栏渐隐遮罩（`am-header-scrim`）位于 `<header>` 内，只能覆盖右侧主内容区（从 `x=264` 起），**不覆盖侧栏和它右侧 8px 的间隙**，于是 `x=263` 与 `x=264` 两侧亮度差约 13 级，形成纵向分界；同时遮罩只有 76px 高、58% 处仍有 42% 不透明度，内容在胶囊下方缺少过渡。修复：把遮罩从 `TitleBar.tsx` 移到 `App.tsx` 的全窗口层（`inset-x-0`、`z-[15]`、124px 高），`src/index.css` 中改为缓出的多段渐变。修复后同位置两侧亮度差降到 1 级以内，分界消失；未滚动时遮罩透明度为 0，不影响歌单头图。侧栏、胶囊、播放栏的液态玻璃均未改动。
 
 ## 已验证
-- **底部 Dock 自动收起修复复验（2026-12-12 04:11，Release exe + DevTools 协议）**：`pnpm build` 与 `pnpm tauri build --no-bundle` 通过（1m47s），`src-tauri/target/release/encore.exe` 7,491,584 字节，SHA256 `544A02C33AAD2A5671D74264D0D6F6F4992460DD2DB310AB816DFA00F54B0141`。实机验证：鼠标在窗口底部热区 y=700 时 Dock 拉起，停留 2.75s 后收起；真正悬停 Dock 时保持 3.9s 不收，移开后 2.2s 收起；打开播放页后鼠标在内容区停留 2.4s 也正常收起。
+- **底部 Dock 即时收起复验（2026-12-12 04:23，Release exe + DevTools 协议）**：`pnpm build` 与 `pnpm tauri build --no-bundle` 通过（2m08s），`encore.exe` 7,491,584 字节，SHA256 `BD457ED231C252B280381C518D801565A86AE880F813FB5BD4211AC7DB95AC15`。真实鼠标轨迹验证：打开播放页后移到内容区，Dock 在下一次 120ms 采样前已收起；移到窗口底部 56px 内立即出现，停留 2.7s 仍保持；从 y=724（Dock 顶边）上移到 y=723 后 120ms 内收起；移回底部立即再次出现。首屏 2.4s 自动展示保留，鼠标移出 Dock 区域会提前收起。
 - `pnpm build`：`tsc && vite build` 通过。
 - `cargo check --manifest-path src-tauri/Cargo.toml` 通过。
 - `cargo test --manifest-path src-tauri/Cargo.toml --lib`：10 项通过，3 项 ignored（线上网络检查与两个真实样本烟测）。

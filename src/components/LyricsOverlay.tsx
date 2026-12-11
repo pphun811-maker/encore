@@ -152,12 +152,14 @@ export function LyricsOverlay() {
   const handleImmersivePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (!mounted) return;
-      const inDockHotZone = event.clientY >= window.innerHeight - 96;
-      if (inDockHotZone) {
+      const inDockArea = event.clientY >= window.innerHeight - 56;
+      dockHoveredRef.current = inDockArea;
+      if (inDockArea) {
         revealDock();
+        return;
       }
-      if (!dockHoveredRef.current && !dynamicMenuOpenRef.current) {
-        scheduleDockHide(inDockHotZone ? 1800 : 1500);
+      if (!dynamicMenuOpenRef.current) {
+        scheduleDockHide(0);
       }
     },
     [mounted, revealDock, scheduleDockHide],
@@ -170,7 +172,7 @@ export function LyricsOverlay() {
 
   const handleDockPointerLeave = useCallback(() => {
     dockHoveredRef.current = false;
-    scheduleDockHide(650);
+    scheduleDockHide(0);
   }, [scheduleDockHide]);
 
   const handleDynamicBgOpenChange = useCallback(
@@ -179,7 +181,7 @@ export function LyricsOverlay() {
       if (open) {
         revealDock();
       } else {
-        scheduleDockHide(900);
+        scheduleDockHide(0);
       }
     },
     [revealDock, scheduleDockHide],
