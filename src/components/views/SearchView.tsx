@@ -50,7 +50,7 @@ export function SearchView({ keyword }: SearchViewProps) {
     if (!result) return null;
 
     if (tab === "songs") {
-      return <TrackList tracks={result.songs} />;
+      return <TrackList tracks={result.songs} playbackMode="insert-next" />;
     }
 
     if (tab === "artists") {

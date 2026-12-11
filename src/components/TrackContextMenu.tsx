@@ -29,6 +29,9 @@ export function TrackContextMenu() {
 
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playNextInQueue = usePlayerStore((s) => s.playNextInQueue);
+  const playTrackAfterCurrent = usePlayerStore(
+    (s) => s.playTrackAfterCurrent,
+  );
   const selectQueueIndex = usePlayerStore((s) => s.selectQueueIndex);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
 
@@ -113,7 +116,7 @@ export function TrackContextMenu() {
 
   if (!menu) return null;
 
-  const { track, tracks, trackIndex, queueIndex } = menu;
+  const { track, tracks, trackIndex, queueIndex, playbackMode } = menu;
   const local = isLocalTrack(track);
   const liked = !local && likedIds.has(track.id);
   const clickableArtists = local
@@ -126,6 +129,8 @@ export function TrackContextMenu() {
   const handlePlayNow = () => {
     if (queueIndex !== undefined) {
       selectQueueIndex(queueIndex);
+    } else if (playbackMode === "insert-next") {
+      playTrackAfterCurrent(track);
     } else if (tracks && trackIndex !== undefined) {
       playTrackList(tracks, trackIndex, false);
     } else {

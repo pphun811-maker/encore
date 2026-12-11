@@ -168,6 +168,7 @@ export interface TrackContextMenuState {
   tracks?: Track[];
   trackIndex?: number;
   queueIndex?: number;
+  playbackMode?: "replace" | "insert-next";
 }
 
 export interface PersistedPlaybackState {

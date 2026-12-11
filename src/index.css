@@ -723,6 +723,16 @@ dialog.am-dialog::backdrop {
   pointer-events: none;
   z-index: 2;
 }
+
+.am-track-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
+.am-track-row[data-compact="true"] {
+  contain-intrinsic-size: auto 48px;
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .am-cover-hairline::after {
     box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);

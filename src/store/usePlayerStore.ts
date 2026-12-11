@@ -37,6 +37,7 @@ interface PlayerState {
   ) => void;
   playShuffled: (tracks: Track[], sourcePlaylistId?: number | null) => void;
   playNextInQueue: (track: Track) => void;
+  playTrackAfterCurrent: (track: Track) => void;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
   selectQueueIndex: (index: number) => void;
@@ -166,6 +167,33 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     filtered.splice(insertAt, 0, track);
     set({ queue: filtered, currentIndex: newCurIdx });
     useUiStore.getState().showToast(`已将《${track.name}》加入下一首播放`);
+    get().persistNow();
+  },
+
+  playTrackAfterCurrent: (track) => {
+    const { queue, currentIndex } = get();
+    if (queue.length === 0) {
+      get().playTrackList([track], 0, false);
+      return;
+    }
+
+    const current = queue[currentIndex];
+    const nextQueue = queue.filter((item) => item.id !== track.id);
+    const currentPos = current
+      ? nextQueue.findIndex((item) => item.id === current.id)
+      : -1;
+    const nextIndex = currentPos >= 0 ? currentPos + 1 : nextQueue.length;
+    nextQueue.splice(nextIndex, 0, track);
+
+    set({
+      queue: nextQueue,
+      currentIndex: nextIndex,
+      isPlaying: true,
+      currentTime: 0,
+      duration: track.durationMs / 1000,
+      pendingSeekTime: null,
+    });
+    void get().loadLyricsForTrack(track);
     get().persistNow();
   },
 

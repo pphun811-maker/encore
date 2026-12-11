@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Heart, ListPlus, MoreHorizontal, Plus } from "lucide-react";
 import { formatDuration, resizeCover } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
@@ -19,15 +20,18 @@ interface TrackListProps {
   sourcePlaylistId?: number | null;
   /** Local library rows hide NetEase-only like / collect actions */
   mode?: "ncm" | "local";
+  /** Search results play as a temporary next track instead of replacing the queue */
+  playbackMode?: "replace" | "insert-next";
 }
 
-export function TrackList({
+export const TrackList = memo(function TrackList({
   tracks,
   showReason = false,
   hideAlbum = false,
   variant = "playlist",
   sourcePlaylistId = null,
   mode = "ncm",
+  playbackMode = "replace",
 }: TrackListProps) {
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -35,6 +39,9 @@ export function TrackList({
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const playNextInQueue = usePlayerStore((s) => s.playNextInQueue);
+  const playTrackAfterCurrent = usePlayerStore(
+    (s) => s.playTrackAfterCurrent,
+  );
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const toggleLike = useAuthStore((s) => s.toggleLike);
@@ -43,6 +50,13 @@ export function TrackList({
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
   const activeTrackId = queue[currentIndex]?.id ?? null;
+  const playTrackAt = (index: number) => {
+    if (playbackMode === "insert-next") {
+      playTrackAfterCurrent(tracks[index]);
+    } else {
+      playTrackList(tracks, index, false, sourcePlaylistId);
+    }
+  };
 
   if (tracks.length === 0) {
     return (
@@ -88,16 +102,14 @@ export function TrackList({
             if (isCurrent) {
               togglePlay();
             } else {
-              playTrackList(tracks, idx, false, sourcePlaylistId);
+              playTrackAt(idx);
             }
           };
 
           return (
             <div
               key={`${track.id}-${idx}`}
-              onDoubleClick={() =>
-                playTrackList(tracks, idx, false, sourcePlaylistId)
-              }
+              onDoubleClick={() => playTrackAt(idx)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -107,9 +119,11 @@ export function TrackList({
                   track,
                   tracks,
                   trackIndex: idx,
+                  playbackMode,
                 });
               }}
-              className={`group grid ${gridCols} gap-3 items-center px-3.5 ${
+              data-compact={isAlbumMode ? "true" : undefined}
+              className={`am-track-row group grid ${gridCols} gap-3 items-center px-3.5 ${
                 isAlbumMode ? "h-[48px]" : "h-[56px]"
               } rounded-[10px] transition-colors duration-150 ${
                 isCurrent
@@ -353,6 +367,7 @@ export function TrackList({
                       track,
                       tracks,
                       trackIndex: idx,
+                      playbackMode,
                     });
                   }}
                   aria-label="更多操作"
@@ -375,4 +390,4 @@ export function TrackList({
       </div>
     </div>
   );
-}
+});

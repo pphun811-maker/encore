@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 16:12 +08:00
+Updated: 2026-12-11 18:06 +08:00
 Updated-by: Codex
 
 ## 项目一句话
@@ -37,6 +37,10 @@ Updated-by: Codex
   - 静止态动画与遮挡层暂停（`src/components/AmMarquee.tsx`、`PlayerBar.tsx`、`TitleBar.tsx`、`App.tsx`、`src/index.css`）：跑马灯仅在播放且窗口前台可见时运行；窗口失焦/隐藏时通过 `data-animations-paused` 暂停所有无限装饰动画（`am-eq-bar`、`am-marquee-run` 等）；沉浸页完全展开后隐藏底层主工作区（跳过底层 `LiquidGlass` SVG 滤镜与模糊合成）；顶部滚动胶囊仅在显现时挂载，并移除 `.lg-body-glass` 的 `will-change: backdrop-filter`。
 - **修复网易云点红心 `-460` 风控报错（`src-tauri/src/ncm/mod.rs`）**：`like_song` 原调用不带 PC 客户端 Cookie 的 `/weapi/radio/like` 被网易云返回 `-460`（网络环境存在风险），已改为 EAPI `post_eapi("/api/radio/like", ...)` 并在遇到 `-460`/`524` 时自动兜底 `/api/song/like`；同步将 `playlist_add_track` 切至 `post_eapi("/api/playlist/manipulate/tracks", ...)`，为 `fm_trash` 补齐登录态检查并携带 PC 客户端 Cookie（`post_weapi_at(..., true)`）。
 - **歌单内搜索（`src/components/views/PlaylistView.tsx`）**：在歌单曲目列表上方新增常驻搜索框，按歌曲名、艺人、专辑实时过滤；右侧显示结果数，输入内容后出现清空按钮，Esc 也可清空，无匹配时显示独立空状态。搜索期间播放、下一首播放和右键菜单都基于过滤后的结果集；未搜索时右侧标注“按歌单顺序排列”，避免与超大歌单的 hero 总数口径冲突。
+- **动态歌词尾词高亮超时**：`src/lib/lyrics.ts` 在 YRC 归一化时把行尾标点的高亮限制为 250ms，并给尾部实际单词增加 3s 上限，避免器乐间奏期间最后一个词持续高亮十几秒。
+- **搜索结果单曲插播**：`TrackList` 增加 `playbackMode="insert-next"`，搜索页点击或右键“立即播放”时由 `playTrackAfterCurrent` 把歌曲插到当前歌曲之后并立即播放，不再用全部搜索结果替换原队列；其他歌单/专辑页面仍保持整列播放语义。
+- **大歌单加载优化**：`song_details_batch` 的 400 首分块由严格串行改为最多 3 路有限并发、按原顺序合并，失败分块自动串行重试；`TrackList` 增加 `memo` 与 `content-visibility`，并移除 `ArtistLinks` 每行一份的 Zustand 订阅，降低千行列表挂载和调色盘更新后的重复渲染。
+- **移除歌单 1000 首截断**：`song_details_batch` 不再使用 `ids[..1000]`，会按全部 `trackIds` 分块取详情并保持原顺序；超过 1000 首的歌单现在能完整载入、播放和参与歌单内搜索。
 
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
@@ -69,6 +73,10 @@ Updated-by: Codex
   - `pnpm build`（`tsc && vite build`）通过；
   - `pnpm tauri build --no-bundle` 成功（1m43s），产物 `src-tauri/target/release/encore.exe`，7,037,952 字节；
   - Release 实机打开“我喜欢的音乐”（hero 显示 1235 首，接口实际载入 1000 首）：搜索 `oasis` 得到 11 个结果且艺人匹配正确；清空按钮与 Esc 均可恢复完整列表；搜索 `zzzzz` 正确显示无匹配提示；搜索框、结果数与列表布局正常。
+- 动态歌词超时复验：`pnpm build` 通过；用 `Let Down` 的真实 YRC 跑解析，含 `around.` 的桥段行结束时间由 90.12s/195.93s 分别收至 79.39s/147.40s，器乐段不再处于末词高亮区间。
+- 搜索插播与大歌单优化复验：`pnpm build`、`cargo check --manifest-path src-tauri/Cargo.toml`、`cargo test --manifest-path src-tauri/Cargo.toml --lib`（11 passed, 3 ignored）均通过；公开 1000 首歌单匿名接口近似测试中，歌单详情加三批歌曲详情总耗时由串行约 1.77s 降至并发约 1.01s。
+- 1000 首以上歌单复验：公开 1366 首歌单返回 1366 个 `trackIds`、10 首内联曲目；按 400/400/400/166 分块请求共返回 1366 首，确认接口本身没有 1000 首上限。`cargo check` 与 `cargo test --lib` 通过。
+- 本轮 Release 构建：`pnpm tauri build --no-bundle` 成功（2m11s），产物 `src-tauri/target/release/encore.exe`，7,044,096 字节，SHA256 `2457EBFBB60B5738A479908177196425B4C04DE9623A960614A8712B07C5FAE1`；未生成安装包，旧进程已关闭，新版未启动，等待用户实机验收。
 
 ## 未验证 / 待确认
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
@@ -76,6 +84,7 @@ Updated-by: Codex
 - 退出或托盘退出时，`beforeunload` 的异步上报是否来得及完成，尚未验证。
 - 新的“10 秒切歌 / 暂停 60 秒”上报时机尚未在真实 UI 验证；新版已启动，等待实测。
 - 便携包未在另一台 Windows 电脑上实测 WebView2 运行时、SmartScreen 提示与解压目录启动。
+- 搜索结果插播后的实际播放顺序、原队列续航，以及大歌单在真实 WebView2 中的首屏速度/滚动表现尚未实机验证。
 
 ## 已知问题与坑
 - **ALAC 转码缓存体积较大**：19 个样本全部转 24-bit WAV 约 2.87 GB；当前沿用现有 `audio-cache` 的 LRU 上限，用户当前设置为 5 GB。缓存清空后下次播放需要重新转码。
@@ -86,7 +95,6 @@ Updated-by: Codex
 - **目录迁名后的首次编译提示**：本地目录由 `E:\music-lite` 改为 `E:\encore` 后，`src-tauri/target` 缓存中保留旧绝对路径，下次首次运行 `cargo` 或 `pnpm tauri build --no-bundle` 可能触发一次全量重编（约 2 分钟），之后恢复增量编译。
 - **旧线程“网易云完全不上报”结论已过时**：当前代码已有 `ncm_report_play` → `/api/feedback/weblog` 的 `startplay`/`play` 日志（`src-tauri/src/lib.rs:410`、`src-tauri/src/ncm/mod.rs:1059`、`src/hooks/useAudioEngine.ts:64`），切歌、播完和 `beforeunload` 时按实际有效播放秒数上报，本地歌曲跳过。后续排查不要沿用 `E:\music-lite` 旧会话的旧结论。
 - **上报来源字段未按页面类型传入**：`resolvePlaySource` 只区分私人 FM 与歌单；专辑、艺人、每日推荐等入口调用 `playTrackList` 时没有传来源，统一上报 `source="list"`、`sourceId=歌曲 ID`。后端虽支持 `album`/`dailySongRecommend`，前端从未发送，可能影响网易云的来源归类。
-- **超大歌单只加载前 1000 首**：`NcmClient::song_details_batch` 在 `ids.len() > 1000` 时截断；因此歌单 hero 的总数可能大于实际载入、可播放、可搜索的曲目数。当前歌单内搜索只能覆盖已载入的 1000 首。
 - **打包与发布约定**：每次收工后直接提交并推送至 GitHub，但用户不需要 NSIS/MSI，也不需要 GitHub Release；后续独立 exe 只运行 `pnpm tauri build --no-bundle`。
 
 ## 下一步

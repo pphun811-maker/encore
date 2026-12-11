@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures_util::{stream, StreamExt};
 use qrcode::render::svg;
 use qrcode::QrCode;
 use reqwest::header::{HeaderMap, HeaderValue, COOKIE, ORIGIN, REFERER, USER_AGENT};
@@ -25,6 +26,8 @@ const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 const MAC_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const SONG_DETAILS_CHUNK_SIZE: usize = 400;
+const SONG_DETAILS_CONCURRENCY: usize = 3;
 
 #[derive(Debug, Error)]
 pub enum NcmError {
@@ -530,24 +533,45 @@ impl NcmClient {
         })
     }
 
+    async fn song_details_chunk(&self, ids: &[u64]) -> NcmResult<Vec<Track>> {
+        let c_items: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+        let c_str = serde_json::to_string(&c_items)?;
+        let data = self
+            .post_weapi("/weapi/v3/song/detail", json!({ "c": c_str }))
+            .await?;
+        check_code(&data)?;
+        Ok(data
+            .get("songs")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| parse_track(item, None))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     pub async fn song_details_batch(&self, ids: &[u64]) -> NcmResult<Vec<Track>> {
+        let chunks: Vec<Vec<u64>> = ids
+            .chunks(SONG_DETAILS_CHUNK_SIZE)
+            .map(|chunk| chunk.to_vec())
+            .collect();
+        let results: Vec<NcmResult<Vec<Track>>> = stream::iter(chunks.clone())
+            .map(|chunk| {
+                let client = self.clone();
+                async move { client.song_details_chunk(&chunk).await }
+            })
+            .buffered(SONG_DETAILS_CONCURRENCY)
+            .collect()
+            .await;
+
         let mut all = Vec::with_capacity(ids.len());
-        // Cap at 1000 songs per playlist load for crisp memory & network hygiene
-        let capped = if ids.len() > 1000 { &ids[..1000] } else { ids };
-        for chunk in capped.chunks(400) {
-            let c_items: Vec<Value> = chunk.iter().map(|id| json!({ "id": id })).collect();
-            let c_str = serde_json::to_string(&c_items)?;
-            let data = self
-                .post_weapi("/weapi/v3/song/detail", json!({ "c": c_str }))
-                .await?;
-            check_code(&data)?;
-            if let Some(arr) = data.get("songs").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(track) = parse_track(item, None) {
-                        all.push(track);
-                    }
-                }
-            }
+        for (chunk, result) in chunks.iter().zip(results) {
+            let tracks = match result {
+                Ok(tracks) => tracks,
+                Err(_) => self.song_details_chunk(chunk).await?,
+            };
+            all.extend(tracks);
         }
         Ok(all)
     }

@@ -3,7 +3,10 @@ import { parseLrc, parseYrc } from "@applemusic-like-lyrics/lyric";
 import type { LyricData } from "../types/music";
 
 const ALIGN_TOLERANCE_MS = 300;
+const TRAILING_PUNCTUATION_HIGHLIGHT_MS = 250;
+const MAX_TRAILING_WORD_HIGHLIGHT_MS = 3000;
 const INVALID_TRANSLATION_PATTERNS = ["//", "作品的著作权"];
+const PUNCTUATION_ONLY = /^[\s\p{P}]+$/u;
 
 function stripJsonMetadataLines(raw: string): string {
   return raw
@@ -28,6 +31,36 @@ function isInvalidTranslation(text: string): boolean {
   return INVALID_TRANSLATION_PATTERNS.some((p) => trimmed.includes(p));
 }
 
+function clampTrailingWordTimings(line: LyricLine): LyricLine["words"] {
+  const words = line.words.map((word) => ({ ...word }));
+  if (words.length === 0) return words;
+
+  let lastContentIndex = words.length - 1;
+  for (let i = words.length - 1; i >= 0; i -= 1) {
+    const text = words[i].word.trim();
+    if (text && !PUNCTUATION_ONLY.test(text)) {
+      lastContentIndex = i;
+      break;
+    }
+  }
+
+  const lastContent = words[lastContentIndex];
+  lastContent.endTime = Math.min(
+    lastContent.endTime,
+    lastContent.startTime + MAX_TRAILING_WORD_HIGHLIGHT_MS,
+  );
+
+  for (let i = lastContentIndex + 1; i < words.length; i += 1) {
+    const word = words[i];
+    word.endTime = Math.min(
+      word.endTime,
+      word.startTime + TRAILING_PUNCTUATION_HIGHLIGHT_MS,
+    );
+  }
+
+  return words;
+}
+
 function normalizeParsedLines(lines: LyricLine[], isWordLevel: boolean): LyricLine[] {
   const valid = lines
     .filter((line) => getLineText(line).length > 0)
@@ -43,7 +76,7 @@ function normalizeParsedLines(lines: LyricLine[], isWordLevel: boolean): LyricLi
     }
 
     const words = isWordLevel
-      ? line.words.map((w) => ({
+      ? clampTrailingWordTimings(line).map((w) => ({
           ...w,
           endTime: Math.max(w.startTime + 30, w.endTime),
         }))
@@ -54,11 +87,18 @@ function normalizeParsedLines(lines: LyricLine[], isWordLevel: boolean): LyricLi
             endTime: 0,
           },
         ];
+    const normalizedEndTime =
+      isWordLevel && words.length > 0
+        ? Math.max(...words.map((word) => word.endTime))
+        : endTime;
 
     return {
       ...line,
       startTime: Math.max(0, Math.round(line.startTime)),
-      endTime: Math.max(Math.round(line.startTime) + 100, Math.round(endTime)),
+      endTime: Math.max(
+        Math.round(line.startTime) + 100,
+        Math.round(normalizedEndTime),
+      ),
       words,
       translatedLyric: line.translatedLyric ?? "",
       romanLyric: line.romanLyric ?? "",

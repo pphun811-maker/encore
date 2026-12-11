@@ -13,8 +13,6 @@ export function ArtistLinks({
   className = "",
   linkClassName = "hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer",
 }: ArtistLinksProps) {
-  const setRoute = useUiStore((s) => s.setRoute);
-
   if (!artists || artists.length === 0) {
     return <span className={className}>未知艺人</span>;
   }
@@ -29,7 +27,7 @@ export function ArtistLinks({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setRoute({ kind: "artist", id: artist.id });
+                useUiStore.getState().setRoute({ kind: "artist", id: artist.id });
               }}
               className={`inline text-left ${linkClassName}`}
             >
