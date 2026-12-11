@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { LyricLineMouseEvent } from "@applemusic-like-lyrics/core";
 import { LyricPlayer, type LyricPlayerRef } from "@applemusic-like-lyrics/react";
@@ -20,6 +21,7 @@ import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import { AmMarquee } from "./AmMarquee";
 import { AmSlider } from "./AmSlider";
+import { LyricAutoHideScrollbar } from "./AutoHideScrollbar";
 import {
   AmBackwardIcon,
   AmCoverStageIcon,
@@ -101,10 +103,14 @@ export function LyricsOverlay() {
   const [playBounceKey, setPlayBounceKey] = useState(0);
   const [volMinBumpKey, setVolMinBumpKey] = useState(0);
   const [volMaxBumpKey, setVolMaxBumpKey] = useState(0);
+  const [dockVisible, setDockVisible] = useState(true);
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const activeQueueRowRef = useRef<HTMLButtonElement | null>(null);
   const lyricWakeTimerRef = useRef<number | null>(null);
+  const dockHideTimerRef = useRef<number | null>(null);
+  const dockHoveredRef = useRef(false);
+  const dynamicMenuOpenRef = useRef(false);
 
   const wakeLyrics = useCallback((durationMs = 2000) => {
     if (lyricWakeTimerRef.current !== null) {
@@ -117,13 +123,83 @@ export function LyricsOverlay() {
     }, durationMs);
   }, []);
 
+  const clearDockHideTimer = useCallback(() => {
+    if (dockHideTimerRef.current !== null) {
+      window.clearTimeout(dockHideTimerRef.current);
+      dockHideTimerRef.current = null;
+    }
+  }, []);
+
+  const revealDock = useCallback(() => {
+    clearDockHideTimer();
+    setDockVisible(true);
+  }, [clearDockHideTimer]);
+
+  const scheduleDockHide = useCallback(
+    (delayMs = 1400) => {
+      clearDockHideTimer();
+      if (dockHoveredRef.current || dynamicMenuOpenRef.current) return;
+      dockHideTimerRef.current = window.setTimeout(() => {
+        dockHideTimerRef.current = null;
+        if (!dockHoveredRef.current && !dynamicMenuOpenRef.current) {
+          setDockVisible(false);
+        }
+      }, delayMs);
+    },
+    [clearDockHideTimer],
+  );
+
+  const handleImmersivePointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (!mounted) return;
+      if (event.clientY >= window.innerHeight - 96) {
+        revealDock();
+        return;
+      }
+      if (!dockHoveredRef.current && !dynamicMenuOpenRef.current) {
+        scheduleDockHide(1500);
+      }
+    },
+    [mounted, revealDock, scheduleDockHide],
+  );
+
+  const handleDockPointerEnter = useCallback(() => {
+    dockHoveredRef.current = true;
+    revealDock();
+  }, [revealDock]);
+
+  const handleDockPointerLeave = useCallback(() => {
+    dockHoveredRef.current = false;
+    scheduleDockHide(650);
+  }, [scheduleDockHide]);
+
+  const handleDynamicBgOpenChange = useCallback(
+    (open: boolean) => {
+      dynamicMenuOpenRef.current = open;
+      if (open) {
+        revealDock();
+      } else {
+        scheduleDockHide(900);
+      }
+    },
+    [revealDock, scheduleDockHide],
+  );
+
   useEffect(() => {
     return () => {
       if (lyricWakeTimerRef.current !== null) {
         window.clearTimeout(lyricWakeTimerRef.current);
       }
+      clearDockHideTimer();
     };
-  }, []);
+  }, [clearDockHideTimer]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    revealDock();
+    scheduleDockHide(2400);
+    return () => clearDockHideTimer();
+  }, [mounted, revealDock, scheduleDockHide, clearDockHideTimer]);
 
   useEffect(() => {
     if (lyricsOpen && track) {
@@ -312,6 +388,7 @@ export function LyricsOverlay() {
       aria-modal="true"
       aria-label="沉浸播放"
       className="absolute inset-0 z-50 overflow-hidden bg-[#101014] text-white select-none flex flex-col transition-[opacity,transform] duration-300"
+      onPointerMove={handleImmersivePointerMove}
       style={{
         colorScheme: "dark",
         opacity: visible ? 1 : 0,
@@ -356,7 +433,7 @@ export function LyricsOverlay() {
         </button>
       </div>
 
-      {/* Main Apple Music Stage (Two-Column Lyrics/Queue or Centered Pure Cover Stage) */}
+      {/* Main Apple Music Stage (Two-Column Lyrics/Queue, Split Artwork / Details) */}
       <div
         className={`relative z-10 flex-1 min-h-0 w-full pb-6 flex items-center ${
           isArtworkOnly ? "justify-center" : ""
@@ -367,17 +444,27 @@ export function LyricsOverlay() {
           columnGap: isArtworkOnly ? undefined : "clamp(48px, 4vw, 72px)",
         }}
       >
-        {/* Left: Artwork Stage & Native Apple Music Player Controls */}
+        {/* Artwork + Native Apple Music Player Controls */}
         <div
-          className="shrink-0 flex flex-col transition-[width] duration-400"
+          className={`shrink-0 transition-[width] duration-400 ${
+            isArtworkOnly
+              ? "flex items-center justify-center"
+              : "flex flex-col"
+          }`}
           style={{
-            width: isArtworkOnly
-              ? "clamp(360px, 47vh, 424px)"
-              : "clamp(344px, 44vh, 404px)",
+            width: isArtworkOnly ? undefined : "clamp(344px, 44vh, 404px)",
+            gap: isArtworkOnly ? "clamp(44px, 5.2vw, 84px)" : undefined,
             transitionTimingFunction: "var(--ease-apple)",
           }}
         >
-          <div className="flex justify-center mb-7">
+          <div
+            className={isArtworkOnly ? "shrink-0" : "flex justify-center mb-7"}
+            style={
+              isArtworkOnly
+                ? { width: "clamp(360px, min(60vh, 36vw), 560px)" }
+                : undefined
+            }
+          >
             <CoverStage
               coverUrl={track.album.picUrl}
               trackId={track.id}
@@ -401,223 +488,254 @@ export function LyricsOverlay() {
             />
           </div>
 
-          <div className="flex items-start justify-between gap-3 mb-4">
-            <div className="min-w-0 flex-1">
-              <div className="select-text cursor-text">
-                <AmMarquee
-                  text={track.name}
-                  active={visible && windowVisible && windowFocused && isPlaying}
-                  className="text-[22px] font-bold tracking-[-0.025em] leading-snug"
-                />
+          <div
+            className={`min-w-0 ${
+              isArtworkOnly
+                ? "flex shrink-0 flex-col justify-center"
+                : "w-full"
+            }`}
+            style={
+              isArtworkOnly
+                ? { width: "clamp(340px, 38vw, 500px)" }
+                : undefined
+            }
+          >
+            <div
+              className={`flex items-start justify-between gap-3 ${
+                isArtworkOnly ? "mb-7" : "mb-4"
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="select-text cursor-text">
+                  <AmMarquee
+                    text={track.name}
+                    active={visible && windowVisible && windowFocused && isPlaying}
+                    className={
+                      isArtworkOnly
+                        ? "text-[clamp(30px,3.4vh,40px)] font-bold tracking-[-0.04em] leading-[1.2] pb-[0.1em]"
+                        : "text-[22px] font-bold tracking-[-0.025em] leading-snug"
+                    }
+                  />
+                </div>
+                <div
+                  className={`truncate mt-0.5 ${
+                    isArtworkOnly
+                      ? "text-[clamp(16px,2.1vh,20px)] leading-[1.35] text-white/72"
+                      : "text-[15.5px] text-white/72"
+                  }`}
+                >
+                  <ArtistLinks
+                    artists={track.artists}
+                    linkClassName="hover:text-white cursor-pointer transition-colors duration-150"
+                  />
+                </div>
               </div>
-              <div className="text-[15.5px] text-white/72 truncate mt-0.5">
-                <ArtistLinks
-                  artists={track.artists}
-                  linkClassName="hover:text-white cursor-pointer transition-colors duration-150"
-                />
+              <div className="flex items-center gap-1 shrink-0 pt-1">
+                {!localTrack && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeartPopKey((k) => k + 1);
+                      void toggleLike(track.id);
+                    }}
+                    aria-label={liked ? "取消喜欢" : "喜欢"}
+                    className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 cursor-pointer"
+                    style={{
+                      color: liked ? "#fa2d48" : "rgba(255,255,255,0.78)",
+                    }}
+                  >
+                    <AmHeartIcon
+                      key={heartPopKey}
+                      filled={liked}
+                      className={`w-5 h-5 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
+                    />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleOpenMore}
+                  aria-label="更多操作"
+                  title="更多操作"
+                  className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 text-white/78 cursor-pointer"
+                >
+                  <AmMoreIcon className="w-5 h-5" />
+                </button>
               </div>
             </div>
-            <div className="flex items-center gap-1 shrink-0 pt-1">
-              {!localTrack && (
+
+            {/* Apple Music Capsule Scrubber + Center Lossless Badge */}
+            <div className={isArtworkOnly ? "mb-7" : "mb-4"}>
+              <AmSlider
+                value={displayTime}
+                max={duration || 100}
+                step={0.25}
+                ariaLabel="播放进度"
+                variant="overlay"
+                commitOnRelease
+                resetKey={track.id}
+                buffering={isBuffering && isPlaying}
+                formatTooltip={formatSeconds}
+                onPreviewChange={setScrubPreview}
+                onChange={(val) => seekTo(val)}
+              />
+              <div className="flex items-center justify-between text-[11.5px] text-white/58 tabular-nums mt-1">
+                <span>{formatSeconds(displayTime)}</span>
+                {localTrack ? (
+                  <LocalFormatBadge track={track} variant="overlay" />
+                ) : (
+                  <AudioQualityTrigger variant="overlay" />
+                )}
+                <span>-{formatSeconds(Math.max(0, duration - displayTime))}</span>
+              </div>
+            </div>
+
+            {/* Native Apple Music SF Symbols Transport */}
+            <div
+              className={`flex items-center justify-between px-2 ${
+                isArtworkOnly ? "mb-7" : "mb-5"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={toggleShuffle}
+                aria-label="随机播放"
+                title={playMode === "shuffle" ? "关闭随机播放" : "随机播放"}
+                className="am-pressable am-transport-btn w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
+                style={{
+                  color:
+                    playMode === "shuffle"
+                      ? "#ffffff"
+                      : "rgba(255,255,255,0.58)",
+                  backgroundColor:
+                    playMode === "shuffle" ? "rgba(255,255,255,0.22)" : undefined,
+                }}
+              >
+                <AmShuffleIcon className="w-[18px] h-[18px]" />
+              </button>
+
+              <div className="flex items-center gap-7">
                 <button
                   type="button"
                   onClick={() => {
-                    setHeartPopKey((k) => k + 1);
-                    void toggleLike(track.id);
+                    setPrevAnimKey((k) => k + 1);
+                    prevTrack();
                   }}
-                  aria-label={liked ? "取消喜欢" : "喜欢"}
-                  className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 cursor-pointer"
-                  style={{
-                    color: liked ? "#fa2d48" : "rgba(255,255,255,0.78)",
-                  }}
+                  aria-label="上一首"
+                  className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
                 >
-                  <AmHeartIcon
-                    key={heartPopKey}
-                    filled={liked}
-                    className={`w-5 h-5 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
-                  />
+                  <AmBackwardIcon animKey={prevAnimKey} className="w-9 h-7" />
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlayBounceKey((k) => k + 1);
+                    togglePlay();
+                  }}
+                  aria-label={isPlaying ? "暂停" : "播放"}
+                  className="am-pressable am-transport-btn w-14 h-14 rounded-full flex items-center justify-center text-white cursor-pointer"
+                >
+                  <span
+                    key={playBounceKey}
+                    className={`inline-flex items-center justify-center ${
+                      playBounceKey > 0 ? "am-media-bounce" : ""
+                    }`}
+                  >
+                    {isPlaying ? (
+                      <AmPauseIcon className="w-9 h-9" />
+                    ) : (
+                      <AmPlayIcon className="w-9 h-9 ml-0.5" />
+                    )}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNextAnimKey((k) => k + 1);
+                    void nextTrack(false);
+                  }}
+                  aria-label="下一首"
+                  className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
+                >
+                  <AmForwardIcon animKey={nextAnimKey} className="w-9 h-7" />
+                </button>
+              </div>
+
               <button
                 type="button"
-                onClick={handleOpenMore}
-                aria-label="更多操作"
-                title="更多操作"
-                className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 text-white/78 cursor-pointer"
+                onClick={toggleLoopOne}
+                aria-label="单曲循环"
+                title={playMode === "loop-one" ? "单曲循环中" : "单曲循环"}
+                className="am-pressable am-transport-btn w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
+                style={{
+                  color:
+                    playMode === "loop-one"
+                      ? "#ffffff"
+                      : "rgba(255,255,255,0.58)",
+                  backgroundColor:
+                    playMode === "loop-one" ? "rgba(255,255,255,0.22)" : undefined,
+                }}
               >
-                <AmMoreIcon className="w-5 h-5" />
+                {playMode === "loop-one" ? (
+                  <AmRepeatOneIcon className="w-[18px] h-[18px]" />
+                ) : (
+                  <AmRepeatIcon className="w-[18px] h-[18px]" />
+                )}
               </button>
             </div>
-          </div>
 
-          {/* Apple Music Capsule Scrubber + Center Lossless Badge */}
-          <div className="mb-4">
-            <AmSlider
-              value={displayTime}
-              max={duration || 100}
-              step={0.25}
-              ariaLabel="播放进度"
-              variant="overlay"
-              commitOnRelease
-              resetKey={track.id}
-              buffering={isBuffering && isPlaying}
-              formatTooltip={formatSeconds}
-              onPreviewChange={setScrubPreview}
-              onChange={(val) => seekTo(val)}
-            />
-            <div className="flex items-center justify-between text-[11.5px] text-white/58 tabular-nums mt-1">
-              <span>{formatSeconds(displayTime)}</span>
-              {localTrack ? (
-                <LocalFormatBadge track={track} variant="overlay" />
-              ) : (
-                <AudioQualityTrigger variant="overlay" />
-              )}
-              <span>-{formatSeconds(Math.max(0, duration - displayTime))}</span>
-            </div>
-          </div>
-
-          {/* Native Apple Music SF Symbols Transport */}
-          <div className="flex items-center justify-between px-2 mb-5">
-            <button
-              type="button"
-              onClick={toggleShuffle}
-              aria-label="随机播放"
-              title={playMode === "shuffle" ? "关闭随机播放" : "随机播放"}
-              className="am-pressable am-transport-btn w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
-              style={{
-                color:
-                  playMode === "shuffle"
-                    ? "#ffffff"
-                    : "rgba(255,255,255,0.58)",
-                backgroundColor:
-                  playMode === "shuffle" ? "rgba(255,255,255,0.22)" : undefined,
-              }}
-            >
-              <AmShuffleIcon className="w-[18px] h-[18px]" />
-            </button>
-
-            <div className="flex items-center gap-7">
+            {/* Apple Music Volume Bar */}
+            <div className="flex items-center gap-3.5 px-1">
               <button
                 type="button"
                 onClick={() => {
-                  setPrevAnimKey((k) => k + 1);
-                  prevTrack();
+                  setVolMinBumpKey((k) => k + 1);
+                  toggleMute();
                 }}
-                aria-label="上一首"
-                className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
-              >
-                <AmBackwardIcon animKey={prevAnimKey} className="w-9 h-7" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPlayBounceKey((k) => k + 1);
-                  togglePlay();
-                }}
-                aria-label={isPlaying ? "暂停" : "播放"}
-                className="am-pressable am-transport-btn w-14 h-14 rounded-full flex items-center justify-center text-white cursor-pointer"
+                aria-label={muted ? "取消静音" : "静音"}
+                className="text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
               >
                 <span
-                  key={playBounceKey}
-                  className={`inline-flex items-center justify-center ${
-                    playBounceKey > 0 ? "am-media-bounce" : ""
-                  }`}
+                  key={volMinBumpKey}
+                  className={`inline-flex ${volMinBumpKey > 0 ? "am-volume-bump" : ""}`}
                 >
-                  {isPlaying ? (
-                    <AmPauseIcon className="w-9 h-9" />
-                  ) : (
-                    <AmPlayIcon className="w-9 h-9 ml-0.5" />
-                  )}
+                  <AmVolumeIcon
+                    level={muted || volume === 0 ? "muted" : "low"}
+                    className="w-[18px] h-[18px]"
+                  />
                 </span>
               </button>
-
+              <AmSlider
+                value={muted ? 0 : volume}
+                max={1}
+                step={0.005}
+                ariaLabel="音量"
+                variant="overlay"
+                onChange={(val) => setVolume(val)}
+                onEdgeHit={(edge) => {
+                  if (edge === "min") setVolMinBumpKey((k) => k + 1);
+                  else setVolMaxBumpKey((k) => k + 1);
+                }}
+                className="flex-1"
+              />
               <button
                 type="button"
                 onClick={() => {
-                  setNextAnimKey((k) => k + 1);
-                  void nextTrack(false);
+                  setVolMaxBumpKey((k) => k + 1);
+                  setVolume(1);
                 }}
-                aria-label="下一首"
-                className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
+                aria-label="最大音量"
+                className="text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
               >
-                <AmForwardIcon animKey={nextAnimKey} className="w-9 h-7" />
+                <span
+                  key={volMaxBumpKey}
+                  className={`inline-flex ${volMaxBumpKey > 0 ? "am-volume-bump" : ""}`}
+                >
+                  <AmVolumeIcon level="high" className="w-[18px] h-[18px]" />
+                </span>
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={toggleLoopOne}
-              aria-label="单曲循环"
-              title={playMode === "loop-one" ? "单曲循环中" : "单曲循环"}
-              className="am-pressable am-transport-btn w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
-              style={{
-                color:
-                  playMode === "loop-one"
-                    ? "#ffffff"
-                    : "rgba(255,255,255,0.58)",
-                backgroundColor:
-                  playMode === "loop-one" ? "rgba(255,255,255,0.22)" : undefined,
-              }}
-            >
-              {playMode === "loop-one" ? (
-                <AmRepeatOneIcon className="w-[18px] h-[18px]" />
-              ) : (
-                <AmRepeatIcon className="w-[18px] h-[18px]" />
-              )}
-            </button>
-          </div>
-
-          {/* Apple Music Volume Bar */}
-          <div className="flex items-center gap-3.5 px-1">
-            <button
-              type="button"
-              onClick={() => {
-                setVolMinBumpKey((k) => k + 1);
-                toggleMute();
-              }}
-              aria-label={muted ? "取消静音" : "静音"}
-              className="text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
-            >
-              <span
-                key={volMinBumpKey}
-                className={`inline-flex ${volMinBumpKey > 0 ? "am-volume-bump" : ""}`}
-              >
-                <AmVolumeIcon
-                  level={muted || volume === 0 ? "muted" : "low"}
-                  className="w-[18px] h-[18px]"
-                />
-              </span>
-            </button>
-            <AmSlider
-              value={muted ? 0 : volume}
-              max={1}
-              step={0.005}
-              ariaLabel="音量"
-              variant="overlay"
-              onChange={(val) => setVolume(val)}
-              onEdgeHit={(edge) => {
-                if (edge === "min") setVolMinBumpKey((k) => k + 1);
-                else setVolMaxBumpKey((k) => k + 1);
-              }}
-              className="flex-1"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setVolMaxBumpKey((k) => k + 1);
-                setVolume(1);
-              }}
-              aria-label="最大音量"
-              className="text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
-            >
-              <span
-                key={volMaxBumpKey}
-                className={`inline-flex ${volMaxBumpKey > 0 ? "am-volume-bump" : ""}`}
-              >
-                <AmVolumeIcon level="high" className="w-[18px] h-[18px]" />
-              </span>
-            </button>
           </div>
         </div>
 
@@ -635,42 +753,51 @@ export function LyricsOverlay() {
               if (!isPlaying) wakeLyrics(2500);
             }}
           >
-            <div
-              className="relative w-full max-w-[600px] h-full am-lyrics-mask"
-              style={{ isolation: "isolate" }}
-              data-show-translation={showLyricTranslation ? "true" : "false"}
-            >
-              {lyricsLoading ? (
-                <div className="h-full flex items-center justify-center text-white/65 gap-2">
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  <span className="text-[15px]">正在加载歌词…</span>
-                </div>
-              ) : displayLyrics.length === 0 ? (
-                <div className="h-full flex items-center text-[24px] font-bold text-white/45">
-                  纯音乐，或暂未收录同步歌词
-                </div>
-              ) : (
-                <LyricPlayer
-                  ref={lyricPlayerRef}
-                  className="w-full h-full am-amll-lyrics"
-                  style={
-                    {
-                      "--amll-lp-color": "#ffffff",
-                      "--amll-lp-font-size": "clamp(24px, 2.35vw, 33px)",
-                      "--amll-lp-hover-bg-color": "rgba(255, 255, 255, 0.08)",
-                      "--amll-lp-line-padding-x": "0.65em",
-                    } as CSSProperties
-                  }
-                  lyricLines={displayLyrics}
-                  playing={isPlaying}
-                  disabled={!visible || !windowVisible || (!isPlaying && !lyricWake)}
-                  alignPosition={0.35}
-                  alignAnchor="center"
-                  wordFadeWidth={0.5}
-                  enableSpring={!reducedMotion.matches}
-                  enableBlur={!reducedMotion.matches}
-                  enableScale={!reducedMotion.matches}
-                  onLyricLineClick={handleLyricLineClick}
+            <div className="relative w-full max-w-[600px] h-full">
+              <div
+                className="relative w-full h-full am-lyrics-mask"
+                style={{ isolation: "isolate" }}
+                data-show-translation={showLyricTranslation ? "true" : "false"}
+              >
+                {lyricsLoading ? (
+                  <div className="h-full flex items-center justify-center text-white/65 gap-2">
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <span className="text-[15px]">正在加载歌词…</span>
+                  </div>
+                ) : displayLyrics.length === 0 ? (
+                  <div className="h-full flex items-center text-[24px] font-bold text-white/45">
+                    纯音乐，或暂未收录同步歌词
+                  </div>
+                ) : (
+                  <LyricPlayer
+                    ref={lyricPlayerRef}
+                    className="w-full h-full am-amll-lyrics"
+                    style={
+                      {
+                        "--amll-lp-color": "#ffffff",
+                        "--amll-lp-font-size": "clamp(24px, 2.35vw, 33px)",
+                        "--amll-lp-hover-bg-color": "rgba(255, 255, 255, 0.08)",
+                        "--amll-lp-line-padding-x": "0.65em",
+                      } as CSSProperties
+                    }
+                    lyricLines={displayLyrics}
+                    playing={isPlaying}
+                    disabled={!visible || !windowVisible || (!isPlaying && !lyricWake)}
+                    alignPosition={0.35}
+                    alignAnchor="center"
+                    wordFadeWidth={0.5}
+                    enableSpring={!reducedMotion.matches}
+                    enableBlur={!reducedMotion.matches}
+                    enableScale={!reducedMotion.matches}
+                    onLyricLineClick={handleLyricLineClick}
+                  />
+                )}
+              </div>
+              {!lyricsLoading && displayLyrics.length > 0 && (
+                <LyricAutoHideScrollbar
+                  lyricPlayerRef={lyricPlayerRef}
+                  className="right-0 top-10 bottom-10 z-20"
+                  ariaLabel="歌词滚动条"
                 />
               )}
             </div>
@@ -740,7 +867,22 @@ export function LyricsOverlay() {
       </div>
 
       {/* Bottom Apple Music Immersive Mode Dock (Lyrics / Queue / Pure Cover / Translation) */}
-      <div className="relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0">
+      <div
+        aria-hidden={!dockVisible || undefined}
+        className="relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0 will-change-transform transition-[transform,opacity] duration-300"
+        style={{
+          transform: dockVisible
+            ? "translate3d(0, 0, 0)"
+            : "translate3d(0, calc(100% + 18px), 0)",
+          opacity: dockVisible ? 1 : 0,
+          pointerEvents: dockVisible ? "auto" : "none",
+          transitionTimingFunction: "var(--ease-apple)",
+        }}
+        onPointerEnter={handleDockPointerEnter}
+        onPointerLeave={handleDockPointerLeave}
+        onFocusCapture={revealDock}
+        onBlurCapture={() => scheduleDockHide(600)}
+      >
         <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.11] border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.35)]">
           <button
             type="button"
@@ -795,7 +937,11 @@ export function LyricsOverlay() {
             className="w-px h-4 bg-white/18 mx-0.5"
           />
 
-          <DynamicBgTrigger detectedBpm={detectedBpm} isPlaying={isPlaying} />
+          <DynamicBgTrigger
+            detectedBpm={detectedBpm}
+            isPlaying={isPlaying}
+            onOpenChange={handleDynamicBgOpenChange}
+          />
 
           {stageMode === "lyrics" && (
             <button

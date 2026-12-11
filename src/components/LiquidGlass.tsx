@@ -181,6 +181,16 @@ export function LiquidGlass({
 
   const opticsKey = optics ? JSON.stringify(optics) : "";
 
+  // The glass layer inherits the host's border-radius, which already clips everything outside the
+  // lens, so the filter can skip its own inside/outside stitch. That only holds while the host is
+  // actually rounded: a caller may override borderRadius through `style`, in which case the full
+  // graph is kept.
+  const styleRadius = style?.borderRadius;
+  const selfClipped =
+    styleRadius === undefined ||
+    (typeof styleRadius === "number" && styleRadius > 0) ||
+    (typeof styleRadius === "string" && parseFloat(styleRadius) > 0);
+
   useEffect(() => {
     const host = hostRef.current;
     const glassLayer = glassLayerRef.current;
@@ -243,6 +253,7 @@ export function LiquidGlass({
       ...mergedOptics,
       mode: "backdrop",
       clip: false,
+      selfClipped,
       backdropPrefix: preset.backdropPrefix,
       fallback: preset.fallback,
     });
@@ -272,6 +283,7 @@ export function LiquidGlass({
     preset.fallback,
     preset.frostedFilter,
     preset.optics,
+    selfClipped,
   ]);
 
   const radiusCss = targetRadius >= 999 ? "9999px" : `${targetRadius}px`;

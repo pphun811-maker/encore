@@ -24,6 +24,11 @@ export interface GlassOptions extends GlassOptics {
   fallback?: string;
   /** Optional native GPU CSS backdrop-filter prefix before url(#...) in Chromium */
   backdropPrefix?: string;
+  /**
+   * Skip the filter's own inside/outside stitch. Only valid for backdrop glass whose element clips
+   * itself (border-radius), where everything outside the lens is hidden anyway.
+   */
+  selfClipped?: boolean;
   sync?: boolean;
   hidden?: boolean;
 }

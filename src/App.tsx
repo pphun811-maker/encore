@@ -7,6 +7,7 @@ import {
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AddToPlaylistDialog } from "./components/AddToPlaylistDialog";
+import { NativeAutoHideScrollbar } from "./components/AutoHideScrollbar";
 import { LoginDialog } from "./components/LoginDialog";
 import { LyricsOverlay } from "./components/LyricsOverlay";
 import { PlayerBar } from "./components/PlayerBar";
@@ -257,6 +258,14 @@ export function App() {
         {/* Shared full-window ambient for playlist / album / artist / daily detail pages */}
         <RouteAmbient />
 
+        {/* Full-width header fade. It spans the whole window (sidebar and gutter included) so the
+            dimmed band is continuous and no vertical seam shows at the workspace's left edge. */}
+        <div
+          aria-hidden="true"
+          className="am-header-scrim pointer-events-none absolute inset-x-0 top-0 h-[124px] z-[15]"
+          style={{ opacity: mainScrolled ? 1 : 0 }}
+        />
+
         {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar */}
         {!routeAmbient && !reducedTransparency && auraCover && (
           <div
@@ -304,7 +313,9 @@ export function App() {
           <main
             ref={mainScrollRef}
             onScroll={handleMainScroll}
-            className="h-full w-full overflow-y-auto am-scroll am-main-scroll pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
+            className={`h-full w-full overflow-y-auto am-scroll am-main-scroll pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px] ${
+              route.kind === "playlist" ? "am-hide-native-scrollbar" : ""
+            }`}
           >
             <div key={routeKey} className="am-route-stage min-h-full">
               {route.kind === "discover" && <DiscoverView />}
@@ -319,6 +330,14 @@ export function App() {
               {route.kind === "search" && <SearchView keyword={route.keyword} />}
             </div>
           </main>
+
+          {route.kind === "playlist" && (
+            <NativeAutoHideScrollbar
+              scrollRef={mainScrollRef}
+              className="right-0 top-[58px] bottom-[104px] z-30"
+              ariaLabel="歌单滚动条"
+            />
+          )}
 
           {/* Soft bottom contrast veil behind the floating dock (zero backdrop-filter) */}
           <div

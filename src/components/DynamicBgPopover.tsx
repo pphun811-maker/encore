@@ -10,6 +10,7 @@ const BG_SPEEDS: DynamicBgSpeed[] = [1, 2, 3];
 interface DynamicBgTriggerProps {
   detectedBpm: number | null;
   isPlaying: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 function OverlaySwitch({
@@ -53,6 +54,7 @@ function OverlaySwitch({
 export function DynamicBgTrigger({
   detectedBpm,
   isPlaying,
+  onOpenChange,
 }: DynamicBgTriggerProps) {
   const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
   const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
@@ -68,6 +70,19 @@ export function DynamicBgTrigger({
 
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
+  const openStateRef = useRef(open);
+
+  useEffect(() => {
+    if (openStateRef.current === open) return;
+    openStateRef.current = open;
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      if (openStateRef.current) onOpenChange?.(false);
+    };
+  }, [onOpenChange]);
 
   useLayoutEffect(() => {
     if (!open || !btnRef.current) return;

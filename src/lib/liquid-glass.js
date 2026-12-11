@@ -17,6 +17,9 @@ const NS = 'http://www.w3.org/2000/svg';
 const XLINK = 'http://www.w3.org/1999/xlink';
 const NEUTRAL = 128;
 const MAP_CACHE_SIZE = 48;
+// Upper bound for a displacement map's pixel count (mapScale === 0 only). Above this, Chromium's per-frame
+// cost for a backdrop-filter reference filter climbs steeply; see the note in createGlass().
+export const MAP_AREA_BUDGET = 74_000;
 
 export const DEFAULTS = Object.freeze({
   // Lens rectangle in CSS px, relative to the filtered element's border box.
@@ -260,7 +263,13 @@ const CHANNELS = [
 //   refracted  = feDisplacementMap(source, bend)           (x3 with per-channel scale when chroma > 0)
 //   lit        = refracted + white * (2 * map.b - 1)        (rim highlight from the blue channel)
 //   result     = (lit IN lensShape) OVER (source OUT lensShape)
-function buildGraph(filter, p) {
+// When selfClipped is set the element's own border-radius hides everything outside the lens, so the
+// last three composites are skipped. Measured on WebView2 at 165Hz (150% scaling, 1237-row playlist,
+// two variants alternated on the same page) the dock's draw time drops from ~451ms to ~321ms (~29%)
+// while only touching edge pixels the rounded corners already clip away.
+// Only valid for backdrop glass whose element keeps a non-zero border-radius: a square-cornered
+// element would show the un-stitched result across its whole box.
+function buildGraph(filter, p, selfClipped) {
   filter.replaceChildren();
   const lensRect = [];
   const add = (name, attrs, inLens) => {
@@ -305,6 +314,9 @@ function buildGraph(filter, p) {
     lit = 'lit';
   }
 
+  if (selfClipped) {
+    return { image, aspect, blur, displace, lensRect };
+  }
   add('feComposite', { in: lit, in2: 'lensShape', operator: 'in', result: 'lens' }, true);
   add('feComposite', { in: 'SourceGraphic', in2: 'lensShape', operator: 'out', result: 'outside' });
   add('feComposite', { in: 'lens', in2: 'outside', operator: 'over' });
@@ -367,6 +379,7 @@ export function createGlass(target, options = {}) {
   const backdropPrefix = options.backdropPrefix ?? '';
   const p = { ...DEFAULTS, ...pick(options) };
   const flags = { fit: !!options.fit, clip: !!options.clip, sync: !!options.sync, hidden: !!options.hidden };
+  const selfClipped = !!options.selfClipped && mode === 'backdrop';
   const useBackdropURL = mode === 'backdrop' && engine === 'blink';
   const active = mode !== 'backdrop' || useBackdropURL;
 
@@ -450,7 +463,7 @@ export function createGlass(target, options = {}) {
 
     const s = `${p.chroma > 0}|${p.blur > 0}|${p.specular > 0}`;
     if (s !== structure) {
-      graph = buildGraph(filter, p);
+      graph = buildGraph(filter, p, selfClipped);
       structure = s;
       shown = { key: '', seq: -1 };
       wanted = '';
@@ -458,7 +471,16 @@ export function createGlass(target, options = {}) {
 
     const dpr = window.devicePixelRatio || 1;
     // Supersample at 2x minimum when mapScale === 0 for smooth curved corner AA even on 100%/125% displays
-    const scale = p.mapScale > 0 ? p.mapScale : Math.min(Math.max(dpr, 2), 2);
+    let scale = p.mapScale > 0 ? p.mapScale : Math.min(Math.max(dpr, 2), 2);
+    // Measured in Chromium/WebView2: while the backdrop under a reference filter changes every frame
+    // (scrolling), the per-frame cost tracks the feImage map's pixel count, not its content or the lens
+    // area. A 924x80 dock at 2x (1848x160) costs ~25ms/frame scrolled versus ~12ms at 1x. On WebView2
+    // at 150% scaling the same dock drops from ~321ms to ~210ms of draw time per scroll burst when the
+    // map goes from ~110k to ~74k pixels; the only visible differences are a few dozen edge pixels
+    // along the top and bottom rims. Below ~74k the rim highlight visibly shifts, so treat that as
+    // the floor. Small pills stay under the cap and keep the full 2x.
+    const area = Math.max(1, Math.round(p.width * scale)) * Math.max(1, Math.round(p.height * scale));
+    if (p.mapScale === 0 && area > MAP_AREA_BUDGET) scale *= Math.sqrt(MAP_AREA_BUDGET / area);
     // Snap the lens to device pixels: fractional sub-regions shimmer while the lens moves.
     const snap = (v) => Math.round(v * dpr) / dpr;
     const x = snap(p.x);

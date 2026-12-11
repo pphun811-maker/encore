@@ -68,13 +68,6 @@ export function TitleBar({
       }`}
       style={{ transitionTimingFunction: "var(--ease-apple)" }}
     >
-      {/* Progressive fade scrim when scrolled (NO backdrop-filter -> zero nesting conflicts) */}
-      <div
-        aria-hidden="true"
-        className="am-header-scrim absolute inset-x-0 top-0 h-[76px] pointer-events-none"
-        style={{ opacity: scrolled ? 1 : 0 }}
-      />
-
       {/* Dedicated Tauri drag strip behind interactive pills; forwards wheel to <main> */}
       <div
         data-tauri-drag-region

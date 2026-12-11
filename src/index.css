@@ -361,6 +361,92 @@ body,
   border-width: 2px;
 }
 
+/* Native-style overlay scrollbar: hidden until wheel movement or pointer proximity */
+.am-hide-native-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.am-hide-native-scrollbar::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.am-auto-scrollbar {
+  position: absolute;
+  width: 14px;
+  opacity: 0;
+  pointer-events: auto;
+  touch-action: none;
+  transition: opacity 160ms var(--ease-apple);
+  --am-auto-scroll-thumb: var(--scrollbar-thumb);
+  --am-auto-scroll-thumb-hover: color-mix(
+    in oklab,
+    var(--text-secondary) 64%,
+    transparent
+  );
+  --am-auto-scroll-track: color-mix(
+    in oklab,
+    var(--text-primary) 7%,
+    transparent
+  );
+}
+
+.am-auto-scrollbar--overlay {
+  --am-auto-scroll-thumb: rgba(255, 255, 255, 0.32);
+  --am-auto-scroll-thumb-hover: rgba(255, 255, 255, 0.54);
+  --am-auto-scroll-track: rgba(255, 255, 255, 0.075);
+}
+
+.am-auto-scrollbar.is-visible,
+.am-auto-scrollbar.is-dragging {
+  opacity: 1;
+}
+
+.am-auto-scrollbar::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 50%;
+  width: 3px;
+  border-radius: 999px;
+  background: transparent;
+  transform: translateX(-50%);
+  transition:
+    width 150ms var(--ease-apple),
+    background-color 150ms var(--ease-apple);
+}
+
+.am-auto-scrollbar:hover::before,
+.am-auto-scrollbar.is-dragging::before {
+  width: 4px;
+  background: var(--am-auto-scroll-track);
+}
+
+.am-auto-scrollbar-thumb {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 6px;
+  border-radius: 999px;
+  background: var(--am-auto-scroll-thumb);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
+    0 1px 3px rgba(0, 0, 0, 0.14);
+  transition:
+    width 140ms var(--ease-apple),
+    background-color 140ms var(--ease-apple);
+  will-change: transform;
+}
+
+.am-auto-scrollbar:hover .am-auto-scrollbar-thumb,
+.am-auto-scrollbar.is-dragging .am-auto-scrollbar-thumb {
+  width: 8px;
+  background: var(--am-auto-scroll-thumb-hover);
+}
+
 /* Main workspace scrollbar stays strictly between TitleBar (58px) and PlayerBar (104px) */
 .am-main-scroll::-webkit-scrollbar-track {
   margin: 58px 0 104px;
@@ -535,10 +621,19 @@ body,
 
 /* Top header soft progressive fade (NO backdrop-filter -> zero nesting conflicts) */
 .am-header-scrim {
+  /* Eased fade: content emerging under the top pills dims out gradually instead of stopping
+     abruptly at the header's edge. The scrim spans the full window (see App.tsx), so the sidebar
+     and its gutter are covered too and no vertical seam appears at the workspace edge. */
   background: linear-gradient(
     to bottom var(--in-oklab),
     color-mix(in oklab, var(--bg-window) 82%, transparent) 0%,
-    color-mix(in oklab, var(--bg-window) 42%, transparent) 58%,
+    color-mix(in oklab, var(--bg-window) 78%, transparent) 22%,
+    color-mix(in oklab, var(--bg-window) 66%, transparent) 40%,
+    color-mix(in oklab, var(--bg-window) 50%, transparent) 55%,
+    color-mix(in oklab, var(--bg-window) 34%, transparent) 68%,
+    color-mix(in oklab, var(--bg-window) 20%, transparent) 80%,
+    color-mix(in oklab, var(--bg-window) 9%, transparent) 90%,
+    color-mix(in oklab, var(--bg-window) 3%, transparent) 96%,
     transparent 100%
   );
   transition: opacity 220ms var(--ease-apple);
@@ -766,6 +861,15 @@ dialog.am-dialog::backdrop {
   box-shadow: inset 0 0 0 var(--am-hairline) var(--lg-hairline-light);
   pointer-events: none;
   z-index: 2;
+}
+
+/*
+ * Row covers opt out of the translateZ(0) promotion: a 1-2k row playlist otherwise creates one
+ * composited layer per cover, and every content-visibility unlock/lock churns those layers.
+ * The inset hairline still renders in the scroller's own raster.
+ */
+.am-track-row .am-cover-hairline {
+  transform: none;
 }
 
 .am-track-row {
