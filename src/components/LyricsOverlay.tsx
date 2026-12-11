@@ -46,6 +46,8 @@ import { LocalFormatBadge } from "./LocalFormatBadge";
 
 type StageMode = "lyrics" | "queue" | "artwork";
 
+const DOCK_PILL_HOVER_PAD = 32;
+
 export function LyricsOverlay() {
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const setLyricsOpen = useUiStore((s) => s.setLyricsOpen);
@@ -107,6 +109,7 @@ export function LyricsOverlay() {
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const activeQueueRowRef = useRef<HTMLButtonElement | null>(null);
+  const dockPillRef = useRef<HTMLDivElement | null>(null);
   const lyricWakeTimerRef = useRef<number | null>(null);
   const dockHideTimerRef = useRef<number | null>(null);
   const dockHoveredRef = useRef(false);
@@ -152,7 +155,11 @@ export function LyricsOverlay() {
   const handleImmersivePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (!mounted) return;
-      const inDockArea = event.clientY >= window.innerHeight - 56;
+      const halfWidth =
+        (dockPillRef.current?.offsetWidth ?? 380) / 2 + DOCK_PILL_HOVER_PAD;
+      const inDockArea =
+        Math.abs(event.clientX - window.innerWidth / 2) <= halfWidth &&
+        event.clientY >= window.innerHeight - 62;
       dockHoveredRef.current = inDockArea;
       if (inDockArea) {
         revealDock();
@@ -880,12 +887,15 @@ export function LyricsOverlay() {
           pointerEvents: dockVisible ? "auto" : "none",
           transitionTimingFunction: "var(--ease-apple)",
         }}
-        onPointerEnter={handleDockPointerEnter}
-        onPointerLeave={handleDockPointerLeave}
         onFocusCapture={revealDock}
         onBlurCapture={() => scheduleDockHide(600)}
       >
-        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.11] border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.35)]">
+        <div
+          ref={dockPillRef}
+          className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.11] border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.35)]"
+          onPointerEnter={handleDockPointerEnter}
+          onPointerLeave={handleDockPointerLeave}
+        >
           <button
             type="button"
             onClick={() => setStageMode("lyrics")}
