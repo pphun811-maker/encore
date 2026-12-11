@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 15:39 +08:00
-Updated-by: Antigravity (Gemini)
+Updated: 2026-12-11 16:12 +08:00
+Updated-by: Codex
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -36,6 +36,7 @@ Updated-by: Antigravity (Gemini)
   - 歌词渲染循环按需启停（`src/components/LyricsOverlay.tsx`）：窗口隐藏或暂停静止 1.8s 后向 AMLL `LyricPlayer` 传入 `disabled=true` 停止空转 `requestAnimationFrame`（滚轮/点击/切歌/拖动进度/缩放窗口时自动唤醒 1.5–2.5s 保证弹簧动画顺滑）。
   - 静止态动画与遮挡层暂停（`src/components/AmMarquee.tsx`、`PlayerBar.tsx`、`TitleBar.tsx`、`App.tsx`、`src/index.css`）：跑马灯仅在播放且窗口前台可见时运行；窗口失焦/隐藏时通过 `data-animations-paused` 暂停所有无限装饰动画（`am-eq-bar`、`am-marquee-run` 等）；沉浸页完全展开后隐藏底层主工作区（跳过底层 `LiquidGlass` SVG 滤镜与模糊合成）；顶部滚动胶囊仅在显现时挂载，并移除 `.lg-body-glass` 的 `will-change: backdrop-filter`。
 - **修复网易云点红心 `-460` 风控报错（`src-tauri/src/ncm/mod.rs`）**：`like_song` 原调用不带 PC 客户端 Cookie 的 `/weapi/radio/like` 被网易云返回 `-460`（网络环境存在风险），已改为 EAPI `post_eapi("/api/radio/like", ...)` 并在遇到 `-460`/`524` 时自动兜底 `/api/song/like`；同步将 `playlist_add_track` 切至 `post_eapi("/api/playlist/manipulate/tracks", ...)`，为 `fm_trash` 补齐登录态检查并携带 PC 客户端 Cookie（`post_weapi_at(..., true)`）。
+- **歌单内搜索（`src/components/views/PlaylistView.tsx`）**：在歌单曲目列表上方新增常驻搜索框，按歌曲名、艺人、专辑实时过滤；右侧显示结果数，输入内容后出现清空按钮，Esc 也可清空，无匹配时显示独立空状态。搜索期间播放、下一首播放和右键菜单都基于过滤后的结果集；未搜索时右侧标注“按歌单顺序排列”，避免与超大歌单的 hero 总数口径冲突。
 
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
@@ -64,6 +65,10 @@ Updated-by: Antigravity (Gemini)
 - **红心接口修复复验（2026-12-11 15:37）**：
   - 实网对比复现：原 `post_weapi("/weapi/radio/like")` 稳定返回 `code=-460`，改为 `post_eapi("/api/radio/like")` 后对普通 ID（`1881994013`）与超过 `i32::MAX` 的大 ID（`2729912194`）均完成加红心→核验入库→取消红心→核验移除全链路（收藏总数保持 1237 不变）；
   - `cargo test --manifest-path src-tauri/Cargo.toml --lib`（11 passed, 0 failed, 3 ignored）与 `pnpm tauri build --no-bundle`（2m22s，产物 `src-tauri/target/release/encore.exe`，7,037,952 字节）通过，已拉起新版进程（PID 25496）。
+- **歌单内搜索复验（2026-12-11 16:12）**：
+  - `pnpm build`（`tsc && vite build`）通过；
+  - `pnpm tauri build --no-bundle` 成功（1m43s），产物 `src-tauri/target/release/encore.exe`，7,037,952 字节；
+  - Release 实机打开“我喜欢的音乐”（hero 显示 1235 首，接口实际载入 1000 首）：搜索 `oasis` 得到 11 个结果且艺人匹配正确；清空按钮与 Esc 均可恢复完整列表；搜索 `zzzzz` 正确显示无匹配提示；搜索框、结果数与列表布局正常。
 
 ## 未验证 / 待确认
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
@@ -81,6 +86,7 @@ Updated-by: Antigravity (Gemini)
 - **目录迁名后的首次编译提示**：本地目录由 `E:\music-lite` 改为 `E:\encore` 后，`src-tauri/target` 缓存中保留旧绝对路径，下次首次运行 `cargo` 或 `pnpm tauri build --no-bundle` 可能触发一次全量重编（约 2 分钟），之后恢复增量编译。
 - **旧线程“网易云完全不上报”结论已过时**：当前代码已有 `ncm_report_play` → `/api/feedback/weblog` 的 `startplay`/`play` 日志（`src-tauri/src/lib.rs:410`、`src-tauri/src/ncm/mod.rs:1059`、`src/hooks/useAudioEngine.ts:64`），切歌、播完和 `beforeunload` 时按实际有效播放秒数上报，本地歌曲跳过。后续排查不要沿用 `E:\music-lite` 旧会话的旧结论。
 - **上报来源字段未按页面类型传入**：`resolvePlaySource` 只区分私人 FM 与歌单；专辑、艺人、每日推荐等入口调用 `playTrackList` 时没有传来源，统一上报 `source="list"`、`sourceId=歌曲 ID`。后端虽支持 `album`/`dailySongRecommend`，前端从未发送，可能影响网易云的来源归类。
+- **超大歌单只加载前 1000 首**：`NcmClient::song_details_batch` 在 `ids.len() > 1000` 时截断；因此歌单 hero 的总数可能大于实际载入、可播放、可搜索的曲目数。当前歌单内搜索只能覆盖已载入的 1000 首。
 - **打包与发布约定**：每次收工后直接提交并推送至 GitHub，但用户不需要 NSIS/MSI，也不需要 GitHub Release；后续独立 exe 只运行 `pnpm tauri build --no-bundle`。
 
 ## 下一步

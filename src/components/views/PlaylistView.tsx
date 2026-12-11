@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
-import { Shuffle } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Search, Shuffle, X } from "lucide-react";
 import {
   extractCoverPalette,
   type CoverPalette,
 } from "../../lib/coverPalette";
-import { formatPlayCount, resizeCover } from "../../lib/format";
+import {
+  formatArtists,
+  formatPlayCount,
+  resizeCover,
+} from "../../lib/format";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { usePlayerStore } from "../../store/usePlayerStore";
@@ -46,6 +50,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
@@ -111,6 +116,23 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     detail?.coverImgUrl,
     palette?.fromImage ? palette.deep : null,
   );
+
+  const hasQuery = query.trim().length > 0;
+  const filteredTracks = useMemo(() => {
+    const tracks = detail?.tracks ?? [];
+    const keyword = query.trim().toLowerCase();
+    if (!keyword) return tracks;
+    return tracks.filter((track) => {
+      const haystack = [
+        track.name,
+        formatArtists(track),
+        track.album.name,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(keyword);
+    });
+  }, [detail?.tracks, query]);
 
   if (loading) {
     return <PlaylistSkeleton />;
@@ -227,7 +249,70 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       </div>
 
       <div className="px-6 max-w-[1360px] mx-auto">
-        <TrackList tracks={detail.tracks} sourcePlaylistId={detail.id} />
+        {detail.tracks.length > 0 && (
+          <div className="flex items-center justify-between gap-4 px-3.5 pb-3">
+            <div
+              className="relative flex items-center h-[34px] w-[300px] rounded-full px-3"
+              style={{
+                backgroundColor: "var(--lg-inset-bg)",
+                border: "1px solid var(--lg-inset-border)",
+              }}
+            >
+              <Search
+                className="w-3.5 h-3.5 shrink-0 mr-2"
+                style={{ color: "var(--text-tertiary)" }}
+              />
+              <input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setQuery("");
+                }}
+                placeholder="在歌单中搜索"
+                aria-label="在歌单中搜索歌曲、歌手或专辑"
+                className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
+                style={{ color: "var(--text-primary)" }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="清空搜索"
+                  className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
+                  style={{ color: "var(--text-tertiary)" }}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <span
+              className="text-[12px] tabular-nums"
+              style={{
+                color: hasQuery
+                  ? "var(--text-secondary)"
+                  : "var(--text-tertiary)",
+              }}
+            >
+              {hasQuery
+                ? `${filteredTracks.length} 个结果`
+                : "按歌单顺序排列"}
+            </span>
+          </div>
+        )}
+        {hasQuery && filteredTracks.length === 0 ? (
+          <div
+            className="py-16 text-center text-[14px]"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            没有找到包含「{query.trim()}」的歌曲
+          </div>
+        ) : (
+          <TrackList
+            tracks={filteredTracks}
+            sourcePlaylistId={detail.id}
+          />
+        )}
       </div>
     </div>
   );
