@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: done
-Updated: 2026-12-11 07:48 +08:00
+Updated: 2026-12-11 15:39 +08:00
 Updated-by: Antigravity (Gemini)
 
 ## 项目一句话
@@ -23,6 +23,7 @@ Updated-by: Antigravity (Gemini)
 - **歌词与持久化**：`loadLyricsForTrack` 改为按歌曲来源分流；本地歌曲读取同名 lrc，缺失时正常显示“暂无同步歌词”；播放队列、进度和音量继续写入 `playback.json`，重启后可恢复本地队列。
 - **开发预览**：`devPreview.ts` 增加 `?preview=local` 本地音乐视觉夹具，仅开发环境生效。
 - **打包与推送范围**：按用户要求只构建本地独立 exe，不生成 NSIS/MSI；旧 `bundle/msi`、`bundle/nsis` 目录仍是历史产物，未重新生成。
+- **一次性分发便携包**：应本次请求，将当前 Release 产物、中文使用说明与 SHA256 校验文件打包为 `src-tauri/target/portable/Encore-0.1.0-win64-portable.zip`；未改构建脚本、Tauri bundle 配置或日常产物约定，后续仍只运行 `pnpm tauri build --no-bundle`。包内 exe 与 2026-12-11 07:47 已实机验收的同源 Release 完全一致（SHA256 `658F1E59EC75847D6D0112669935C23FB0033F5DA6A2C887A996D0A2D3265EE0`）。
 - **项目正式更名为 Encore**：统一替换包名、产品名、窗口/HTML 标题、托盘菜单与提示、本地占位封面水印、欢迎页文案、开发预览、能力描述、临时文件名、烟测环境变量与参考文档中的 `Music Lite` / `music-lite`（`package.json`、`index.html`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`/`Cargo.lock`、`encore_lib`、`src-tauri/capabilities/default.json`、`src-tauri/src/{main,lib,tray,taskbar,audio_proxy/mod,local/mod}.rs`、`src/components/views/DiscoverView.tsx`、`src/lib/devPreview.ts`、`src/store/useUiStore.ts`、`docs/apple-music-reference-guide.md`）。应用标识改为 `com.encore.app`，`storage.rs` 新增首次启动自动迁移逻辑（当 `com.encore.app` 尚无状态时，从同级 `com.musiclite.app` 复制 `cookies/settings/playback/local-library.json` 与 `local-covers/`，并原地重命名迁移 `audio-cache/`），`useUiStore.ts` 同步兼容读取旧 `music-lite:reduced-transparency` 键。历史交接 `HANDOFF-1.md` 按规则未修改。
 - **工作区目录与远程仓库迁名收尾**：本地目录已重命名为 `E:\encore`，GitHub 远端 `origin` 已更新为 `https://github.com/pphun811-maker/encore.git`，更名提交 `38e87f6` 已推送至 `origin/main`；用户实测新版正常后，已清理遗留的 `src-tauri/target/release/music-lite.exe`、`%APPDATA%\com.musiclite.app` 与 `%LOCALAPPDATA%\com.musiclite.app`（约 227 MiB 旧 WebView2 缓存）。
 - **听歌上报时机调整**：`useAudioEngine.ts` 改为切歌、播完或暂停满 60 秒时，实际有效播放 ≥10 秒即上报；长暂停上报后若恢复播放，会新建会话重新计时，避免重复上报。
@@ -34,6 +35,7 @@ Updated-by: Antigravity (Gemini)
   - WebGL 动态背景降载（`src/components/FluidMeshBackdrop.tsx`）：暂停播放、窗口失焦或启用 `prefers-reduced-motion` 时切入 `staticMode`（封面对切完成后 1.4s 强制 `pause()` 兜底，规避 AMLL 无封面时 `canBeStatic=false` 死循环）；最小化/托盘隐藏时立即 `pause()`；前台播放时的帧率上限由 75 FPS 降至 31 FPS、`RENDER_SCALE` 由 0.45 降至 0.28（视觉平滑度不变，显著降低 ANGLE/iGPU 压力）。
   - 歌词渲染循环按需启停（`src/components/LyricsOverlay.tsx`）：窗口隐藏或暂停静止 1.8s 后向 AMLL `LyricPlayer` 传入 `disabled=true` 停止空转 `requestAnimationFrame`（滚轮/点击/切歌/拖动进度/缩放窗口时自动唤醒 1.5–2.5s 保证弹簧动画顺滑）。
   - 静止态动画与遮挡层暂停（`src/components/AmMarquee.tsx`、`PlayerBar.tsx`、`TitleBar.tsx`、`App.tsx`、`src/index.css`）：跑马灯仅在播放且窗口前台可见时运行；窗口失焦/隐藏时通过 `data-animations-paused` 暂停所有无限装饰动画（`am-eq-bar`、`am-marquee-run` 等）；沉浸页完全展开后隐藏底层主工作区（跳过底层 `LiquidGlass` SVG 滤镜与模糊合成）；顶部滚动胶囊仅在显现时挂载，并移除 `.lg-body-glass` 的 `will-change: backdrop-filter`。
+- **修复网易云点红心 `-460` 风控报错（`src-tauri/src/ncm/mod.rs`）**：`like_song` 原调用不带 PC 客户端 Cookie 的 `/weapi/radio/like` 被网易云返回 `-460`（网络环境存在风险），已改为 EAPI `post_eapi("/api/radio/like", ...)` 并在遇到 `-460`/`524` 时自动兜底 `/api/song/like`；同步将 `playlist_add_track` 切至 `post_eapi("/api/playlist/manipulate/tracks", ...)`，为 `fm_trash` 补齐登录态检查并携带 PC 客户端 Cookie（`post_weapi_at(..., true)`）。
 
 ## 已验证
 - `pnpm build`：`tsc && vite build` 通过。
@@ -58,12 +60,17 @@ Updated-by: Antigravity (Gemini)
   - `pnpm build`（`tsc && vite build`）与 `cargo test --manifest-path src-tauri/Cargo.toml --lib`（11 passed, 0 failed, 3 ignored）通过；
   - `pnpm tauri build --no-bundle` 成功（1m46s），产物 `src-tauri/target/release/encore.exe`（7,032,832 字节）；
   - 新版窗口启动并保持前台可见后，连续 3 次 3 秒采样：WebView2 `gpu-process`（PID 35684）与 `renderer`（PID 52268）从首轮 0.52% 稳定降至 0.00%（`delta=0s`），对比修复前旧进程 `gpu-process` 累计 7,985.7s（持续 ~106% 单核）与 `renderer` 累计 1,055.5s 已彻底消除待机空转。
+- **便携包复核（2026-12-11 15:28）**：压缩包内仅含 `Encore.exe`、`使用说明.txt`、`SHA256SUMS.txt`；直接读取包内 exe 流计算 SHA256，与源 Release 一致；zip SHA256 为 `FFE33F373ED64EF0BD71AF9ACAC4315B3E3DA0B223D92EA2E0BC78C0244B6AFC`。
+- **红心接口修复复验（2026-12-11 15:37）**：
+  - 实网对比复现：原 `post_weapi("/weapi/radio/like")` 稳定返回 `code=-460`，改为 `post_eapi("/api/radio/like")` 后对普通 ID（`1881994013`）与超过 `i32::MAX` 的大 ID（`2729912194`）均完成加红心→核验入库→取消红心→核验移除全链路（收藏总数保持 1237 不变）；
+  - `cargo test --manifest-path src-tauri/Cargo.toml --lib`（11 passed, 0 failed, 3 ignored）与 `pnpm tauri build --no-bundle`（2m22s，产物 `src-tauri/target/release/encore.exe`，7,037,952 字节）通过，已拉起新版进程（PID 25496）。
 
 ## 未验证 / 待确认
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
 - 未验证多声道 m4a、带复杂 MP4 加密的异常文件、网络盘/移动硬盘断连后的重新扫描行为。
 - 退出或托盘退出时，`beforeunload` 的异步上报是否来得及完成，尚未验证。
 - 新的“10 秒切歌 / 暂停 60 秒”上报时机尚未在真实 UI 验证；新版已启动，等待实测。
+- 便携包未在另一台 Windows 电脑上实测 WebView2 运行时、SmartScreen 提示与解压目录启动。
 
 ## 已知问题与坑
 - **ALAC 转码缓存体积较大**：19 个样本全部转 24-bit WAV 约 2.87 GB；当前沿用现有 `audio-cache` 的 LRU 上限，用户当前设置为 5 GB。缓存清空后下次播放需要重新转码。

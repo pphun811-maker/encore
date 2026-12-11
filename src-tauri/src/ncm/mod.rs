@@ -622,8 +622,13 @@ impl NcmClient {
     }
 
     pub async fn fm_trash(&self, song_id: u64) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
         let path = format!("/weapi/radio/trash/add?alg=RT&songId={song_id}&time=25");
-        let data = self.post_weapi(&path, json!({ "songId": song_id })).await?;
+        let data = self
+            .post_weapi_at("https://music.163.com", &path, json!({ "songId": song_id }), true)
+            .await?;
         check_code(&data)
     }
 
@@ -645,8 +650,8 @@ impl NcmClient {
             return Err(NcmError::Unauthorized);
         }
         let data = self
-            .post_weapi(
-                "/weapi/radio/like",
+            .post_eapi(
+                "/api/radio/like",
                 json!({
                     "alg": "itembased",
                     "trackId": song_id,
@@ -655,7 +660,20 @@ impl NcmClient {
                 }),
             )
             .await?;
-        check_code(&data)
+        let res = check_code(&data);
+        if matches!(res, Err(NcmError::Api { code: -460 | 524, .. })) {
+            let fallback = self
+                .post_eapi(
+                    "/api/song/like",
+                    json!({
+                        "trackId": song_id,
+                        "like": like
+                    }),
+                )
+                .await?;
+            return check_code(&fallback);
+        }
+        res
     }
 
     pub async fn playlist_add_track(&self, playlist_id: u64, song_id: u64) -> NcmResult<()> {
@@ -663,8 +681,8 @@ impl NcmClient {
             return Err(NcmError::Unauthorized);
         }
         let data = self
-            .post_weapi(
-                "/weapi/playlist/manipulate/tracks",
+            .post_eapi(
+                "/api/playlist/manipulate/tracks",
                 json!({
                     "op": "add",
                     "pid": playlist_id,
