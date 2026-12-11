@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 05:35 +08:00
+Updated: 2026-12-12 05:40 +08:00
 Updated-by: Codex (gpt-5.6)
 
 ## 项目一句话
@@ -82,8 +82,9 @@ Updated-by: Codex (gpt-5.6)
   - **未采用朋友重写行距的做法**：他把翻译改成 `display: none` 并让行盒按内容定高，这与「切换时行高不变」的既有要求互斥，因此没有带入。
 
 ## 已验证
+- **Release 独立 exe 打包（2026-12-12 05:33，对应提交 `70502bf`）**：`pnpm tauri build --no-bundle` 成功（1m51s），产物 `src-tauri/target/release/encore.exe`，7,492,096 字节，SHA256 `60CE3BDB42AA9E24570071F445E2554DEB3D9B9C33959C04D8831A9A0BB78623`；未生成 NSIS/MSI 安装包，未创建 GitHub Release。已启动新版（进程路径确认为该文件，窗口可见、未最小化、WebView2 子进程正常）。**界面内容未目视确认**：截图时软件窗口被前台浏览器窗口遮挡，只截到了浏览器；用户尚未对新 Release 版给出验收结论。
 - **Debug 版实机确认（2026-12-12 05:28，用户验收通过）**：`pnpm tauri build --debug --no-bundle` 成功（31s），产物 `src-tauri/target/debug/encore.exe`（30,176,256 字节），已启动并由用户目视确认「可以了，不错」。启动后停在沉浸播放页（恢复上次关闭时的状态），封面、歌名、红心与歌词渲染正常，暂停时封面保持原大小。Release 版 exe 未重新构建，仍是 2026-12-12 04:29 的旧文件；用户未要求重新打包 Release。
-- **罗马音接入复验（2026-12-12 05:45）**：`pnpm build`（`tsc && vite build`）通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored。用后端真实的 eapi 加密通道对《夜に駆ける》(1409311773) 做联网测试，`romalrc` 正确返回（首行为 `[by:K8SAY]`，其后为带时间轴的罗马音，含一条空时间行）；解析逻辑用脚本验证了「逐字歌词 + 罗马音」「逐行歌词 + 罗马音」「无罗马音 / 空字符串」「元数据行与空时间行」等情况，空行被过滤、无罗马音的行保持为空。**未验证**：未重新构建 Release exe，未在真实 WebView2 窗口中播放日语歌目视确认；逐字歌词下罗马音是按 300ms 容差对齐 `yrc` 行时间的，只抽查过 1 首歌，个别歌曲可能出现罗马音错行或不显示。
+- **罗马音接入复验（2026-12-12 05:20）**：`pnpm build`（`tsc && vite build`）通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored。用后端真实的 eapi 加密通道对《夜に駆ける》(1409311773) 做联网测试，`romalrc` 正确返回（首行为 `[by:K8SAY]`，其后为带时间轴的罗马音，含一条空时间行）；解析逻辑用脚本验证了「逐字歌词 + 罗马音」「逐行歌词 + 罗马音」「无罗马音 / 空字符串」「元数据行与空时间行」等情况，空行被过滤、无罗马音的行保持为空。**未验证**：未重新构建 Release exe，未在真实 WebView2 窗口中播放日语歌目视确认；逐字歌词下罗马音是按 300ms 容差对齐 `yrc` 行时间的，只抽查过 1 首歌，个别歌曲可能出现罗马音错行或不显示。
 - **朋友分支合并复验（2026-12-12 05:15，浏览器开发预览，非 Release 实机）**：`pnpm build`（`tsc && vite build`）通过。逐文件比对确认 `LiquidGlass.tsx`、`lib/liquid-glass.js`、`liquid-glass.d.ts`、`LyricsOverlay.tsx`、`PlayerBar.tsx`、`DynamicBgPopover.tsx`、`App.tsx`、`index.css`、`TitleBar.tsx`、`AutoHideScrollbar.tsx` 与 `main` 完全一致；侧栏、待播抽屉、右键菜单、播放栏的外层玻璃圆角保持 20 / 20 / 16 / 24px。预览实测：沉浸页播放中主封面缩放 1（344px），暂停后仍为 344px、缩放 1（改动前会缩到 0.78）；设置弹窗分组 18px、分段选中块 12px、右键菜单项 14px 观感正常；歌单滚动后的顶栏渐隐、侧栏与播放栏玻璃均正常。未重新构建 Release exe；歌单页歌曲行圆角（14px）在浏览器预览中无法加载真实列表，未做截图确认。
 - **底部 Dock 即时收起复验（2026-12-12 04:30，Release exe + DevTools 协议）**：`pnpm build` 与 `pnpm tauri build --no-bundle` 通过（2m08s），`encore.exe` 7,491,584 字节，SHA256 `997BEA8630618A1AAADB8548EB5C836BDBA636DD10C0B5E09D15DAD659E953C9`。真实鼠标轨迹验证：胶囊实际约 362×41px；在胶囊左侧 20px 仍保持，45px 时收起；胶囊上方 9px 收起；窗口底边胶囊正下方保持 2.5s；窗口左下角收起；回到胶囊立即出现。首屏 2.4s 自动展示保留，鼠标移出胶囊区域会提前收起。
 - `pnpm build`：`tsc && vite build` 通过。
