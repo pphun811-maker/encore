@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type WheelEvent,
@@ -8,6 +9,7 @@ import {
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AddToPlaylistDialog } from "./components/AddToPlaylistDialog";
 import { NativeAutoHideScrollbar } from "./components/AutoHideScrollbar";
+import { ConfirmPrompt } from "./components/ConfirmPrompt";
 import { LoginDialog } from "./components/LoginDialog";
 import { LyricsOverlay } from "./components/LyricsOverlay";
 import { PlayerBar } from "./components/PlayerBar";
@@ -54,6 +56,14 @@ export function App() {
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [lyricsCovering, setLyricsCovering] = useState(false);
 
+  // Immersive true-fullscreen (covers the OS dock/taskbar) is managed here so
+  // leaving immersive always restores the pre-immersive window state.
+  const trueFullscreenRef = useRef(false);
+  const immersiveWindowSessionRef = useRef(false);
+  const preImmersiveMaximizedRef = useRef<boolean | null>(null);
+  const fullscreenManagedRef = useRef(false);
+  const suppressMaximizedSyncRef = useRef(false);
+
   // Once the opaque LyricsOverlay finishes entering (300ms), hide the underlying workspace
   // so Chromium skips painting/compositing LiquidGlass SVG filters & blur layers behind it.
   useEffect(() => {
@@ -69,13 +79,99 @@ export function App() {
     if (!isTauriRuntime()) return;
     const win = getCurrentWindow();
     void win.isMaximized().then(setWindowMaximized).catch(() => {});
+    void win.isFullscreen().then((v) => {
+      trueFullscreenRef.current = v;
+    }).catch(() => {});
     const unlistenPromise = win.onResized(() => {
+      // While immersive owns fullscreen, isMaximized() can briefly read false;
+      // keep the user-facing maximized state stable until we restore it.
+      if (suppressMaximizedSyncRef.current) return;
       void win.isMaximized().then(setWindowMaximized).catch(() => {});
     });
     return () => {
       void unlistenPromise.then((u) => u());
     };
   }, []);
+
+  const setImmersiveFullscreen = useCallback(async (enabled: boolean) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await getCurrentWindow().setFullscreen(enabled);
+      trueFullscreenRef.current = enabled;
+    } catch {
+      // The window capability may be unavailable in a plain browser preview.
+    }
+  }, []);
+
+  // Maximize (dock still visible) → immersive becomes true fullscreen (dock hidden).
+  // Leaving immersive always restores the state captured on entry.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const shouldBeImmersive = lyricsOpen && Boolean(currentTrack);
+
+    if (shouldBeImmersive && !immersiveWindowSessionRef.current) {
+      immersiveWindowSessionRef.current = true;
+      suppressMaximizedSyncRef.current = true;
+      const win = getCurrentWindow();
+      void win.isMaximized().then((maximized) => {
+        preImmersiveMaximizedRef.current = maximized;
+        setWindowMaximized(maximized);
+        if (maximized) {
+          fullscreenManagedRef.current = true;
+          void setImmersiveFullscreen(true);
+        }
+      }).catch(() => {});
+      return;
+    }
+
+    if (!shouldBeImmersive && immersiveWindowSessionRef.current) {
+      immersiveWindowSessionRef.current = false;
+      suppressMaximizedSyncRef.current = false;
+      const wasManaged = fullscreenManagedRef.current;
+      const wasMaximized = preImmersiveMaximizedRef.current;
+      if (wasManaged && trueFullscreenRef.current) {
+        void (async () => {
+          await setImmersiveFullscreen(false);
+          if (wasMaximized === true) {
+            try {
+              await getCurrentWindow().maximize();
+            } catch {
+              // Ignore restore failures; onResized will re-sync the state.
+            }
+          }
+          setWindowMaximized(wasMaximized ?? false);
+        })();
+      }
+      preImmersiveMaximizedRef.current = null;
+      fullscreenManagedRef.current = false;
+    }
+  }, [lyricsOpen, currentTrack, setImmersiveFullscreen]);
+
+  const toggleImmersiveFullscreen = useCallback(() => {
+    if (!isTauriRuntime() || !immersiveWindowSessionRef.current) return;
+    const win = getCurrentWindow();
+    if (!trueFullscreenRef.current) {
+      if (preImmersiveMaximizedRef.current === null) {
+        void win.isMaximized().then((m) => {
+          preImmersiveMaximizedRef.current = m;
+        }).catch(() => {});
+      }
+      fullscreenManagedRef.current = true;
+      void setImmersiveFullscreen(true);
+      return;
+    }
+    void (async () => {
+      await setImmersiveFullscreen(false);
+      if (preImmersiveMaximizedRef.current === true) {
+        try {
+          await win.maximize();
+        } catch {
+          // Ignore restore failures; onResized will re-sync the state.
+        }
+      }
+      setWindowMaximized(preImmersiveMaximizedRef.current ?? false);
+    })();
+  }, [setImmersiveFullscreen]);
 
   useEffect(() => {
     if (
@@ -109,6 +205,25 @@ export function App() {
     setHeroScrolled(false);
   }, [routeKey]);
 
+  // Memoised so collapsing/expanding the sidebar (which re-renders App to change
+  // the workspace margin) does not re-render the active route's whole view tree.
+  // Views read their own store slices, so they never need App's re-renders.
+  const routeContent = useMemo(
+    () => (
+      <div key={routeKey} className="am-route-stage min-h-full">
+        {route.kind === "discover" && <DiscoverView />}
+        {route.kind === "daily" && <DailySongsView />}
+        {route.kind === "fm" && <PersonalFmView />}
+        {route.kind === "playlist" && <PlaylistView playlistId={route.id} />}
+        {route.kind === "artist" && <ArtistView artistId={route.id} />}
+        {route.kind === "album" && <AlbumView albumId={route.id} />}
+        {route.kind === "local" && <LocalMusicView />}
+        {route.kind === "search" && <SearchView keyword={route.keyword} />}
+      </div>
+    ),
+    [route, routeKey],
+  );
+
   // Disable browser default context menu on blank UI (keep native menu inside inputs or text selection)
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
@@ -131,9 +246,16 @@ export function App() {
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
-  // Global keyboard shortcuts: Space play/pause, Ctrl+K focus search, Alt+Arrow navigation
+  // Global keyboard shortcuts: F11 immersive fullscreen, Space play/pause, Ctrl+K search, Alt+Arrow navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F11") {
+        if (!immersiveWindowSessionRef.current) return;
+        e.preventDefault();
+        toggleImmersiveFullscreen();
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         window.dispatchEvent(new Event("am:focus-search"));
@@ -172,7 +294,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [toggleImmersiveFullscreen]);
 
   // Mouse side buttons (back / forward)
   useEffect(() => {
@@ -308,10 +430,13 @@ export function App() {
 
         {/* Right Main Content Workspace (expands smoothly to full width when left sidebar rolls up) */}
         <div
-          className={`relative h-full flex flex-col overflow-hidden z-10 transition-[margin-left] duration-300 ${
+          className={`relative h-full flex flex-col overflow-hidden z-10 transition-[margin-left] ${
             sidebarCollapsed ? "ml-0" : "ml-[264px]"
           }`}
-          style={{ transitionTimingFunction: "var(--ease-apple)" }}
+          style={{
+            transitionDuration: "var(--dur-slower)",
+            transitionTimingFunction: "var(--ease-standard)",
+          }}
         >
           {/* Full-height scrollable canvas so content glides underneath top pills & bottom dock */}
           <main
@@ -319,18 +444,7 @@ export function App() {
             onScroll={handleMainScroll}
             className="h-full w-full overflow-y-auto am-scroll am-main-scroll am-hide-native-scrollbar pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
           >
-            <div key={routeKey} className="am-route-stage min-h-full">
-              {route.kind === "discover" && <DiscoverView />}
-              {route.kind === "daily" && <DailySongsView />}
-              {route.kind === "fm" && <PersonalFmView />}
-              {route.kind === "playlist" && (
-                <PlaylistView playlistId={route.id} />
-              )}
-              {route.kind === "artist" && <ArtistView artistId={route.id} />}
-              {route.kind === "album" && <AlbumView albumId={route.id} />}
-              {route.kind === "local" && <LocalMusicView />}
-              {route.kind === "search" && <SearchView keyword={route.keyword} />}
-            </div>
+            {routeContent}
           </main>
 
           <NativeAutoHideScrollbar
@@ -357,6 +471,7 @@ export function App() {
       <LyricsOverlay />
       <LoginDialog />
       <AddToPlaylistDialog />
+      <ConfirmPrompt />
       <SettingsDialog />
       <TrackContextMenu />
       <Toast />

@@ -85,6 +85,10 @@ pub struct PersistedPlaybackState {
     #[serde(default)]
     pub queue: Vec<Track>,
     #[serde(default)]
+    pub ordered_queue: Vec<Track>,
+    #[serde(default)]
+    pub history: Vec<Track>,
+    #[serde(default)]
     pub current_index: usize,
     #[serde(default)]
     pub current_time: f64,
@@ -107,6 +111,8 @@ impl Default for PersistedPlaybackState {
     fn default() -> Self {
         Self {
             queue: Vec::new(),
+            ordered_queue: Vec::new(),
+            history: Vec::new(),
             current_index: 0,
             current_time: 0.0,
             volume: default_volume(),

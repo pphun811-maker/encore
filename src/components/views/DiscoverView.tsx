@@ -419,7 +419,9 @@ export function DiscoverView() {
                 <div
                   key={track.id}
                   onDoubleClick={handlePlay}
-                  onContextMenu={(e) => {
+                  onPointerDown={(e) => {
+                    // Press-and-hold, then drag onto an item and release.
+                    if (e.button !== 2) return;
                     e.preventDefault();
                     e.stopPropagation();
                     openTrackMenu({
@@ -428,8 +430,10 @@ export function DiscoverView() {
                       track,
                       tracks: dailySongs,
                       trackIndex: idx,
+                      hold: true,
                     });
                   }}
+                  onContextMenu={(e) => e.preventDefault()}
                   className={`group flex items-center gap-3 p-2 rounded-[16px] transition-colors duration-150 ${
                     isCurrent
                       ? "bg-[var(--bg-active)]"

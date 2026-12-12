@@ -50,6 +50,8 @@ export function getActiveAudioElement(): HTMLAudioElement | null {
 
 export function useAudioEngine() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /** Which playback round the <audio> element is currently bound to. */
+  const boundRef = useRef<{ nonce: number; src: string } | null>(null);
   const consecutiveErrorsRef = useRef(0);
   const lastSavedRef = useRef(0);
   const playSessionRef = useRef<PlaySession | null>(null);
@@ -149,6 +151,7 @@ export function useAudioEngine() {
 
   const currentTrack = queue[currentIndex] ?? null;
   const trackId = currentTrack?.id ?? null;
+  const trackNonce = usePlayerStore((s) => s.trackNonce);
   const isLocal = isLocalTrack(currentTrack);
 
   // Prefetch track BPM via Rust Symphonia on track change so opening immersive view is instant (0ms)
@@ -198,7 +201,9 @@ export function useAudioEngine() {
     };
   }, [isPlaying, trackId, flushPlaySession]);
 
-  // Bind stream URL when track or quality changes
+  // Bind stream URL when track or quality changes. The queue may hold the same
+  // song more than once ("下一首播放" stacking), so the playback nonce — not the
+  // track id — decides whether a new playback starts.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -207,6 +212,7 @@ export function useAudioEngine() {
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
+      boundRef.current = null;
       return;
     }
 
@@ -217,17 +223,27 @@ export function useAudioEngine() {
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
+      boundRef.current = null;
       return;
     }
+    const bound = boundRef.current;
+    const needsRebind = !bound || bound.nonce !== trackNonce || bound.src !== nextSrc;
+    if (!needsRebind) return;
+
+    boundRef.current = { nonce: trackNonce, src: nextSrc };
+    usePlayerStore.getState().setIsBuffering(true);
     if (audio.src !== nextSrc) {
-      usePlayerStore.getState().setIsBuffering(true);
       audio.src = nextSrc;
-      audio.load();
-      if (usePlayerStore.getState().isPlaying) {
-        void audio.play().catch(() => {});
-      }
+    } else {
+      // Same source, new playback round (a stacked duplicate of the song that
+      // just finished): restart it from the top.
+      audio.currentTime = 0;
     }
-  }, [trackId, proxyPort, audioLevel, isLocal]);
+    audio.load();
+    if (usePlayerStore.getState().isPlaying) {
+      void audio.play().catch(() => {});
+    }
+  }, [trackId, trackNonce, proxyPort, audioLevel, isLocal]);
 
   // Play / Pause synchronization
   useEffect(() => {
@@ -255,6 +271,12 @@ export function useAudioEngine() {
     if (audio.readyState >= 1) {
       audio.currentTime = pendingSeekTime;
       usePlayerStore.getState().clearPendingSeek();
+      // Repeat-one rewinds the media element that just reached its end, and an
+      // ended element stays paused — so rewind alone leaves it silent until the
+      // user hits play again. Kick playback back off when we are meant to play.
+      if (usePlayerStore.getState().isPlaying && audio.paused) {
+        void audio.play().catch(() => {});
+      }
     }
   }, [seekNonce, pendingSeekTime]);
 

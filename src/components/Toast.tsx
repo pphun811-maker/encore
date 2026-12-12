@@ -4,7 +4,10 @@ import { LiquidGlass } from "./LiquidGlass";
 export function Toast() {
   const toast = useUiStore((s) => s.toast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
-  if (!toast) return null;
+  // The confirm prompt uses this exact capsule and position; while a decision
+  // is pending it owns the slot, otherwise the two would stack on each other.
+  const pendingConfirm = useUiStore((s) => s.confirm);
+  if (!toast || pendingConfirm) return null;
 
   return (
     <div

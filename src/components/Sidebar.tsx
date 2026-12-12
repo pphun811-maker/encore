@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -21,6 +21,9 @@ import {
   AmRadioIcon,
 } from "./AppleMusicIcons";
 import { LiquidGlass } from "./LiquidGlass";
+
+/** Must match --dur-slower in index.css (the geometry transition below). */
+const SIDEBAR_MORPH_MS = 400;
 
 export function Sidebar() {
   const user = useAuthStore((s) => s.user);
@@ -45,6 +48,36 @@ export function Sidebar() {
 
   const [createdCollapsed, setCreatedCollapsed] = useState(false);
   const [subscribedCollapsed, setSubscribedCollapsed] = useState(false);
+
+  // While the panel morphs between sidebar and pill the glass runs in a cheap
+  // fixed-blur mode: backdrop-filter cannot be composited, so animating a
+  // full-height glass surface re-blurs it every frame, and the sidebar/pill
+  // tier switch also rebuilds the SVG refraction graph mid-flight.
+  const [glassMorphing, setGlassMorphing] = useState(false);
+  const glassMorphTimerRef = useRef<number | null>(null);
+  const collapsedRef = useRef(sidebarCollapsed);
+
+  useLayoutEffect(() => {
+    if (collapsedRef.current === sidebarCollapsed) return;
+    collapsedRef.current = sidebarCollapsed;
+    setGlassMorphing(true);
+    if (glassMorphTimerRef.current !== null) {
+      window.clearTimeout(glassMorphTimerRef.current);
+    }
+    glassMorphTimerRef.current = window.setTimeout(() => {
+      glassMorphTimerRef.current = null;
+      setGlassMorphing(false);
+    }, SIDEBAR_MORPH_MS);
+  }, [sidebarCollapsed]);
+
+  useEffect(
+    () => () => {
+      if (glassMorphTimerRef.current !== null) {
+        window.clearTimeout(glassMorphTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -115,13 +148,15 @@ export function Sidebar() {
   return (
     <aside
       aria-label="侧边导航栏"
-      className="absolute z-30 select-none transition-[top,left,width,height] duration-300"
+      data-glass-morph={glassMorphing ? "true" : undefined}
+      className="absolute z-30 select-none transition-[width,height]"
       style={{
         left: sidebarCollapsed ? "12px" : "8px",
         top: sidebarCollapsed ? "11px" : "8px",
         width: sidebarCollapsed ? "112px" : "256px",
         height: sidebarCollapsed ? "34px" : "calc(100vh - 16px)",
-        transitionTimingFunction: "var(--ease-apple)",
+        transitionDuration: `${SIDEBAR_MORPH_MS}ms`,
+        transitionTimingFunction: "var(--ease-standard)",
       }}
     >
       <LiquidGlass
@@ -159,7 +194,7 @@ export function Sidebar() {
                 }, 140);
               }}
               aria-label="搜索"
-              title="搜索 (Ctrl+K)"
+              title="搜索"
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -195,7 +230,7 @@ export function Sidebar() {
                     className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
                     style={{ color: "var(--text-primary)" }}
                   />
-                  {searchInput ? (
+                  {searchInput && (
                     <button
                       type="button"
                       onClick={() => setSearchInput("")}
@@ -205,17 +240,6 @@ export function Sidebar() {
                     >
                       <X className="w-3 h-3" />
                     </button>
-                  ) : (
-                    <kbd
-                      aria-hidden="true"
-                      className="text-[10px] font-medium px-1.5 py-0.5 rounded-full shrink-0 opacity-60 group-focus-within:opacity-0 transition-opacity duration-150 pointer-events-none"
-                      style={{
-                        color: "var(--text-tertiary)",
-                        backgroundColor: "var(--lg-inset-bg)",
-                      }}
-                    >
-                      Ctrl K
-                    </kbd>
                   )}
                 </div>
               </form>

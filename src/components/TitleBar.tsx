@@ -63,12 +63,13 @@ export function TitleBar({
   return (
     <header
       onWheel={onHeaderWheel}
-      className={`absolute top-0 right-0 h-[56px] z-30 pointer-events-none select-none flex items-center justify-between pr-3 transition-[left] duration-300 ${
+      className={`absolute top-0 right-0 h-[56px] z-30 pointer-events-none select-none flex items-center justify-between pr-3 transition-[left] ${
         sidebarCollapsed ? "pl-[134px]" : "pl-4"
       }`}
       style={{
         left: sidebarCollapsed ? 0 : 264,
-        transitionTimingFunction: "var(--ease-apple)",
+        transitionDuration: "var(--dur-slower)",
+        transitionTimingFunction: "var(--ease-standard)",
       }}
     >
       {/* Dedicated Tauri drag strip behind interactive pills; forwards wheel to <main> */}

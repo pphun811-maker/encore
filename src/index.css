@@ -1,5 +1,36 @@
 @import "tailwindcss";
 
+/*
+ * ============================================================================
+ * Public motion API — every animation in the app should use these.
+ *
+ *   easing      var(--ease-standard)    primary curve (monotonic, no overshoot)
+ *               var(--ease-emphasized)  small controls, slightly snappier start
+ *               (Tailwind classes: ease-standard / ease-emphasized)
+ *
+ *   duration    --dur-instant  150ms   menus, popovers
+ *               --dur-quick    200ms   small fades: dialogs, toasts, routes
+ *               --dur-base     260ms   press feedback, drawers, cross-fades
+ *               --dur-slow     320ms   panel fades, immersive dock
+ *               --dur-slower   400ms   large spatial moves
+ *               --dur-flip     620ms   list reorder FLIP (mirrored in useFlipReorder.ts)
+ *               --dur-stage    290ms   immersive stage cross-fade (lyrics <-> up-next)
+ *
+ *   opacity     var(--ease-fade)       opacity-only cross-fades (gentle start)
+ *
+ *   usage       transition: transform var(--dur-base) var(--ease-standard);
+ *
+ * No curve here overshoots: nothing springs back past its target.
+ * ============================================================================
+ */
+@theme {
+  /* Fast attack, long settle: snaps in quickly, then eases out slowly. */
+  --ease-standard: cubic-bezier(0.12, 0.9, 0.12, 1);
+  --ease-emphasized: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Opacity-only cross-fades: no fast attack, so a fade never reads as a cut. */
+  --ease-fade: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
 :root {
   color-scheme: light dark;
 
@@ -12,9 +43,20 @@
   /* DPI-aware hairline stroke width (1px on 1x-1.75x avoids broken curved arcs, 0.5px on >=2x) */
   --am-hairline: 1px;
 
-  /* Motion & Apple Spring Tokens */
-  --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring-fallback: cubic-bezier(0.34, 1.4, 0.64, 1);
+  /* Back-compat aliases for the public motion API above */
+  --ease-apple: var(--ease-emphasized);
+  --ease-apple-soft: var(--ease-standard);
+
+  /* Duration scale shared by every animated surface in the app */
+  --dur-instant: 150ms;
+  --dur-quick: 200ms;
+  --dur-base: 260ms;
+  --dur-slow: 320ms;
+  --dur-slower: 400ms;
+  --dur-flip: 620ms;
+  /* Deliberately slower than the scale: the immersive stage cross-fade is a
+     full-panel opacity change, so it needs a longer, gentler ramp. */
+  --dur-stage: 290ms;
 
   /* =====================================================================
    * Apple Music macOS 26 (Tahoe) Light Tokens
@@ -543,10 +585,28 @@ body,
 
 /* Pure GPU press-squish for compact Liquid Glass pills (zero per-frame PNG rebuilds) */
 .lg-press-squish {
-  transition: transform 180ms var(--ease-apple);
+  transition: transform var(--dur-base) var(--ease-standard);
 }
 .lg-press-squish:active {
   transform: scaleX(1.035) scaleY(0.955);
+}
+
+/*
+ * Glass geometry morph mode.
+ * While a Liquid Glass panel is resizing (e.g. the sidebar collapsing into its
+ * pill form), the host marks itself busy. The expensive part of a glass morph is
+ * that `backdrop-filter` has to re-blur a full-height surface every frame, and a
+ * tier switch tears down / rebuilds the SVG refraction graph mid-animation.
+ * Swapping to a cheap fixed-blur tint for the duration keeps the morph at 60fps
+ * and is visually indistinguishable at these speeds.
+ */
+[data-glass-morph="true"] .lg-body-glass {
+  backdrop-filter: blur(10px) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(150%) !important;
+}
+
+[data-glass-morph="true"] .lg-body-tint {
+  opacity: 0.94;
 }
 
 /*
@@ -650,26 +710,41 @@ body,
   );
 }
 
-/* Tactile Apple press feedback */
+/* Tactile Apple press feedback — long, monotonic travel. No spring rebound:
+   the control eases all the way back instead of overshooting. */
 .am-pressable {
   transition:
-    transform 160ms var(--ease-apple),
-    background-color 160ms ease-out,
-    color 160ms ease-out,
-    opacity 160ms ease-out;
+    transform var(--dur-base) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-emphasized),
+    color var(--dur-quick) var(--ease-emphasized),
+    opacity var(--dur-quick) var(--ease-emphasized);
 }
 
 .am-pressable:active:not(:disabled) {
   transform: scale(0.93);
 }
 
+/* Barely-there press for long list rows: the whole row should not visibly
+   collapse, just give a hint of contact before easing back. */
+.am-pressable-subtle {
+  transition:
+    transform var(--dur-base) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-emphasized),
+    color var(--dur-quick) var(--ease-emphasized),
+    opacity var(--dur-quick) var(--ease-emphasized);
+}
+
+.am-pressable-subtle:active:not(:disabled) {
+  transform: scale(0.988);
+}
+
 /* Transport controls: hover/focus feedback is scale + brightness, never a ring or plate */
 .am-transport-btn {
   transition:
-    transform 160ms var(--ease-apple),
-    color 160ms ease-out,
-    filter 160ms ease-out,
-    opacity 160ms ease-out;
+    transform var(--dur-base) var(--ease-standard),
+    color var(--dur-quick) var(--ease-emphasized),
+    filter var(--dur-quick) var(--ease-emphasized),
+    opacity var(--dur-quick) var(--ease-emphasized);
 }
 
 .am-transport-btn:hover:not(:disabled),
@@ -687,17 +762,15 @@ body,
   transform: scale(0.92);
 }
 
-/* Heart elastic pop on like */
+/* Heart pop on like — eased, no elastic overshoot */
 @keyframes am-heart-pop {
   0% { transform: scale(1); }
-  35% { transform: scale(1.28); }
-  65% { transform: scale(0.92); }
+  40% { transform: scale(1.16); }
   100% { transform: scale(1); }
 }
 
 .am-heart-pop {
-  animation: am-heart-pop 340ms var(--ease-spring-fallback);
-  animation-timing-function: linear(0, 0.42 14%, 1.12 36%, 0.96 60%, 1.02 80%, 1);
+  animation: am-heart-pop var(--dur-slow) var(--ease-standard);
 }
 
 /* Gentle route transition */
@@ -713,13 +786,63 @@ body,
 }
 
 .am-route-stage {
-  animation: am-route-enter 200ms var(--ease-apple) both;
+  animation: am-route-enter var(--dur-quick) var(--ease-standard) both;
+}
+
+/* Simple opacity fade-in for immersive stage panels (lyrics / up-next) */
+@keyframes am-stage-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.am-stage-fade-in {
+  animation: am-stage-fade-in var(--dur-stage) var(--ease-fade) both;
+}
+
+/* Sheets (settings, confirm, …) fade in together with their scrim, and fade
+   back out before the element is actually closed, so nothing ever snaps. */
+@keyframes am-settings-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes am-dialog-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+dialog.am-dialog[open] {
+  animation: am-settings-fade-in var(--dur-base) var(--ease-standard) both;
+}
+
+dialog.am-dialog[open]::backdrop {
+  animation: am-settings-fade-in var(--dur-base) var(--ease-standard) both;
+}
+
+dialog.am-dialog.is-closing {
+  animation: am-dialog-fade-out var(--dur-quick) var(--ease-standard) both;
+}
+
+dialog.am-dialog.is-closing::backdrop {
+  animation: am-dialog-fade-out var(--dur-quick) var(--ease-standard) both;
 }
 
 @keyframes am-menu-pop {
   from {
     opacity: 0;
-    transform: scale(0.93);
+    transform: scale(0.97);
   }
   to {
     opacity: 1;
@@ -728,14 +851,13 @@ body,
 }
 
 .am-menu-pop {
-  animation: am-menu-pop 180ms var(--ease-spring-fallback) both;
-  animation-timing-function: linear(0, 0.45 15%, 1.04 42%, 0.99 72%, 1);
+  animation: am-menu-pop var(--dur-instant) var(--ease-standard) both;
 }
 
 @keyframes am-toast-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.94);
+    transform: translateY(10px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -744,8 +866,7 @@ body,
 }
 
 .am-toast-in {
-  animation: am-toast-in 240ms var(--ease-spring-fallback) both;
-  animation-timing-function: linear(0, 0.48 16%, 1.05 42%, 0.99 74%, 1);
+  animation: am-toast-in var(--dur-quick) var(--ease-standard) both;
 }
 
 /* Legacy fallback class kept for dialogs/popovers until Step 4 refactor */
@@ -810,6 +931,58 @@ dialog.am-dialog::backdrop {
     #000 84%,
     transparent 100%
   );
+}
+
+/* Queue list fade: the top edge clears when scrolled to the very top, the
+   bottom edge clears at the end, and the fade returns as soon as there is
+   more content to scroll.
+
+   `mask-image` gradients are not interpolable in Chromium — swapping the
+   gradient string flips instantly. So the two fade stops are registered
+   custom properties instead, which *are* animatable: the solid band's start
+   and end slide, and the fade genuinely grows/shrinks over the duration. */
+@property --am-queue-fade-top {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 14%;
+}
+
+@property --am-queue-fade-bottom {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 84%;
+}
+
+.am-queue-mask {
+  --am-queue-fade-top: 14%;
+  --am-queue-fade-bottom: 84%;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 var(--am-queue-fade-top),
+    #000 var(--am-queue-fade-bottom),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 var(--am-queue-fade-top),
+    #000 var(--am-queue-fade-bottom),
+    transparent 100%
+  );
+  transition:
+    --am-queue-fade-top var(--dur-base) var(--ease-standard),
+    --am-queue-fade-bottom var(--dur-base) var(--ease-standard);
+}
+
+/* At the top the solid band starts at 0%, so the top fade collapses to nothing */
+.am-queue-mask[data-at-top="true"] {
+  --am-queue-fade-top: 0%;
+}
+
+/* At the bottom it ends at 100%, so the bottom fade collapses to nothing */
+.am-queue-mask[data-at-bottom="true"] {
+  --am-queue-fade-bottom: 100%;
 }
 
 .am-amll-lyrics [data-amll-role="line-wrapper"] {
@@ -1284,6 +1457,8 @@ dialog.am-dialog::backdrop {
   .am-cover-exit-next,
   .am-cover-exit-prev,
   .am-route-stage,
+  .am-stage-fade-in,
+  dialog.am-dialog[open],
   .am-menu-pop,
   .am-toast-in,
   .am-heart-pop,

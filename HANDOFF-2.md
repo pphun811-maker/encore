@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 19:44 +08:00
-Updated-by: Codex (gpt-5.6)
+Updated: 2026-12-13 03:11 +11:00
+Updated-by: WorkBuddy (Claude)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -11,6 +11,12 @@ Updated-by: Codex (gpt-5.6)
 完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
 
 ## 本轮完成
+- **待播历史 / 剩余计数 / 边缘模糊 / 苹果动画**（`moment` 分支）：`usePlayerStore.ts` 新增 `history`（最近播放，去重、最多 15 首、随播放状态持久化），切歌时把上一首推入；随机开启时当前曲目置于洗牌队列首位，使整张随机列表都能在待播中看到。沉浸待播与独立抽屉现在显示「最近播放（只读、变淡）+ 当前曲及之后」，计数由「共 N 首」改为「剩 N 首」。新增 `lib/useScrollEdges.ts` 与 `.am-queue-mask`：滚到顶部去掉顶部渐隐、滚到底部去掉底部渐隐，其余位置保持原模糊。动画统一放慢并加深曲线：新增 `--ease-apple-soft`、`--ease-apple-bounce`；随机换位 FLIP 改为 720ms，沉浸 dock 位移改为 520ms，`.am-pressable` 改为 280ms 回弹、`.am-transport-btn`/`.lg-press-squish` 同步放慢；待播行改用新增的 `.am-pressable-subtle`，按下仅缩到 0.988。
+- **随机模式生成待播随机列表 + 换位动画**（`moment` 分支）：`usePlayerStore.ts` 点随机时把 `queue` 真正重排（当前曲目钉在原 index），原顺序存入 `orderedQueue`；关随机时按 id 找回当前曲目并恢复原顺序。切歌随列表顺序走，不再每次现摇随机数；`cyclePlayMode`/`toggleLoopOne` 同样走统一切换函数。队列增删同步维护 `orderedQueue`，离线状态新增 `orderedQueue` 字段并在 Rust `storage.rs` 兼容默认值。新增 `queueOrderNonce`，`lib/useFlipReorder.ts` 用 FLIP（Web Animations `translateY` 480ms）让两处待播列表的行在重排时滑到新位置；`LyricsOverlay.tsx` 与 `QueueDrawer.tsx` 改用基于曲目 id+出现次数的稳定 key，并在重排那一帧跳过 `scrollIntoView` 自动居中以免和动画打架。
+- **沉浸页真全屏与 F11 快捷键**：`App.tsx` 记录进入沉浸前的最大化状态；若主页窗口处于最大化（系统 Dock 仍可见），进入沉浸页即调用 `setFullscreen(true)` 切成真全屏（Dock 隐藏），退出沉浸页时 `setFullscreen(false)` 并按原状态 `maximize()` 还原。沉浸中按 F11 可在真全屏与进入前窗口状态之间切换。期间用 `suppressMaximizedSyncRef` 避免 `onResized` 把圆角状态误判为未最大化。`src-tauri/capabilities/default.json` 增加 `allow-set-fullscreen`、`allow-is-fullscreen`、`allow-maximize`、`allow-unmaximize` 权限。
+- **沉浸 dock 入场悬停守卫**：`LyricsOverlay.tsx` 新增 `dockHoverArmedRef`，进入沉浸页后先重置悬停状态并在 320ms 内忽略底部 guide/dock 的 `pointerenter` 与舞台 `pointermove`。这样从主页小封面点击进入时，鼠标若停在原位置正好落在 dock 热区，也不会把 dock 锁成常驻、出现底部黑条；320ms 后正常悬停行为恢复。键盘 focus 仍可立即唤出 dock。
+- **导航/歌单/设置/待播细节调整**（均在 `moment` 分支）：`Sidebar.tsx` 删除搜索栏 `Ctrl K` 提示；`PlaylistView.tsx` 用两层封面实现左侧渐出随导航栏开合淡入淡出——底层始终带左+底部组合遮罩，上层的纯底部遮罩层在侧栏折叠时 opacity→1 盖住左渐出、展开时 opacity→0 露出左渐出，渐变数值不变。`index.css` 给设置对话框 `[open]` 加 240ms 纯透明度渐入并纳入 reduced-motion；`LyricsOverlay.tsx` 待播面板垂直居中，上下 inset 沿用左侧播放器 clamp 边距各减 8px（宽幅模式 16px），高度改为原 `82%` 的 125%（`h-[102.5%] max-h-[775px]`），歌曲列表复用 `am-lyrics-mask`，去掉标题横线。
+- **歌词/待播切换加透明度渐入并缓存位置**（均在 `moment` 分支）：`index.css` 新增 `@keyframes am-stage-fade-in`（纯 opacity 0→1，400ms `var(--ease-apple)`）与 `.am-stage-fade-in`，并加入 `prefers-reduced-motion` 关闭名单；`LyricsOverlay.tsx` 两个面板切换时只重放渐入。进入沉浸页/切歌时各面板只做一次定位：待播用 `scrollIntoView` 居中当前行，之后按 `onScroll` 缓存 `scrollTop` 并在内部切回时直接恢复；歌词只在首次进入时向 AMLL `setCurrentTime(..., true)`，显式跳转与暂停同步都加了守卫，面板互切不再触发 seek/从顶部滑下。
 - **新增“界面布局”设置**：`immersiveMarginMode`（默认 `balanced`，等距边距）与 `playlistHeroStyle`（默认 `full`，全屏封面）已贯通 `types/music.ts`、`useUiStore.ts`、`storage.rs` 与 `SettingsDialog.tsx`；旧 `settings.json` 缺失字段时自动补默认值。
 - **沉浸播放页双模式**：`LyricsOverlay.tsx` 保留朋友版的 `wide` 双列布局；`balanced` 改为左列 `auto`、右列 `1fr`，并将舞台上、下、左、右 padding 统一为 `clamp(48px, 8.5vh, 76px)`。顶部拖拽条改为覆盖层，不再额外占用上边距；纯唱片与窄窗口堆叠逻辑不变。
 - **歌单 Hero 双模式**：`PlaylistView.tsx` 保留当前全屏封面；新增 `classic` 普通封面，完整恢复 `6d0f5c6^` 的 228px 方形封面、环境阴影与右侧信息布局。播放/随机播放按钮抽成共用节点，避免两套模式逻辑漂移。
@@ -125,6 +131,13 @@ Updated-by: Codex (gpt-5.6)
   - `PlaylistView.tsx` 歌单搜索框去掉液态玻璃背景与圆角胶囊边框，改为透明无背景、仅左侧 1px 竖线（`borderLeft: 1px solid var(--lg-inset-border)`）。
 
 ## 已验证
+- **待播历史/边缘模糊/动画复验（2026-12-13 03:11，moment 分支）**：`pnpm build`（含 `tsc`）、`cargo check`、`git diff --check` 全部通过。未重新构建 Tauri exe、未做实机动画观感验收；`mask-image` 过渡在部分 Chromium 版本可能直接切换而非插值，但边缘判定本身正确。
+- **随机列表换位复验（2026-12-13 02:52，moment 分支）**：`pnpm build`（含 `tsc`）、`git diff --check`、`cargo check` 全部通过。尚未重新构建 Tauri exe 或做实机动画观感验收。
+- **沉浸真全屏复验（2026-12-13 02:38，moment 分支）**：`pnpm build` 与 `git diff --check` 通过；能力名对照 `src-tauri/gen/schemas/desktop-schema.json` 存在。未重新构建 Tauri exe、未做实机全屏/Dock 验收。
+- **沉浸 dock 悬停守卫复验（2026-12-13 02:33，moment 分支）**：`pnpm build` 与 `git diff --check` 通过；未做实机目视复现验收。
+- **渐变层级/待播高度复验（2026-12-13 02:27，moment 分支）**：`pnpm build` 与 `git diff --check` 通过；修正了上层纯底部遮罩盖住左渐出的问题，未做实机目视验收。
+- **细节调整复验（2026-12-13 02:23，moment 分支）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过；未做实机目视验收。
+- **渐入延长与定位缓存复验（2026-12-13 02:18，moment 分支）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过；源码确认 `.am-stage-fade-in` 为 400ms，两个面板在非纯唱片态始终挂载，待播只在 `currentIndex` 变化时重新居中并缓存滚动位置，歌词面板互切时不再调用强制 seek。未重新构建 Tauri exe、未做实机目视验收。
 - **界面布局双模式复验（2026-12-12 18:53，Debug 版实机）**：
   - `pnpm build` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored；`git diff --check` 通过。
   - `pnpm tauri build --debug --no-bundle` 成功，产物 `src-tauri/target/debug/encore.exe`，已启动。
