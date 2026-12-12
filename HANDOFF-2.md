@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 13:00 +11:00
+Updated: 2026-12-12 13:13 +11:00
 Updated-by: ZCode (GPT-5.6)
 
 ## 项目一句话
@@ -94,6 +94,7 @@ Updated-by: ZCode (GPT-5.6)
 - **主页歌曲右键菜单背景模糊（用户要求）**：`src/components/TrackContextMenu.tsx` 仅为 `LiquidGlass variant="menu"` 增加 `optics={{ blur: 4 }}`，让菜单的液态玻璃背景增加轻量 Gaussian blur；其它液态玻璃预设保持不变。
 - **沉浸页左侧播放器横向 margin 对称（用户要求）**：`src/components/LyricsOverlay.tsx` 新增共享的 `IMMERSIVE_PLAYER_SIDE_MARGIN = "clamp(48px, 8.5vh, 76px)"`，同时用于舞台左右 padding 与播放器到歌词/待播区域的 `columnGap`；播放器宽度、内部控件间距、纯唱片模式居中和液态玻璃均保持不变。
 - **修正沉浸页播放器中心定位（用户澄清）**：不再通过增大舞台左 padding 推动整列布局；`LyricsOverlay.tsx` 抽出 `IMMERSIVE_PLAYER_WIDTH`，仅在歌词/待播模式给左播放器外层增加不参与 flex 重排的 `relative left` 偏移，按舞台内容盒、播放器宽度和单侧 margin 计算，使播放器中心位于舞台左边界与右侧歌词内容盒中心的中点；右侧歌词宽度/中心、gap、纯唱片模式和液态玻璃保持不变。
+- **沉浸舞台改为 moment 分支的两列 grid 排版（用户要求直接照抄，2026-12-12 13:13）**：上一版「播放器中心对齐歌词内容盒中心」被用户判定不对。现按 `moment` 分支的全屏排版重写舞台：`LyricsOverlay.tsx` 舞台由 flex 改为 `grid-cols-2`（纯唱片仍 `grid-cols-1`），左右边距统一 `clamp(32px, 5vw, 96px)`（最小 32px、随窗口宽度增大），列间距 `clamp(24px, 3vw, 56px)`；播放器列用 `justify-self-center` 居中（即位于左边距与歌词列之间的中心），宽度为 `min(clamp(344px, 44vh, 404px), calc(100vw - 64px))`；歌词/待播面板改为 `w-full` 网格项，待播加 `justify-self-center`；窗口窄于 760px 时上下堆叠（`max-[760px]:grid-cols-1`）。额外加了 `grid-rows-[minmax(0,1fr)]`，保证歌词/待播面板的高度百分比仍能解析到确定高度（moment 原文件无此行）。**本轮按用户要求未构建、未提交、未推送**；上一版错误方案 `8177f09` 在用户新指令到达前已推送，尚未回退。
 
 ## 已验证
 - **沉浸页播放器中心定位复验（2026-12-12 13:00，当前工作区独立 Vite 预览 `http://localhost:1421/?preview=1`，未构建 exe）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过。歌词内容盒中心与播放器中心的目标中点误差：1440×900 为 `0px`、1220×780 为约 `0.01px`、940×620 为约 `0.008px`、1920×1080 为 `0px`；四种尺寸均无横向溢出。右侧歌词盒在宽窗口保持 `600px`，窄窗口按剩余空间收缩。纯唱片模式播放器中心与舞台中心误差为 `0px`；待播模式显示 10 个队列按钮且无横向溢出。未构建 exe。
@@ -188,6 +189,7 @@ Updated-by: ZCode (GPT-5.6)
 - **顶栏隔断修复复验（2026-12-12 04:05，正式版 exe 实机）**：滚动后遮罩矩形为 `[0,0,1220,124]`（覆盖全窗口）；`y=30` 处横向采样，侧栏右边缘两侧由修复前的 `24,40,51 → 22,28,34` 变为 `21,24,28 → 20,23,28`，连续无跳变；侧栏自身在遮罩底边 `y=124` 处亮度保持不变，没有引入新的横向台阶；回到列表顶部时遮罩 `opacity` 为 0。用户目视确认「没啥问题了」。`pnpm build` 与 `pnpm tauri build --no-bundle`（1m48s）均通过。
 
 ## 未验证 / 待确认
+- **本轮 grid 排版完全未验证（2026-12-12 13:13）**：用户明确要求「不要构建、不要上传仓库、其他都别动」，因此没有运行 `pnpm build`，也没有启动预览做 DOM 测量。grid 改写只做了源码级照抄 moment 分支；歌词/待播/纯唱片三种模式与窄窗口堆叠的实际渲染、`grid-rows-[minmax(0,1fr)]` 对 AMLL 高度的影响均待用户目视验收后再决定是否构建与提交。
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
 - 未验证多声道 m4a、带复杂 MP4 加密的异常文件、网络盘/移动硬盘断连后的重新扫描行为。
 - 退出或托盘退出时，`beforeunload` 的异步上报是否来得及完成，尚未验证。

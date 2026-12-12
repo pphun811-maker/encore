@@ -48,11 +48,11 @@ type StageMode = "lyrics" | "queue" | "artwork";
 
 const DOCK_PILL_HOVER_PAD = 32;
 const IMMERSIVE_PLAYER_WIDTH = "clamp(344px, 44vh, 404px)";
-const IMMERSIVE_PLAYER_SIDE_MARGIN = "clamp(48px, 8.5vh, 76px)";
-// Keep the lyrics column fixed and shift only the player to the midpoint
-// between the stage edge and the centered lyrics content. Relative left
-// percentages use the stage content box, so subtract one side margin here.
-const IMMERSIVE_PLAYER_BALANCED_OFFSET = `max(0px, calc((100% - ${IMMERSIVE_PLAYER_WIDTH} - ${IMMERSIVE_PLAYER_SIDE_MARGIN}) / 4))`;
+// Same spacing model as the moment branch: both side margins share one
+// responsive value (min 32px, grows with window width), and the player is
+// centered in the left grid column between the left edge and the lyrics.
+const IMMERSIVE_PLAYER_SIDE_MARGIN = "clamp(32px, 5vw, 96px)";
+const IMMERSIVE_PLAYER_COLUMN_GAP = "clamp(24px, 3vw, 56px)";
 
 export function LyricsOverlay() {
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
@@ -456,30 +456,28 @@ export function LyricsOverlay() {
 
       {/* Main Apple Music Stage (Two-Column Lyrics/Queue, Split Artwork / Details) */}
       <div
-        className={`relative z-10 flex-1 min-h-0 w-full pb-6 flex items-center ${
-          isArtworkOnly ? "justify-center" : ""
+        className={`relative z-10 flex-1 min-h-0 w-full pb-6 grid items-center ${
+          isArtworkOnly
+            ? "grid-cols-1"
+            : "grid-cols-2 grid-rows-[minmax(0,1fr)] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]"
         }`}
         style={{
           paddingLeft: IMMERSIVE_PLAYER_SIDE_MARGIN,
           paddingRight: IMMERSIVE_PLAYER_SIDE_MARGIN,
-          columnGap: isArtworkOnly
-            ? undefined
-            : IMMERSIVE_PLAYER_SIDE_MARGIN,
+          columnGap: isArtworkOnly ? undefined : IMMERSIVE_PLAYER_COLUMN_GAP,
         }}
       >
         {/* Artwork + Native Apple Music Player Controls */}
         <div
-          className={`shrink-0 transition-[width,left] duration-400 ${
+          className={`shrink-0 justify-self-center transition-[width] duration-400 ${
             isArtworkOnly
               ? "flex items-center justify-center"
               : "flex flex-col"
           }`}
           style={{
-            position: isArtworkOnly ? undefined : "relative",
-            left: isArtworkOnly
+            width: isArtworkOnly
               ? undefined
-              : IMMERSIVE_PLAYER_BALANCED_OFFSET,
-            width: isArtworkOnly ? undefined : IMMERSIVE_PLAYER_WIDTH,
+              : `min(${IMMERSIVE_PLAYER_WIDTH}, calc(100vw - 64px))`,
             gap: isArtworkOnly ? "clamp(44px, 5.2vw, 84px)" : undefined,
             transitionTimingFunction: "var(--ease-apple)",
           }}
@@ -769,7 +767,7 @@ export function LyricsOverlay() {
         {/* Right Panel: AMLL Spring-Physics Word-by-Word Lyrics */}
         {stageMode === "lyrics" && (
           <div
-            className="relative flex-1 min-w-0 h-full flex justify-center"
+            className="relative min-w-0 w-full h-full flex justify-center"
             onWheel={() => {
               if (!isPlaying) wakeLyrics(2500);
             }}
@@ -834,7 +832,7 @@ export function LyricsOverlay() {
 
         {/* Right Panel: Embedded Immersive Up Next Queue */}
         {stageMode === "queue" && (
-          <div className="flex-1 min-w-0 h-[82%] max-h-[620px] flex flex-col">
+          <div className="min-w-0 w-full h-[82%] max-h-[620px] flex flex-col justify-self-center">
             <div className="flex items-baseline justify-between px-3 pb-3 border-b border-white/12 shrink-0">
               <h2 className="text-[19px] font-bold tracking-[-0.02em] text-white">
                 待播清单
