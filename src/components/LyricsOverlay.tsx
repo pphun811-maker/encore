@@ -55,6 +55,7 @@ export function LyricsOverlay() {
   const showLyricTranslation = useUiStore(
     (s) => s.settings.showLyricTranslation,
   );
+  const showLyricRomaji = useUiStore((s) => s.settings.showLyricRomaji);
   const audioLevel = useUiStore((s) => s.settings.audioLevel);
   const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
   const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
@@ -227,6 +228,11 @@ export function LyricsOverlay() {
 
   const hasTranslation = useMemo(
     () => lyrics.some((l) => Boolean(l.translatedLyric)),
+    [lyrics],
+  );
+
+  const hasRomaji = useMemo(
+    () => lyrics.some((l) => Boolean(l.romanLyric)),
     [lyrics],
   );
 
@@ -767,6 +773,7 @@ export function LyricsOverlay() {
                 className="relative w-full h-full am-lyrics-mask"
                 style={{ isolation: "isolate" }}
                 data-show-translation={showLyricTranslation ? "true" : "false"}
+                data-show-romaji={showLyricRomaji ? "true" : "false"}
               >
                 {lyricsLoading ? (
                   <div className="h-full flex items-center justify-center text-white/65 gap-2">
@@ -973,6 +980,27 @@ export function LyricsOverlay() {
               } ${!hasTranslation ? "opacity-45" : ""}`}
             >
               译
+            </button>
+          )}
+
+          {stageMode === "lyrics" && hasRomaji && (
+            <button
+              type="button"
+              onClick={() =>
+                void updateSettings({
+                  showLyricRomaji: !showLyricRomaji,
+                })
+              }
+              title={showLyricRomaji ? "隐藏罗马音" : "显示罗马音"}
+              aria-label="罗马音"
+              aria-pressed={showLyricRomaji}
+              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold cursor-pointer ${
+                showLyricRomaji
+                  ? "bg-white/24 text-white"
+                  : "text-white/55 hover:bg-white/12 hover:text-white/90"
+              }`}
+            >
+              音
             </button>
           )}
         </div>

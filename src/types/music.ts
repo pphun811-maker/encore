@@ -162,6 +162,7 @@ export interface AppSettings {
   maxCacheMb: number;
   closeToTray: boolean;
   showLyricTranslation: boolean;
+  showLyricRomaji: boolean;
   dynamicBackground: boolean;
   dynamicBgStyle: DynamicBgStyle;
   dynamicBgSpeed: DynamicBgSpeed;

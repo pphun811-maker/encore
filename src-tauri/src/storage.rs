@@ -20,6 +20,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub show_lyric_translation: bool,
     #[serde(default = "default_true")]
+    pub show_lyric_romaji: bool,
+    #[serde(default = "default_true")]
     pub dynamic_background: bool,
     #[serde(default = "default_dynamic_bg_style")]
     pub dynamic_bg_style: u8,
@@ -56,6 +58,7 @@ impl Default for AppSettings {
             max_cache_mb: default_max_cache_mb(),
             close_to_tray: true,
             show_lyric_translation: true,
+            show_lyric_romaji: true,
             dynamic_background: true,
             dynamic_bg_style: default_dynamic_bg_style(),
             dynamic_bg_speed: default_dynamic_bg_speed(),

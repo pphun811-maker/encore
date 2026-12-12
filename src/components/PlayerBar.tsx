@@ -162,7 +162,7 @@ export function PlayerBar() {
         reducedTransparency={reducedTransparency}
         className="w-full"
       >
-        <div className="h-[80px] px-3.5 flex items-center justify-between gap-3.5">
+        <div className="h-[72px] px-3.5 flex items-center justify-between gap-3.5">
           {/* LEFT: Native Apple Music 5-Button Transport Cluster */}
           <div className="flex items-center gap-1 shrink-0">
             {fmMode ? (
@@ -286,7 +286,7 @@ export function PlayerBar() {
           </div>
 
           {/* CENTER: Now Playing info + scrubber sit directly on the dock glass (no nested panel) */}
-          <div className="flex-1 min-w-[260px] max-w-[504px] h-[64px] px-2.5 flex items-center gap-3 overflow-hidden">
+          <div className="flex-1 min-w-[260px] max-w-[504px] h-[58px] px-2.5 flex items-center gap-3 overflow-hidden">
             {track ? (
               <>
                 <button

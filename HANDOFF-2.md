@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 08:14 +08:00
+Updated: 2026-12-12 08:28 +08:00
 Updated-by: ZCode (deepseek-v4-pro)
 
 ## 项目一句话
@@ -82,8 +82,18 @@ Updated-by: ZCode (deepseek-v4-pro)
   - **未采用朋友重写行距的做法**：他把翻译改成 `display: none` 并让行盒按内容定高，这与「切换时行高不变」的既有要求互斥，因此没有带入。
 
 - **播放栏中央「歌曲信息 + 进度条」去掉第二层玻璃底（用户要求）**：`PlayerBar.tsx` 中央 LCD 胶囊移除 `backgroundColor: var(--lg-inset-bg)` 与 `border: var(--lg-inset-border)`（连带去掉不再需要的 `rounded-[16px]`），内容直接落在外层 Dock 液态玻璃上，不再叠两层；保留 `overflow-hidden` 供跑马灯裁切。空状态的小图标底（`--lg-inset-bg-hover`）、封面占位底与按钮悬停底未动。
+- **播放栏高度缩至原来的 90%（用户要求）**：`PlayerBar.tsx` Dock 内容层 `h-[80px]`→`h-[72px]`、中央胶囊 `h-[64px]`→`h-[58px]` 同步等比缩小，其余布局与控件尺寸未动。
+- **播放栏边框颜色透明度再降低（液态玻璃本体未动）**：`src/index.css` 新增 `--lg-hairline-dock-light: rgba(0,0,0,0.045)`（原 0.065）与 `--lg-hairline-dock-dark: rgba(0,0,0,0.3)`（原 0.42），仅 `--lg-shadow-dock-*` 的外圈发丝线改用这两个值；侧栏/胶囊发丝线、`--lg-hairline-*`、SVG 折射、tint 与 shadow 全部保持原样。
+- **歌词罗马音独立开关（用户要求，日语歌罗马音无法关闭）**：
+  - 设置新增 `showLyricRomaji`（默认 `true`，与旧行为一致）：`src/types/music.ts`、`src/store/useUiStore.ts`（默认值 + `normalizeSettings` 兜底 true）、`src-tauri/src/storage.rs`（`show_lyric_romaji`，`#[serde(default = "default_true")]`，老 settings.json 兼容）。
+  - `LyricsOverlay.tsx`：新增 `hasRomaji`（`lyrics.some(l => Boolean(l.romanLyric))`）；歌词遮罩新增 `data-show-romaji` 属性；沉浸页 Dock 在「译」按钮旁新增「音」按钮，**仅当当前歌曲解析出罗马音时显示**，切换 `showLyricRomaji`。
+  - `src/index.css`：罗马音行的显隐规则由跟随翻译开关（`data-show-translation`）改为独立跟随 `data-show-romaji`，仍用 `opacity: 0` 保持占位（行高不变，不跳动）。
 
 ## 已验证
+- **本轮三项改动复验（2026-12-12 08:28，浏览器开发预览 `?preview=1`，1440×900，未构建 exe）**：
+  - `pnpm build`（`tsc && vite build`）与 `cargo check --manifest-path src-tauri/Cargo.toml` 通过；`cargo test --lib` 13 项通过、4 项 ignored（含 `loads_legacy_settings_with_dynamic_bg_defaults` 兼容路径）。
+  - 播放栏：Dock 内容层实测 72px、中央胶囊 58px（原 80/64），胶囊背景仍为全透明；暗色下 Dock 发丝线计算样式已用 `rgba(0,0,0,0.3)`（原 0.42），亮色变量 `0.045`，`.lg-body-glass` 的 `blur(3px) saturate(1.55) url(#...)` 未变（液态玻璃保持）。
+  - 罗马音开关：无罗马音的预览夹具下「音」按钮不出现；临时给夹具注入 `romalrc` 后按钮出现且紧挨「译」按钮，点击后 `data-show-romaji` 与 `aria-pressed` 翻转、罗马音行 `opacity` 变 0 但行高不变（占位保留），再点恢复显示。测试用夹具已还原，未保留在代码里。实机（真实日语歌曲 + Release 版）未验收。
 - **播放栏去第二层玻璃复验（2026-12-12 08:14，浏览器开发预览 `?preview=1`，1440×900）**：`pnpm build`（`tsc && vite build`）通过；DOM 计算样式确认中央胶囊 `backgroundColor: rgba(0,0,0,0)`、`borderTopWidth: 0px`、`backdropFilter: none`；外层 Dock 的 `.lg-body-glass` 仍为 `blur(3px) saturate(1.55) url("#lg6-v1")` 且各层 960×80 全尺寸，液态玻璃未受影响。未重新构建 Release exe，实机观感待用户验收。
 - **Release 独立 exe 打包（2026-12-12 05:33，对应提交 `70502bf`）**：`pnpm tauri build --no-bundle` 成功（1m51s），产物 `src-tauri/target/release/encore.exe`，7,492,096 字节，SHA256 `60CE3BDB42AA9E24570071F445E2554DEB3D9B9C33959C04D8831A9A0BB78623`；未生成 NSIS/MSI 安装包，未创建 GitHub Release。已启动新版（进程路径确认为该文件，窗口可见、未最小化、WebView2 子进程正常）。**界面内容未目视确认**：截图时软件窗口被前台浏览器窗口遮挡，只截到了浏览器；用户尚未对新 Release 版给出验收结论。
 - **Debug 版实机确认（2026-12-12 05:28，用户验收通过）**：`pnpm tauri build --debug --no-bundle` 成功（31s），产物 `src-tauri/target/debug/encore.exe`（30,176,256 字节），已启动并由用户目视确认「可以了，不错」。启动后停在沉浸播放页（恢复上次关闭时的状态），封面、歌名、红心与歌词渲染正常，暂停时封面保持原大小。Release 版 exe 未重新构建，仍是 2026-12-12 04:29 的旧文件；用户未要求重新打包 Release。

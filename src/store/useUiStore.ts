@@ -113,6 +113,8 @@ function normalizeSettings(raw: AppSettings): AppSettings {
     dynamicBgSpeed: normalizeDynamicBgSpeed(raw.dynamicBgSpeed),
     dynamicBgBpmSync:
       typeof raw.dynamicBgBpmSync === "boolean" ? raw.dynamicBgBpmSync : true,
+    showLyricRomaji:
+      typeof raw.showLyricRomaji === "boolean" ? raw.showLyricRomaji : true,
   };
 }
 
@@ -136,6 +138,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     maxCacheMb: 2048,
     closeToTray: true,
     showLyricTranslation: true,
+    showLyricRomaji: true,
     dynamicBackground: true,
     dynamicBgStyle: 1,
     dynamicBgSpeed: 2,
