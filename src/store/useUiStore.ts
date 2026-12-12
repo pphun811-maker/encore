@@ -29,6 +29,21 @@ export interface RouteAmbient {
   tint: Rgb | null;
 }
 
+/**
+ * One short question that needs an answer before an action proceeds.
+ *
+ * Two surfaces answer the same request so neither is ever seen twice: the
+ * immersive stage swaps it into its transport row, and everywhere else it
+ * floats above the dock as the same liquid-glass pill the toast uses.
+ */
+export interface ConfirmRequest {
+  title: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  onConfirm: () => void;
+  onCancel?: () => void;
+}
+
 const REDUCED_TRANSPARENCY_KEY = "encore:reduced-transparency";
 const LEGACY_REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
 const MAX_HISTORY = 40;
@@ -67,6 +82,7 @@ interface UiState {
   addToPlaylistTrack: Track | null;
   contextMenu: TrackContextMenuState | null;
   toast: ToastMessage | null;
+  confirm: ConfirmRequest | null;
   pageHeader: PageHeaderContext | null;
   routeAmbient: RouteAmbient | null;
 
@@ -90,6 +106,8 @@ interface UiState {
   openTrackMenu: (menu: TrackContextMenuState) => void;
   closeTrackMenu: () => void;
   showToast: (text: string) => void;
+  requestConfirm: (request: ConfirmRequest) => void;
+  dismissConfirm: (accepted: boolean) => void;
   setPageHeader: (header: PageHeaderContext | null) => void;
   setRouteAmbient: (ambient: RouteAmbient | null) => void;
 }
@@ -169,6 +187,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   addToPlaylistTrack: null,
   contextMenu: null,
   toast: null,
+  confirm: null,
   pageHeader: null,
   routeAmbient: null,
 
@@ -292,5 +311,16 @@ export const useUiStore = create<UiState>((set, get) => ({
         set({ toast: null });
       }
     }, 2600);
+  },
+
+  requestConfirm: (confirm) => set({ confirm }),
+
+  dismissConfirm: (accepted) => {
+    const pending = get().confirm;
+    // Clear first: the handlers may open another dialog or push a toast.
+    set({ confirm: null });
+    if (!pending) return;
+    if (accepted) pending.onConfirm();
+    else pending.onCancel?.();
   },
 }));

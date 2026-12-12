@@ -9,6 +9,22 @@ import { useUiStore } from "./useUiStore";
 interface PlayerState {
   proxyPort: number | null;
   queue: Track[];
+  orderedQueue: Track[] | null;
+  /**
+   * Bumped every time playback of a slot starts. The queue may legitimately hold
+   * the same track twice ("下一首播放" stacking), so the audio engine cannot use
+   * the track id alone to detect a new playback.
+   */
+  trackNonce: number;
+  /** Most recently played tracks, newest first. Display-only, max 15. */
+  history: Track[];
+  /**
+   * Ids of the songs the user pushed in with "下一首播放". They sit as one
+   * contiguous block directly above the untouched queue, and the up-next list
+   * draws a hairline underneath the block to separate the two. Marks are
+   * dropped as soon as the playhead moves past them.
+   */
+  insertedNextIds: number[];
   currentIndex: number;
   isPlaying: boolean;
   isBuffering: boolean;
@@ -17,6 +33,7 @@ interface PlayerState {
   volume: number;
   muted: boolean;
   playMode: PlayMode;
+  queueOrderNonce: number;
   fmMode: boolean;
   fmLoading: boolean;
   seekNonce: number;
@@ -37,10 +54,13 @@ interface PlayerState {
   ) => void;
   playShuffled: (tracks: Track[], sourcePlaylistId?: number | null) => void;
   playNextInQueue: (track: Track) => void;
+  appendToInsertedNext: (track: Track) => void;
+  clearInsertedNext: () => void;
   playTrackAfterCurrent: (track: Track) => void;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
   selectQueueIndex: (index: number) => void;
+  playTrackNow: (track: Track) => void;
   togglePlay: () => void;
   setIsPlaying: (playing: boolean) => void;
   setIsBuffering: (buffering: boolean) => void;
@@ -64,9 +84,174 @@ interface PlayerState {
 
 let persistDebounceTimer: number | null = null;
 
+function shuffleWithCurrentFirst(
+  tracks: Track[],
+  currentIndex: number,
+): Track[] {
+  if (tracks.length < 2) return [...tracks];
+  const current = tracks[currentIndex];
+  const rest = tracks.filter((_, i) => i !== currentIndex);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
+  return [current, ...rest];
+}
+
+function indexOfTrack(tracks: Track[], track: Track | null): number {
+  if (!track) return 0;
+  const found = tracks.findIndex((t) => t.id === track.id);
+  return found >= 0 ? found : 0;
+}
+
+const HISTORY_LIMIT = 15;
+
+/**
+ * Pure chronological log of what has played, newest first, capped at 15.
+ * Duplicates are intentional: the same song can show up several times, so the
+ * log is self-sufficient and never has to borrow entries from the live queue.
+ */
+function pushHistory(history: Track[], track: Track | null): Track[] {
+  if (!track) return history;
+  return [track, ...history].slice(0, HISTORY_LIMIT);
+}
+
+/**
+ * Insert a copy of `track` right after `after`. No de-duplication on purpose:
+ * "下一首播放" is allowed to stack the same song several times.
+ */
+function insertAfterTrack(
+  list: Track[],
+  track: Track,
+  after: Track | null,
+): Track[] {
+  const next = [...list];
+  const pos = after ? next.findIndex((t) => t.id === after.id) : -1;
+  next.splice(pos >= 0 ? pos + 1 : next.length, 0, track);
+  return next;
+}
+
+/**
+ * Drop the contiguous block of user-queued tracks that sits right after
+ * `startIndex`. Returns the list untouched when there is nothing to remove.
+ */
+function stripInsertedRun(
+  list: Track[],
+  startIndex: number,
+  marks: Set<number>,
+): Track[] {
+  if (startIndex < 0 || startIndex >= list.length) return list;
+  let end = startIndex + 1;
+  while (end < list.length && marks.has(list[end].id)) end += 1;
+  if (end === startIndex + 1) return list;
+  return [...list.slice(0, startIndex + 1), ...list.slice(end)];
+}
+
+function playModeChange(state: PlayerState, next: PlayMode): Partial<PlayerState> {
+  const prev = state.playMode;
+  if (next === prev) return {};
+  const base: Partial<PlayerState> = { playMode: next };
+  if (next === "shuffle" && !state.fmMode && state.queue.length > 1) {
+    // Only the part that has not played yet is shuffled. Tracks before the
+    // current one stay parked in front of it (they are the history), so
+    // enabling shuffle can never resurrect an already-heard song as up next,
+    // and "previous track" still walks back through them.
+    const head = state.queue.slice(0, state.currentIndex);
+    const remainder = state.queue.slice(state.currentIndex);
+    base.orderedQueue = [...state.queue];
+    base.queue = [...head, ...shuffleWithCurrentFirst(remainder, 0)];
+    base.currentIndex = Math.max(0, head.length);
+    base.queueOrderNonce = state.queueOrderNonce + 1;
+  } else if (prev === "shuffle" && next !== "shuffle" && state.orderedQueue) {
+    base.queue = state.orderedQueue;
+    base.currentIndex = indexOfTrack(
+      state.orderedQueue,
+      state.queue[state.currentIndex],
+    );
+    base.orderedQueue = null;
+    base.queueOrderNonce = state.queueOrderNonce + 1;
+  }
+  return base;
+}
+
+function commitPlayModeChange(then: PlayMode) {
+  const state = usePlayerStore.getState();
+  if (then === state.playMode) return;
+  usePlayerStore.setState(playModeChange(state, then));
+  state.persistNow();
+}
+
+/**
+ * Set while a confirmed action re-runs itself, so the guard below does not ask
+ * a second time on the way back in.
+ */
+let manualListGuardBypass = false;
+
+/**
+ * Single implementation of the "clear the manual 下一首播放 list?" question.
+ *
+ * Every user-initiated action that would drop or override the manual block
+ * routes through here, so the prompt looks and behaves the same everywhere and
+ * there is only one place to reason about. Returns `true` when the action was
+ * deferred to the prompt — the caller must then bail out and run nothing.
+ * Returns `false` when there is nothing to ask: the caller simply carries on
+ * with its own body (the guard never runs the action itself, so each play runs
+ * exactly once).
+ */
+function guardManualNextList(action: () => void): boolean {
+  const state = usePlayerStore.getState();
+  // Nothing to ask: say "go ahead" and let the caller run its own body. The
+  // guard must never invoke `action` here — the actions are re-entrant (they
+  // call themselves through `get()`), so running it and then letting the caller
+  // continue would recurse into itself forever.
+  if (manualListGuardBypass || state.insertedNextIds.length === 0) {
+    return false;
+  }
+  useUiStore.getState().requestConfirm({
+    title: "是否清除列表？",
+    confirmLabel: "确认",
+    cancelLabel: "取消",
+    onConfirm: () => {
+      usePlayerStore.getState().clearInsertedNext();
+      manualListGuardBypass = true;
+      try {
+        action();
+      } finally {
+        manualListGuardBypass = false;
+      }
+    },
+  });
+  return true;
+}
+
+/**
+ * Only turning shuffle *on* rewrites the queue (it shuffles everything from the
+ * current track onward), which would silently swallow the songs pushed in with
+ * "下一首播放". Every other transition is harmless:
+ *
+ * - into/out of 单曲循环 only repeats the current track — the queue, including
+ *   the manual block, is left exactly as it is, so nothing to ask about;
+ * - shuffle → order restores the natural order the user came from (it is a
+ *   "closing", not an "activating"), so it goes through silently as well.
+ */
+function requestPlayModeChange(then: PlayMode) {
+  const state = usePlayerStore.getState();
+  if (then === state.playMode) return;
+  if (then !== "shuffle") {
+    commitPlayModeChange(then);
+    return;
+  }
+  if (guardManualNextList(() => commitPlayModeChange(then))) return;
+  commitPlayModeChange(then);
+}
+
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   proxyPort: null,
   queue: [],
+  orderedQueue: null,
+  trackNonce: 0,
+  history: [],
+  insertedNextIds: [],
   currentIndex: 0,
   isPlaying: false,
   isBuffering: false,
@@ -75,6 +260,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   volume: 0.85,
   muted: false,
   playMode: "order",
+  queueOrderNonce: 0,
   fmMode: false,
   fmLoading: false,
   seekNonce: 0,
@@ -104,6 +290,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({
         proxyPort: port,
         queue: persisted.queue,
+        orderedQueue:
+          persisted.playMode === "shuffle" && persisted.orderedQueue?.length
+            ? persisted.orderedQueue
+            : null,
+        history: persisted.history?.slice(0, HISTORY_LIMIT) ?? [],
         currentIndex: validIndex,
         currentTime: persisted.currentTime || 0,
         pendingSeekTime: persisted.currentTime > 0 ? persisted.currentTime : null,
@@ -129,11 +320,33 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   playTrackList: (tracks, startIndex = 0, fmMode = false, sourcePlaylistId = null) => {
     if (tracks.length === 0) return;
+    // Starting another list replaces the queue outright, so the manual block
+    // goes with it — ask first (FM batches are automated, they skip the ask).
+    if (
+      !fmMode &&
+      guardManualNextList(() =>
+        get().playTrackList(tracks, startIndex, fmMode, sourcePlaylistId),
+      )
+    ) {
+      return;
+    }
     const clamped = Math.max(0, Math.min(startIndex, tracks.length - 1));
-    const track = tracks[clamped];
+    const prevTrack = get().currentTrack();
+    const shouldShuffle = get().playMode === "shuffle" && !fmMode && tracks.length > 1;
+    const orderedQueue = shouldShuffle ? [...tracks] : null;
+    const queue = shouldShuffle
+      ? shuffleWithCurrentFirst(tracks, clamped)
+      : tracks;
+    const currentIdx = shouldShuffle ? 0 : clamped;
+    const track = queue[currentIdx];
     set({
-      queue: tracks,
-      currentIndex: clamped,
+      queue,
+      orderedQueue,
+      // A fresh list starts with an empty manual queue.
+      insertedNextIds: [],
+      history: pushHistory(get().history, prevTrack),
+      currentIndex: currentIdx,
+      trackNonce: get().trackNonce + 1,
       isPlaying: true,
       currentTime: 0,
       duration: track.durationMs / 1000,
@@ -153,25 +366,139 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   playNextInQueue: (track) => {
-    const { queue, currentIndex } = get();
+    const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
     if (queue.length === 0) {
       get().playTrackList([track], 0, false);
       return;
     }
-    const filtered = queue.filter((t) => t.id !== track.id);
-    const current = queue[currentIndex];
-    const newCurIdx = current
-      ? Math.max(0, filtered.findIndex((t) => t.id === current.id))
-      : 0;
-    const insertAt = Math.min(newCurIdx + 1, filtered.length);
-    filtered.splice(insertAt, 0, track);
-    set({ queue: filtered, currentIndex: newCurIdx });
+
+    const current = queue[currentIndex] ?? null;
+    const insertAt = Math.min(currentIndex + 1, queue.length);
+
+    // Where does this song already sit ahead of the playhead?
+    let existingAt = -1;
+    for (let i = insertAt; i < queue.length; i += 1) {
+      if (queue[i].id === track.id) {
+        existingAt = i;
+        break;
+      }
+    }
+
+    // Asking for the song that is *already* queued next means "play it again",
+    // so a second copy is stacked (duplicates stay possible on purpose).
+    // A copy sitting further down the list is moved up instead of duplicated:
+    // one click must never make the same song play twice.
+    const stacking = existingAt === insertAt;
+    const nextQueue = [...queue];
+    if (existingAt >= 0 && !stacking) nextQueue.splice(existingAt, 1);
+    nextQueue.splice(insertAt, 0, track);
+
+    let nextOrdered: Track[] | null = null;
+    if (orderedQueue) {
+      nextOrdered = [...orderedQueue];
+      if (existingAt >= 0 && !stacking) {
+        const at = nextOrdered.findIndex((t) => t.id === track.id);
+        if (at >= 0) nextOrdered.splice(at, 1);
+      }
+      nextOrdered = insertAfterTrack(nextOrdered, track, current);
+    }
+
+    set({
+      queue: nextQueue,
+      insertedNextIds: [...insertedNextIds, track.id],
+      orderedQueue: nextOrdered,
+    });
     useUiStore.getState().showToast(`已将《${track.name}》加入下一首播放`);
     get().persistNow();
   },
 
+  /**
+   * Append a track to the *end* of the manual "下一首播放" block, so a few picks
+   * can be lined up as a short hand-made set list without leaving the page.
+   * Only offered while such a block already exists; if it somehow does not, the
+   * track just becomes the next song (bootstrapping the block).
+   */
+  appendToInsertedNext: (track) => {
+    const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
+    if (queue.length === 0 || insertedNextIds.length === 0) {
+      get().playNextInQueue(track);
+      return;
+    }
+
+    // Walk past the contiguous manual block that sits right behind the current
+    // track — the same run the queue UI outlines with a divider.
+    const marks = new Set(insertedNextIds);
+    let end = currentIndex + 1;
+    while (end < queue.length && marks.has(queue[end].id)) end += 1;
+    const insertAt = Math.min(end, queue.length);
+
+    // Same rule as "下一首播放": a copy that sits further down the playlist is
+    // moved to the end of the block instead of being duplicated; asking for the
+    // song that already ends the block stacks another play on purpose.
+    let existingAt = -1;
+    for (let i = insertAt; i < queue.length; i += 1) {
+      if (queue[i].id === track.id) {
+        existingAt = i;
+        break;
+      }
+    }
+    const stacking = existingAt === insertAt;
+
+    const nextQueue = [...queue];
+    if (existingAt >= 0 && !stacking) nextQueue.splice(existingAt, 1);
+    nextQueue.splice(insertAt, 0, track);
+
+    let nextOrdered: Track[] | null = null;
+    if (orderedQueue) {
+      nextOrdered = [...orderedQueue];
+      if (existingAt >= 0 && !stacking) {
+        const at = nextOrdered.findIndex((t) => t.id === track.id);
+        if (at >= 0) nextOrdered.splice(at, 1);
+      }
+      // Anchor on the song that currently ends the block so the restored order
+      // keeps the same shape once shuffle is turned off again.
+      const anchor = queue[end - 1] ?? null;
+      let at = -1;
+      if (anchor) {
+        for (let i = nextOrdered.length - 1; i >= 0; i -= 1) {
+          if (nextOrdered[i].id === anchor.id) {
+            at = i;
+            break;
+          }
+        }
+      }
+      nextOrdered.splice(at >= 0 ? at + 1 : nextOrdered.length, 0, track);
+    }
+
+    set({
+      queue: nextQueue,
+      orderedQueue: nextOrdered,
+      insertedNextIds: [...insertedNextIds, track.id],
+    });
+    useUiStore.getState().showToast(`已将《${track.name}》加入列表末尾`);
+    get().persistNow();
+  },
+
+  /** Remove the manual "下一首播放" block, leaving the playlist untouched. */
+  clearInsertedNext: () => {
+    const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
+    if (insertedNextIds.length === 0) return;
+    const marks = new Set(insertedNextIds);
+    const nextQueue = stripInsertedRun(queue, currentIndex, marks);
+    const orderedStart = orderedQueue
+      ? orderedQueue.findIndex((t) => t.id === queue[currentIndex]?.id)
+      : -1;
+    const nextOrdered =
+      orderedQueue && orderedStart >= 0
+        ? stripInsertedRun(orderedQueue, orderedStart, marks)
+        : orderedQueue;
+
+    set({ queue: nextQueue, orderedQueue: nextOrdered, insertedNextIds: [] });
+    get().persistNow();
+  },
+
   playTrackAfterCurrent: (track) => {
-    const { queue, currentIndex } = get();
+    const { queue, orderedQueue, currentIndex } = get();
     if (queue.length === 0) {
       get().playTrackList([track], 0, false);
       return;
@@ -187,7 +514,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     set({
       queue: nextQueue,
+      orderedQueue: orderedQueue
+        ? insertAfterTrack(orderedQueue, track, current)
+        : null,
       currentIndex: nextIndex,
+      trackNonce: get().trackNonce + 1,
       isPlaying: true,
       currentTime: 0,
       duration: track.durationMs / 1000,
@@ -198,14 +529,24 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   removeFromQueue: (index) => {
-    const { queue, currentIndex } = get();
+    const { queue, orderedQueue, currentIndex } = get();
     if (index < 0 || index >= queue.length) return;
+    const removed = queue[index];
     const nextQueue = [...queue];
     nextQueue.splice(index, 1);
+    // Remove exactly one matching entry from the order snapshot: the queue may
+    // hold the same song several times, and only one copy is going away.
+    let nextOrdered: Track[] | null = null;
+    if (orderedQueue) {
+      nextOrdered = [...orderedQueue];
+      const at = nextOrdered.findIndex((t) => t.id === removed.id);
+      if (at >= 0) nextOrdered.splice(at, 1);
+    }
 
     if (nextQueue.length === 0) {
       set({
         queue: [],
+        orderedQueue: null,
         currentIndex: 0,
         isPlaying: false,
         currentTime: 0,
@@ -225,7 +566,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const nextTrack = nextQueue[nextIdx];
       set({
         queue: nextQueue,
+        orderedQueue: nextOrdered,
         currentIndex: nextIdx,
+        trackNonce: get().trackNonce + 1,
         currentTime: 0,
         duration: nextTrack.durationMs / 1000,
       });
@@ -233,13 +576,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       get().persistNow();
       return;
     }
-    set({ queue: nextQueue, currentIndex: nextIdx });
+    set({ queue: nextQueue, orderedQueue: nextOrdered, currentIndex: nextIdx });
     get().persistNow();
   },
 
   clearQueue: () => {
     set({
       queue: [],
+      orderedQueue: null,
+      insertedNextIds: [],
       currentIndex: 0,
       isPlaying: false,
       currentTime: 0,
@@ -252,11 +597,75 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   selectQueueIndex: (index) => {
-    const { queue } = get();
+    const { queue, currentIndex } = get();
     if (index < 0 || index >= queue.length) return;
     const track = queue[index];
+    const prevTrack = queue[currentIndex] ?? null;
     set({
+      history: pushHistory(get().history, prevTrack),
       currentIndex: index,
+      trackNonce: get().trackNonce + 1,
+      isPlaying: true,
+      currentTime: 0,
+      duration: track.durationMs / 1000,
+      pendingSeekTime: null,
+    });
+    void get().loadLyricsForTrack(track);
+    get().persistNow();
+  },
+
+  /**
+   * Play a track right now without disturbing the rest of the queue.
+   * Used by the recent-play history block: the picked track leaves its old
+   * position (so it can never be queued twice) and takes over the current
+   * slot, while the song it interrupted is logged as played. Everything after
+   * the current slot keeps its order, so earlier tracks never come back as
+   * "up next".
+   */
+  playTrackNow: (track) => {
+    const { queue, currentIndex, orderedQueue, sourcePlaylistId } = get();
+    if (queue.length === 0) {
+      get().playTrackList([track], 0, false, sourcePlaylistId);
+      return;
+    }
+
+    const prevTrack = queue[currentIndex] ?? null;
+    if (prevTrack && prevTrack.id === track.id) return;
+
+    // A history pick is an explicit "play something else", so it asks about the
+    // manual block exactly like starting another list does.
+    if (guardManualNextList(() => get().playTrackNow(track))) return;
+
+    const existingIndex = queue.findIndex((item) => item.id === track.id);
+
+    const nextQueue = [...queue];
+    let nextIndex = currentIndex;
+    if (existingIndex >= 0) {
+      nextQueue.splice(existingIndex, 1);
+      if (existingIndex < currentIndex) nextIndex = currentIndex - 1;
+    }
+    if (nextIndex < 0 || nextIndex >= nextQueue.length) return;
+    nextQueue[nextIndex] = track;
+
+    // Keep the ordered snapshot in the same shape so turning shuffle off later
+    // still restores an order containing what is actually playing.
+    let nextOrdered: Track[] | null = null;
+    if (orderedQueue) {
+      nextOrdered = [...orderedQueue];
+      const dup = nextOrdered.findIndex((item) => item.id === track.id);
+      if (dup >= 0) nextOrdered.splice(dup, 1);
+      const at = prevTrack
+        ? nextOrdered.findIndex((item) => item.id === prevTrack.id)
+        : -1;
+      if (at >= 0) nextOrdered[at] = track;
+    }
+
+    set({
+      queue: nextQueue,
+      orderedQueue: nextOrdered,
+      currentIndex: nextIndex,
+      trackNonce: get().trackNonce + 1,
+      history: pushHistory(get().history, prevTrack),
       isPlaying: true,
       currentTime: 0,
       duration: track.durationMs / 1000,
@@ -307,28 +716,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   cyclePlayMode: () => {
     const order: PlayMode[] = ["order", "shuffle", "loop-one"];
     const next = order[(order.indexOf(get().playMode) + 1) % order.length];
-    set({ playMode: next });
-    const labels: Record<PlayMode, string> = {
-      order: "列表循环",
-      shuffle: "随机播放",
-      "loop-one": "单曲循环",
-    };
-    useUiStore.getState().showToast(labels[next]);
-    get().persistNow();
+    requestPlayModeChange(next);
   },
 
   toggleShuffle: () => {
-    const next: PlayMode = get().playMode === "shuffle" ? "order" : "shuffle";
-    set({ playMode: next });
-    useUiStore.getState().showToast(next === "shuffle" ? "随机播放" : "列表循环");
-    get().persistNow();
+    requestPlayModeChange(get().playMode === "shuffle" ? "order" : "shuffle");
   },
 
   toggleLoopOne: () => {
     const next: PlayMode = get().playMode === "loop-one" ? "order" : "loop-one";
-    set({ playMode: next });
-    useUiStore.getState().showToast(next === "loop-one" ? "单曲循环" : "列表循环");
-    get().persistNow();
+    requestPlayModeChange(next);
   },
 
   nextTrack: async (auto = false) => {
@@ -353,14 +750,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
 
-    let nextIdx: number;
-    if (playMode === "shuffle" && queue.length > 1) {
-      do {
-        nextIdx = Math.floor(Math.random() * queue.length);
-      } while (nextIdx === currentIndex);
-    } else {
-      nextIdx = (currentIndex + 1) % queue.length;
-    }
+    // The queue itself is shuffled while in shuffle mode, so playback follows
+    // the same order shown in the up-next list instead of rolling a new random
+    // index on every skip.
+    const nextIdx = (currentIndex + 1) % queue.length;
     get().selectQueueIndex(nextIdx);
   },
 
@@ -449,10 +842,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       persistDebounceTimer = null;
     }
     if (!isTauriRuntime() || !get().hydrated) return;
-    const { queue, currentIndex, currentTime, volume, playMode, fmMode } = get();
+    const {
+      queue,
+      orderedQueue,
+      history,
+      currentIndex,
+      currentTime,
+      volume,
+      playMode,
+      fmMode,
+    } = get();
     void api
       .savePlaybackState({
         queue: queue.slice(0, 300),
+        orderedQueue: orderedQueue?.slice(0, 300),
+        history: history.slice(0, HISTORY_LIMIT),
         currentIndex,
         currentTime,
         volume,
@@ -472,3 +876,29 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }, 900);
   },
 }));
+
+// A "下一首播放" mark only describes songs that are still ahead of the
+// playhead. Once the queue moves past one (or it leaves the queue) the mark is
+// dropped, so a later loop-around can never draw a stray divider. Doing this in
+// one place keeps every queue mutation (next/prev/select/shuffle/remove) honest
+// without sprinkling bookkeeping through all of them.
+usePlayerStore.subscribe((state, prev) => {
+  const { insertedNextIds, queue, currentIndex } = state;
+  if (insertedNextIds.length === 0) return;
+  if (
+    prev.queue === queue &&
+    prev.currentIndex === currentIndex &&
+    prev.insertedNextIds === insertedNextIds
+  ) {
+    return;
+  }
+  const kept = insertedNextIds.filter((id) => {
+    for (let i = currentIndex + 1; i < queue.length; i += 1) {
+      if (queue[i].id === id) return true;
+    }
+    return false;
+  });
+  if (kept.length !== insertedNextIds.length) {
+    usePlayerStore.setState({ insertedNextIds: kept });
+  }
+});

@@ -21,6 +21,12 @@ interface PlaylistViewProps {
   playlistId: number;
 }
 
+const HERO_LEFT_FADE_MASK =
+  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.3%, rgba(0,0,0,0.104) 0.6%, rgba(0,0,0,0.216) 0.9%, rgba(0,0,0,0.352) 1.2%, rgba(0,0,0,0.5) 1.5%, rgba(0,0,0,0.648) 1.8%, rgba(0,0,0,0.784) 2.1%, rgba(0,0,0,0.896) 2.4%, rgba(0,0,0,0.972) 2.7%, black 3%)";
+const HERO_BOTTOM_FADE_MASK =
+  "linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,0.972) 73%, rgba(0,0,0,0.896) 76%, rgba(0,0,0,0.784) 79%, rgba(0,0,0,0.648) 82%, rgba(0,0,0,0.5) 85%, rgba(0,0,0,0.352) 88%, rgba(0,0,0,0.216) 91%, rgba(0,0,0,0.104) 94%, rgba(0,0,0,0.028) 97%, transparent 100%)";
+const HERO_FULL_MASK = `${HERO_LEFT_FADE_MASK}, ${HERO_BOTTOM_FADE_MASK}`;
+
 function PlaylistSkeleton() {
   return (
     <div className="px-8 pt-3 pb-10 max-w-[1360px] mx-auto animate-pulse">
@@ -57,6 +63,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
   const playlistHeroStyle = useUiStore((s) => s.settings.playlistHeroStyle);
+  const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -188,17 +195,35 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       {isFullBleedHero ? (
         <div className="relative overflow-hidden -mt-[58px] h-[570px]">
           <div className="absolute inset-0" aria-hidden="true">
+            {/* Base layer keeps the left fade. A bottom-only layer sits above it
+                and fades in to cover that left fade when the sidebar collapses.
+                Both images are promoted to their own layer via translateZ so the
+                cross-fade only composites: a masked full-width image animating
+                opacity would otherwise re-rasterize its mask every frame. */}
             <img
               src={cover}
               alt=""
               className="w-full h-full object-cover"
               style={{
-                maskImage:
-                  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.3%, rgba(0,0,0,0.104) 0.6%, rgba(0,0,0,0.216) 0.9%, rgba(0,0,0,0.352) 1.2%, rgba(0,0,0,0.5) 1.5%, rgba(0,0,0,0.648) 1.8%, rgba(0,0,0,0.784) 2.1%, rgba(0,0,0,0.896) 2.4%, rgba(0,0,0,0.972) 2.7%, black 3%), linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,0.972) 73%, rgba(0,0,0,0.896) 76%, rgba(0,0,0,0.784) 79%, rgba(0,0,0,0.648) 82%, rgba(0,0,0,0.5) 85%, rgba(0,0,0,0.352) 88%, rgba(0,0,0,0.216) 91%, rgba(0,0,0,0.104) 94%, rgba(0,0,0,0.028) 97%, transparent 100%)",
+                maskImage: HERO_FULL_MASK,
                 maskComposite: "intersect",
-                WebkitMaskImage:
-                  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.3%, rgba(0,0,0,0.104) 0.6%, rgba(0,0,0,0.216) 0.9%, rgba(0,0,0,0.352) 1.2%, rgba(0,0,0,0.5) 1.5%, rgba(0,0,0,0.648) 1.8%, rgba(0,0,0,0.784) 2.1%, rgba(0,0,0,0.896) 2.4%, rgba(0,0,0,0.972) 2.7%, black 3%), linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,0.972) 73%, rgba(0,0,0,0.896) 76%, rgba(0,0,0,0.784) 79%, rgba(0,0,0,0.648) 82%, rgba(0,0,0,0.5) 85%, rgba(0,0,0,0.352) 88%, rgba(0,0,0,0.216) 91%, rgba(0,0,0,0.104) 94%, rgba(0,0,0,0.028) 97%, transparent 100%)",
+                WebkitMaskImage: HERO_FULL_MASK,
                 WebkitMaskComposite: "source-in",
+                transform: "translateZ(0)",
+              }}
+            />
+            <img
+              src={cover}
+              alt=""
+              className="absolute inset-0 w-full h-full object-cover transition-opacity"
+              style={{
+                maskImage: HERO_BOTTOM_FADE_MASK,
+                WebkitMaskImage: HERO_BOTTOM_FADE_MASK,
+                opacity: sidebarCollapsed ? 1 : 0,
+                transform: "translateZ(0)",
+                willChange: "opacity",
+                transitionDuration: "var(--dur-base)",
+                transitionTimingFunction: "var(--ease-standard)",
               }}
             />
           </div>

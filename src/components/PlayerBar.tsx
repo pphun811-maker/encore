@@ -155,7 +155,7 @@ export function PlayerBar() {
   };
 
   return (
-    <footer className="absolute bottom-3.5 left-1/2 -translate-x-1/2 w-[min(calc(100%-32px),960px)] z-30 select-none">
+    <footer className="absolute bottom-2 left-1/2 -translate-x-1/2 w-[min(calc(100%-32px),960px)] z-30 select-none">
       <LiquidGlass
         variant="dock"
         radius={24}

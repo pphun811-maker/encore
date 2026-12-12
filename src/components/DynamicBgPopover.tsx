@@ -35,7 +35,7 @@ function OverlaySwitch({
       }}
     >
       <span
-        className="absolute top-[2px] left-[2px] w-[18px] h-[18px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.35)] transition-transform duration-200"
+        className="absolute top-[2px] left-[2px] w-[18px] h-[18px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.35)] transition-transform duration-[var(--dur-base)] ease-[var(--ease-standard)]"
         style={{
           transform: checked
             ? "translate3d(16px, 0, 0)"

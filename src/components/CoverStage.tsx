@@ -333,13 +333,14 @@ export function CoverStage({
           src={haloSrc}
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover rounded-[22px] blur-3xl pointer-events-none transition-[transform,opacity] duration-500"
+          className="absolute inset-0 w-full h-full object-cover rounded-[22px] blur-3xl pointer-events-none transition-[transform,opacity]"
           style={{
             transform: isPlaying
               ? "translateY(18px) scale(0.96)"
               : "translateY(8px) scale(0.76)",
             opacity: isPlaying ? 0.52 : 0.2,
-            transitionTimingFunction: "var(--ease-apple)",
+            transitionDuration: "var(--dur-base)",
+            transitionTimingFunction: "var(--ease-standard)",
           }}
         />
       )}
@@ -354,7 +355,7 @@ export function CoverStage({
         {prevSrc && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity] duration-300"
+            className="absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity]"
             style={{
               backgroundImage: `url(${prevSrc})`,
               clipPath: `url(#${clipId})`,
@@ -363,7 +364,8 @@ export function CoverStage({
               transform: showPrevPeek
                 ? "translate3d(-14%, 0, 0) rotateY(-3deg) scale(0.96)"
                 : "translate3d(-6%, 0, 0) rotateY(0deg) scale(0.94)",
-              transitionTimingFunction: "var(--ease-apple)",
+              transitionDuration: "var(--dur-base)",
+              transitionTimingFunction: "var(--ease-standard)",
             }}
           />
         )}
@@ -372,7 +374,7 @@ export function CoverStage({
         {nextSrc && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity] duration-300"
+            className="absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity]"
             style={{
               backgroundImage: `url(${nextSrc})`,
               clipPath: `url(#${clipId})`,
@@ -381,7 +383,8 @@ export function CoverStage({
               transform: showNextPeek
                 ? "translate3d(14%, 0, 0) rotateY(3deg) scale(0.96)"
                 : "translate3d(6%, 0, 0) rotateY(0deg) scale(0.94)",
-              transitionTimingFunction: "var(--ease-apple)",
+              transitionDuration: "var(--dur-base)",
+              transitionTimingFunction: "var(--ease-standard)",
             }}
           />
         )}

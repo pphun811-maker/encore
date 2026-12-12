@@ -72,7 +72,7 @@ function AmSwitch({
       }}
     >
       <span
-        className="absolute top-[2px] left-[2px] w-[20px] h-[20px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.28)] transition-transform duration-200"
+        className="absolute top-[2px] left-[2px] w-[20px] h-[20px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.28)] transition-transform duration-[var(--dur-base)] ease-[var(--ease-standard)]"
         style={{
           transform: checked
             ? "translate3d(18px, 0, 0)"
@@ -98,6 +98,10 @@ export function SettingsDialog() {
   const logout = useAuthStore((s) => s.logout);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  // Closing is animated: the sheet fades out (same curve as the confirm sheet)
+  // and only then is the dialog actually taken down.
+  const closeTimerRef = useRef<number | null>(null);
+  const [closing, setClosing] = useState(false);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [clearing, setClearing] = useState(false);
   const [listenStats, setListenStats] = useState<ListenStats | null>(null);
@@ -132,6 +136,28 @@ export function SettingsDialog() {
     }
   }, [open]);
 
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  /** Fade the sheet out, then hand the close over to the store. */
+  const requestClose = () => {
+    if (closeTimerRef.current !== null) return;
+    setClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      // Only the store flag is cleared here — `onClose` resets the fade class
+      // once the element is actually gone, so the sheet never flashes back to
+      // full opacity for a frame.
+      setOpen(false);
+    }, 200);
+  };
+
   const handleClearCache = async () => {
     if (!isTauriRuntime()) return;
     setClearing(true);
@@ -155,9 +181,21 @@ export function SettingsDialog() {
     <dialog
       ref={dialogRef}
       aria-labelledby="settings-title"
-      onClose={() => setOpen(false)}
-      className="am-dialog"
-      {...({ closedby: "any" } as Record<string, string>)}
+      onCancel={(e) => {
+        e.preventDefault();
+        requestClose();
+      }}
+      onClose={() => {
+        setClosing(false);
+        setOpen(false);
+      }}
+      onClick={(e) => {
+        // Light dismiss (click outside the sheet) is handled here instead of
+        // via `closedby="any"`, so it can fade out like every other close.
+        if (e.target === e.currentTarget) requestClose();
+      }}
+      className={`am-dialog${closing ? " is-closing" : ""}`}
+      {...({ closedby: "closerequest" } as Record<string, string>)}
     >
       <div className="flex flex-col max-h-[84vh] select-none">
         {/* Sticky Apple Sheet Header (scrollbar strictly stays inside body below) */}
@@ -173,7 +211,7 @@ export function SettingsDialog() {
           </h1>
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={requestClose}
             aria-label="关闭设置"
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{

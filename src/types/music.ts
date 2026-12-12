@@ -181,10 +181,18 @@ export interface TrackContextMenuState {
   trackIndex?: number;
   queueIndex?: number;
   playbackMode?: "replace" | "insert-next";
+  /**
+   * True when the menu was opened by holding the right button down (press-hold
+   * gesture) rather than a normal click, so releasing the button over an item
+   * should activate it.
+   */
+  hold?: boolean;
 }
 
 export interface PersistedPlaybackState {
   queue: Track[];
+  orderedQueue?: Track[];
+  history?: Track[];
   currentIndex: number;
   currentTime: number;
   volume: number;

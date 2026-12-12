@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 19:44 +08:00
-Updated-by: Codex (gpt-5.6)
+Updated: 2026-12-13 04:56 +08:00
+Updated-by: Codex
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -11,6 +11,7 @@ Updated-by: Codex (gpt-5.6)
 完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
 
 ## 本轮完成
+- **合并最新 `origin/moment` 分支（2026-12-13）**：远端最新提交 `8034664`（`very medium update`）先放入独立 worktree `E:\encore\moment-preview` 构建 Debug，用户实机预览确认无问题后合入 `main`。带入待播最近播放历史/剩余计数/边缘渐隐与 FLIP 换位、随机播放真正重排并可恢复原顺序、沉浸页真全屏与 F11、进入沉浸时的 Dock 悬停守卫、右键菜单按住拖动选单与「最后一首」、手动下一首列表清理确认、专辑简介「全部」弹窗（`ClampedText`/`DescriptionDialog`）及配套动效/间距/布局调整。合并时保留本交接文件不覆盖；未纳入对方 `.workbuddy` 代理记忆目录。
 - **新增“界面布局”设置**：`immersiveMarginMode`（默认 `balanced`，等距边距）与 `playlistHeroStyle`（默认 `full`，全屏封面）已贯通 `types/music.ts`、`useUiStore.ts`、`storage.rs` 与 `SettingsDialog.tsx`；旧 `settings.json` 缺失字段时自动补默认值。
 - **沉浸播放页双模式**：`LyricsOverlay.tsx` 保留朋友版的 `wide` 双列布局；`balanced` 改为左列 `auto`、右列 `1fr`，并将舞台上、下、左、右 padding 统一为 `clamp(48px, 8.5vh, 76px)`。顶部拖拽条改为覆盖层，不再额外占用上边距；纯唱片与窄窗口堆叠逻辑不变。
 - **歌单 Hero 双模式**：`PlaylistView.tsx` 保留当前全屏封面；新增 `classic` 普通封面，完整恢复 `6d0f5c6^` 的 228px 方形封面、环境阴影与右侧信息布局。播放/随机播放按钮抽成共用节点，避免两套模式逻辑漂移。
@@ -125,6 +126,7 @@ Updated-by: Codex (gpt-5.6)
   - `PlaylistView.tsx` 歌单搜索框去掉液态玻璃背景与圆角胶囊边框，改为透明无背景、仅左侧 1px 竖线（`borderLeft: 1px solid var(--lg-inset-border)`）。
 
 ## 已验证
+- **moment 合并与打包复验（2026-12-13 04:56）**：`pnpm build` 与 `git diff --check` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored；`pnpm tauri build --debug --no-bundle` 构建成功并由用户实机预览确认；`pnpm tauri build --no-bundle` 成功（2m03s），产物 `src-tauri/target/release/encore.exe`，7,510,528 字节，SHA256 `9E6F29AB0E3FF663AC91406CDE96824B21D50D2F10156B2A1C43C30777211165`；已启动，窗口标题为 Encore。未生成安装包或 GitHub Release。
 - **界面布局双模式复验（2026-12-12 18:53，Debug 版实机）**：
   - `pnpm build` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored；`git diff --check` 通过。
   - `pnpm tauri build --debug --no-bundle` 成功，产物 `src-tauri/target/debug/encore.exe`，已启动。
@@ -238,7 +240,8 @@ Updated-by: Codex (gpt-5.6)
 - **顶栏隔断修复复验（2026-12-12 04:05，正式版 exe 实机）**：滚动后遮罩矩形为 `[0,0,1220,124]`（覆盖全窗口）；`y=30` 处横向采样，侧栏右边缘两侧由修复前的 `24,40,51 → 22,28,34` 变为 `21,24,28 → 20,23,28`，连续无跳变；侧栏自身在遮罩底边 `y=124` 处亮度保持不变，没有引入新的横向台阶；回到列表顶部时遮罩 `opacity` 为 0。用户目视确认「没啥问题了」。`pnpm build` 与 `pnpm tauri build --no-bundle`（1m48s）均通过。
 
 ## 未验证 / 待确认
-- **本轮 grid 排版完全未验证（2026-12-12 13:13）**：用户明确要求「不要构建、不要上传仓库、其他都别动」，因此没有运行 `pnpm build`，也没有启动预览做 DOM 测量。grid 改写只做了源码级照抄 moment 分支；歌词/待播/纯唱片三种模式与窄窗口堆叠的实际渲染、`grid-rows-[minmax(0,1fr)]` 对 AMLL 高度的影响均待用户目视验收后再决定是否构建与提交。
+- **grid 排版未做逐项测量（2026-12-13 更新）**：本轮已随 moment 合并完成构建并启动 Debug/Release，用户确认预览无问题；但歌词/待播/纯唱片三种模式与窄窗口堆叠未逐项测量，`grid-rows-[minmax(0,1fr)]` 对 AMLL 高度的影响仍建议实际使用确认。
+- **moment 新增交互未逐项实机验收（2026-12-13）**：随机重排/FLIP、右键按住拖动、F11 真全屏、待播历史点播、简介「全部」弹窗等只经过构建与主界面预览，未逐项操作验收。
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。
 - 未验证多声道 m4a、带复杂 MP4 加密的异常文件、网络盘/移动硬盘断连后的重新扫描行为。
 - 退出或托盘退出时，`beforeunload` 的异步上报是否来得及完成，尚未验证。
@@ -278,7 +281,7 @@ Updated-by: Codex (gpt-5.6)
 
 ### 滚动卡顿（实机已定位并修复一半以上，仍有空间）
 
-**现状（2026-12-12）**：剩余卡顿已经在真实 WebView2 中定位——来源是底部播放栏的液态玻璃，不是歌曲列表。已落地两项改动（均未提交，请保留、不要回退）：
+**现状（2026-12-12）**：剩余卡顿已经在真实 WebView2 中定位——来源是底部播放栏的液态玻璃，不是歌曲列表。已落地两项改动（均已随 `39f0e6f` 提交，请保留、不要回退）：
 - `src/lib/liquid-glass.js` / `src/lib/liquid-glass.d.ts` / `src/components/LiquidGlass.tsx`：`selfClipped` 选项，滤镜省掉三步多余的「玻璃内外拼接」；
 - `src/lib/liquid-glass.js`：`MAP_AREA_BUDGET` 由 `110_000` 调到 `74_000`。
 
@@ -316,9 +319,10 @@ Updated-by: Codex (gpt-5.6)
 - 在浏览器预览里加载歌单需要伪造 `window.__TAURI_INTERNALS__.invoke`，因为 `PlaylistView` 在非 Tauri 环境会跳过数据加载。
 ### 其它
 
-1. 实测切歌与暂停 60 秒的上报行为，并对照网易云最近播放/今日时长是否增加。
-2. 如 ALAC 首播等待过长，再评估仅对 ALAC 转码、16-bit 省空间模式或改用更小体积的无损转码格式。
-3. 后续新增功能或体验打磨继续在当前 Phase 2 交接文件（或新阶段交接）上迭代；正常推送代码，但不生成安装包、不创建 GitHub Release。
+1. 逐项体验 moment 新交互（待播历史、随机重排、F11 真全屏、右键按住拖动、简介弹窗），确认无回归。
+2. 实测切歌与暂停 60 秒的上报行为，并对照网易云最近播放/今日时长是否增加。
+3. 如 ALAC 首播等待过长，再评估仅对 ALAC 转码、16-bit 省空间模式或改用更小体积的无损转码格式。
+4. 后续新增功能或体验打磨继续在当前 Phase 2 交接文件（或新阶段交接）上迭代；正常推送代码，但不生成安装包、不创建 GitHub Release。
 
 ## 历史阶段摘要
 - **Phase 1**：完成网易云登录/歌单/日推/FM/搜索、歌词、音频 Range 代理与 LRU 缓存、Apple Music 液态玻璃界面、托盘与任务栏播控；Phase 1 交接保留在 `HANDOFF-1.md`，未修改。

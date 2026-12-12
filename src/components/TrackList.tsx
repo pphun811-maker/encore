@@ -110,7 +110,10 @@ export const TrackList = memo(function TrackList({
             <div
               key={`${track.id}-${idx}`}
               onDoubleClick={() => playTrackAt(idx)}
-              onContextMenu={(e) => {
+              onPointerDown={(e) => {
+                // Press-and-hold: open while the right button is held so the
+                // user can drag onto an item and release to activate it.
+                if (e.button !== 2) return;
                 e.preventDefault();
                 e.stopPropagation();
                 openTrackMenu({
@@ -120,8 +123,10 @@ export const TrackList = memo(function TrackList({
                   tracks,
                   trackIndex: idx,
                   playbackMode,
+                  hold: true,
                 });
               }}
+              onContextMenu={(e) => e.preventDefault()}
               data-compact={isAlbumMode ? "true" : undefined}
               className={`am-track-row group grid ${gridCols} gap-3 items-center px-3.5 ${
                 isAlbumMode ? "h-[48px]" : "h-[56px]"

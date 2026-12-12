@@ -12,6 +12,8 @@ import { useUiStore } from "../../store/useUiStore";
 import type { AlbumDetail } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
 import { ArtistLinks } from "../ArtistLinks";
+import { ClampedText } from "../ClampedText";
+import { DescriptionDialog } from "../DescriptionDialog";
 import { TrackList } from "../TrackList";
 
 interface AlbumViewProps {
@@ -58,6 +60,7 @@ export function AlbumView({ albumId }: AlbumViewProps) {
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [descOpen, setDescOpen] = useState(false);
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
@@ -102,6 +105,11 @@ export function AlbumView({ albumId }: AlbumViewProps) {
       cancelled = true;
     };
   }, [detail?.picUrl, proxyPort]);
+
+  // Never leave the reader open across an album change.
+  useEffect(() => {
+    setDescOpen(false);
+  }, [detail?.id]);
 
   useEffect(() => {
     if (!detail) {
@@ -187,12 +195,13 @@ export function AlbumView({ albumId }: AlbumViewProps) {
             </div>
 
             {detail.description && (
-              <p
-                className="text-[13.5px] leading-relaxed line-clamp-2 max-w-[680px] select-text cursor-text"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {detail.description}
-              </p>
+              <ClampedText
+                text={detail.description}
+                onMore={() => setDescOpen(true)}
+                className="max-w-[680px]"
+                textClassName="text-[13.5px] leading-relaxed select-text cursor-text overflow-hidden"
+                color="var(--text-secondary)"
+              />
             )}
 
             <div className="flex items-center gap-3 pt-2.5">
@@ -235,7 +244,7 @@ export function AlbumView({ albumId }: AlbumViewProps) {
         {/* Apple Music Album Release & Copyright Footer (zero middle-dot separators) */}
         {detail.tracks.length > 0 && (
           <footer
-            className="mt-7 pt-5 px-3.5 space-y-1 text-[12px] tabular-nums select-text"
+            className="mt-1 pt-5 px-3.5 space-y-1 text-[12px] tabular-nums select-text"
             style={{
               color: "var(--text-tertiary)",
               borderTop: "1px solid var(--border-subtle)",
@@ -255,6 +264,12 @@ export function AlbumView({ albumId }: AlbumViewProps) {
           </footer>
         )}
       </div>
+
+      <DescriptionDialog
+        open={descOpen}
+        text={detail.description}
+        onClose={() => setDescOpen(false)}
+      />
     </div>
   );
 }
