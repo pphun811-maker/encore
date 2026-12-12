@@ -812,14 +812,16 @@ dialog.am-dialog::backdrop {
   );
 }
 
+.am-amll-lyrics [data-amll-role="line-wrapper"] {
+  padding-block: 0.44em;
+}
+
 .am-amll-lyrics [data-amll-role="translation"] {
   margin-top: 0.45em;
-  transition: opacity 180ms var(--ease-apple);
 }
 
 .am-amll-lyrics [data-amll-role="romanization"] {
   margin-top: 0.3em;
-  transition: opacity 180ms var(--ease-apple);
 }
 
 .am-amll-lyrics [data-amll-role="translation"]:empty {
@@ -830,14 +832,16 @@ dialog.am-dialog::backdrop {
   margin-top: 0;
 }
 
+/* Toggling translation/romanization off removes the row from flow entirely:
+   the line block shrinks, AMLL's ResizeObserver re-measures the line heights and
+   springs every following line to its new position. The gap between two sentences
+   (the line wrapper's padding) stays the same whether the switch is on or off. */
 .am-lyrics-mask[data-show-translation="false"] [data-amll-role="translation"] {
-  opacity: 0 !important;
+  display: none !important;
 }
 
-/* The romanization row has its own switch: it stays in flow (so line heights do not
-   change when toggling) but becomes invisible, exactly like the translation row above. */
 .am-lyrics-mask[data-show-romaji="false"] [data-amll-role="romanization"] {
-  opacity: 0 !important;
+  display: none !important;
 }
 
 .am-lyric-line {

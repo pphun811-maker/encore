@@ -791,7 +791,7 @@ export function LyricsOverlay() {
                     style={
                       {
                         "--amll-lp-color": "#ffffff",
-                        "--amll-lp-font-size": "clamp(24px, 2.35vw, 33px)",
+                        "--amll-lp-font-size": "30px",
                         "--amll-lp-hover-bg-color": "rgba(255, 255, 255, 0.08)",
                         "--amll-lp-line-padding-x": "0.65em",
                       } as CSSProperties
@@ -965,11 +965,12 @@ export function LyricsOverlay() {
           {stageMode === "lyrics" && (
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                wakeLyrics(2000);
                 void updateSettings({
                   showLyricTranslation: !showLyricTranslation,
-                })
-              }
+                });
+              }}
               title={showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译"}
               aria-label="歌词翻译"
               aria-pressed={showLyricTranslation}
@@ -986,11 +987,12 @@ export function LyricsOverlay() {
           {stageMode === "lyrics" && hasRomaji && (
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                wakeLyrics(2000);
                 void updateSettings({
                   showLyricRomaji: !showLyricRomaji,
-                })
-              }
+                });
+              }}
               title={showLyricRomaji ? "隐藏罗马音" : "显示罗马音"}
               aria-label="罗马音"
               aria-pressed={showLyricRomaji}
