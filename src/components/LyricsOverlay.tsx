@@ -882,6 +882,22 @@ export function LyricsOverlay() {
         )}
       </div>
 
+      {/* Bottom guide bar reveals the immersive Dock on hover */}
+      <button
+        type="button"
+        aria-hidden={dockVisible || undefined}
+        tabIndex={dockVisible ? -1 : 0}
+        aria-label="显示播放控制栏"
+        title="显示播放控制栏"
+        onPointerEnter={revealDock}
+        onFocus={revealDock}
+        className={`group absolute left-1/2 -translate-x-1/2 bottom-2.5 z-20 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full transition-opacity duration-200 focus-visible:outline-white ${
+          dockVisible ? "opacity-0 pointer-events-none" : "opacity-100"
+        }`}
+      >
+        <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-95 transition-[width,background-color,transform] duration-150" />
+      </button>
+
       {/* Bottom Apple Music Immersive Mode Dock (Lyrics / Queue / Pure Cover / Translation) */}
       <div
         aria-hidden={!dockVisible || undefined}

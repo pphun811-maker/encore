@@ -164,6 +164,7 @@ export function TrackContextMenu() {
       <LiquidGlass
         variant="menu"
         radius={16}
+        optics={{ blur: 4 }}
         reducedTransparency={reducedTransparency}
         className="w-full"
       >

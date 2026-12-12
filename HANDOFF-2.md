@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 09:08 +08:00
-Updated-by: ZCode (deepseek-v4-pro)
+Updated: 2026-12-12 12:28 +11:00
+Updated-by: ZCode (GPT-5.6)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -90,8 +90,11 @@ Updated-by: ZCode (deepseek-v4-pro)
   - `src/index.css`：罗马音行的显隐规则由跟随翻译开关（`data-show-translation`）改为独立跟随 `data-show-romaji`；关闭时使用 `display: none`，让 AMLL 重新测量句高，翻译/罗马音不再占空行。
 - **歌词句间距调整（用户要求）**：`src/index.css` 将 AMLL 歌词句行容器上下 padding 调为 `0.56em`，即原默认上下 `0.4em` 的 140%；当该句显示非空翻译或罗马音时，底部 padding 调为 `0.08em`，与下一句的顶部 `0.56em` 合计为原总句间距 `0.8em` 的 80%；翻译行 `margin-top: 0.45em` 与罗马音行 `margin-top: 0.3em` 未改。
 - **翻译/罗马音打开渐入**：新增 `am-lyrics-subline-fade-in` 透明度动画，打开且内容非空时对翻译和罗马音各自执行 180ms 渐入；关闭仍使用 `display: none`，不保留空高度。
+- **沉浸播放底部引导横条（用户要求）**：`src/components/LyricsOverlay.tsx` 在现有 Dock 外部新增独立绝对定位按钮，复用顶部横条的 `w-12 h-[5px]` 视觉样式并使用 `bottom-2.5` 保持 10px 间隔；Dock 显示时淡出并禁用指针事件，隐藏时可悬停或聚焦并复用 `revealDock()` 唤起，不改 Dock 热区、收起状态机或液态玻璃。
+- **主页歌曲右键菜单背景模糊（用户要求）**：`src/components/TrackContextMenu.tsx` 仅为 `LiquidGlass variant="menu"` 增加 `optics={{ blur: 4 }}`，让菜单的液态玻璃背景增加轻量 Gaussian blur；其它液态玻璃预设保持不变。
 
 ## 已验证
+- **沉浸底部引导横条与右键菜单模糊复验（2026-12-12 12:28，浏览器开发预览 `?preview=1`，1440×900，未构建 exe）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过。沉浸页中将指针移出底部热区后，底部引导按钮计算为距底 `10px`、`112×32px` 命中区、`opacity: 1` 且可接收指针；悬停其中心后引导条变为 `opacity: 0`/`pointer-events: none`，现有「歌词视图」Dock 按钮可见。主页对歌曲右键后，菜单 `LiquidGlass` 节点的 `backdrop-filter` 为 `blur(10px) saturate(1.65) url(#...)`，并检测到新增 `feGaussianBlur`（对应 `optics.blur: 4`）；预览截图确认菜单后的卡片内容已柔化。未构建 exe。
 - **歌词句间距与渐入复验（2026-12-12 09:08，浏览器开发预览 `?preview=1`，1440×900，未构建 exe）**：`pnpm build`（`tsc && vite build`）通过；实际计算样式确认句行上下 `16.8px`（30px 字号下的 `0.56em`），有翻译句的底部 `2.4px`（`0.08em`），翻译内部间距 `6.75px`（`0.45em`），`am-lyrics-subline-fade-in` 已生效；罗马音使用同一选择器规则。未改液态玻璃。
 - **上轮歌词句间距复验（2026-12-12 08:59，未构建 exe）**：`pnpm build`（`tsc && vite build`）通过；当时句行容器上下为 `padding-block: 0.44em`，翻译/罗马音的 `0.45em/0.3em` 内部间距保持不变，未改液态玻璃或其它布局；随后本轮已按新要求调整为 `0.56em`。
 - **本轮三项改动复验（2026-12-12 08:28，浏览器开发预览 `?preview=1`，1440×900，未构建 exe）**：
