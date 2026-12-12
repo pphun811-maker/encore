@@ -48,11 +48,9 @@ type StageMode = "lyrics" | "queue" | "artwork";
 
 const DOCK_PILL_HOVER_PAD = 32;
 const IMMERSIVE_PLAYER_WIDTH = "clamp(344px, 44vh, 404px)";
-// Same spacing model as the moment branch: both side margins share one
-// responsive value (min 32px, grows with window width), and the player is
-// centered in the left grid column between the left edge and the lyrics.
-const IMMERSIVE_PLAYER_SIDE_MARGIN = "clamp(32px, 5vw, 96px)";
-const IMMERSIVE_PLAYER_COLUMN_GAP = "clamp(24px, 3vw, 56px)";
+const IMMERSIVE_EQUAL_MARGIN = "clamp(48px, 8.5vh, 76px)";
+const IMMERSIVE_WIDE_SIDE_MARGIN = "clamp(32px, 5vw, 96px)";
+const IMMERSIVE_WIDE_COLUMN_GAP = "clamp(24px, 3vw, 56px)";
 
 export function LyricsOverlay() {
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
@@ -67,6 +65,9 @@ export function LyricsOverlay() {
   const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
   const dynamicBgSpeed = useUiStore((s) => s.settings.dynamicBgSpeed);
   const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
+  const immersiveMarginMode = useUiStore(
+    (s) => s.settings.immersiveMarginMode,
+  );
   const updateSettings = useUiStore((s) => s.updateSettings);
 
   const queue = usePlayerStore((s) => s.queue);
@@ -458,6 +459,13 @@ export function LyricsOverlay() {
     queue.length > 1 ? queue[(currentIndex + 1) % queue.length] : null;
   const displayTime = scrubPreview ?? currentTime;
   const isArtworkOnly = stageMode === "artwork";
+  const isBalancedMargin = immersiveMarginMode === "balanced";
+  const stageSideMargin = isBalancedMargin
+    ? IMMERSIVE_EQUAL_MARGIN
+    : IMMERSIVE_WIDE_SIDE_MARGIN;
+  const stageColumnGap = isBalancedMargin
+    ? IMMERSIVE_EQUAL_MARGIN
+    : IMMERSIVE_WIDE_COLUMN_GAP;
 
   const queueRows = queue.map((item, idx) => ({ item, idx }));
 
@@ -509,7 +517,9 @@ export function LyricsOverlay() {
       {/* Top Drag Bar + Center Collapse Bar */}
       <div
         data-tauri-drag-region
-        className="relative z-10 h-14 shrink-0"
+        className={`${
+          isBalancedMargin ? "absolute inset-x-0 top-0" : "relative"
+        } z-20 h-14 shrink-0`}
       >
         {/* Top center white grabber bar serves as the collapse control */}
         <button
@@ -525,23 +535,31 @@ export function LyricsOverlay() {
 
       {/* Main Apple Music Stage (Two-Column Lyrics/Queue, Split Artwork / Details) */}
       <div
-        className={`relative z-10 flex-1 min-h-0 w-full pb-6 grid items-center ${
+        className={`relative z-10 flex-1 min-h-0 w-full grid ${
+          isBalancedMargin && !isArtworkOnly ? "items-start" : "items-center"
+        } ${
           isArtworkOnly
             ? "grid-cols-1"
-            : "grid-cols-2 grid-rows-[minmax(0,1fr)] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]"
+            : isBalancedMargin
+              ? "grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]"
+              : "grid-cols-2 grid-rows-[minmax(0,1fr)] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]"
         }`}
         style={{
-          paddingLeft: IMMERSIVE_PLAYER_SIDE_MARGIN,
-          paddingRight: IMMERSIVE_PLAYER_SIDE_MARGIN,
-          columnGap: isArtworkOnly ? undefined : IMMERSIVE_PLAYER_COLUMN_GAP,
+          paddingLeft: stageSideMargin,
+          paddingRight: stageSideMargin,
+          paddingTop: isBalancedMargin ? stageSideMargin : 0,
+          paddingBottom: isBalancedMargin ? stageSideMargin : 24,
+          columnGap: isArtworkOnly ? undefined : stageColumnGap,
         }}
       >
         {/* Artwork + Native Apple Music Player Controls */}
         <div
-          className={`shrink-0 justify-self-center transition-[width] duration-400 ${
+          className={`shrink-0 transition-[width] duration-400 ${
             isArtworkOnly
               ? "flex items-center justify-center"
-              : "flex flex-col"
+              : isBalancedMargin
+                ? "flex flex-col justify-self-start"
+                : "flex flex-col justify-self-center"
           }`}
           style={{
             width: isArtworkOnly

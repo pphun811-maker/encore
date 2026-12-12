@@ -14,7 +14,9 @@ import type {
   CacheStats,
   DynamicBgSpeed,
   DynamicBgStyle,
+  ImmersiveMarginMode,
   ListenStats,
+  PlaylistHeroStyle,
   ThemeMode,
 } from "../types/music";
 import { AmLosslessIcon } from "./AppleMusicIcons";
@@ -30,6 +32,20 @@ const CACHE_LIMIT_OPTIONS = [
 const AUDIO_LEVELS: AudioLevel[] = ["standard", "exhigh", "lossless", "hires"];
 const BG_STYLES: DynamicBgStyle[] = [1, 2, 3, 4, 5];
 const BG_SPEEDS: DynamicBgSpeed[] = [1, 2, 3];
+const IMMERSIVE_MARGIN_MODES: Array<{
+  value: ImmersiveMarginMode;
+  label: string;
+}> = [
+  { value: "balanced", label: "等距边距" },
+  { value: "wide", label: "宽幅边距" },
+];
+const PLAYLIST_HERO_STYLES: Array<{
+  value: PlaylistHeroStyle;
+  label: string;
+}> = [
+  { value: "full", label: "全屏封面" },
+  { value: "classic", label: "普通封面" },
+];
 
 function AmSwitch({
   checked,
@@ -548,6 +564,98 @@ export function SettingsDialog() {
                   </div>
                 </>
               )}
+            </div>
+          </section>
+
+          {/* Layout */}
+          <section className="space-y-2">
+            <h2
+              className="px-1 text-[12px] font-semibold tracking-tight"
+              style={{ color: "var(--text-tertiary)" }}
+            >
+              界面布局
+            </h2>
+            <div
+              className="rounded-[18px] overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    沉浸播放页边距
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    等距边距让内容区距窗口上、下、左、右的留白保持一致
+                  </div>
+                </div>
+                <div
+                  className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {IMMERSIVE_MARGIN_MODES.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() =>
+                        void updateSettings({
+                          immersiveMarginMode: opt.value,
+                        })
+                      }
+                      className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                        settings.immersiveMarginMode === opt.value
+                          ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">歌单封面</div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    全屏封面铺满歌单页顶部，普通封面使用独立方形封面
+                  </div>
+                </div>
+                <div
+                  className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {PLAYLIST_HERO_STYLES.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() =>
+                        void updateSettings({ playlistHeroStyle: opt.value })
+                      }
+                      className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                        settings.playlistHeroStyle === opt.value
+                          ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </section>
 

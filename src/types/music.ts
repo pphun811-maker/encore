@@ -8,6 +8,8 @@ export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
 export type PlayMode = "order" | "shuffle" | "loop-one";
 export type DynamicBgStyle = 1 | 2 | 3 | 4 | 5;
 export type DynamicBgSpeed = 1 | 2 | 3;
+export type ImmersiveMarginMode = "balanced" | "wide";
+export type PlaylistHeroStyle = "full" | "classic";
 
 export interface UserProfile {
   userId: number;
@@ -167,6 +169,8 @@ export interface AppSettings {
   dynamicBgStyle: DynamicBgStyle;
   dynamicBgSpeed: DynamicBgSpeed;
   dynamicBgBpmSync: boolean;
+  immersiveMarginMode: ImmersiveMarginMode;
+  playlistHeroStyle: PlaylistHeroStyle;
 }
 
 export interface TrackContextMenuState {

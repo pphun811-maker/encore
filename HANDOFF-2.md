@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 16:24 +11:00
-Updated-by: WorkBuddy (Claude)
+Updated: 2026-12-12 19:44 +08:00
+Updated-by: Codex (gpt-5.6)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -11,6 +11,9 @@ Updated-by: WorkBuddy (Claude)
 完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
 
 ## 本轮完成
+- **新增“界面布局”设置**：`immersiveMarginMode`（默认 `balanced`，等距边距）与 `playlistHeroStyle`（默认 `full`，全屏封面）已贯通 `types/music.ts`、`useUiStore.ts`、`storage.rs` 与 `SettingsDialog.tsx`；旧 `settings.json` 缺失字段时自动补默认值。
+- **沉浸播放页双模式**：`LyricsOverlay.tsx` 保留朋友版的 `wide` 双列布局；`balanced` 改为左列 `auto`、右列 `1fr`，并将舞台上、下、左、右 padding 统一为 `clamp(48px, 8.5vh, 76px)`。顶部拖拽条改为覆盖层，不再额外占用上边距；纯唱片与窄窗口堆叠逻辑不变。
+- **歌单 Hero 双模式**：`PlaylistView.tsx` 保留当前全屏封面；新增 `classic` 普通封面，完整恢复 `6d0f5c6^` 的 228px 方形封面、环境阴影与右侧信息布局。播放/随机播放按钮抽成共用节点，避免两套模式逻辑漂移。
 - **顶部栏三组件提升到侧栏同图层**：`App.tsx` 把 `<TitleBar />` 移出 `z-10` workspace、放到 app shell 层并置于 `<Sidebar />` 之前（折叠侧栏仍可点）；`TitleBar.tsx` header 由 `z-20` 改 `z-30`，用 `left: 264/0` 动态定位替代 workspace 的 margin 偏移，保持三个胶囊位置不变、不再被 `z-15` header scrim 压住。
 - **歌单名阴影改为逐字贴合**：`PlaylistView.tsx` 的 `<h1>` 用 `textShadow: 0 1px 3px rgba(0,0,0,0.6)`，小模糊让阴影紧贴每个字、字间不再连成片。关键认知：`text-shadow` 本就逐字形渲染，12px 模糊半径大于字间距才糊成一整块；一旦要逐字可辨，就必须减小模糊，不能靠拆 `<span>`，也无法与创建人/播放量行（仍为 12px）保持同值。已用同字号/背景截图对比验证。
 - **歌单 Hero 文字微调**：歌单描述 `<p>` 移除深色 textShadow 背景光晕，仅保留半透明白字（歌单名阴影最终做法见上一条）。
@@ -122,6 +125,12 @@ Updated-by: WorkBuddy (Claude)
   - `PlaylistView.tsx` 歌单搜索框去掉液态玻璃背景与圆角胶囊边框，改为透明无背景、仅左侧 1px 竖线（`borderLeft: 1px solid var(--lg-inset-border)`）。
 
 ## 已验证
+- **界面布局双模式复验（2026-12-12 18:53，Debug 版实机）**：
+  - `pnpm build` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored；`git diff --check` 通过。
+  - `pnpm tauri build --debug --no-bundle` 成功，产物 `src-tauri/target/debug/encore.exe`，已启动。
+  - 设置面板新增“界面布局”分组，默认“等距边距 / 全屏封面”；实机切换“宽幅边距”“普通封面”均即时生效，`%APPDATA%\com.encore.app\settings.json` 已写入新字段，最后已恢复默认组合。
+  - 修正后重新构建并启动 Debug 版；1220×780 实机截图中封面顶部约 `67px`、左侧约 `68px`，四周共用同一响应式边距；宽幅模式保持原布局。
+  - `pnpm tauri build --no-bundle` 成功，Release exe 为 `src-tauri/target/release/encore.exe`（7,499,264 字节，SHA256 `CCA7E9540A59485D19D9102B072B7A9784A2F57FCDBBC5C9860065F88EB04C2C`）；未生成安装包或 GitHub Release。
 - **三处小改复验（2026-12-12 15:26，当前工作区独立 Vite 预览 `http://localhost:1421/?preview=1`，注入假 `invoke`，未构建 exe）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过。实测左缘渐隐 stop 已缩到 0.75%–7.5%（曲线不变）；表头 `#` 号不再出现；搜索框 `background-color: rgba(0,0,0,0)`、仅 `borderLeft` 0.67px（1.5x DPI 下即 1px）无其它边框；无错误遮罩。截图已保存。未构建 exe、未提交、未推送。
 - **歌单名投影删除与左侧渐隐像素级复验（2026-12-12 15:23，当前工作区独立 Vite 预览 `http://localhost:1421/?preview=1`，注入假 `invoke`，未构建 exe）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过。实测 `h1` 的 `text-shadow` 为 `none`、自身与附近祖先无背景层；蒙版计算样式为双层 + `mask-composite: source-in`。用 2×2 截图像素解码验证左缘渐隐：x=266（左缘起点）像素 ≈ 页面底色 `(33,26,21)`，x=330 中段 `(129,65,47)`，x=390 接近全亮 `(230,108,69)`，x=420 封面实心 `(236,114,70)`——左侧渐隐按曲线生效且封面未被交集复合清空。截图已保存。未构建 exe、未提交、未推送。
 - **平滑曲线与歌单名背景复验（2026-12-12 15:19，当前工作区独立 Vite 预览 `http://localhost:1421/?preview=1`，注入假 `invoke`，未构建 exe）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过。实测蒙版为 70% 起、每 3% 一档的 11 段 smoothstep 采样（0.972→0.028→0），首尾平滑无斜率突变；歌单名下缘位于 Hero 73% 处（透明度 ≥0.97，背景无可见渐变）；无错误遮罩。截图已保存。未构建 exe、未提交、未推送。

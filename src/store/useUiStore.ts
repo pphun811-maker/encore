@@ -6,6 +6,8 @@ import type {
   AppSettings,
   DynamicBgSpeed,
   DynamicBgStyle,
+  ImmersiveMarginMode,
+  PlaylistHeroStyle,
   ThemeMode,
   Track,
   TrackContextMenuState,
@@ -106,6 +108,14 @@ function normalizeDynamicBgSpeed(value: unknown): DynamicBgSpeed {
   return 2;
 }
 
+function normalizeImmersiveMarginMode(value: unknown): ImmersiveMarginMode {
+  return value === "wide" ? "wide" : "balanced";
+}
+
+function normalizePlaylistHeroStyle(value: unknown): PlaylistHeroStyle {
+  return value === "classic" ? "classic" : "full";
+}
+
 function normalizeSettings(raw: AppSettings): AppSettings {
   return {
     ...raw,
@@ -115,6 +125,10 @@ function normalizeSettings(raw: AppSettings): AppSettings {
       typeof raw.dynamicBgBpmSync === "boolean" ? raw.dynamicBgBpmSync : true,
     showLyricRomaji:
       typeof raw.showLyricRomaji === "boolean" ? raw.showLyricRomaji : true,
+    immersiveMarginMode: normalizeImmersiveMarginMode(
+      raw.immersiveMarginMode,
+    ),
+    playlistHeroStyle: normalizePlaylistHeroStyle(raw.playlistHeroStyle),
   };
 }
 
@@ -143,6 +157,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     dynamicBgStyle: 1,
     dynamicBgSpeed: 2,
     dynamicBgBpmSync: true,
+    immersiveMarginMode: "balanced",
+    playlistHeroStyle: "full",
   },
   reducedTransparency: readReducedTransparency(),
   sidebarCollapsed: false,
