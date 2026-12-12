@@ -47,6 +47,7 @@ import { LocalFormatBadge } from "./LocalFormatBadge";
 type StageMode = "lyrics" | "queue" | "artwork";
 
 const DOCK_PILL_HOVER_PAD = 32;
+const IMMERSIVE_PLAYER_SIDE_MARGIN = "clamp(48px, 8.5vh, 76px)";
 
 export function LyricsOverlay() {
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
@@ -454,9 +455,11 @@ export function LyricsOverlay() {
           isArtworkOnly ? "justify-center" : ""
         }`}
         style={{
-          paddingLeft: "clamp(64px, 10.5vh, 92px)",
-          paddingRight: "clamp(64px, 10.5vh, 92px)",
-          columnGap: isArtworkOnly ? undefined : "clamp(48px, 4vw, 72px)",
+          paddingLeft: IMMERSIVE_PLAYER_SIDE_MARGIN,
+          paddingRight: IMMERSIVE_PLAYER_SIDE_MARGIN,
+          columnGap: isArtworkOnly
+            ? undefined
+            : IMMERSIVE_PLAYER_SIDE_MARGIN,
         }}
       >
         {/* Artwork + Native Apple Music Player Controls */}
