@@ -590,6 +590,43 @@ body,
   -webkit-backdrop-filter: blur(28px) saturate(190%);
 }
 
+/* Drawer roll-up clips the glass layers directly. A clip-path on the drawer
+   shell/host would become a backdrop root in WebView2 and silently disable the
+   frosted blur, so every layer is clipped independently instead. */
+.lg-host-drawer .lg-body-glass,
+.lg-host-drawer .lg-body-tint,
+.lg-host-drawer .lg-body-shadow,
+.lg-host-drawer .lg-content {
+  transition: clip-path var(--dur-slow) var(--ease-standard);
+}
+
+.lg-host-drawer .lg-body-glass,
+.lg-host-drawer .lg-body-tint,
+.lg-host-drawer .lg-content {
+  clip-path: inset(0 0 0 0 round 20px);
+}
+
+.lg-host-drawer .lg-body-shadow {
+  clip-path: inset(-80px -80px -80px -80px round 20px);
+}
+
+.lg-host-drawer.am-drawer-rolled .lg-body-glass,
+.lg-host-drawer.am-drawer-rolled .lg-body-tint,
+.lg-host-drawer.am-drawer-rolled .lg-content {
+  clip-path: inset(0 0 calc(100% - 60px) 0 round 20px);
+}
+
+.lg-host-drawer.am-drawer-rolled .lg-body-shadow {
+  clip-path: inset(-80px -80px calc(100% - 60px) -80px round 20px);
+}
+
+/* Dock glass mounts on demand for the context menu. Start with its native blur
+   so the first painted frame is already glass while the SVG map is built. */
+.lg-host-dock .lg-body-glass {
+  backdrop-filter: blur(3px) saturate(1.55);
+  -webkit-backdrop-filter: blur(3px) saturate(1.55);
+}
+
 /* Pure GPU press-squish for compact Liquid Glass pills (zero per-frame PNG rebuilds) */
 .lg-press-squish {
   transition: transform var(--dur-base) var(--ease-standard);
@@ -859,6 +896,19 @@ dialog.am-dialog.is-closing::backdrop {
 
 .am-menu-pop {
   animation: am-menu-pop var(--dur-instant) var(--ease-standard) both;
+}
+
+@keyframes am-glass-menu-pop {
+  from {
+    transform: scale(0.97);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+.am-glass-menu-pop {
+  animation: am-glass-menu-pop var(--dur-instant) var(--ease-standard) both;
 }
 
 @keyframes am-toast-in {
@@ -1467,6 +1517,7 @@ dialog.am-dialog::backdrop {
   .am-stage-fade-in,
   dialog.am-dialog[open],
   .am-menu-pop,
+  .am-glass-menu-pop,
   .am-toast-in,
   .am-heart-pop,
   .am-pressable,

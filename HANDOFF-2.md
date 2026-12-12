@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-13 05:39 +08:00
+Updated: 2026-12-13 06:16 +08:00
 Updated-by: Codex
 
 ## 项目一句话
@@ -11,6 +11,8 @@ Updated-by: Codex
 完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
 
 ## 本轮完成
+- **修复抽屉收回/材质与顶部收回（2026-12-13 06:16，已构建提交）**：`QueueDrawer` 的 Dock 打开与关闭统一改为从右侧滑入/滑出（320ms，轻微缩小，340ms 后卸载），不再复用顶部收起；顶部按钮的上下动画只在点击顶栏时通过固定高度 + `clip-path` 裁切执行。**关键根因：`clip-path` 挂在抽屉外壳/宿主上会让 WebView2 把其当成 backdrop root，静默关闭 `backdrop-filter`。** 现在裁切改到玻璃、tint、阴影和内容层各自执行，外壳不再裁切；`LiquidGlass` 内容层新增 `lg-content` 类供抽屉选择。展开/收起全程保留毛玻璃与外层阴影；“清空”按钮收起时淡出但保留占位，当前歌名和分隔线也做淡入淡出，避免收起时按钮跳位。
+- **右键菜单改为 Dock 同款液态玻璃 + 删除歌词抽屉标题（2026-12-13 05:42）**：`TrackContextMenu.tsx` 的菜单由 `variant="menu"` 改为 `variant="dock"`、保留 16px 圆角并移除额外的 `optics={{ blur: 4 }}`；入场动画从带 `opacity: 0` 的 `am-menu-pop` 改为只做缩放的 `am-glass-menu-pop`，避免半透明合成组压掉 `backdrop-filter`。`index.css` 为 `.lg-host-dock .lg-body-glass` 增加首帧 `blur(3px) saturate(1.55)` 兜底。`QueueDrawer.tsx` 删除歌词视图顶部的“歌词”标题，改为单行显示当前歌曲名；待播清单视图保持原标题与剩余数量。已随本次 Release 构建一并提交。
 - **右侧滚动条去重**：`App.tsx` 主页面移除 `am-scroll` 原生滚动条样式，只保留 `NativeAutoHideScrollbar` 悬浮条；`index.css` 对 `am-hide-native-scrollbar` 的 `scrollbar-width` 与 `::-webkit-scrollbar` 加 `!important` 并保持 0 宽。实机确认真实滚动容器的 `::-webkit-scrollbar` 宽度为 `0px`、DOM 中只有一条“页面滚动条”。
 - **歌单拖动排序**：`TrackList` 在歌单模式下为行号位置增加拖动把手、目标插入线和拖动态，`PlaylistView` 仅对当前用户创建且 `specialType === 0` 的歌单开放，搜索或保存期间禁用；`src-tauri` 新增 `ncm_playlist_reorder_tracks`，调用 `/api/playlist/manipulate/tracks` 的 `op=update` 全量提交歌曲顺序，失败回滚并提示。`PlaylistDetail` 增加 `specialType`。
 - **Dock 歌词按钮改为抽屉**：播放栏气泡按钮不再打开沉浸播放页，而是打开右侧歌词面板；它与待播清单共用同一个 `QueueDrawer` 面板，气泡/列表按钮分别切换“歌词/待播”视图，重复点击当前视图关闭。抽屉内复用 AMLL 歌词、翻译/罗马音开关、点击歌词跳转和歌词滚动条；封面/曲名仍可进入沉浸播放页。
@@ -130,6 +132,8 @@ Updated-by: Codex
   - `PlaylistView.tsx` 歌单搜索框去掉液态玻璃背景与圆角胶囊边框，改为透明无背景、仅左侧 1px 竖线（`borderLeft: 1px solid var(--lg-inset-border)`）。
 
 ## 已验证
+- **抽屉动画与材质 Dev 实机复查（2026-12-13 06:09，已随本次构建验收）**：在运行中的 Debug WebView2（Vite HMR）用高对比度黑白棋盘背景验证：修复前棋盘格在面板下仍完全清晰，确认毛玻璃确实失效；把裁切移到玻璃层后，棋盘格被稳定模糊，展开态和 60px 收起态都有毛玻璃。逐帧检查确认 Dock 打开从右侧滑入、再次点击或点关闭后向右滑出并在 340ms 后卸载；顶部收起仍为约 320ms 的平滑裁切。顶栏清空按钮收起时淡出但保留占位，chevron/X 不跳位。右键菜单实机打开时已有玻璃、圆角与缩放入场。
+- **最终构建与 Release 实机验收（2026-12-13 06:16）**：`pnpm build` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 passed、4 ignored；`git diff --check` 通过。`pnpm tauri build --no-bundle` 成功（1m51s），产物 `src-tauri/target/release/encore.exe` 7,523,840 字节，SHA256 `A99EBB6D86177A3D06B58D3C8A56DD6CEC2F21BDC3C905BAB36877DF39845358`，已启动。Release 实测：待播抽屉展开态与 60px 收起态毛玻璃正常，Dock 顶部收起/Dock 关闭滑出正常，右键菜单玻璃与圆角正常。未生成安装包或 GitHub Release。
 - **本轮三项功能与抽屉透明复验（2026-12-13 05:39，Debug 实机 + Release 构建）**：`pnpm build`、`cargo test --manifest-path src-tauri/Cargo.toml --lib`（13 passed、4 ignored）与 `git diff --check` 通过。Debug WebView2 实测：Dock 气泡打开歌词抽屉，主界面不进入播放页；“歌词/待播”两个按钮可互相切换视图；真实 `BGM` 两首歌单拖动后顺序立即变化，重新进入歌单确认服务端持久化，再拖回原顺序并复核；“我喜欢的音乐”不显示拖动把手且提示“按歌单顺序排列”；抽屉打开前注入 MutationObserver/截帧，首帧已有 blur、13 帧 screencast 无透明帧。`pnpm tauri build --no-bundle` 成功（1m49s），`encore.exe` 7,523,840 字节，SHA256 `BF7B3DBF3331F5BE19FA2312B8129C04EBABE9AF2A9BCB325033EEF248CF241D`，已启动且进程响应正常。
 - **moment 合并与打包复验（2026-12-13 04:56）**：`pnpm build` 与 `git diff --check` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored；`pnpm tauri build --debug --no-bundle` 构建成功并由用户实机预览确认；`pnpm tauri build --no-bundle` 成功（2m03s），产物 `src-tauri/target/release/encore.exe`，7,510,528 字节，SHA256 `9E6F29AB0E3FF663AC91406CDE96824B21D50D2F10156B2A1C43C30777211165`；已启动，窗口标题为 Encore。未生成安装包或 GitHub Release。
 - **界面布局双模式复验（2026-12-12 18:53，Debug 版实机）**：
@@ -245,6 +249,7 @@ Updated-by: Codex
 - **顶栏隔断修复复验（2026-12-12 04:05，正式版 exe 实机）**：滚动后遮罩矩形为 `[0,0,1220,124]`（覆盖全窗口）；`y=30` 处横向采样，侧栏右边缘两侧由修复前的 `24,40,51 → 22,28,34` 变为 `21,24,28 → 20,23,28`，连续无跳变；侧栏自身在遮罩底边 `y=124` 处亮度保持不变，没有引入新的横向台阶；回到列表顶部时遮罩 `opacity` 为 0。用户目视确认「没啥问题了」。`pnpm build` 与 `pnpm tauri build --no-bundle`（1m48s）均通过。
 
 ## 未验证 / 待确认
+- **新分层裁切尚未做逐帧性能量化（2026-12-13 06:16）**：Release 中目视确认毛玻璃与 320ms 收起/滑出动画正常，但未用 Tracing 对新的玻璃层 `clip-path` 过渡做帧耗时统计；若后续实机感到收起掉帧，再补测。
 - **歌单拖动排序只实测了 2 首的 `BGM` 歌单（2026-12-13）**：全量顺序提交对几十至上千首歌单的实际耗时、接口长度上限与失败提示仍需抽查；未订阅/非本人歌单已正确禁用拖动。
 - **Release 版抽屉透明修复待用户目视验收（2026-12-13）**：13 帧 screencast 与首帧样式检查均在 Debug WebView2 完成；Release 已启动，最终观感仍需用户确认。
 - **grid 排版未做逐项测量（2026-12-13 更新）**：本轮已随 moment 合并完成构建并启动 Debug/Release，用户确认预览无问题；但歌词/待播/纯唱片三种模式与窄窗口堆叠未逐项测量，`grid-rows-[minmax(0,1fr)]` 对 AMLL 高度的影响仍建议实际使用确认。

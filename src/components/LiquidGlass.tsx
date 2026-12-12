@@ -319,7 +319,7 @@ export function LiquidGlass({
       </span>
 
       {/* Crisp foreground content layer */}
-      <div className="relative z-10 h-full w-full flex flex-col min-h-0">
+      <div className="lg-content relative z-10 h-full w-full flex flex-col min-h-0">
         {children}
       </div>
     </div>

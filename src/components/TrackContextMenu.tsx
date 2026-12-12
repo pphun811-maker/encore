@@ -371,7 +371,7 @@ export function TrackContextMenu() {
       role="menu"
       aria-label="歌曲操作菜单"
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[70] min-w-[232px] max-w-[272px] select-none am-menu-pop"
+      className="fixed z-[70] min-w-[232px] max-w-[272px] select-none am-glass-menu-pop"
       style={{
         left: pos.left,
         top: pos.top,
@@ -379,9 +379,8 @@ export function TrackContextMenu() {
       }}
     >
       <LiquidGlass
-        variant="menu"
+        variant="dock"
         radius={16}
-        optics={{ blur: 4 }}
         reducedTransparency={reducedTransparency}
         className="w-full"
       >

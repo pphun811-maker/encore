@@ -288,6 +288,7 @@ export function QueueDrawer() {
 
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [rolledUp, setRolledUp] = useState(false);
   const activeRowRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -297,6 +298,7 @@ export function QueueDrawer() {
 
   useEffect(() => {
     if (queueOpen) {
+      setClosing(false);
       setRolledUp(false);
       setMounted(true);
       const raf = requestAnimationFrame(() => {
@@ -304,14 +306,14 @@ export function QueueDrawer() {
       });
       return () => cancelAnimationFrame(raf);
     }
+    setClosing(true);
     setVisible(false);
-    const timer = window.setTimeout(() => setMounted(false), 260);
+    const timer = window.setTimeout(() => {
+      setMounted(false);
+      setClosing(false);
+    }, 340);
     return () => window.clearTimeout(timer);
   }, [queueOpen]);
-
-  useEffect(() => {
-    if (queueOpen) setRolledUp(false);
-  }, [queueOpen, queuePanelView]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -508,15 +510,18 @@ export function QueueDrawer() {
   return (
     <aside
       aria-label={isLyricsView ? "歌词面板" : "待播清单"}
-      className="absolute top-[60px] right-3 w-[346px] z-40 select-none transition-[transform,height]"
+      className="absolute top-[60px] right-3 w-[346px] z-40 select-none transition-transform"
       style={{
-        height: rolledUp ? "60px" : "calc(100vh - 172px)",
+        height: "calc(100vh - 172px)",
         transformOrigin: "top right",
-        transform: visible
-          ? "translate3d(0, 0, 0) scaleY(1)"
-          : "translate3d(0, -18px, 0) scaleY(0.92)",
-        pointerEvents: visible ? "auto" : "none",
-        transitionDuration: "var(--dur-base)",
+        transform:
+          visible && !closing
+            ? "none"
+            : "translate3d(calc(100% + 26px), 0, 0) scale(0.96)",
+        willChange: "transform",
+        pointerEvents:
+          visible && !closing ? (rolledUp ? "none" : "auto") : "none",
+        transitionDuration: "var(--dur-slow)",
         transitionTimingFunction: "var(--ease-standard)",
       }}
     >
@@ -524,15 +529,19 @@ export function QueueDrawer() {
         variant="drawer"
         radius={20}
         reducedTransparency={reducedTransparency}
-        className="h-full w-full"
+        className={`h-full w-full ${
+          rolledUp ? "am-drawer-rolled" : ""
+        }`}
       >
         {/* Top Bar (click title or chevron to roll up / expand smoothly) */}
         <div
-          className="px-4 h-[60px] flex items-center justify-between shrink-0"
+          className="px-4 h-[60px] flex items-center justify-between shrink-0 transition-colors duration-[var(--dur-slow)]"
           style={{
             borderBottom: rolledUp
               ? "1px solid transparent"
               : "1px solid var(--border-subtle)",
+            pointerEvents:
+              rolledUp && visible && !closing ? "auto" : undefined,
           }}
         >
           <button
@@ -549,35 +558,49 @@ export function QueueDrawer() {
                   : "向上收起待播清单"
             }
           >
-            <div className="flex items-center gap-2">
-              <h2 className="text-[15.5px] font-bold tracking-[-0.02em] group-hover:text-[var(--accent)] transition-colors duration-150">
-                {isLyricsView ? "歌词" : "待播清单"}
-              </h2>
-              {rolledUp && currentTrack && (
-                <span
-                  className="text-[12px] truncate"
-                  style={{ color: "var(--text-secondary)" }}
+            {isLyricsView ? (
+              <p className="text-[14px] font-semibold tracking-[-0.015em] truncate group-hover:text-[var(--accent)] transition-colors duration-150">
+                {currentTrack?.name ?? "暂无播放歌曲"}
+              </p>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="text-[15.5px] font-bold tracking-[-0.02em] group-hover:text-[var(--accent)] transition-colors duration-150 shrink-0">
+                    待播清单
+                  </h2>
+                  {currentTrack && (
+                    <span
+                      aria-hidden={!rolledUp}
+                      className="min-w-0 text-[12px] truncate transition-opacity duration-[var(--dur-slow)]"
+                      style={{
+                        color: "var(--text-secondary)",
+                        opacity: rolledUp ? 1 : 0,
+                      }}
+                    >
+                      {currentTrack.name}
+                    </span>
+                  )}
+                </div>
+                <p
+                  className="text-[11.5px] tabular-nums mt-0.5"
+                  style={{ color: "var(--text-tertiary)" }}
                 >
-                  {currentTrack.name}
-                </span>
-              )}
-            </div>
-            <p
-              className="text-[11.5px] tabular-nums mt-0.5"
-              style={{ color: "var(--text-tertiary)" }}
-            >
-              {isLyricsView
-                ? currentTrack?.name ?? "暂无播放歌曲"
-                : `剩 ${remainingCount} 首歌曲`}
-            </p>
+                  剩 {remainingCount} 首歌曲
+                </p>
+              </>
+            )}
           </button>
 
           <div className="flex items-center gap-1 shrink-0">
-            {!isLyricsView && !rolledUp && queue.length > 0 && (
+            {!isLyricsView && queue.length > 0 && (
               <button
                 type="button"
                 onClick={clearQueue}
-                className="am-pressable px-2.5 h-7 rounded-full text-[12px] font-medium hover:bg-[var(--lg-inset-bg)] flex items-center gap-1 cursor-pointer"
+                aria-hidden={rolledUp}
+                tabIndex={rolledUp ? -1 : 0}
+                className={`am-pressable px-2.5 h-7 rounded-full text-[12px] font-medium hover:bg-[var(--lg-inset-bg)] flex items-center gap-1 cursor-pointer transition-opacity duration-[var(--dur-slow)] ${
+                  rolledUp ? "opacity-0 pointer-events-none" : "opacity-100"
+                }`}
                 style={{ color: "var(--text-secondary)" }}
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -622,10 +645,10 @@ export function QueueDrawer() {
         {/* Collapsible Queue Body */}
         <div
           aria-hidden={rolledUp}
-          className="flex-1 min-h-0 flex flex-col overflow-hidden transition-opacity duration-[var(--dur-base)] ease-[var(--ease-standard)]"
+          className="flex-1 min-h-0 flex flex-col overflow-hidden transition-opacity duration-[var(--dur-slow)] ease-[var(--ease-standard)]"
           style={{
             opacity: rolledUp ? 0 : 1,
-            pointerEvents: rolledUp ? "none" : "auto",
+            pointerEvents: rolledUp || closing ? "none" : "auto",
           }}
         >
           {isLyricsView ? (
