@@ -291,6 +291,18 @@ export function App() {
           </div>
         )}
 
+        {/* Transparent Sticky TitleBar with floating glass nav/window pills.
+            Lifted to the app-shell z-30 plane so all three pills share the
+            sidebar's layer instead of being trapped under the z-15 header scrim.
+            Kept before <Sidebar /> in DOM order so the collapsed sidebar pill
+            stays on top of the header's drag strip. */}
+        <TitleBar
+          title={titleLabel}
+          scrolled={mainScrolled}
+          heroScrolled={heroScrolled}
+          onHeaderWheel={handleHeaderWheel}
+        />
+
         {/* Floating Liquid Glass Sidebar (20px radius + 8px inset = 28px concentric with window) */}
         <Sidebar />
 
@@ -301,21 +313,11 @@ export function App() {
           }`}
           style={{ transitionTimingFunction: "var(--ease-apple)" }}
         >
-          {/* Transparent Sticky TitleBar with floating glass nav/window pills */}
-          <TitleBar
-            title={titleLabel}
-            scrolled={mainScrolled}
-            heroScrolled={heroScrolled}
-            onHeaderWheel={handleHeaderWheel}
-          />
-
           {/* Full-height scrollable canvas so content glides underneath top pills & bottom dock */}
           <main
             ref={mainScrollRef}
             onScroll={handleMainScroll}
-            className={`h-full w-full overflow-y-auto am-scroll am-main-scroll pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px] ${
-              route.kind === "playlist" ? "am-hide-native-scrollbar" : ""
-            }`}
+            className="h-full w-full overflow-y-auto am-scroll am-main-scroll am-hide-native-scrollbar pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
           >
             <div key={routeKey} className="am-route-stage min-h-full">
               {route.kind === "discover" && <DiscoverView />}
@@ -331,13 +333,11 @@ export function App() {
             </div>
           </main>
 
-          {route.kind === "playlist" && (
-            <NativeAutoHideScrollbar
-              scrollRef={mainScrollRef}
-              className="right-0 top-[58px] bottom-[104px] z-30"
-              ariaLabel="歌单滚动条"
-            />
-          )}
+          <NativeAutoHideScrollbar
+            key={routeKey}
+            scrollRef={mainScrollRef}
+            className="right-0 top-[58px] bottom-[104px] z-30"
+          />
 
           {/* Soft bottom contrast veil behind the floating dock (zero backdrop-filter) */}
           <div

@@ -85,7 +85,7 @@ export const TrackList = memo(function TrackList({
           borderBottom: "1px solid var(--border-subtle)",
         }}
       >
-        <div className="text-center">#</div>
+        <div className="text-center" />
         <div>歌曲</div>
         {!effectiveHideAlbum && <div className="truncate">专辑</div>}
         <div className="text-right pr-2">时长</div>

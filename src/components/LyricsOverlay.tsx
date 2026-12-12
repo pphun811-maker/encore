@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,7 +25,6 @@ import { AmSlider } from "./AmSlider";
 import { LyricAutoHideScrollbar } from "./AutoHideScrollbar";
 import {
   AmBackwardIcon,
-  AmCoverStageIcon,
   AmForwardIcon,
   AmHeartIcon,
   AmLyricsIcon,
@@ -117,6 +117,11 @@ export function LyricsOverlay() {
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const activeQueueRowRef = useRef<HTMLButtonElement | null>(null);
   const dockPillRef = useRef<HTMLDivElement | null>(null);
+  const coverFlipRef = useRef<HTMLDivElement | null>(null);
+  const detailsFlipRef = useRef<HTMLDivElement | null>(null);
+  const stageFlipRef = useRef<
+    Array<{ el: HTMLDivElement; rect: DOMRect }> | null
+  >(null);
   const lyricWakeTimerRef = useRef<number | null>(null);
   const dockHideTimerRef = useRef<number | null>(null);
   const dockHoveredRef = useRef(false);
@@ -132,6 +137,70 @@ export function LyricsOverlay() {
       setLyricWake(false);
     }, durationMs);
   }, []);
+
+  // Pressing the active lyrics/queue button again closes it back to the pure
+  // artwork stage. The cover and details blocks' rects are captured before
+  // the switch so the layout effect below can glide them to their new spots.
+  const toggleStageMode = useCallback(
+    (mode: Exclude<StageMode, "artwork">) => {
+      const els = [coverFlipRef.current, detailsFlipRef.current].filter(
+        (el): el is HTMLDivElement => el !== null,
+      );
+      stageFlipRef.current = els.map((el) => ({
+        el,
+        rect: el.getBoundingClientRect(),
+      }));
+      if (mode === "lyrics" && stageMode !== "lyrics") {
+        wakeLyrics(2000);
+      }
+      setStageMode((current) => (current === mode ? "artwork" : mode));
+    },
+    [stageMode, wakeLyrics],
+  );
+
+  // FLIP animation: when the stage mode changes, the cover and details blocks
+  // glide from their previous rects to the new ones (position + size), so the
+  // title, progress bar and controls move together instead of jumping.
+  useLayoutEffect(() => {
+    const pairs = stageFlipRef.current;
+    stageFlipRef.current = null;
+    if (!pairs || pairs.length === 0 || reducedMotion.matches) return;
+    let needsAnimation = false;
+    for (const { el, rect } of pairs) {
+      if (!el.isConnected) continue;
+      const to = el.getBoundingClientRect();
+      const dx = rect.left - to.left;
+      const dy = rect.top - to.top;
+      const sx = to.width > 0 ? rect.width / to.width : 1;
+      const sy = to.height > 0 ? rect.height / to.height : 1;
+      if (
+        Math.abs(dx) < 0.5 &&
+        Math.abs(dy) < 0.5 &&
+        Math.abs(sx - 1) < 0.005 &&
+        Math.abs(sy - 1) < 0.005
+      ) {
+        continue;
+      }
+      el.style.transformOrigin = "top left";
+      el.style.transition = "none";
+      el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+      needsAnimation = true;
+    }
+    if (!needsAnimation) return;
+    void pairs[0].el.offsetWidth;
+    for (const { el } of pairs) {
+      if (!el.isConnected) continue;
+      el.style.transition = "transform 400ms var(--ease-apple)";
+      el.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
+      const onTransitionEnd = () => {
+        el.style.transition = "";
+        el.style.transform = "";
+        el.style.transformOrigin = "";
+        el.removeEventListener("transitionend", onTransitionEnd);
+      };
+      el.addEventListener("transitionend", onTransitionEnd);
+    }
+  }, [stageMode]);
 
   const clearDockHideTimer = useCallback(() => {
     if (dockHideTimerRef.current !== null) {
@@ -483,6 +552,7 @@ export function LyricsOverlay() {
           }}
         >
           <div
+            ref={coverFlipRef}
             className={isArtworkOnly ? "shrink-0" : "flex justify-center mb-7"}
             style={
               isArtworkOnly
@@ -514,6 +584,7 @@ export function LyricsOverlay() {
           </div>
 
           <div
+            ref={detailsFlipRef}
             className={`min-w-0 ${
               isArtworkOnly
                 ? "flex shrink-0 flex-col justify-center"
@@ -931,8 +1002,8 @@ export function LyricsOverlay() {
         >
           <button
             type="button"
-            onClick={() => setStageMode("lyrics")}
-            title="歌词视图"
+            onClick={() => toggleStageMode("lyrics")}
+            title="歌词视图（再次点击收起）"
             aria-label="歌词视图"
             aria-pressed={stageMode === "lyrics"}
             className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
@@ -947,8 +1018,8 @@ export function LyricsOverlay() {
 
           <button
             type="button"
-            onClick={() => setStageMode("queue")}
-            title="待播清单"
+            onClick={() => toggleStageMode("queue")}
+            title="待播清单（再次点击收起）"
             aria-label="待播清单"
             aria-pressed={stageMode === "queue"}
             className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
@@ -959,22 +1030,6 @@ export function LyricsOverlay() {
           >
             <AmQueueIcon className="w-4 h-4" />
             <span>待播</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStageMode("artwork")}
-            title="纯唱片舞台"
-            aria-label="纯唱片舞台"
-            aria-pressed={stageMode === "artwork"}
-            className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
-              stageMode === "artwork"
-                ? "bg-white/24 text-white"
-                : "text-white/62 hover:text-white hover:bg-white/10"
-            }`}
-          >
-            <AmCoverStageIcon className="w-4 h-4" />
-            <span>唱片</span>
           </button>
 
           <div

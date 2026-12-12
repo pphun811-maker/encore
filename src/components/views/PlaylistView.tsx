@@ -146,54 +146,55 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     );
   }
 
-  const cover = resizeCover(detail.coverImgUrl, 500);
-  const ambientThumb = resizeCover(detail.coverImgUrl, 64);
+  const cover = resizeCover(detail.coverImgUrl, 1080);
 
   return (
     <div className="pb-6">
-      {/* Apple Music Seamless Ambient Hero */}
-      <div className="relative px-8 pt-3 pb-8">
-        <div className="relative z-10 max-w-[1360px] mx-auto flex flex-col sm:flex-row sm:items-end gap-8">
-          {/* Cover with Colored Ambient Shadow + 1px Specular Hairline */}
-          <div className="relative w-[228px] h-[228px] shrink-0">
-            {ambientThumb && (
-              <img
-                src={ambientThumb}
-                alt=""
-                aria-hidden="true"
-                className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
-              />
-            )}
-            <div className="am-cover-hairline relative z-10 w-full h-full rounded-[18px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
-              <img
-                src={cover}
-                alt={detail.name}
-                className="w-full h-full object-cover"
-              />
-            </div>
-          </div>
+      {/* Experiment: playlist cover as the full-bleed hero background */}
+      <div className="relative overflow-hidden -mt-[58px] h-[570px]">
+        {/* Cover fills the whole intro section */}
+        <div className="absolute inset-0" aria-hidden="true">
+          <img
+            src={cover}
+            alt=""
+            className="w-full h-full object-cover"
+            style={{
+              // Bottom fade (~30% band below the title): smoothstep curve
+              // sampled every 3%, gentle start, flat tail to 0. The left edge
+              // mirrors the same curve, just thinner (~15% of the width).
+              maskImage:
+                "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.3%, rgba(0,0,0,0.104) 0.6%, rgba(0,0,0,0.216) 0.9%, rgba(0,0,0,0.352) 1.2%, rgba(0,0,0,0.5) 1.5%, rgba(0,0,0,0.648) 1.8%, rgba(0,0,0,0.784) 2.1%, rgba(0,0,0,0.896) 2.4%, rgba(0,0,0,0.972) 2.7%, black 3%), linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,0.972) 73%, rgba(0,0,0,0.896) 76%, rgba(0,0,0,0.784) 79%, rgba(0,0,0,0.648) 82%, rgba(0,0,0,0.5) 85%, rgba(0,0,0,0.352) 88%, rgba(0,0,0,0.216) 91%, rgba(0,0,0,0.104) 94%, rgba(0,0,0,0.028) 97%, transparent 100%)",
+              maskComposite: "intersect",
+              WebkitMaskImage:
+                "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.3%, rgba(0,0,0,0.104) 0.6%, rgba(0,0,0,0.216) 0.9%, rgba(0,0,0,0.352) 1.2%, rgba(0,0,0,0.5) 1.5%, rgba(0,0,0,0.648) 1.8%, rgba(0,0,0,0.784) 2.1%, rgba(0,0,0,0.896) 2.4%, rgba(0,0,0,0.972) 2.7%, black 3%), linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,0.972) 73%, rgba(0,0,0,0.896) 76%, rgba(0,0,0,0.784) 79%, rgba(0,0,0,0.648) 82%, rgba(0,0,0,0.5) 85%, rgba(0,0,0,0.352) 88%, rgba(0,0,0,0.216) 91%, rgba(0,0,0,0.104) 94%, rgba(0,0,0,0.028) 97%, transparent 100%)",
+              WebkitMaskComposite: "source-in",
+            }}
+          />
+        </div>
 
-          <div className="min-w-0 flex-1 space-y-2.5 pb-1">
-            <h1 className="text-[32px] font-bold tracking-[-0.03em] leading-tight line-clamp-2 select-text cursor-text">
+        {/* Info block at the cover's bottom-left; bottom margin = left margin */}
+        <div className="absolute inset-x-0 bottom-0 z-10 px-8 pb-8">
+          <div className="min-w-0 space-y-2.5">
+            <h1
+              className="text-[32px] font-bold tracking-[-0.03em] leading-tight line-clamp-2 select-text cursor-text text-white"
+              style={{ textShadow: "0 1px 3px rgba(0,0,0,0.6)" }}
+            >
               {detail.name}
             </h1>
 
             <div
-              className="flex flex-wrap items-center gap-4 text-[13.5px]"
-              style={{ color: "var(--text-secondary)" }}
+              className="flex flex-wrap items-center gap-4 text-[13.5px] text-white/80"
+              style={{ textShadow: "0 1px 12px rgba(0,0,0,0.55)" }}
             >
               <span className="inline-flex items-center gap-2">
                 {detail.creatorAvatar && (
                   <img
                     src={resizeCover(detail.creatorAvatar, 64)}
                     alt=""
-                    className="w-5 h-5 rounded-full object-cover ring-1 ring-black/10"
+                    className="w-5 h-5 rounded-full object-cover ring-1 ring-white/30"
                   />
                 )}
-                <span
-                  className="font-semibold select-text cursor-text"
-                  style={{ color: "var(--accent)" }}
-                >
+                <span className="font-semibold select-text cursor-text text-white">
                   {detail.creatorName}
                 </span>
               </span>
@@ -206,10 +207,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             </div>
 
             {detail.description && (
-              <p
-                className="text-[13.5px] leading-relaxed line-clamp-2 max-w-[680px] select-text cursor-text"
-                style={{ color: "var(--text-secondary)" }}
-              >
+              <p className="text-[13.5px] leading-relaxed line-clamp-2 max-w-[680px] select-text cursor-text text-white/75">
                 {detail.description}
               </p>
             )}
@@ -252,10 +250,9 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         {detail.tracks.length > 0 && (
           <div className="flex items-center justify-between gap-4 px-3.5 pb-3">
             <div
-              className="relative flex items-center h-[34px] w-[300px] rounded-full px-3"
+              className="relative flex items-center h-[34px] w-[300px] px-3"
               style={{
-                backgroundColor: "var(--lg-inset-bg)",
-                border: "1px solid var(--lg-inset-border)",
+                borderLeft: "1px solid var(--lg-inset-border)",
               }}
             >
               <Search

@@ -839,6 +839,14 @@ dialog.am-dialog::backdrop {
   margin-top: 0.3em;
 }
 
+/* Translation/romanization keep one fixed transparency: the same level the
+   dimmed (inactive) original lyric lines render at, regardless of whether the
+   line is currently active. */
+.am-amll-lyrics [data-amll-role="translation"],
+.am-amll-lyrics [data-amll-role="romanization"] {
+  opacity: 0.35;
+}
+
 .am-amll-lyrics [data-amll-role="translation"]:empty {
   margin-top: 0;
 }
@@ -864,7 +872,7 @@ dialog.am-dialog::backdrop {
     opacity: 0;
   }
   to {
-    opacity: 1;
+    opacity: 0.35;
   }
 }
 

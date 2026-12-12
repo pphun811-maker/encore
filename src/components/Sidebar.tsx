@@ -119,7 +119,7 @@ export function Sidebar() {
       style={{
         left: sidebarCollapsed ? "12px" : "8px",
         top: sidebarCollapsed ? "11px" : "8px",
-        width: sidebarCollapsed ? "112px" : "248px",
+        width: sidebarCollapsed ? "112px" : "256px",
         height: sidebarCollapsed ? "34px" : "calc(100vh - 16px)",
         transitionTimingFunction: "var(--ease-apple)",
       }}
