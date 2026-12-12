@@ -1,8 +1,8 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 05:40 +08:00
-Updated-by: Codex (gpt-5.6)
+Updated: 2026-12-12 08:14 +08:00
+Updated-by: ZCode (deepseek-v4-pro)
 
 ## 项目一句话
 面向 Windows 个人日常使用的轻量桌面音乐播放器 **Encore**（原 Music Lite），支持本地无损音乐库与网易云在线播放，保持 Apple Music 液态玻璃风格与低资源占用。
@@ -81,7 +81,10 @@ Updated-by: Codex (gpt-5.6)
   - **行距验证（浏览器开发预览，带罗马音的日文歌词夹具）**：四行分别为「翻译+罗马音」「翻译+罗马音」「仅罗马音」「仅翻译」。翻译开关开启与关闭两种状态下，各行高度与行距完全一致（行高 104.51 / 101.38 / 72.93 / 75.11px，行距 118.17 / 116.06 / 87.23px），关闭后翻译与罗马音均变为透明（`opacity: 0`），行高不变，即既不会出现「关闭翻译后间距不恢复」，也保留了「切换翻译歌词不跳动」。
   - **未采用朋友重写行距的做法**：他把翻译改成 `display: none` 并让行盒按内容定高，这与「切换时行高不变」的既有要求互斥，因此没有带入。
 
+- **播放栏中央「歌曲信息 + 进度条」去掉第二层玻璃底（用户要求）**：`PlayerBar.tsx` 中央 LCD 胶囊移除 `backgroundColor: var(--lg-inset-bg)` 与 `border: var(--lg-inset-border)`（连带去掉不再需要的 `rounded-[16px]`），内容直接落在外层 Dock 液态玻璃上，不再叠两层；保留 `overflow-hidden` 供跑马灯裁切。空状态的小图标底（`--lg-inset-bg-hover`）、封面占位底与按钮悬停底未动。
+
 ## 已验证
+- **播放栏去第二层玻璃复验（2026-12-12 08:14，浏览器开发预览 `?preview=1`，1440×900）**：`pnpm build`（`tsc && vite build`）通过；DOM 计算样式确认中央胶囊 `backgroundColor: rgba(0,0,0,0)`、`borderTopWidth: 0px`、`backdropFilter: none`；外层 Dock 的 `.lg-body-glass` 仍为 `blur(3px) saturate(1.55) url("#lg6-v1")` 且各层 960×80 全尺寸，液态玻璃未受影响。未重新构建 Release exe，实机观感待用户验收。
 - **Release 独立 exe 打包（2026-12-12 05:33，对应提交 `70502bf`）**：`pnpm tauri build --no-bundle` 成功（1m51s），产物 `src-tauri/target/release/encore.exe`，7,492,096 字节，SHA256 `60CE3BDB42AA9E24570071F445E2554DEB3D9B9C33959C04D8831A9A0BB78623`；未生成 NSIS/MSI 安装包，未创建 GitHub Release。已启动新版（进程路径确认为该文件，窗口可见、未最小化、WebView2 子进程正常）。**界面内容未目视确认**：截图时软件窗口被前台浏览器窗口遮挡，只截到了浏览器；用户尚未对新 Release 版给出验收结论。
 - **Debug 版实机确认（2026-12-12 05:28，用户验收通过）**：`pnpm tauri build --debug --no-bundle` 成功（31s），产物 `src-tauri/target/debug/encore.exe`（30,176,256 字节），已启动并由用户目视确认「可以了，不错」。启动后停在沉浸播放页（恢复上次关闭时的状态），封面、歌名、红心与歌词渲染正常，暂停时封面保持原大小。Release 版 exe 未重新构建，仍是 2026-12-12 04:29 的旧文件；用户未要求重新打包 Release。
 - **罗马音接入复验（2026-12-12 05:20）**：`pnpm build`（`tsc && vite build`）通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored。用后端真实的 eapi 加密通道对《夜に駆ける》(1409311773) 做联网测试，`romalrc` 正确返回（首行为 `[by:K8SAY]`，其后为带时间轴的罗马音，含一条空时间行）；解析逻辑用脚本验证了「逐字歌词 + 罗马音」「逐行歌词 + 罗马音」「无罗马音 / 空字符串」「元数据行与空时间行」等情况，空行被过滤、无罗马音的行保持为空。**未验证**：未重新构建 Release exe，未在真实 WebView2 窗口中播放日语歌目视确认；逐字歌词下罗马音是按 300ms 容差对齐 `yrc` 行时间的，只抽查过 1 首歌，个别歌曲可能出现罗马音错行或不显示。

@@ -285,14 +285,8 @@ export function PlayerBar() {
             )}
           </div>
 
-          {/* CENTER: Iconic Apple Music Now Playing LCD Capsule (zero nested backdrop-filter) */}
-          <div
-            className="flex-1 min-w-[260px] max-w-[504px] h-[64px] rounded-[16px] px-2.5 flex items-center gap-3 overflow-hidden"
-            style={{
-              backgroundColor: "var(--lg-inset-bg)",
-              border: "1px solid var(--lg-inset-border)",
-            }}
-          >
+          {/* CENTER: Now Playing info + scrubber sit directly on the dock glass (no nested panel) */}
+          <div className="flex-1 min-w-[260px] max-w-[504px] h-[64px] px-2.5 flex items-center gap-3 overflow-hidden">
             {track ? (
               <>
                 <button
