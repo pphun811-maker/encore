@@ -92,6 +92,7 @@ export interface PlaylistDetail {
   trackCount: number;
   playCount: number;
   subscribed: boolean;
+  specialType: number;
   tracks: Track[];
 }
 

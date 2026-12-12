@@ -442,7 +442,7 @@ export function App() {
           <main
             ref={mainScrollRef}
             onScroll={handleMainScroll}
-            className="h-full w-full overflow-y-auto am-scroll am-main-scroll am-hide-native-scrollbar pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
+            className="h-full w-full overflow-y-auto am-main-scroll am-hide-native-scrollbar pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
           >
             {routeContent}
           </main>

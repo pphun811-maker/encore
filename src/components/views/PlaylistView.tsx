@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Search, Shuffle, X } from "lucide-react";
 import {
   extractCoverPalette,
@@ -11,6 +11,7 @@ import {
 } from "../../lib/format";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { api, isTauriRuntime } from "../../lib/tauri";
+import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import type { PlaylistDetail } from "../../types/music";
@@ -57,6 +58,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [orderSaving, setOrderSaving] = useState(false);
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
@@ -64,6 +66,8 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const setPageHeader = useUiStore((s) => s.setPageHeader);
   const playlistHeroStyle = useUiStore((s) => s.settings.playlistHeroStyle);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const showToast = useUiStore((s) => s.showToast);
+  const user = useAuthStore((s) => s.user);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -141,6 +145,52 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       return haystack.includes(keyword);
     });
   }, [detail?.tracks, query]);
+
+  const canReorder =
+    detail !== null &&
+    user !== null &&
+    detail.creatorId === user.userId &&
+    detail.specialType === 0;
+
+  const handleReorder = useCallback(
+    async (from: number, to: number) => {
+      if (
+        !detail ||
+        !canReorder ||
+        orderSaving ||
+        hasQuery ||
+        from === to
+      ) {
+        return;
+      }
+      const previousTracks = detail.tracks;
+      const nextTracks = [...previousTracks];
+      const [moved] = nextTracks.splice(from, 1);
+      if (!moved) return;
+      nextTracks.splice(to, 0, moved);
+
+      setDetail((current) =>
+        current ? { ...current, tracks: nextTracks } : current,
+      );
+      setOrderSaving(true);
+      try {
+        await api.ncmPlaylistReorderTracks(
+          detail.id,
+          nextTracks.map((track) => track.id),
+        );
+      } catch (err) {
+        setDetail((current) =>
+          current && current.id === detail.id
+            ? { ...current, tracks: previousTracks }
+            : current,
+        );
+        showToast(`保存歌单顺序失败：${String(err)}`);
+      } finally {
+        setOrderSaving(false);
+      }
+    },
+    [canReorder, detail, hasQuery, orderSaving, showToast],
+  );
 
   if (loading) {
     return <PlaylistSkeleton />;
@@ -386,7 +436,11 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             >
               {hasQuery
                 ? `${filteredTracks.length} 个结果`
-                : "按歌单顺序排列"}
+                : orderSaving
+                  ? "正在保存顺序…"
+                  : canReorder
+                    ? "拖动歌曲可调整顺序"
+                    : "按歌单顺序排列"}
             </span>
           </div>
         )}
@@ -401,6 +455,10 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
           <TrackList
             tracks={filteredTracks}
             sourcePlaylistId={detail.id}
+            reorderable={
+              canReorder && !hasQuery && !orderSaving && !loading
+            }
+            onReorder={handleReorder}
           />
         )}
       </div>

@@ -115,7 +115,8 @@ export function PlayerBar() {
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const toggleLyrics = useUiStore((s) => s.toggleLyrics);
   const queueOpen = useUiStore((s) => s.queueOpen);
-  const toggleQueue = useUiStore((s) => s.toggleQueue);
+  const queuePanelView = useUiStore((s) => s.queuePanelView);
+  const toggleQueuePanel = useUiStore((s) => s.toggleQueuePanel);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
   const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
@@ -446,34 +447,45 @@ export function PlayerBar() {
 
             <button
               type="button"
-              onClick={toggleLyrics}
+              onClick={() => toggleQueuePanel("lyrics")}
               disabled={!track}
-              aria-label="沉浸歌词"
-              title="沉浸歌词"
-              aria-pressed={lyricsOpen}
+              aria-label="歌词面板"
+              title="歌词"
+              aria-pressed={queueOpen && queuePanelView === "lyrics"}
               className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer shrink-0"
               style={{
-                color: lyricsOpen ? "var(--accent)" : "var(--text-secondary)",
-                backgroundColor: lyricsOpen
-                  ? "var(--lg-sidebar-active-bg)"
-                  : undefined,
+                color:
+                  queueOpen && queuePanelView === "lyrics"
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                backgroundColor:
+                  queueOpen && queuePanelView === "lyrics"
+                    ? "var(--lg-sidebar-active-bg)"
+                    : undefined,
               }}
             >
-              <AmLyricsIcon filled={lyricsOpen} className="w-[17px] h-[17px]" />
+              <AmLyricsIcon
+                filled={queueOpen && queuePanelView === "lyrics"}
+                className="w-[17px] h-[17px]"
+              />
             </button>
 
             <button
               type="button"
-              onClick={toggleQueue}
+              onClick={() => toggleQueuePanel("queue")}
               aria-label="待播清单"
               title="待播清单"
-              aria-pressed={queueOpen}
+              aria-pressed={queueOpen && queuePanelView === "queue"}
               className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
               style={{
-                color: queueOpen ? "var(--accent)" : "var(--text-secondary)",
-                backgroundColor: queueOpen
-                  ? "var(--lg-sidebar-active-bg)"
-                  : undefined,
+                color:
+                  queueOpen && queuePanelView === "queue"
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                backgroundColor:
+                  queueOpen && queuePanelView === "queue"
+                    ? "var(--lg-sidebar-active-bg)"
+                    : undefined,
               }}
             >
               <AmQueueIcon className="w-[17px] h-[17px]" />

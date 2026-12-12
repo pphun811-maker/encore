@@ -29,6 +29,8 @@ export interface RouteAmbient {
   tint: Rgb | null;
 }
 
+export type QueuePanelView = "queue" | "lyrics";
+
 /**
  * One short question that needs an answer before an action proceeds.
  *
@@ -76,6 +78,7 @@ interface UiState {
   reducedTransparency: boolean;
   sidebarCollapsed: boolean;
   queueOpen: boolean;
+  queuePanelView: QueuePanelView;
   lyricsOpen: boolean;
   loginOpen: boolean;
   settingsOpen: boolean;
@@ -97,7 +100,7 @@ interface UiState {
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
   setQueueOpen: (open: boolean) => void;
-  toggleQueue: () => void;
+  toggleQueuePanel: (view: QueuePanelView) => void;
   setLyricsOpen: (open: boolean) => void;
   toggleLyrics: () => void;
   setLoginOpen: (open: boolean) => void;
@@ -181,6 +184,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   reducedTransparency: readReducedTransparency(),
   sidebarCollapsed: false,
   queueOpen: false,
+  queuePanelView: "queue",
   lyricsOpen: false,
   loginOpen: false,
   settingsOpen: false,
@@ -289,9 +293,24 @@ export const useUiStore = create<UiState>((set, get) => ({
   toggleSidebarCollapsed: () =>
     set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setQueueOpen: (queueOpen) => set({ queueOpen }),
-  toggleQueue: () => set((s) => ({ queueOpen: !s.queueOpen })),
-  setLyricsOpen: (lyricsOpen) => set({ lyricsOpen }),
-  toggleLyrics: () => set((s) => ({ lyricsOpen: !s.lyricsOpen })),
+  toggleQueuePanel: (view) =>
+    set((s) =>
+      s.queueOpen && s.queuePanelView === view
+        ? { queueOpen: false }
+        : { queueOpen: true, queuePanelView: view },
+    ),
+  setLyricsOpen: (lyricsOpen) =>
+    set(
+      lyricsOpen
+        ? { lyricsOpen: true, queueOpen: false }
+        : { lyricsOpen: false },
+    ),
+  toggleLyrics: () =>
+    set((s) =>
+      s.lyricsOpen
+        ? { lyricsOpen: false }
+        : { lyricsOpen: true, queueOpen: false },
+    ),
   setLoginOpen: (loginOpen) => set({ loginOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setAddToPlaylistTrack: (addToPlaylistTrack) => set({ addToPlaylistTrack }),

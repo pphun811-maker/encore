@@ -72,6 +72,8 @@ export const api = {
     invoke<void>("ncm_like_song", { songId, like }),
   ncmPlaylistAddTrack: (playlistId: number, songId: number) =>
     invoke<void>("ncm_playlist_add_track", { playlistId, songId }),
+  ncmPlaylistReorderTracks: (playlistId: number, trackIds: number[]) =>
+    invoke<void>("ncm_playlist_reorder_tracks", { playlistId, trackIds }),
   ncmSearch: (keyword: string, limit = 40, offset = 0) =>
     invoke<SearchResult>("ncm_search", { keyword, limit, offset }),
   ncmLyric: (songId: number) => invoke<LyricData>("ncm_lyric", { songId }),

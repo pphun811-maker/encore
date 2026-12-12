@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-13 04:56 +08:00
+Updated: 2026-12-13 05:39 +08:00
 Updated-by: Codex
 
 ## 项目一句话
@@ -11,6 +11,10 @@ Updated-by: Codex
 完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
 
 ## 本轮完成
+- **右侧滚动条去重**：`App.tsx` 主页面移除 `am-scroll` 原生滚动条样式，只保留 `NativeAutoHideScrollbar` 悬浮条；`index.css` 对 `am-hide-native-scrollbar` 的 `scrollbar-width` 与 `::-webkit-scrollbar` 加 `!important` 并保持 0 宽。实机确认真实滚动容器的 `::-webkit-scrollbar` 宽度为 `0px`、DOM 中只有一条“页面滚动条”。
+- **歌单拖动排序**：`TrackList` 在歌单模式下为行号位置增加拖动把手、目标插入线和拖动态，`PlaylistView` 仅对当前用户创建且 `specialType === 0` 的歌单开放，搜索或保存期间禁用；`src-tauri` 新增 `ncm_playlist_reorder_tracks`，调用 `/api/playlist/manipulate/tracks` 的 `op=update` 全量提交歌曲顺序，失败回滚并提示。`PlaylistDetail` 增加 `specialType`。
+- **Dock 歌词按钮改为抽屉**：播放栏气泡按钮不再打开沉浸播放页，而是打开右侧歌词面板；它与待播清单共用同一个 `QueueDrawer` 面板，气泡/列表按钮分别切换“歌词/待播”视图，重复点击当前视图关闭。抽屉内复用 AMLL 歌词、翻译/罗马音开关、点击歌词跳转和歌词滚动条；封面/曲名仍可进入沉浸播放页。
+- **修复待播/歌词面板拉起瞬间透明（二轮）**：根因是抽屉外壳做 `opacity: 0 → 1` 过渡，`backdrop-filter` 祖先处于半透明合成组时会短暂失去玻璃模糊，只剩低透明度 tint。已移除抽屉整体 opacity 入场，只保留位移/缩放；`pointer-events` 跟随可见状态。CSS 仍保留 drawer 的首帧默认 `blur(28px) saturate(190%)` 兜底。真实 WebView2 的 `Page.startScreencast` 连续 13 帧中，首帧起 opacity 均为 1、`backdrop-filter` 均为 `blur(28px) saturate(1.9)`，未再出现透明帧。
 - **合并最新 `origin/moment` 分支（2026-12-13）**：远端最新提交 `8034664`（`very medium update`）先放入独立 worktree `E:\encore\moment-preview` 构建 Debug，用户实机预览确认无问题后合入 `main`。带入待播最近播放历史/剩余计数/边缘渐隐与 FLIP 换位、随机播放真正重排并可恢复原顺序、沉浸页真全屏与 F11、进入沉浸时的 Dock 悬停守卫、右键菜单按住拖动选单与「最后一首」、手动下一首列表清理确认、专辑简介「全部」弹窗（`ClampedText`/`DescriptionDialog`）及配套动效/间距/布局调整。合并时保留本交接文件不覆盖；未纳入对方 `.workbuddy` 代理记忆目录。
 - **新增“界面布局”设置**：`immersiveMarginMode`（默认 `balanced`，等距边距）与 `playlistHeroStyle`（默认 `full`，全屏封面）已贯通 `types/music.ts`、`useUiStore.ts`、`storage.rs` 与 `SettingsDialog.tsx`；旧 `settings.json` 缺失字段时自动补默认值。
 - **沉浸播放页双模式**：`LyricsOverlay.tsx` 保留朋友版的 `wide` 双列布局；`balanced` 改为左列 `auto`、右列 `1fr`，并将舞台上、下、左、右 padding 统一为 `clamp(48px, 8.5vh, 76px)`。顶部拖拽条改为覆盖层，不再额外占用上边距；纯唱片与窄窗口堆叠逻辑不变。
@@ -126,6 +130,7 @@ Updated-by: Codex
   - `PlaylistView.tsx` 歌单搜索框去掉液态玻璃背景与圆角胶囊边框，改为透明无背景、仅左侧 1px 竖线（`borderLeft: 1px solid var(--lg-inset-border)`）。
 
 ## 已验证
+- **本轮三项功能与抽屉透明复验（2026-12-13 05:39，Debug 实机 + Release 构建）**：`pnpm build`、`cargo test --manifest-path src-tauri/Cargo.toml --lib`（13 passed、4 ignored）与 `git diff --check` 通过。Debug WebView2 实测：Dock 气泡打开歌词抽屉，主界面不进入播放页；“歌词/待播”两个按钮可互相切换视图；真实 `BGM` 两首歌单拖动后顺序立即变化，重新进入歌单确认服务端持久化，再拖回原顺序并复核；“我喜欢的音乐”不显示拖动把手且提示“按歌单顺序排列”；抽屉打开前注入 MutationObserver/截帧，首帧已有 blur、13 帧 screencast 无透明帧。`pnpm tauri build --no-bundle` 成功（1m49s），`encore.exe` 7,523,840 字节，SHA256 `BF7B3DBF3331F5BE19FA2312B8129C04EBABE9AF2A9BCB325033EEF248CF241D`，已启动且进程响应正常。
 - **moment 合并与打包复验（2026-12-13 04:56）**：`pnpm build` 与 `git diff --check` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored；`pnpm tauri build --debug --no-bundle` 构建成功并由用户实机预览确认；`pnpm tauri build --no-bundle` 成功（2m03s），产物 `src-tauri/target/release/encore.exe`，7,510,528 字节，SHA256 `9E6F29AB0E3FF663AC91406CDE96824B21D50D2F10156B2A1C43C30777211165`；已启动，窗口标题为 Encore。未生成安装包或 GitHub Release。
 - **界面布局双模式复验（2026-12-12 18:53，Debug 版实机）**：
   - `pnpm build` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 项通过、4 项 ignored；`git diff --check` 通过。
@@ -240,6 +245,8 @@ Updated-by: Codex
 - **顶栏隔断修复复验（2026-12-12 04:05，正式版 exe 实机）**：滚动后遮罩矩形为 `[0,0,1220,124]`（覆盖全窗口）；`y=30` 处横向采样，侧栏右边缘两侧由修复前的 `24,40,51 → 22,28,34` 变为 `21,24,28 → 20,23,28`，连续无跳变；侧栏自身在遮罩底边 `y=124` 处亮度保持不变，没有引入新的横向台阶；回到列表顶部时遮罩 `opacity` 为 0。用户目视确认「没啥问题了」。`pnpm build` 与 `pnpm tauri build --no-bundle`（1m48s）均通过。
 
 ## 未验证 / 待确认
+- **歌单拖动排序只实测了 2 首的 `BGM` 歌单（2026-12-13）**：全量顺序提交对几十至上千首歌单的实际耗时、接口长度上限与失败提示仍需抽查；未订阅/非本人歌单已正确禁用拖动。
+- **Release 版抽屉透明修复待用户目视验收（2026-12-13）**：13 帧 screencast 与首帧样式检查均在 Debug WebView2 完成；Release 已启动，最终观感仍需用户确认。
 - **grid 排版未做逐项测量（2026-12-13 更新）**：本轮已随 moment 合并完成构建并启动 Debug/Release，用户确认预览无问题；但歌词/待播/纯唱片三种模式与窄窗口堆叠未逐项测量，`grid-rows-[minmax(0,1fr)]` 对 AMLL 高度的影响仍建议实际使用确认。
 - **moment 新增交互未逐项实机验收（2026-12-13）**：随机重排/FLIP、右键按住拖动、F11 真全屏、待播历史点播、简介「全部」弹窗等只经过构建与主界面预览，未逐项操作验收。
 - 首次 ALAC 转码在真实机器上约 3.6–25 秒（取决于文件长度/采样率），期间是缓冲状态；第二次同曲应立即开始。

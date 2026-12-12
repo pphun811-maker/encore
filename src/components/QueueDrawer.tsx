@@ -1,5 +1,20 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { ChevronUp, Trash2, X } from "lucide-react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import type { LyricLineMouseEvent } from "@applemusic-like-lyrics/core";
+import {
+  LyricPlayer,
+  type LyricPlayerRef,
+} from "@applemusic-like-lyrics/react";
+import { ChevronUp, Loader2, Trash2, X } from "lucide-react";
+import { getLiveAudioTime } from "../hooks/useAudioEngine";
+import { useWindowActivity } from "../hooks/useWindowActivity";
 import { resizeCover } from "../lib/format";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
 import { useFlipReorder } from "../lib/useFlipReorder";
@@ -9,14 +24,251 @@ import { useUiStore } from "../store/useUiStore";
 import type { Track } from "../types/music";
 import { AmPauseIcon, AmPlayIcon } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
+import { LyricAutoHideScrollbar } from "./AutoHideScrollbar";
 import { LiquidGlass } from "./LiquidGlass";
 
 // Same hairline for both section breaks (history → up next, and the manual
 // 下一首 block), mirroring the immersive queue so the two lists read alike.
 const QUEUE_DIVIDER_CLASS = "mx-2.5 my-1.5 h-px";
 
+function DrawerLyrics({
+  track,
+  active,
+}: {
+  track: Track | null;
+  active: boolean;
+}) {
+  const lyrics = usePlayerStore((s) => s.lyrics);
+  const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const currentTime = usePlayerStore((s) => s.currentTime);
+  const seekNonce = usePlayerStore((s) => s.seekNonce);
+  const seekTo = usePlayerStore((s) => s.seekTo);
+  const setIsPlaying = usePlayerStore((s) => s.setIsPlaying);
+  const showLyricTranslation = useUiStore(
+    (s) => s.settings.showLyricTranslation,
+  );
+  const showLyricRomaji = useUiStore((s) => s.settings.showLyricRomaji);
+  const updateSettings = useUiStore((s) => s.updateSettings);
+  const { visible: windowVisible } = useWindowActivity();
+
+  const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
+  const positionedTrackRef = useRef<number | null>(null);
+  const lastSeekRef = useRef(seekNonce);
+  const lastPausedTimeRef = useRef(currentTime);
+
+  const displayLyrics = useMemo(() => structuredClone(lyrics), [lyrics]);
+  const hasTranslation = useMemo(
+    () => lyrics.some((line) => Boolean(line.translatedLyric)),
+    [lyrics],
+  );
+  const hasRomaji = useMemo(
+    () => lyrics.some((line) => Boolean(line.romanLyric)),
+    [lyrics],
+  );
+
+  useEffect(() => {
+    if (!active || !track) return;
+    const player = lyricPlayerRef.current?.lyricPlayer;
+    if (!player || positionedTrackRef.current === track.id) return;
+    player.setCurrentTime(
+      Math.max(0, Math.round(getLiveAudioTime() * 1000)),
+      true,
+    );
+    positionedTrackRef.current = track.id;
+  }, [active, track]);
+
+  useEffect(() => {
+    if (!active || !track || lastSeekRef.current === seekNonce) return;
+    lastSeekRef.current = seekNonce;
+    lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
+      Math.max(0, Math.round(getLiveAudioTime() * 1000)),
+      true,
+    );
+  }, [active, seekNonce, track]);
+
+  useEffect(() => {
+    if (!active || !track || isPlaying) return;
+    if (lastPausedTimeRef.current === currentTime) return;
+    lastPausedTimeRef.current = currentTime;
+    lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
+      Math.max(0, Math.round(currentTime * 1000)),
+      false,
+    );
+  }, [active, currentTime, isPlaying, track]);
+
+  useEffect(() => {
+    if (
+      !active ||
+      !track ||
+      !isPlaying ||
+      !windowVisible ||
+      displayLyrics.length === 0
+    ) {
+      return;
+    }
+    let rafId = 0;
+    const tick = () => {
+      lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
+        Math.max(0, Math.round(getLiveAudioTime() * 1000)),
+        false,
+      );
+      rafId = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [active, displayLyrics, isPlaying, track, windowVisible]);
+
+  const handleLineClick = useCallback(
+    (event: LyricLineMouseEvent) => {
+      const targetMs = event.line.getLine()?.startTime;
+      if (
+        typeof targetMs !== "number" ||
+        !Number.isFinite(targetMs) ||
+        targetMs < 0
+      ) {
+        return;
+      }
+      lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
+        Math.round(targetMs),
+        true,
+      );
+      seekTo(targetMs / 1000);
+      if (!usePlayerStore.getState().isPlaying) setIsPlaying(true);
+    },
+    [seekTo, setIsPlaying],
+  );
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col">
+      <div
+        className="relative flex-1 min-h-0 am-lyrics-mask"
+        data-show-translation={showLyricTranslation ? "true" : "false"}
+        data-show-romaji={showLyricRomaji ? "true" : "false"}
+      >
+        {lyricsLoading ? (
+          <div
+            className="h-full flex items-center justify-center gap-2 text-[13px]"
+            style={{ color: "var(--text-tertiary)" }}
+          >
+            <Loader2 className="w-4 h-4 animate-spin" />
+            正在加载歌词…
+          </div>
+        ) : displayLyrics.length === 0 ? (
+          <div
+            className="h-full px-6 flex items-center justify-center text-center text-[13.5px] leading-relaxed"
+            style={{ color: "var(--text-tertiary)" }}
+          >
+            纯音乐，或暂未收录同步歌词
+          </div>
+        ) : (
+          <LyricPlayer
+            ref={lyricPlayerRef}
+            className="w-full h-full am-amll-lyrics"
+            style={
+              {
+                "--amll-lp-color": "var(--text-primary)",
+                "--amll-lp-font-size": "19px",
+                "--amll-lp-hover-bg-color":
+                  "var(--lg-inset-bg-hover)",
+                "--amll-lp-line-padding-x": "0.35em",
+              } as CSSProperties
+            }
+            lyricLines={displayLyrics}
+            playing={isPlaying}
+            disabled={!active || !windowVisible}
+            alignPosition={0.42}
+            alignAnchor="center"
+            wordFadeWidth={0.5}
+            enableSpring
+            enableBlur
+            enableScale
+            onLyricLineClick={handleLineClick}
+          />
+        )}
+        {!lyricsLoading && displayLyrics.length > 0 && (
+          <LyricAutoHideScrollbar
+            lyricPlayerRef={lyricPlayerRef}
+            className="right-0 top-6 bottom-6 z-20"
+            ariaLabel="抽屉歌词滚动条"
+          />
+        )}
+      </div>
+
+      <div
+        className="h-11 px-3 flex items-center justify-between shrink-0"
+        style={{ borderTop: "1px solid var(--border-subtle)" }}
+      >
+        <span
+          className="text-[11.5px]"
+          style={{ color: "var(--text-tertiary)" }}
+        >
+          点击歌词可跳转
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() =>
+              void updateSettings({
+                showLyricTranslation: !showLyricTranslation,
+              })
+            }
+            aria-label="歌词翻译"
+            aria-pressed={showLyricTranslation}
+            title={
+              showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译"
+            }
+            className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer ${
+              hasTranslation ? "" : "opacity-40"
+            }`}
+            style={{
+              color: showLyricTranslation
+                ? "var(--accent)"
+                : "var(--text-tertiary)",
+              backgroundColor: showLyricTranslation
+                ? "var(--lg-sidebar-active-bg)"
+                : undefined,
+            }}
+          >
+            译
+          </button>
+          {hasRomaji && (
+            <button
+              type="button"
+              onClick={() =>
+                void updateSettings({
+                  showLyricRomaji: !showLyricRomaji,
+                })
+              }
+              aria-label="罗马音"
+              aria-pressed={showLyricRomaji}
+              title={
+                showLyricRomaji ? "隐藏罗马音" : "显示罗马音"
+              }
+              className="am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer"
+              style={{
+                color: showLyricRomaji
+                  ? "var(--accent)"
+                  : "var(--text-tertiary)",
+                backgroundColor: showLyricRomaji
+                  ? "var(--lg-sidebar-active-bg)"
+                  : undefined,
+              }}
+            >
+              音
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function QueueDrawer() {
   const queueOpen = useUiStore((s) => s.queueOpen);
+  const queuePanelView = useUiStore((s) => s.queuePanelView);
   const setQueueOpen = useUiStore((s) => s.setQueueOpen);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
@@ -32,6 +284,7 @@ export function QueueDrawer() {
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
   const clearQueue = usePlayerStore((s) => s.clearQueue);
+  const isLyricsView = queuePanelView === "lyrics";
 
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -57,6 +310,10 @@ export function QueueDrawer() {
   }, [queueOpen]);
 
   useEffect(() => {
+    if (queueOpen) setRolledUp(false);
+  }, [queueOpen, queuePanelView]);
+
+  useEffect(() => {
     if (!mounted) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setQueueOpen(false);
@@ -71,7 +328,7 @@ export function QueueDrawer() {
   // once per track / drawer opening; a reorder keeps the current offset so it
   // does not fight the row animation.
   useEffect(() => {
-    if (!mounted || !visible || rolledUp) return;
+    if (!mounted || !visible || rolledUp || isLyricsView) return;
     const reordered = lastNonceRef.current !== queueOrderNonce;
     lastNonceRef.current = queueOrderNonce;
     const raf = requestAnimationFrame(() => {
@@ -105,6 +362,7 @@ export function QueueDrawer() {
     queueOrderNonce,
     visible,
     rolledUp,
+    isLyricsView,
   ]);
 
   const idOccurrences = new Map<number, number>();
@@ -145,7 +403,11 @@ export function QueueDrawer() {
   const userBlockDivider = (offset: number) =>
     userBlockEnd !== null && offset === userBlockEnd && offset < queueRows.length - 1;
 
-  useFlipReorder(listRef, queueOrderNonce, mounted && visible && !rolledUp);
+  useFlipReorder(
+    listRef,
+    queueOrderNonce,
+    mounted && visible && !rolledUp && !isLyricsView,
+  );
   const listEdges = useScrollEdges(
     listRef,
     `${queue.length}-${currentIndex}-${mounted}-${rolledUp}`,
@@ -245,15 +507,15 @@ export function QueueDrawer() {
 
   return (
     <aside
-      aria-label="待播清单"
-      className="absolute top-[60px] right-3 w-[346px] z-40 select-none transition-[opacity,transform,height]"
+      aria-label={isLyricsView ? "歌词面板" : "待播清单"}
+      className="absolute top-[60px] right-3 w-[346px] z-40 select-none transition-[transform,height]"
       style={{
         height: rolledUp ? "60px" : "calc(100vh - 172px)",
         transformOrigin: "top right",
-        opacity: visible ? 1 : 0,
         transform: visible
           ? "translate3d(0, 0, 0) scaleY(1)"
           : "translate3d(0, -18px, 0) scaleY(0.92)",
+        pointerEvents: visible ? "auto" : "none",
         transitionDuration: "var(--dur-base)",
         transitionTimingFunction: "var(--ease-standard)",
       }}
@@ -277,11 +539,19 @@ export function QueueDrawer() {
             type="button"
             onClick={() => setRolledUp((v) => !v)}
             className="min-w-0 flex-1 text-left cursor-pointer group"
-            title={rolledUp ? "向下展开待播清单" : "向上收起待播清单"}
+            title={
+              rolledUp
+                ? isLyricsView
+                  ? "向下展开歌词"
+                  : "向下展开待播清单"
+                : isLyricsView
+                  ? "向上收起歌词"
+                  : "向上收起待播清单"
+            }
           >
             <div className="flex items-center gap-2">
               <h2 className="text-[15.5px] font-bold tracking-[-0.02em] group-hover:text-[var(--accent)] transition-colors duration-150">
-                待播清单
+                {isLyricsView ? "歌词" : "待播清单"}
               </h2>
               {rolledUp && currentTrack && (
                 <span
@@ -296,12 +566,14 @@ export function QueueDrawer() {
               className="text-[11.5px] tabular-nums mt-0.5"
               style={{ color: "var(--text-tertiary)" }}
             >
-              剩 {remainingCount} 首歌曲
+              {isLyricsView
+                ? currentTrack?.name ?? "暂无播放歌曲"
+                : `剩 ${remainingCount} 首歌曲`}
             </p>
           </button>
 
           <div className="flex items-center gap-1 shrink-0">
-            {!rolledUp && queue.length > 0 && (
+            {!isLyricsView && !rolledUp && queue.length > 0 && (
               <button
                 type="button"
                 onClick={clearQueue}
@@ -315,7 +587,15 @@ export function QueueDrawer() {
             <button
               type="button"
               onClick={() => setRolledUp((v) => !v)}
-              aria-label={rolledUp ? "展开待播清单" : "向上收起待播清单"}
+              aria-label={
+                rolledUp
+                  ? isLyricsView
+                    ? "展开歌词"
+                    : "展开待播清单"
+                  : isLyricsView
+                    ? "收起歌词"
+                    : "向上收起待播清单"
+              }
               title={rolledUp ? "向下展开" : "向上收起"}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
@@ -329,7 +609,7 @@ export function QueueDrawer() {
             <button
               type="button"
               onClick={() => setQueueOpen(false)}
-              aria-label="关闭待播清单"
+              aria-label={isLyricsView ? "关闭歌词面板" : "关闭待播清单"}
               title="关闭"
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
@@ -348,89 +628,100 @@ export function QueueDrawer() {
             pointerEvents: rolledUp ? "none" : "auto",
           }}
         >
-          <div
-            ref={listRef}
-            onScroll={(e) => {
-              listScrollTopRef.current = e.currentTarget.scrollTop;
-            }}
-            data-at-top={listEdges.atTop ? "true" : "false"}
-            data-at-bottom={listEdges.atBottom ? "true" : "false"}
-            className="am-queue-mask flex-1 min-h-0 overflow-y-auto am-scroll am-scroll-compact pl-2.5 pr-1.5 mr-1 py-2.5 space-y-4"
-          >
-            {queue.length === 0 ? (
-              <div
-                className="py-16 text-center text-[13px]"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                待播清单为空
-              </div>
-            ) : (
-              <div className="space-y-0.5">
-                {historyRows.length > 0 && (
-                  <Fragment>
-                    {historyRows.map(({ track, flipKey }) => (
-                      <button
-                        key={flipKey}
-                        data-flip-key={flipKey}
-                        type="button"
-                        onClick={() => playTrackNow(track)}
-                        className="am-pressable-subtle group w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] text-left cursor-pointer opacity-55 hover:opacity-100 hover:bg-[var(--bg-hover)] transition-colors duration-200"
-                      >
-                        <div className="am-cover-hairline relative w-8 h-8 rounded-[6px] overflow-hidden shrink-0 bg-[var(--bg-card)]">
-                          <img
-                            src={resizeCover(track.album.picUrl, 80)}
-                            alt=""
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          {/* Explicit leading keeps the row on a whole pixel so
-                              the divider below lands on the pixel grid. */}
-                          <div
-                            className="text-[12.5px] leading-[18px] font-medium truncate"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            {track.name}
+          {isLyricsView ? (
+            <DrawerLyrics
+              track={currentTrack}
+              active={visible && !rolledUp}
+            />
+          ) : (
+            <div
+              ref={listRef}
+              onScroll={(e) => {
+                listScrollTopRef.current = e.currentTarget.scrollTop;
+              }}
+              data-at-top={listEdges.atTop ? "true" : "false"}
+              data-at-bottom={listEdges.atBottom ? "true" : "false"}
+              className="am-queue-mask flex-1 min-h-0 overflow-y-auto am-scroll am-scroll-compact pl-2.5 pr-1.5 mr-1 py-2.5 space-y-4"
+            >
+              {queue.length === 0 ? (
+                <div
+                  className="py-16 text-center text-[13px]"
+                  style={{ color: "var(--text-tertiary)" }}
+                >
+                  待播清单为空
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {historyRows.length > 0 && (
+                    <Fragment>
+                      {historyRows.map(({ track, flipKey }) => (
+                        <button
+                          key={flipKey}
+                          data-flip-key={flipKey}
+                          type="button"
+                          onClick={() => playTrackNow(track)}
+                          className="am-pressable-subtle group w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] text-left cursor-pointer opacity-55 hover:opacity-100 hover:bg-[var(--bg-hover)] transition-colors duration-200"
+                        >
+                          <div className="am-cover-hairline relative w-8 h-8 rounded-[6px] overflow-hidden shrink-0 bg-[var(--bg-card)]">
+                            <img
+                              src={resizeCover(track.album.picUrl, 80)}
+                              alt=""
+                              className="w-full h-full object-cover"
+                            />
                           </div>
-                          <div
-                            className="text-[11px] leading-[16px] truncate mt-0.5"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            {track.artists.map((a) => a.name).join(" / ")}
+                          <div className="min-w-0 flex-1">
+                            {/* Explicit leading keeps the row on a whole pixel so
+                                the divider below lands on the pixel grid. */}
+                            <div
+                              className="text-[12.5px] leading-[18px] font-medium truncate"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {track.name}
+                            </div>
+                            <div
+                              className="text-[11px] leading-[16px] truncate mt-0.5"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              {track.artists.map((a) => a.name).join(" / ")}
+                            </div>
                           </div>
-                        </div>
-                      </button>
-                    ))}
-                    <div
-                      aria-hidden
-                      data-queue-divider="history"
-                      className={QUEUE_DIVIDER_CLASS}
-                      style={{ backgroundColor: "var(--border-subtle)" }}
-                    />
-                  </Fragment>
-                )}
-                {queueRows.map(({ track, idx, flipKey }) => (
-                  <Fragment key={flipKey}>
-                    {renderRow(track, idx, idx === currentIndex, flipKey)}
-                    {userBlockDivider(idx - currentIndex) && (
+                        </button>
+                      ))}
                       <div
                         aria-hidden
-                        data-queue-divider="inserted"
+                        data-queue-divider="history"
                         className={QUEUE_DIVIDER_CLASS}
                         style={{ backgroundColor: "var(--border-subtle)" }}
                       />
-                    )}
-                  </Fragment>
-                ))}
-              </div>
-            )}
-          </div>
+                    </Fragment>
+                  )}
+                  {queueRows.map(({ track, idx, flipKey }) => (
+                    <Fragment key={flipKey}>
+                      {renderRow(track, idx, idx === currentIndex, flipKey)}
+                      {userBlockDivider(idx - currentIndex) && (
+                        <div
+                          aria-hidden
+                          data-queue-divider="inserted"
+                          className={QUEUE_DIVIDER_CLASS}
+                          style={{
+                            backgroundColor: "var(--border-subtle)",
+                          }}
+                        />
+                      )}
+                    </Fragment>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Bottom Roll-Up Handle Strip */}
           <button
             type="button"
             onClick={() => setRolledUp(true)}
-            aria-label="向上收起待播清单"
+            aria-label={
+              isLyricsView ? "向上收起歌词" : "向上收起待播清单"
+            }
             title="向上收起"
             className="group h-6 w-full shrink-0 flex items-center justify-center cursor-pointer"
           >

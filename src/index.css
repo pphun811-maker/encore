@@ -407,14 +407,14 @@ body,
 
 /* Native-style overlay scrollbar: hidden until wheel movement or pointer proximity */
 .am-hide-native-scrollbar {
-  scrollbar-width: none;
+  scrollbar-width: none !important;
   -ms-overflow-style: none;
 }
 
 .am-hide-native-scrollbar::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
 }
 
 .am-auto-scrollbar {
@@ -581,6 +581,13 @@ body,
 
 .lg-body-glass {
   transform: translateZ(0);
+}
+
+/* Drawer glass is Tier-2 CSS blur. Declare it in CSS so the very first paint
+   already has the frosted layer, before LiquidGlass's mount effect runs. */
+.lg-host-drawer .lg-body-glass {
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
 }
 
 /* Pure GPU press-squish for compact Liquid Glass pills (zero per-frame PNG rebuilds) */

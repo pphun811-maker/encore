@@ -529,6 +529,10 @@ impl NcmClient {
                 .get("subscribed")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            special_type: pl
+                .get("specialType")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0),
             tracks,
         })
     }
@@ -729,6 +733,49 @@ impl NcmClient {
                 .get("message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("添加到歌单失败")
+                .to_string();
+            Err(NcmError::Api {
+                code: status,
+                message: msg,
+            })
+        }
+    }
+
+    pub async fn playlist_reorder_tracks(
+        &self,
+        playlist_id: u64,
+        track_ids: &[u64],
+    ) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        if track_ids.is_empty() {
+            return Err(NcmError::Other("歌单内没有可排序的歌曲".to_string()));
+        }
+        let track_ids = serde_json::to_string(track_ids)?;
+        let data = self
+            .post_eapi(
+                "/api/playlist/manipulate/tracks",
+                json!({
+                    "op": "update",
+                    "pid": playlist_id,
+                    "trackIds": track_ids
+                }),
+            )
+            .await?;
+        let status = data
+            .get("body")
+            .and_then(|b| b.get("code"))
+            .and_then(|v| v.as_i64())
+            .or_else(|| data.get("code").and_then(|v| v.as_i64()))
+            .unwrap_or(200);
+        if status == 200 {
+            Ok(())
+        } else {
+            let msg = data
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("保存歌单顺序失败")
                 .to_string();
             Err(NcmError::Api {
                 code: status,

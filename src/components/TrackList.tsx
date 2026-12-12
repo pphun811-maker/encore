@@ -1,5 +1,17 @@
-import { memo } from "react";
-import { Heart, ListPlus, MoreHorizontal, Plus } from "lucide-react";
+import {
+  memo,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent,
+} from "react";
+import {
+  GripVertical,
+  Heart,
+  ListPlus,
+  MoreHorizontal,
+  Plus,
+} from "lucide-react";
 import { formatDuration, resizeCover } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
@@ -22,6 +34,9 @@ interface TrackListProps {
   mode?: "ncm" | "local";
   /** Search results play as a temporary next track instead of replacing the queue */
   playbackMode?: "replace" | "insert-next";
+  /** Enable pointer dragging to change the playlist order */
+  reorderable?: boolean;
+  onReorder?: (from: number, to: number) => void;
 }
 
 export const TrackList = memo(function TrackList({
@@ -32,6 +47,8 @@ export const TrackList = memo(function TrackList({
   sourcePlaylistId = null,
   mode = "ncm",
   playbackMode = "replace",
+  reorderable = false,
+  onReorder,
 }: TrackListProps) {
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -48,6 +65,13 @@ export const TrackList = memo(function TrackList({
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const setRoute = useUiStore((s) => s.setRoute);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
+  const dragArmedRef = useRef<number | null>(null);
+  const dropCommittedRef = useRef(false);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dropHint, setDropHint] = useState<{
+    index: number;
+    after: boolean;
+  } | null>(null);
 
   const activeTrackId = queue[currentIndex]?.id ?? null;
   const playTrackAt = (index: number) => {
@@ -74,6 +98,64 @@ export const TrackList = memo(function TrackList({
   const gridCols = effectiveHideAlbum
     ? "grid-cols-[40px_minmax(0,1fr)_148px]"
     : "grid-cols-[36px_minmax(0,1.45fr)_minmax(0,0.85fr)_148px]";
+  const canReorder = reorderable && Boolean(onReorder) && !isAlbumMode;
+
+  const handleDragStart = (
+    event: DragEvent<HTMLDivElement>,
+    index: number,
+  ) => {
+    if (!canReorder || dragArmedRef.current !== index) {
+      event.preventDefault();
+      return;
+    }
+    dragArmedRef.current = null;
+    dropCommittedRef.current = false;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", tracks[index].name);
+    setDragIndex(index);
+    setDropHint(null);
+  };
+
+  const handleRowDragOver = (
+    event: DragEvent<HTMLDivElement>,
+    index: number,
+  ) => {
+    if (!canReorder || dragIndex === null) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const rect = event.currentTarget.getBoundingClientRect();
+    const after = event.clientY >= rect.top + rect.height / 2;
+    setDropHint((previous) =>
+      previous?.index === index && previous.after === after
+        ? previous
+        : { index, after },
+    );
+  };
+
+  const finishReorder = () => {
+    if (
+      !dropCommittedRef.current &&
+      canReorder &&
+      dragIndex !== null &&
+      dropHint !== null &&
+      onReorder
+    ) {
+      dropCommittedRef.current = true;
+      let insertIndex = dropHint.index + (dropHint.after ? 1 : 0);
+      if (dragIndex < insertIndex) insertIndex -= 1;
+      const target = Math.max(
+        0,
+        Math.min(tracks.length - 1, insertIndex),
+      );
+      if (target !== dragIndex) onReorder(dragIndex, target);
+    }
+  };
+
+  const resetDragState = () => {
+    dragArmedRef.current = null;
+    setDragIndex(null);
+    setDropHint(null);
+  };
 
   return (
     <div className="w-full select-none">
@@ -109,6 +191,16 @@ export const TrackList = memo(function TrackList({
           return (
             <div
               key={`${track.id}-${idx}`}
+              draggable={canReorder}
+              onDragStart={(event) => handleDragStart(event, idx)}
+              onDragOver={(event) => handleRowDragOver(event, idx)}
+              onDrop={(event) => {
+                if (!canReorder) return;
+                event.preventDefault();
+                finishReorder();
+                resetDragState();
+              }}
+              onDragEnd={resetDragState}
               onDoubleClick={() => playTrackAt(idx)}
               onPointerDown={(e) => {
                 // Press-and-hold: open while the right button is held so the
@@ -128,14 +220,24 @@ export const TrackList = memo(function TrackList({
               }}
               onContextMenu={(e) => e.preventDefault()}
               data-compact={isAlbumMode ? "true" : undefined}
-              className={`am-track-row group grid ${gridCols} gap-3 items-center px-3.5 ${
+              data-dragging={dragIndex === idx ? "true" : undefined}
+              className={`am-track-row group relative grid ${gridCols} gap-3 items-center px-3.5 ${
                 isAlbumMode ? "h-[48px]" : "h-[56px]"
               } rounded-[14px] transition-colors duration-150 ${
                 isCurrent
                   ? "bg-[var(--bg-active)]"
                   : "even:bg-[var(--bg-zebra)] hover:bg-[var(--bg-hover)]"
-              }`}
+              } ${dragIndex === idx ? "opacity-45" : ""}`}
             >
+              {dropHint?.index === idx && (
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute left-2.5 right-2.5 z-20 h-[2px] rounded-full ${
+                    dropHint.after ? "-bottom-[1px]" : "-top-[1px]"
+                  }`}
+                  style={{ backgroundColor: "var(--accent)" }}
+                />
+              )}
               {/* Track Index (in Album mode: swaps to Apple Music play button on hover or rose-red equalizer when playing) */}
               <div className="relative flex items-center justify-center h-8">
                 {isAlbumMode ? (
@@ -199,16 +301,47 @@ export const TrackList = memo(function TrackList({
                     </button>
                   </>
                 ) : (
-                  <span
-                    className="text-[12.5px] font-medium tabular-nums"
-                    style={{
-                      color: isCurrent
-                        ? "var(--accent)"
-                        : "var(--text-tertiary)",
-                    }}
-                  >
-                    {idx + 1}
-                  </span>
+                  <>
+                    <span
+                      className={`text-[12.5px] font-medium tabular-nums ${
+                        canReorder
+                          ? "transition-opacity duration-150 group-hover:opacity-0"
+                          : ""
+                      }`}
+                      style={{
+                        color: isCurrent
+                          ? "var(--accent)"
+                          : "var(--text-tertiary)",
+                      }}
+                    >
+                      {idx + 1}
+                    </span>
+                    {canReorder && (
+                      <button
+                        type="button"
+                        draggable={false}
+                        onPointerDown={(
+                          event: PointerEvent<HTMLButtonElement>,
+                        ) => {
+                          if (event.button !== 0) return;
+                          dragArmedRef.current = idx;
+                        }}
+                        onPointerUp={() => {
+                          dragArmedRef.current = null;
+                        }}
+                        onPointerCancel={() => {
+                          dragArmedRef.current = null;
+                        }}
+                        onClick={(event) => event.preventDefault()}
+                        aria-label={`拖动调整 ${track.name} 的顺序`}
+                        title="拖动调整顺序"
+                        className="absolute inset-0 flex items-center justify-center rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 cursor-grab active:cursor-grabbing transition-opacity duration-150"
+                        style={{ color: "var(--text-tertiary)" }}
+                      >
+                        <GripVertical className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
 

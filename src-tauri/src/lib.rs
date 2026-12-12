@@ -453,6 +453,19 @@ async fn ncm_playlist_add_track(
 }
 
 #[tauri::command]
+async fn ncm_playlist_reorder_tracks(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    track_ids: Vec<u64>,
+) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_reorder_tracks(playlist_id, &track_ids)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_search(
     state: State<'_, AppState>,
     keyword: String,
@@ -660,6 +673,7 @@ pub fn run() {
             ncm_liked_ids,
             ncm_like_song,
             ncm_playlist_add_track,
+            ncm_playlist_reorder_tracks,
             ncm_search,
             ncm_lyric,
             ncm_song_url,

@@ -98,6 +98,8 @@ pub struct PlaylistDetail {
     pub track_count: u64,
     pub play_count: u64,
     pub subscribed: bool,
+    #[serde(default)]
+    pub special_type: i64,
     pub tracks: Vec<Track>,
 }
 
