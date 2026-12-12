@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 12:41 +11:00
+Updated: 2026-12-12 13:00 +11:00
 Updated-by: ZCode (GPT-5.6)
 
 ## 项目一句话
@@ -93,8 +93,10 @@ Updated-by: ZCode (GPT-5.6)
 - **沉浸播放底部引导横条（用户要求）**：`src/components/LyricsOverlay.tsx` 在现有 Dock 外部新增独立绝对定位按钮，复用顶部横条的 `w-12 h-[5px]` 视觉样式并使用 `bottom-2.5` 保持 10px 间隔；Dock 显示时淡出并禁用指针事件，隐藏时可悬停或聚焦并复用 `revealDock()` 唤起，不改 Dock 热区、收起状态机或液态玻璃。
 - **主页歌曲右键菜单背景模糊（用户要求）**：`src/components/TrackContextMenu.tsx` 仅为 `LiquidGlass variant="menu"` 增加 `optics={{ blur: 4 }}`，让菜单的液态玻璃背景增加轻量 Gaussian blur；其它液态玻璃预设保持不变。
 - **沉浸页左侧播放器横向 margin 对称（用户要求）**：`src/components/LyricsOverlay.tsx` 新增共享的 `IMMERSIVE_PLAYER_SIDE_MARGIN = "clamp(48px, 8.5vh, 76px)"`，同时用于舞台左右 padding 与播放器到歌词/待播区域的 `columnGap`；播放器宽度、内部控件间距、纯唱片模式居中和液态玻璃均保持不变。
+- **修正沉浸页播放器中心定位（用户澄清）**：不再通过增大舞台左 padding 推动整列布局；`LyricsOverlay.tsx` 抽出 `IMMERSIVE_PLAYER_WIDTH`，仅在歌词/待播模式给左播放器外层增加不参与 flex 重排的 `relative left` 偏移，按舞台内容盒、播放器宽度和单侧 margin 计算，使播放器中心位于舞台左边界与右侧歌词内容盒中心的中点；右侧歌词宽度/中心、gap、纯唱片模式和液态玻璃保持不变。
 
 ## 已验证
+- **沉浸页播放器中心定位复验（2026-12-12 13:00，当前工作区独立 Vite 预览 `http://localhost:1421/?preview=1`，未构建 exe）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过。歌词内容盒中心与播放器中心的目标中点误差：1440×900 为 `0px`、1220×780 为约 `0.01px`、940×620 为约 `0.008px`、1920×1080 为 `0px`；四种尺寸均无横向溢出。右侧歌词盒在宽窗口保持 `600px`，窄窗口按剩余空间收缩。纯唱片模式播放器中心与舞台中心误差为 `0px`；待播模式显示 10 个队列按钮且无横向溢出。未构建 exe。
 - **沉浸页左侧播放器 margin 对称复验（2026-12-12 12:41，浏览器开发预览 `?preview=1`，未构建 exe）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过。1440×900 时舞台左右 padding 与播放器到歌词区间距均为 `76px`；1220×780 时均为 `66.3px`；940×620 最小窗口时均为 `52.7px`，三种尺寸均无横向溢出。1920×1080 时均为 `76px`；纯唱片模式播放器中心与舞台中心误差为 `0px`。940×620 下左侧播放器内容高度超过舞台高度，属于原有低高度窗口的垂直空间限制，本轮未扩大范围处理。
 - **沉浸底部引导横条与右键菜单模糊复验（2026-12-12 12:28，浏览器开发预览 `?preview=1`，1440×900，未构建 exe）**：`pnpm build`（`tsc && vite build`）与 `git diff --check` 通过。沉浸页中将指针移出底部热区后，底部引导按钮计算为距底 `10px`、`112×32px` 命中区、`opacity: 1` 且可接收指针；悬停其中心后引导条变为 `opacity: 0`/`pointer-events: none`，现有「歌词视图」Dock 按钮可见。主页对歌曲右键后，菜单 `LiquidGlass` 节点的 `backdrop-filter` 为 `blur(10px) saturate(1.65) url(#...)`，并检测到新增 `feGaussianBlur`（对应 `optics.blur: 4`）；预览截图确认菜单后的卡片内容已柔化。未构建 exe。
 - **歌词句间距与渐入复验（2026-12-12 09:08，浏览器开发预览 `?preview=1`，1440×900，未构建 exe）**：`pnpm build`（`tsc && vite build`）通过；实际计算样式确认句行上下 `16.8px`（30px 字号下的 `0.56em`），有翻译句的底部 `2.4px`（`0.08em`），翻译内部间距 `6.75px`（`0.45em`），`am-lyrics-subline-fade-in` 已生效；罗马音使用同一选择器规则。未改液态玻璃。

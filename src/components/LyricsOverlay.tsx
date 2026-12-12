@@ -47,7 +47,12 @@ import { LocalFormatBadge } from "./LocalFormatBadge";
 type StageMode = "lyrics" | "queue" | "artwork";
 
 const DOCK_PILL_HOVER_PAD = 32;
+const IMMERSIVE_PLAYER_WIDTH = "clamp(344px, 44vh, 404px)";
 const IMMERSIVE_PLAYER_SIDE_MARGIN = "clamp(48px, 8.5vh, 76px)";
+// Keep the lyrics column fixed and shift only the player to the midpoint
+// between the stage edge and the centered lyrics content. Relative left
+// percentages use the stage content box, so subtract one side margin here.
+const IMMERSIVE_PLAYER_BALANCED_OFFSET = `max(0px, calc((100% - ${IMMERSIVE_PLAYER_WIDTH} - ${IMMERSIVE_PLAYER_SIDE_MARGIN}) / 4))`;
 
 export function LyricsOverlay() {
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
@@ -464,13 +469,17 @@ export function LyricsOverlay() {
       >
         {/* Artwork + Native Apple Music Player Controls */}
         <div
-          className={`shrink-0 transition-[width] duration-400 ${
+          className={`shrink-0 transition-[width,left] duration-400 ${
             isArtworkOnly
               ? "flex items-center justify-center"
               : "flex flex-col"
           }`}
           style={{
-            width: isArtworkOnly ? undefined : "clamp(344px, 44vh, 404px)",
+            position: isArtworkOnly ? undefined : "relative",
+            left: isArtworkOnly
+              ? undefined
+              : IMMERSIVE_PLAYER_BALANCED_OFFSET,
+            width: isArtworkOnly ? undefined : IMMERSIVE_PLAYER_WIDTH,
             gap: isArtworkOnly ? "clamp(44px, 5.2vw, 84px)" : undefined,
             transitionTimingFunction: "var(--ease-apple)",
           }}
