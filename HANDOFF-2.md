@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-12 08:59 +08:00
+Updated: 2026-12-12 09:08 +08:00
 Updated-by: ZCode (deepseek-v4-pro)
 
 ## 项目一句话
@@ -88,10 +88,12 @@ Updated-by: ZCode (deepseek-v4-pro)
   - 设置新增 `showLyricRomaji`（默认 `true`，与旧行为一致）：`src/types/music.ts`、`src/store/useUiStore.ts`（默认值 + `normalizeSettings` 兜底 true）、`src-tauri/src/storage.rs`（`show_lyric_romaji`，`#[serde(default = "default_true")]`，老 settings.json 兼容）。
   - `LyricsOverlay.tsx`：新增 `hasRomaji`（`lyrics.some(l => Boolean(l.romanLyric))`）；歌词遮罩新增 `data-show-romaji` 属性；沉浸页 Dock 在「译」按钮旁新增「音」按钮，**仅当当前歌曲解析出罗马音时显示**，切换 `showLyricRomaji`。
   - `src/index.css`：罗马音行的显隐规则由跟随翻译开关（`data-show-translation`）改为独立跟随 `data-show-romaji`；关闭时使用 `display: none`，让 AMLL 重新测量句高，翻译/罗马音不再占空行。
-- **歌词句间距调整（用户要求）**：仅在 `src/index.css` 给 AMLL 的歌词句行容器增加 `padding-block: 0.44em`，即原默认上下 `0.4em` 的 110%；翻译行 `margin-top: 0.45em` 与罗马音行 `margin-top: 0.3em` 完全未改，字号、液态玻璃及其它布局均未动。
+- **歌词句间距调整（用户要求）**：`src/index.css` 将 AMLL 歌词句行容器上下 padding 调为 `0.56em`，即原默认上下 `0.4em` 的 140%；当该句显示非空翻译或罗马音时，底部 padding 调为 `0.08em`，与下一句的顶部 `0.56em` 合计为原总句间距 `0.8em` 的 80%；翻译行 `margin-top: 0.45em` 与罗马音行 `margin-top: 0.3em` 未改。
+- **翻译/罗马音打开渐入**：新增 `am-lyrics-subline-fade-in` 透明度动画，打开且内容非空时对翻译和罗马音各自执行 180ms 渐入；关闭仍使用 `display: none`，不保留空高度。
 
 ## 已验证
-- **歌词句间距复验（2026-12-12 08:59，未构建 exe）**：`pnpm build`（`tsc && vite build`）通过；本轮仅增加句行容器上下 `padding-block: 0.44em`，翻译/罗马音的 `0.45em/0.3em` 内部间距保持不变，未改液态玻璃或其它布局。
+- **歌词句间距与渐入复验（2026-12-12 09:08，浏览器开发预览 `?preview=1`，1440×900，未构建 exe）**：`pnpm build`（`tsc && vite build`）通过；实际计算样式确认句行上下 `16.8px`（30px 字号下的 `0.56em`），有翻译句的底部 `2.4px`（`0.08em`），翻译内部间距 `6.75px`（`0.45em`），`am-lyrics-subline-fade-in` 已生效；罗马音使用同一选择器规则。未改液态玻璃。
+- **上轮歌词句间距复验（2026-12-12 08:59，未构建 exe）**：`pnpm build`（`tsc && vite build`）通过；当时句行容器上下为 `padding-block: 0.44em`，翻译/罗马音的 `0.45em/0.3em` 内部间距保持不变，未改液态玻璃或其它布局；随后本轮已按新要求调整为 `0.56em`。
 - **本轮三项改动复验（2026-12-12 08:28，浏览器开发预览 `?preview=1`，1440×900，未构建 exe）**：
   - `pnpm build`（`tsc && vite build`）与 `cargo check --manifest-path src-tauri/Cargo.toml` 通过；`cargo test --lib` 13 项通过、4 项 ignored（含 `loads_legacy_settings_with_dynamic_bg_defaults` 兼容路径）。
   - 播放栏：Dock 内容层实测 72px、中央胶囊 58px（原 80/64），胶囊背景仍为全透明；暗色下 Dock 发丝线计算样式已用 `rgba(0,0,0,0.3)`（原 0.42），亮色变量 `0.045`，`.lg-body-glass` 的 `blur(3px) saturate(1.55) url(#...)` 未变（液态玻璃保持）。

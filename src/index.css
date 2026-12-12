@@ -813,7 +813,22 @@ dialog.am-dialog::backdrop {
 }
 
 .am-amll-lyrics [data-amll-role="line-wrapper"] {
-  padding-block: 0.44em;
+  padding-block: 0.56em;
+}
+
+/* With a visible subline, keep the gap after the whole sentence near 80% of
+   the original total gap: 0.08em (current bottom) + 0.56em (next top). */
+.am-lyrics-mask[data-show-translation="true"]
+  .am-amll-lyrics
+  [data-amll-role="line-wrapper"]:has(
+    [data-amll-role="translation"]:not(:empty)
+  ),
+.am-lyrics-mask[data-show-romaji="true"]
+  .am-amll-lyrics
+  [data-amll-role="line-wrapper"]:has(
+    [data-amll-role="romanization"]:not(:empty)
+  ) {
+  padding-bottom: 0.08em;
 }
 
 .am-amll-lyrics [data-amll-role="translation"] {
@@ -842,6 +857,22 @@ dialog.am-dialog::backdrop {
 
 .am-lyrics-mask[data-show-romaji="false"] [data-amll-role="romanization"] {
   display: none !important;
+}
+
+@keyframes am-lyrics-subline-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.am-lyrics-mask[data-show-translation="true"]
+  [data-amll-role="translation"]:not(:empty),
+.am-lyrics-mask[data-show-romaji="true"]
+  [data-amll-role="romanization"]:not(:empty) {
+  animation: am-lyrics-subline-fade-in 180ms var(--ease-apple) both;
 }
 
 .am-lyric-line {
