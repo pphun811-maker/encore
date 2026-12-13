@@ -25,9 +25,15 @@ interface LiquidGlassProps extends HTMLAttributes<HTMLDivElement> {
   /** Disable refraction and use solid high-contrast tint */
   reducedTransparency?: boolean;
   /**
-   * Drop the liquid glass *material* (specular rim highlight, Fresnel edge, sheen) and keep only
-   * transparency, refraction and blur. Independent from `reducedTransparency`: this never touches
-   * the blur, the displacement map or the filter graph, so it can be toggled in place.
+   * Low-cost mode: the whole liquid *material* goes away — refraction (no SVG graph is built at
+   * all), specular rim, Fresnel edge, sheen. Only transparency and a plain compositor
+   * `backdrop-filter` blur remain, i.e. the same rendering path Tier-2 panels use.
+   * It also switches to the preset's `gaussianFilter`, a deliberately shorter blur than the normal
+   * frosted value: the pasted-overlook of a plain blur reads as much denser than the same radius
+   * under refraction, and a shorter radius is cheaper to raster for exactly the mode that exists to
+   * cut cost.
+   * Independent from `reducedTransparency` (which drops the blur too): here the blur stays, so the
+   * panel still reads as glass, it just stops paying for a displacement map per frame.
    */
   gaussianGlass?: boolean;
   /**
@@ -50,6 +56,13 @@ interface VariantPreset {
   radius: number;
   backdropPrefix: string;
   frostedFilter: string;
+  /**
+   * Backdrop blur for the performance mode (`gaussianGlass`). Shorter than `frostedFilter` on
+   * purpose: without edge refraction the surface no longer gives the eye a sharp rim to read
+   * against, so the same radius looks noticeably mushier, and a plain blur has no `blur(3px)` lens
+   * prefix to sit behind — it is the only thing left between the panel and the page.
+   */
+  gaussianFilter: string;
   fallback: string;
   optics: Required<
     Pick<
@@ -82,6 +95,7 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
     radius: 20,
     backdropPrefix: "",
     frostedFilter: "blur(22px) saturate(185%)",
+    gaussianFilter: "blur(14px) saturate(180%)",
     fallback: "blur(22px) saturate(185%)",
     optics: {
       refraction: 20,
@@ -101,6 +115,7 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
     radius: 24,
     backdropPrefix: "blur(3px) saturate(1.55)",
     frostedFilter: "blur(18px) saturate(185%)",
+    gaussianFilter: "blur(10px) saturate(175%)",
     fallback: "blur(18px) saturate(185%)",
     optics: {
       refraction: 22,
@@ -120,6 +135,7 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
     radius: 999,
     backdropPrefix: "blur(1.5px) saturate(1.45)",
     frostedFilter: "blur(14px) saturate(180%)",
+    gaussianFilter: "blur(8px) saturate(175%)",
     fallback: "blur(14px) saturate(180%)",
     optics: {
       refraction: 18,
@@ -139,6 +155,7 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
     radius: 20,
     backdropPrefix: "",
     frostedFilter: "blur(28px) saturate(190%)",
+    gaussianFilter: "blur(16px) saturate(180%)",
     fallback: "blur(28px) saturate(190%)",
     optics: {
       refraction: 20,
@@ -158,6 +175,7 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
     radius: 16,
     backdropPrefix: "blur(10px) saturate(1.65)",
     frostedFilter: "blur(18px) saturate(185%)",
+    gaussianFilter: "blur(10px) saturate(175%)",
     fallback: "blur(18px) saturate(185%)",
     optics: {
       refraction: 16,
@@ -190,8 +208,22 @@ export function LiquidGlass({
   const preset = VARIANT_PRESETS[variant];
   const targetRadius = radius ?? preset.radius;
   const useSvgRefraction = preset.tier === "refract";
+  // Gaussian-glass mode is the low-cost path: it must not build the SVG graph at all. Previously it
+  // still ran the full feImage + feDisplacementMap pass and only dropped the specular rim inside the
+  // filter, which is why turning it on saved nothing — the displacement map is the expensive part,
+  // not the rim. Keeping `activeSvg` false lands it on the same plain `backdrop-filter` branch that
+  // Tier-2 panels already use, so no filter graph, no map decode, no per-resize flush.
   const activeSvg =
-    useSvgRefraction && !reducedTransparency && !suspendRefraction;
+    useSvgRefraction &&
+    !reducedTransparency &&
+    !suspendRefraction &&
+    !gaussianGlass;
+
+  // The performance mode swaps in the shorter `gaussianFilter`: with no refracting edge, the normal
+  // frosted radius over a plain blur reads far denser than the same radius under the lens.
+  const frostedFilter = gaussianGlass
+    ? preset.gaussianFilter
+    : preset.frostedFilter;
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const glassLayerRef = useRef<HTMLSpanElement | null>(null);
@@ -223,8 +255,6 @@ export function LiquidGlass({
   targetRadiusRef.current = targetRadius;
   const mergedOpticsRef = useRef<GlassOptics>(mergedOptics());
   mergedOpticsRef.current = mergedOptics();
-  const gaussianGlassRef = useRef(gaussianGlass);
-  gaussianGlassRef.current = gaussianGlass;
 
   // Lifecycle: the refraction controller is only created / destroyed when the tier itself changes.
   // Radius and optics changes are applied in place by the incremental effect below, so tweaking a
@@ -273,11 +303,8 @@ export function LiquidGlass({
         glassLayer.style.backdropFilter = "none";
         glassLayer.style.setProperty("-webkit-backdrop-filter", "none");
       } else {
-        glassLayer.style.backdropFilter = preset.frostedFilter;
-        glassLayer.style.setProperty(
-          "-webkit-backdrop-filter",
-          preset.frostedFilter,
-        );
+        glassLayer.style.backdropFilter = frostedFilter;
+        glassLayer.style.setProperty("-webkit-backdrop-filter", frostedFilter);
       }
       syncRef.current = null;
       return () => {
@@ -302,7 +329,6 @@ export function LiquidGlass({
       observeResize: false,
       backdropPrefix: preset.backdropPrefix,
       fallback: preset.fallback,
-      material: gaussianGlassRef.current ? false : true,
     });
     syncRef.current = syncGeometry;
 
@@ -327,7 +353,7 @@ export function LiquidGlass({
   }, [
     activeSvg,
     reducedTransparency,
-    preset.frostedFilter,
+    frostedFilter,
     preset.fallback,
     preset.backdropPrefix,
     selfClipped,
@@ -341,17 +367,10 @@ export function LiquidGlass({
       ...mergedOpticsRef.current,
       backdropPrefix: preset.backdropPrefix,
       fallback: preset.fallback,
-      material: gaussianGlass ? false : true,
     });
     syncRef.current?.(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    targetRadius,
-    opticsKey,
-    preset.backdropPrefix,
-    preset.fallback,
-    gaussianGlass,
-  ]);
+  }, [targetRadius, opticsKey, preset.backdropPrefix, preset.fallback]);
 
   // Re-verify geometry after hidden round trips (minimize, tray, immersive cover) and on window
   // resize: the element can come back at a new size without the observer ever seeing it.

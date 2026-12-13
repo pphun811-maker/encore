@@ -237,7 +237,10 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab.id)}
-                  className="relative pb-3 text-[15px] transition-colors duration-150 cursor-pointer flex items-start gap-1"
+                  // `items-baseline` would ride the count up onto the label's cap line (it is a
+                  // 11px run in a 15px line box); centring it keeps the number on the label's
+                  // optical middle instead of hanging off its top-right corner.
+                  className="relative pb-3 text-[15px] transition-colors duration-150 cursor-pointer flex items-center gap-1"
                   style={{
                     color: active
                       ? "var(--text-primary)"
@@ -248,7 +251,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   <span>{tab.label}</span>
                   {tab.count !== undefined && tab.count > 0 && (
                     <span
-                      className="text-[11px] font-medium tabular-nums leading-none mt-0.5"
+                      className="text-[11px] font-medium tabular-nums leading-none"
                       style={{ color: "var(--text-tertiary)" }}
                     >
                       {tab.count}

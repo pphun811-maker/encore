@@ -37,6 +37,14 @@ export const MOTION_EASE = {
  */
 export const MOTION_EXIT_BUFFER_MS = 20;
 
+/**
+ * The one enter/exit used by every floating liquid-glass capsule — the TitleBar context pill
+ * (page / playlist name) and the bottom toast + confirm slot. Mirrors `.am-glass-fade` in
+ * `index.css` (`transform` + per-layer `opacity`, `--dur-quick`); pass it to
+ * `useAnimatedPresence` so the node outlives the exit transition.
+ */
+export const GLASS_FADE_MS = MOTION_MS.quick;
+
 export function prefersReducedMotion(): boolean {
   return (
     typeof window !== "undefined" &&

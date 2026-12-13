@@ -246,7 +246,7 @@ export function TrackContextMenu() {
       className={primaryItemClass}
     >
       <ListPlus className="w-4 h-4 shrink-0" />
-      <span>下一首播放</span>
+      <span>下一首</span>
     </button>,
   );
 
@@ -306,7 +306,7 @@ export function TrackContextMenu() {
           <span className="truncate">
             {clickableArtists.length > 1
               ? `艺人：${artist.name}`
-              : `查看艺人：${artist.name}`}
+              : `艺人：${artist.name}`}
           </span>
         </button>,
       );
@@ -324,7 +324,7 @@ export function TrackContextMenu() {
           className={itemClass}
         >
           <Disc3 className="w-4 h-4 shrink-0" />
-          <span className="truncate">查看专辑：{track.album.name}</span>
+          <span className="truncate">专辑：{track.album.name}</span>
         </button>,
       );
     }
@@ -359,7 +359,7 @@ export function TrackContextMenu() {
         style={{ color: "var(--accent)" }}
       >
         <Trash2 className="w-4 h-4 shrink-0" />
-        <span>从待播清单移除</span>
+        <span>从待播列表移除</span>
       </button>,
     );
   }

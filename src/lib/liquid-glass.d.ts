@@ -25,8 +25,10 @@ export interface GlassOptions extends GlassOptics {
   /** Optional native GPU CSS backdrop-filter prefix before url(#...) in Chromium */
   backdropPrefix?: string;
   /**
-   * Keep the refraction but drop the specular rim material (gaussian-glass mode). Applied as an
-   * attribute change on the existing filter graph: no rebuild and no displacement map regeneration.
+   * Keep the refraction but drop the specular rim material. Applied as an attribute change on the
+   * existing filter graph: no rebuild and no displacement map regeneration.
+   * Currently unused by the app: gaussian-glass mode skips the filter graph entirely instead
+   * (`activeSvg` false), so it never reaches this option.
    */
   material?: boolean;
   /**

@@ -2,7 +2,9 @@ import { useEffect, useState, type WheelEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ChevronLeft, ChevronRight, Copy, Minus, Square, X } from "lucide-react";
 import { resizeCover } from "../lib/format";
+import { GLASS_FADE_MS } from "../lib/motion";
 import { isTauriRuntime } from "../lib/tauri";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useUiStore } from "../store/useUiStore";
 import { AmPlayIcon } from "./AppleMusicIcons";
 import { LiquidGlass } from "./LiquidGlass";
@@ -34,6 +36,12 @@ export function TitleBar({
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < history.length - 1;
 
+  // The context pill is scroll-revealed, so it crosses its threshold many times per session.
+  // `.am-glass-fade` + the presence machine give it the same enter/exit the bottom capsule uses.
+  const hasRichContext = Boolean(pageHeader?.title);
+  const showPill = hasRichContext ? heroScrolled : Boolean(scrolled && title);
+  const pillPresence = useAnimatedPresence(showPill, GLASS_FADE_MS);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const win = getCurrentWindow();
@@ -64,8 +72,12 @@ export function TitleBar({
   return (
     <header
       onWheel={onHeaderWheel}
-      className={`absolute top-0 right-0 h-[56px] z-30 pointer-events-none select-none flex items-center justify-between pr-3 transition-[left] ${
-        sidebarCollapsed ? "pl-[134px]" : "pl-4"
+      // The pills are top-aligned on the same 8px inset the sidebar uses (8px border inset
+      // everywhere, 20px sidebar radius -> 28px concentric). Centring the 34px pills in the
+      // 56px strip put them at 11px, i.e. 3px lower than the sidebar's own edge - visible as
+      // soon as the sidebar collapses into a pill and the two sit side by side.
+      className={`absolute top-0 right-0 h-[56px] z-30 pointer-events-none select-none flex items-start justify-between pt-2 pr-2 transition-[left] ${
+        sidebarCollapsed ? "pl-[136px]" : "pl-4"
       }`}
       style={{
         left: sidebarCollapsed ? 0 : 264,
@@ -124,22 +136,28 @@ export function TitleBar({
 
       {/* Center: Scroll-revealed Liquid Glass Context Pill (truly centered regardless of asymmetric side pills) */}
       {(() => {
-        const hasRichContext = Boolean(pageHeader?.title);
-        const showPill = hasRichContext ? heroScrolled : Boolean(scrolled && title);
-        if (!showPill) return null;
+        if (!pillPresence.mounted) return null;
         const pillTitle = pageHeader?.title || title || "";
         const pillCover = pageHeader?.coverUrl
           ? resizeCover(pageHeader.coverUrl, 64)
           : "";
         return (
           <div
-            className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 ${
+            className={`absolute left-1/2 top-2 -translate-x-1/2 z-10 ${
               sidebarCollapsed
                 ? "max-w-[min(360px,calc(100%-432px))]"
                 : "max-w-[min(360px,calc(100%-264px))]"
-            } ${pageHeader?.onPlay ? "pointer-events-auto" : "pointer-events-none"}`}
+            } ${
+              pillPresence.visible && pageHeader?.onPlay
+                ? "pointer-events-auto"
+                : "pointer-events-none"
+            }`}
           >
-            <div className="am-glass-menu-pop">
+            <div
+              className={`am-glass-fade ${
+                pillPresence.visible ? "is-shown" : ""
+              }`}
+            >
               <LiquidGlass
                 variant="pill"
                 radius={999}

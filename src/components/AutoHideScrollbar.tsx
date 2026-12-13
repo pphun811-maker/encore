@@ -6,7 +6,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
-import type { LyricPlayerRef } from "@applemusic-like-lyrics/react";
 
 type ScrollbarTone = "app" | "overlay";
 
@@ -72,7 +71,9 @@ function ScrollbarRail({
           className="am-auto-scrollbar-thumb"
           style={{
             height: `${thumbHeight}px`,
-            transform: `translate3d(-50%, ${thumbTop}px, 0)`,
+            // Right-anchored in CSS (the rail widens leftwards on hover), so no
+            // horizontal offset here — only the scroll position.
+            transform: `translate3d(0, ${thumbTop}px, 0)`,
           }}
         />
       )}
@@ -238,7 +239,9 @@ export function NativeAutoHideScrollbar({
       show(1050);
       scheduleUpdate();
     };
-    const onWheel = () => show(950);
+    const onWheel = () => {
+      show(950);
+    };
 
     element.addEventListener("scroll", onScroll, { passive: true });
     element.addEventListener("wheel", onWheel, { passive: true });
@@ -335,225 +338,6 @@ export function NativeAutoHideScrollbar({
       railRef={railRef}
       className={className}
       tone={tone}
-      ariaLabel={ariaLabel}
-      visible={reveal.visible && thumb.height > 0}
-      dragging={reveal.dragging}
-      thumbTop={thumb.top}
-      thumbHeight={thumb.height}
-      progress={thumb.progress}
-      onPointerEnter={hold}
-      onPointerLeave={release}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerEnd}
-      onPointerCancel={handlePointerEnd}
-    />
-  );
-}
-
-interface AmllScrollEngine {
-  offset: number;
-  minOffset: number;
-  maxOffset: number;
-}
-
-interface AmllScrollPlayer {
-  scrollEngine?: AmllScrollEngine;
-  size?: [number, number];
-  getElement?: () => HTMLElement;
-}
-
-interface LyricAutoHideScrollbarProps {
-  lyricPlayerRef: RefObject<LyricPlayerRef | null>;
-  className?: string;
-  ariaLabel?: string;
-}
-
-export function LyricAutoHideScrollbar({
-  lyricPlayerRef,
-  className,
-  ariaLabel = "歌词滚动条",
-}: LyricAutoHideScrollbarProps) {
-  const railRef = useRef<HTMLDivElement | null>(null);
-  const geometryRef = useRef({
-    min: 0,
-    range: 0,
-    thumbHeight: 0,
-    maxTop: 0,
-  });
-  const thumbPositionRef = useRef({ top: 0, height: 0 });
-  const dragOffsetRef = useRef(0);
-  const [thumb, setThumb] = useState({
-    top: 0,
-    height: 0,
-    progress: 0,
-  });
-
-  const reveal = useScrollbarReveal();
-  const { show, hold, release, beginDrag, endDrag, draggingRef } = reveal;
-
-  const getInternalPlayer = useCallback((): AmllScrollPlayer | undefined => {
-    return lyricPlayerRef.current?.lyricPlayer as
-      | AmllScrollPlayer
-      | undefined;
-  }, [lyricPlayerRef]);
-
-  const update = useCallback(() => {
-    const player = getInternalPlayer();
-    const engine = player?.scrollEngine;
-    const rail = railRef.current;
-    if (!player || !engine || !rail) return;
-
-    const trackHeight = rail.clientHeight;
-    const min = Math.min(engine.minOffset, engine.maxOffset);
-    const max = Math.max(engine.minOffset, engine.maxOffset);
-    const range = Math.max(0, max - min);
-    const viewport = Math.max(1, player.size?.[1] ?? trackHeight);
-    const ratio =
-      range > 1 ? Math.min(1, viewport / (viewport + range)) : 1;
-    const thumbHeight =
-      range > 1 && trackHeight > 0
-        ? Math.max(36, Math.min(trackHeight, trackHeight * ratio))
-        : 0;
-    const maxTop = Math.max(0, trackHeight - thumbHeight);
-    const progress =
-      range > 0
-        ? Math.min(1, Math.max(0, (engine.offset - min) / range))
-        : 0;
-    const top = maxTop * progress;
-    const nextThumb = {
-      top: Math.round(top * 10) / 10,
-      height: Math.round(thumbHeight * 10) / 10,
-      progress,
-    };
-
-    geometryRef.current = { min, range, thumbHeight, maxTop };
-    thumbPositionRef.current = { top, height: thumbHeight };
-    setThumb((previous) =>
-      previous.top === nextThumb.top &&
-      previous.height === nextThumb.height &&
-      previous.progress === nextThumb.progress
-        ? previous
-        : nextThumb,
-    );
-  }, [getInternalPlayer]);
-
-  useEffect(() => {
-    const wrapper = lyricPlayerRef.current?.wrapperEl;
-    if (!wrapper) return;
-
-    const onWheel = () => show(1050);
-    wrapper.addEventListener("wheel", onWheel, { passive: true });
-    update();
-    return () => wrapper.removeEventListener("wheel", onWheel);
-  }, [lyricPlayerRef, show, update]);
-
-  useEffect(() => {
-    const rail = railRef.current;
-    if (!rail) return;
-    const onWheel = (event: WheelEvent) => {
-      const player = getInternalPlayer();
-      const element = player?.getElement?.();
-      if (!player || !element) return;
-      event.preventDefault();
-      const unit =
-        event.deltaMode === 1
-          ? 16
-          : event.deltaMode === 2
-            ? (player.size?.[1] ?? rail.clientHeight)
-            : 1;
-      element.dispatchEvent(
-        new WheelEvent("wheel", {
-          deltaY: event.deltaY * unit,
-          deltaMode: 0,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      show(1050);
-    };
-    rail.addEventListener("wheel", onWheel, { passive: false });
-    return () => rail.removeEventListener("wheel", onWheel);
-  }, [getInternalPlayer, show]);
-
-  useEffect(() => {
-    if (!reveal.visible) return;
-    let rafId = 0;
-    const tick = () => {
-      update();
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [reveal.visible, update]);
-
-  const applyPointer = (clientY: number) => {
-    const player = getInternalPlayer();
-    const engine = player?.scrollEngine;
-    const rail = railRef.current;
-    if (!player || !engine || !rail) return;
-
-    const geometry = geometryRef.current;
-    const rect = rail.getBoundingClientRect();
-    const top = Math.min(
-      geometry.maxTop,
-      Math.max(0, clientY - rect.top - dragOffsetRef.current),
-    );
-    const progress = geometry.maxTop > 0 ? top / geometry.maxTop : 0;
-    const target = geometry.min + progress * geometry.range;
-    const delta = target - engine.offset;
-    if (Math.abs(delta) < 0.5) return;
-
-    const element = player.getElement?.();
-    element?.dispatchEvent(
-      new WheelEvent("wheel", {
-        deltaY: delta,
-        deltaMode: 0,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    update();
-  };
-
-  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const rail = railRef.current;
-    const geometry = geometryRef.current;
-    if (!rail || geometry.range <= 1 || geometry.thumbHeight <= 0) return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    const target = event.target as HTMLElement;
-    const onThumb = Boolean(target.closest(".am-auto-scrollbar-thumb"));
-    dragOffsetRef.current = onThumb
-      ? event.clientY -
-        rail.getBoundingClientRect().top -
-        thumbPositionRef.current.top
-      : geometry.thumbHeight / 2;
-    rail.setPointerCapture(event.pointerId);
-    beginDrag();
-    applyPointer(event.clientY);
-  };
-
-  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!draggingRef.current) return;
-    applyPointer(event.clientY);
-  };
-
-  const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!draggingRef.current) return;
-    const rail = railRef.current;
-    if (rail?.hasPointerCapture(event.pointerId)) {
-      rail.releasePointerCapture(event.pointerId);
-    }
-    endDrag();
-  };
-
-  return (
-    <ScrollbarRail
-      railRef={railRef}
-      className={className}
-      tone="overlay"
       ariaLabel={ariaLabel}
       visible={reveal.visible && thumb.height > 0}
       dragging={reveal.dragging}

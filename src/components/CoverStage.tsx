@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useId,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -33,28 +32,6 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * Generates an Apple continuous-curvature Squircle SVG path in normalized [0, 1] objectBoundingBox coords.
- * Matches iOS/macOS cornerSmoothing ≈ 0.7 without requiring an external runtime dependency.
- */
-function buildSquircleNormalizedPath(radiusRatio: number): string {
-  const r = clamp(radiusRatio, 0.02, 0.28);
-  const c = r * 1.528; // Apple continuous-corner bezier handle extension
-  const h = r * 0.48;
-  return [
-    `M ${c} 0`,
-    `L ${1 - c} 0`,
-    `C ${1 - h} 0, 1 ${h}, 1 ${c}`,
-    `L 1 ${1 - c}`,
-    `C 1 ${1 - h}, ${1 - h} 1, ${1 - c} 1`,
-    `L ${c} 1`,
-    `C ${h} 1, 0 ${1 - h}, 0 ${1 - c}`,
-    `L 0 ${c}`,
-    `C 0 ${h}, ${h} 0, ${c} 0`,
-    "Z",
-  ].join(" ");
-}
-
-/**
  * 1:1 port of AMLL `react-full/Cover` 3D artwork stage:
  * - Continuous-curvature Squircle corners + 1px specular hairline
  * - Full-size paused cover with a slight 1.02 hover lift while playing
@@ -75,7 +52,6 @@ export function CoverStage({
   onNext,
   onTogglePlay,
 }: CoverStageProps) {
-  const clipId = useId().replace(/:/g, "");
   const frameRef = useRef<HTMLDivElement | null>(null);
   const assemblyRef = useRef<HTMLDivElement | null>(null);
   const mainCoverRef = useRef<HTMLDivElement | null>(null);
@@ -334,8 +310,18 @@ export function CoverStage({
   const prevSrc = previousCoverUrl ? resizeCover(previousCoverUrl, 360) : "";
   const nextSrc = nextCoverUrl ? resizeCover(nextCoverUrl, 360) : "";
   const haloSrc = coverUrl ? resizeCover(coverUrl, 64) : "";
-  const cornerRatio = clamp(Math.max(0.048, 16 / Math.max(frameWidth, 240)), 0.042, 0.068);
-  const squirclePath = buildSquircleNormalizedPath(cornerRatio);
+  // Continuous curvature reads much tighter than a circular arc at the same radius — the corner
+  // flattens out and the curve only starts to bite later — so the number has to sit well above the
+  // plain `rounded-[16px]` it replaced, and a bump of a few px is barely visible at all.
+  // Keep the width-proportional base and the 28px floor together: below ~280px the cover stops
+  // shrinking, and a fixed ratio alone would let the corner collapse with it. This ratio is the
+  // single knob for how round the artwork is — every layer derives from it.
+  const cornerRatio = clamp(Math.max(0.1, 28 / Math.max(frameWidth, 240)), 0.09, 0.13);
+  // `corner-shape: squircle` (the `.am-squircle` utility) draws the continuous
+  // curvature itself, so there is no path to generate any more — only the radius,
+  // in pixels. Every layer below reads this one number, which is what keeps the
+  // artwork, its specular rim and the shadow on literally the same geometry.
+  const cornerRadius = Math.round(frameWidth * cornerRatio);
 
   const showPrevPeek = side === "previous" && Boolean(prevSrc);
   const showNextPeek = side === "next" && Boolean(nextSrc);
@@ -348,20 +334,6 @@ export function CoverStage({
       onPointerLeave={resetPointer}
       className={`relative select-none ${sizeClass}`}
     >
-      {/* Normalized objectBoundingBox Squircle clip-path */}
-      <svg
-        width="0"
-        height="0"
-        aria-hidden="true"
-        className="absolute pointer-events-none"
-      >
-        <defs>
-          <clipPath id={clipId} clipPathUnits="objectBoundingBox">
-            <path d={squirclePath} shapeRendering="geometricPrecision" />
-          </clipPath>
-        </defs>
-      </svg>
-
       {/* Breathing colored ambient cover halo behind assembly */}
       {haloSrc && (
         <img
@@ -369,8 +341,9 @@ export function CoverStage({
           src={haloSrc}
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover rounded-[22px] blur-3xl pointer-events-none transition-[transform,opacity]"
+          className="am-squircle absolute inset-0 w-full h-full object-cover blur-3xl pointer-events-none transition-[transform,opacity]"
           style={{
+            borderRadius: `${cornerRadius}px`,
             transform: isPlaying
               ? "translateY(18px) scale(0.96)"
               : "translateY(8px) scale(0.76)",
@@ -391,10 +364,10 @@ export function CoverStage({
         {prevSrc && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity]"
+            className="am-squircle absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity]"
             style={{
               backgroundImage: `url(${prevSrc})`,
-              clipPath: `url(#${clipId})`,
+              borderRadius: `${cornerRadius}px`,
               transformOrigin: "center right",
               opacity: showPrevPeek ? 0.92 : 0,
               transform: showPrevPeek
@@ -410,10 +383,10 @@ export function CoverStage({
         {nextSrc && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity]"
+            className="am-squircle absolute inset-0 z-[1] bg-black bg-cover bg-center pointer-events-none shadow-[0_14px_34px_rgba(0,0,0,0.38)] transition-[transform,opacity]"
             style={{
               backgroundImage: `url(${nextSrc})`,
-              clipPath: `url(#${clipId})`,
+              borderRadius: `${cornerRadius}px`,
               transformOrigin: "center left",
               opacity: showNextPeek ? 0.92 : 0,
               transform: showNextPeek
@@ -434,9 +407,9 @@ export function CoverStage({
           {/* Stationary Shadow Layer (decoupled from 3D swap to avoid Retina contentsScale bugs) */}
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-0 pointer-events-none transition-shadow duration-500"
+            className="am-squircle absolute inset-0 z-0 pointer-events-none transition-shadow duration-500"
             style={{
-              borderRadius: `${Math.round(frameWidth * cornerRatio * 1.15)}px`,
+              borderRadius: `${Math.round(cornerRadius * 1.15)}px`,
               boxShadow: isPlaying
                 ? "0 34px 76px -16px rgba(0,0,0,0.72)"
                 : "0 16px 36px -12px rgba(0,0,0,0.48)",
@@ -453,10 +426,10 @@ export function CoverStage({
               }`}
             >
               <div
-                className="w-full h-full bg-black bg-cover bg-center"
+                className="am-squircle w-full h-full bg-black bg-cover bg-center"
                 style={{
                   backgroundImage: `url(${swapState.exiting.src})`,
-                  clipPath: `url(#${clipId})`,
+                  borderRadius: `${cornerRadius}px`,
                 }}
               />
             </div>
@@ -474,8 +447,8 @@ export function CoverStage({
             }`}
           >
             <div
-              className="relative w-full h-full overflow-hidden bg-black/50"
-              style={{ clipPath: `url(#${clipId})` }}
+              className="am-squircle relative w-full h-full overflow-hidden bg-black/50"
+              style={{ borderRadius: `${cornerRadius}px` }}
             >
               {swapState.current.src && (
                 <img
@@ -485,22 +458,20 @@ export function CoverStage({
                   draggable={false}
                 />
               )}
-              {/* Squircle-matched specular hairline (avoids circular border-radius conflict with squircle clip) */}
-              <svg
+              {/* Specular hairline. It used to be an SVG stroke drawn along the same
+                  spline that clipped this box, i.e. a second rasterisation of one
+                  curve: where the two antialiased edges drifted apart — always at
+                  the corners, where curvature peaks — the seam showed the backdrop
+                  through. An inset ring on the very same `border-radius` +
+                  `corner-shape` can't drift: it is one shape with one rasteriser. */}
+              <div
                 aria-hidden="true"
-                viewBox="0 0 1 1"
-                preserveAspectRatio="none"
-                className="pointer-events-none absolute inset-0 w-full h-full z-[2]"
-              >
-                <path
-                  d={squirclePath}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.16)"
-                  strokeWidth="1.5"
-                  vectorEffect="non-scaling-stroke"
-                  shapeRendering="geometricPrecision"
-                />
-              </svg>
+                className="am-squircle pointer-events-none absolute inset-0 z-[2]"
+                style={{
+                  borderRadius: `${cornerRadius}px`,
+                  boxShadow: "inset 0 0 0 0.75px rgba(255,255,255,0.16)",
+                }}
+              />
             </div>
           </div>
         </div>

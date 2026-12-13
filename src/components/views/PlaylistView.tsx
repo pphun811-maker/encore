@@ -22,11 +22,28 @@ interface PlaylistViewProps {
   playlistId: number;
 }
 
+/* The hero carries two independent masks: the left fade on the wrapper, the bottom
+ * fade on the image itself. Nested masks multiply, so the bottom fade is painted
+ * exactly once no matter what the sidebar does. Collapsing only narrows the left
+ * fade to zero and leaves the bottom ramp byte-identical.
+ *
+ * The previous version stacked two copies of the artwork instead (a "left + bottom"
+ * base and a "bottom only" overlay cross-fading on top of it). Where the base is
+ * translucent — the whole bottom band — the overlay's copy showed through it, so the
+ * composited ramp became `1 - (1 - a)^2` instead of `a`: the fade got visibly
+ * shorter and lighter as soon as the sidebar collapsed. Two masks on two different
+ * boxes can't do that, and they need no second <img> either.
+ *
+ * The left fade is a value pair rather than a mask switch so the two states can
+ * interpolate: same stop count, every stop at 0% means "no fade at all". */
 const HERO_LEFT_FADE_MASK =
   "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.3%, rgba(0,0,0,0.104) 0.6%, rgba(0,0,0,0.216) 0.9%, rgba(0,0,0,0.352) 1.2%, rgba(0,0,0,0.5) 1.5%, rgba(0,0,0,0.648) 1.8%, rgba(0,0,0,0.784) 2.1%, rgba(0,0,0,0.896) 2.4%, rgba(0,0,0,0.972) 2.7%, black 3%)";
+const HERO_LEFT_FADE_NONE =
+  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0%, rgba(0,0,0,0.104) 0%, rgba(0,0,0,0.216) 0%, rgba(0,0,0,0.352) 0%, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.648) 0%, rgba(0,0,0,0.784) 0%, rgba(0,0,0,0.896) 0%, rgba(0,0,0,0.972) 0%, black 0%)";
 const HERO_BOTTOM_FADE_MASK =
   "linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,0.972) 73%, rgba(0,0,0,0.896) 76%, rgba(0,0,0,0.784) 79%, rgba(0,0,0,0.648) 82%, rgba(0,0,0,0.5) 85%, rgba(0,0,0,0.352) 88%, rgba(0,0,0,0.216) 91%, rgba(0,0,0,0.104) 94%, rgba(0,0,0,0.028) 97%, transparent 100%)";
-const HERO_FULL_MASK = `${HERO_LEFT_FADE_MASK}, ${HERO_BOTTOM_FADE_MASK}`;
+const HERO_LEFT_FADE_TRANSITION =
+  "mask-image var(--dur-base) var(--ease-standard)";
 
 function PlaylistSkeleton() {
   return (
@@ -74,6 +91,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       setLoading(false);
       return;
     }
+
     let cancelled = false;
     setLoading(true);
     setError("");
@@ -244,35 +262,24 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     <div className="pb-6">
       {isFullBleedHero ? (
         <div className="relative overflow-hidden -mt-[58px] h-[570px]">
-          <div className="absolute inset-0" aria-hidden="true">
-            {/* Base layer keeps the left fade. A bottom-only layer sits above it
-                and fades in to cover that left fade when the sidebar collapses.
-                Both images are promoted to their own layer via translateZ so the
-                cross-fade only composites: a masked full-width image animating
-                opacity would otherwise re-rasterize its mask every frame. */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0"
+            style={{
+              maskImage: sidebarCollapsed ? HERO_LEFT_FADE_NONE : HERO_LEFT_FADE_MASK,
+              WebkitMaskImage: sidebarCollapsed ? HERO_LEFT_FADE_NONE : HERO_LEFT_FADE_MASK,
+              transition: HERO_LEFT_FADE_TRANSITION,
+              transform: "translateZ(0)",
+            }}
+          >
             <img
               src={cover}
               alt=""
               className="w-full h-full object-cover"
               style={{
-                maskImage: HERO_FULL_MASK,
-                maskComposite: "intersect",
-                WebkitMaskImage: HERO_FULL_MASK,
-                WebkitMaskComposite: "source-in",
-                transform: "translateZ(0)",
-              }}
-            />
-            <img
-              src={cover}
-              alt=""
-              className="absolute inset-0 w-full h-full object-cover transition-opacity"
-              style={{
                 maskImage: HERO_BOTTOM_FADE_MASK,
                 WebkitMaskImage: HERO_BOTTOM_FADE_MASK,
-                opacity: sidebarCollapsed ? 1 : 0,
                 transform: "translateZ(0)",
-                transitionDuration: "var(--dur-base)",
-                transitionTimingFunction: "var(--ease-standard)",
               }}
             />
           </div>

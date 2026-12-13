@@ -130,6 +130,11 @@ export function PlayerBar() {
 
   const localTrack = isLocalTrack(track);
   const liked = track && !localTrack ? likedIds.has(track.id) : false;
+  // The marquee needs a string for its reset key; it is built from the same names
+  // `<ArtistLinks>` renders, so the key changes exactly when the visible text does.
+  const artistLabel = track
+    ? track.artists.map((a) => a.name).join(" / ") || "未知艺人"
+    : "";
 
   const handleToggleLike = () => {
     if (!track || localTrack) return;
@@ -157,7 +162,7 @@ export function PlayerBar() {
   };
 
   return (
-    <footer className="absolute bottom-2 left-1/2 -translate-x-1/2 w-[min(calc(100%-32px),960px)] z-30 select-none">
+    <footer className="absolute bottom-2 left-1/2 -translate-x-1/2 w-[min(calc(100%-16px),960px)] z-30 select-none">
       <LiquidGlass
         variant="dock"
         radius={24}
@@ -310,13 +315,24 @@ export function PlayerBar() {
                 </button>
 
                 <div className="flex-1 min-w-0 flex flex-col justify-center pr-0.5">
-                  {/* Top Info Row: Marquee Title & Artist + Inline Audio Quality Popover + Heart + More */}
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div className="min-w-0 flex-1">
+                  {/* Top Info Row: title and artist sit side by side on one line and the
+                      audio-quality badge lands directly to the right of the artist.
+                      The pair is a two-track grid, not a 50/50 split: the artist takes
+                      exactly the width of its own name (capped at half the text area) and
+                      the title fills everything left over, so a short name leaves no gap
+                      between the title's right edge and the artist's left edge. Both are
+                      marquees, so an over-long artist scrolls exactly like a long title.
+                      The 1px lift is optical, not layout: `items-center` aligns line
+                      boxes, and a 13px face in a 17px box puts its visual reference (the
+                      x-height band) ~1px below the centreline of the 14px icons in the
+                      24px badge buttons. Cap height alone reads as aligned, which is why
+                      this only shows up against those icons. */}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0 flex-1 relative -top-px">
                       <button
                         type="button"
                         onClick={toggleLyrics}
-                        className="block max-w-full w-full text-left cursor-pointer hover:text-[var(--accent)] transition-colors duration-150"
+                        className="min-w-0 flex-1 text-left cursor-pointer hover:text-[var(--accent)] transition-colors duration-150"
                       >
                         <AmMarquee
                           text={track.name}
@@ -329,11 +345,22 @@ export function PlayerBar() {
                           className="text-[13px] font-semibold tracking-[-0.012em] leading-[17px]"
                         />
                       </button>
+
                       <div
-                        className="text-[11.5px] truncate leading-[15px] mt-[2px]"
+                        className="min-w-0 max-w-[50%] flex-none"
                         style={{ color: "var(--text-secondary)" }}
                       >
-                        <ArtistLinks artists={track.artists} />
+                        <AmMarquee
+                          text={artistLabel}
+                          content={<ArtistLinks artists={track.artists} />}
+                          active={
+                            isPlaying &&
+                            windowVisible &&
+                            windowFocused &&
+                            !lyricsOpen
+                          }
+                          className="text-[11.5px] leading-[15px]"
+                        />
                       </div>
                     </div>
 
@@ -475,8 +502,8 @@ export function PlayerBar() {
             <button
               type="button"
               onClick={() => toggleQueuePanel("queue")}
-              aria-label="待播清单"
-              title="待播清单"
+              aria-label="待播列表"
+              title="待播列表"
               aria-pressed={queueOpen && queuePanelView === "queue"}
               className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
               style={{

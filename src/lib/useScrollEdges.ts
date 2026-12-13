@@ -9,7 +9,11 @@ export interface ScrollEdges {
  * Tracks whether a scroll container is at its top / bottom edge.
  *
  * `revision` lets callers force a re-measure after content changes (queue
- * length, panel visibility), since those don't fire a scroll event.
+ * length, panel visibility), since those don't fire a scroll event. It must
+ * also change whenever the observed element unmounts and comes back (e.g. a
+ * panel switching between two views): the effect binds to `ref.current` once
+ * per run, so a run that happened while the element was absent leaves the
+ * returned flags at their "both edges reached" defaults.
  */
 export function useScrollEdges(
   ref: React.RefObject<HTMLElement | null>,

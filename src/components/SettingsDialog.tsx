@@ -416,7 +416,7 @@ export function SettingsDialog() {
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
-                    降低液态玻璃透明度
+                    降低UI透明度
                   </div>
                   <div
                     className="text-[11.5px] mt-0.5"
@@ -428,7 +428,7 @@ export function SettingsDialog() {
                 <AmSwitch
                   checked={reducedTransparency}
                   onChange={setReducedTransparency}
-                  label="降低液态玻璃透明度"
+                  label="降低UI透明度"
                 />
               </div>
 
@@ -440,19 +440,19 @@ export function SettingsDialog() {
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
-                    高斯模糊玻璃
+                    性能模式
                   </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    去掉液态玻璃的高光与边缘质感，只保留透明、折射与模糊
+                    将液态玻璃替换为高斯模糊
                   </div>
                 </div>
                 <AmSwitch
                   checked={gaussianGlass}
                   onChange={setGaussianGlass}
-                  label="高斯模糊玻璃"
+                  label="性能模式"
                 />
               </div>
 

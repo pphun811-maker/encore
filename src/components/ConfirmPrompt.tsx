@@ -1,5 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { GLASS_FADE_MS } from "../lib/motion";
 import { useUiStore } from "../store/useUiStore";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { LiquidGlass } from "./LiquidGlass";
 
 /**
@@ -19,6 +21,13 @@ export function ConfirmPrompt() {
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
 
   const active = Boolean(request) && !lyricsOpen;
+  // Answering clears `confirm` on the same tick, so the capsule has to keep rendering the
+  // request it was showing while `.am-glass-fade` plays the exit — otherwise there is nothing
+  // left to fade and it would still vanish instantly.
+  const lastRequestRef = useRef(request);
+  if (request) lastRequestRef.current = request;
+  const shown = request ?? lastRequestRef.current;
+  const presence = useAnimatedPresence(active, GLASS_FADE_MS);
 
   // Esc answers "取消", matching every other sheet in the app.
   useEffect(() => {
@@ -33,19 +42,23 @@ export function ConfirmPrompt() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [active, dismissConfirm]);
 
-  if (!request || !active) return null;
+  if (!shown || !presence.mounted) return null;
 
   return (
     <div
       role="alertdialog"
-      aria-label={request.title}
+      aria-label={shown.title}
       className={`absolute bottom-[98px] z-[61] -translate-x-1/2 ${
         sidebarCollapsed
           ? "left-1/2"
           : "left-[calc(264px+(100%-264px)/2)]"
-      }`}
+      } ${presence.visible ? "" : "pointer-events-none"}`}
     >
-      <div className="am-glass-toast-in">
+      <div
+        className={`am-glass-fade am-glass-fade--from-below ${
+          presence.visible ? "is-shown" : ""
+        }`}
+      >
         <LiquidGlass
           variant="pill"
           radius={999}
@@ -54,7 +67,7 @@ export function ConfirmPrompt() {
         >
           <div className="pl-4 pr-1.5 h-[40px] flex items-center gap-3 whitespace-nowrap">
             <span className="text-[13px] font-semibold tracking-[-0.01em]">
-              {request.title}
+              {shown.title}
             </span>
             <span className="flex items-center gap-1">
               <button
@@ -66,7 +79,7 @@ export function ConfirmPrompt() {
                   color: "var(--accent)",
                 }}
               >
-                {request.confirmLabel ?? "确认"}
+                {shown.confirmLabel ?? "确认"}
               </button>
               <button
                 type="button"
@@ -77,7 +90,7 @@ export function ConfirmPrompt() {
                   color: "var(--text-secondary)",
                 }}
               >
-                {request.cancelLabel ?? "取消"}
+                {shown.cancelLabel ?? "取消"}
               </button>
             </span>
           </div>

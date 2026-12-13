@@ -17,6 +17,7 @@ import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { formatSeconds, resizeCover } from "../lib/format";
+import { useLyricAutoAlign } from "../lib/lyricAutoAlign";
 import { MOTION_EASE, MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
 import { useFlipReorder } from "../lib/useFlipReorder";
@@ -28,7 +29,6 @@ import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import { AmMarquee } from "./AmMarquee";
 import { AmSlider } from "./AmSlider";
-import { LyricAutoHideScrollbar } from "./AutoHideScrollbar";
 import {
   AmBackwardIcon,
   AmForwardIcon,
@@ -133,6 +133,11 @@ export function LyricsOverlay() {
   const [dockVisible, setDockVisible] = useState(true);
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
+  const lyricViewportRef = useRef<HTMLDivElement | null>(null);
+  const maintainAutoAlign = useLyricAutoAlign(
+    lyricPlayerRef,
+    lyricViewportRef,
+  );
   const activeQueueRowRef = useRef<HTMLButtonElement | null>(null);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
   const queueScrollTopRef = useRef<number | null>(null);
@@ -504,13 +509,23 @@ export function LyricsOverlay() {
     let rafId = 0;
     const tick = () => {
       pushTime(false);
+      maintainAutoAlign();
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [mounted, visible, windowVisible, stageMode, isPlaying, displayLyrics, track?.id]);
+  }, [
+    mounted,
+    visible,
+    windowVisible,
+    stageMode,
+    isPlaying,
+    displayLyrics,
+    track?.id,
+    maintainAutoAlign,
+  ]);
 
   // Reflect explicit seeks (slider scrub, SMTC seek, or keyboard seek) immediately.
   // Toggling stageMode alone must not be treated as a seek, otherwise AMLL resets
@@ -611,17 +626,16 @@ export function LyricsOverlay() {
     idOccurrences.set(item.id, occurrence + 1);
     return { item, idx, flipKey: `${item.id}#${occurrence}` };
   });
-  // Only tracks still queued *below* the current one are suppressed from the
-  // history block (they already show as up next). The current song is exempt:
-  // its earlier plays are real entries and must stay visible while it plays.
-  const queuedBelowIds = new Set(queueRows.slice(1).map((row) => row.item.id));
+  // The history block is a pure log: every entry the store recorded keeps its
+  // place, duplicates included, even when the same song is also queued below or
+  // is the one playing right now. Filtering it against the up-next rows made
+  // entries appear and disappear as the queue moved.
   // Store keeps history newest-first as a plain log (duplicates allowed, capped
   // at 15). The list renders it oldest-first so the track that just finished
   // sits directly above the current song, matching the up-next list below.
   // Duplicates are allowed in the log, so keys need an occurrence suffix.
   const historyOccurrences = new Map<number, number>();
   const historyRows = queueHistory
-    .filter((item) => !queuedBelowIds.has(item.id))
     .slice(0, 15)
     .reverse()
     .map((item) => {
@@ -799,7 +813,7 @@ export function LyricsOverlay() {
                     active={visible && windowVisible && windowFocused && isPlaying}
                     className={
                       isArtworkOnly
-                        ? "text-[clamp(30px,3.4vh,40px)] font-bold tracking-[-0.04em] leading-[1.2] pb-[0.1em]"
+                        ? "text-[clamp(37.5px,4.25vh,50px)] font-bold tracking-[-0.04em] leading-[1.2] pb-[0.1em]"
                         : "text-[22px] font-bold tracking-[-0.025em] leading-snug"
                     }
                   />
@@ -1077,7 +1091,13 @@ export function LyricsOverlay() {
               if (!isPlaying) wakeLyrics(2500);
             }}
           >
-            <div className="relative w-full max-w-[600px] h-full">
+            {/* The hover probe sits on the wrapper — the full lyric viewport —
+                rather than on the mask, so the hit area does not depend on the
+                mask's fade implementation. */}
+            <div
+              ref={lyricViewportRef}
+              className="relative w-full max-w-[600px] h-full"
+            >
               <div
                 className="relative w-full h-full am-lyrics-mask"
                 style={{ isolation: "isolate" }}
@@ -1123,13 +1143,6 @@ export function LyricsOverlay() {
                   />
                 )}
               </div>
-              {!lyricsLoading && displayLyrics.length > 0 && (
-                <LyricAutoHideScrollbar
-                  lyricPlayerRef={lyricPlayerRef}
-                  className="right-0 top-10 bottom-10 z-20"
-                  ariaLabel="歌词滚动条"
-                />
-              )}
             </div>
             </div>
 
@@ -1148,7 +1161,7 @@ export function LyricsOverlay() {
               <div className="w-full h-[102.5%] max-h-[775px] flex flex-col">
             <div className="flex items-baseline justify-between px-3 pb-3 shrink-0">
               <h2 className="text-[19px] font-bold tracking-[-0.02em] text-white">
-                待播清单
+                待播列表
               </h2>
               <span className="text-[12.5px] text-white/55 tabular-nums">
                 剩 {remainingCount} 首
@@ -1324,8 +1337,8 @@ export function LyricsOverlay() {
           <button
             type="button"
             onClick={() => toggleStageMode("queue")}
-            title="待播清单（再次点击收起）"
-            aria-label="待播清单"
+            title="待播列表（再次点击收起）"
+            aria-label="待播列表"
             aria-pressed={stageMode === "queue"}
             className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
               stageMode === "queue"

@@ -1,14 +1,38 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
 interface AmMarqueeProps {
   text: string;
+  /**
+   * Rendered in place of `text` — for content that has to stay interactive (e.g. artist
+   * links). `text` is still what keys the reset, so a new track remounts both layers in
+   * one commit exactly as a plain title does.
+   */
+  content?: ReactNode;
   className?: string;
   style?: CSSProperties;
-  /** Center text when it fits without overflowing (Apple Music LCD style) */
-  centered?: boolean;
+  /**
+   * Alignment while the text fits. An overflowing marquee always starts at the left
+   * edge instead: a right-aligned overflow would clip the *start* of the name, and
+   * the travel has to reveal the end, not hide the beginning.
+   */
+  align?: "left" | "center" | "right";
   /** Run continuous scroll animation only when actively playing & visible/focused */
   active?: boolean;
 }
+
+/** Tailwind needs the class names in source, so they live here rather than in a template. */
+const FIT_ALIGN = {
+  left: "text-left",
+  center: "text-center",
+  right: "text-right",
+} as const;
 
 /**
  * Apple Music-authentic edge-faded marquee for overflowing track titles.
@@ -16,9 +40,10 @@ interface AmMarqueeProps {
  */
 export function AmMarquee({
   text,
+  content,
   className = "",
   style,
-  centered = false,
+  align = "left",
   active = true,
 }: AmMarqueeProps) {
   const outerRef = useRef<HTMLDivElement | null>(null);
@@ -52,17 +77,31 @@ export function AmMarquee({
     ? Math.max(7.5, Math.min(22, overflowPx / 26 + 5.2))
     : 0;
 
+  // The timing vars live on the *container*: the mask's own keyframes (see
+  // `.am-marquee-fade-run`) have to share the travel's duration to stay in phase
+  // with the span. The span inherits them, so it reads the same values.
+  const motionVars = shouldAnimate
+    ? ({
+        "--am-marquee-shift": `-${overflowPx + 14}px`,
+        "--am-marquee-dur": `${durationSec.toFixed(2)}s`,
+      } as CSSProperties)
+    : undefined;
+
   return (
     <div
+      // Keyed for the same reason the span is: the mask phase animation lives on
+      // this element, so a new title (or a new overflow distance) has to remount
+      // both in the same commit. Without it the span would restart at its rest
+      // dwell while the mask kept running mid-phase — the left ramp would sit on
+      // a parked title again for up to a second after every track change.
+      key={`${text}-${overflowPx}`}
       ref={outerRef}
       className={`relative overflow-hidden whitespace-nowrap ${
         isOverflowing
-          ? "am-marquee-mask"
-          : centered
-            ? "text-center"
-            : "text-left"
+          ? `am-marquee-mask${shouldAnimate ? " am-marquee-fade-run" : ""}`
+          : FIT_ALIGN[align]
       } ${className}`}
-      style={style}
+      style={motionVars ? { ...style, ...motionVars } : style}
     >
       <span
         ref={innerRef}
@@ -70,16 +109,8 @@ export function AmMarquee({
         className={`inline-block whitespace-nowrap ${
           shouldAnimate ? "am-marquee-run" : ""
         }`}
-        style={
-          shouldAnimate
-            ? ({
-                "--am-marquee-shift": `-${overflowPx + 14}px`,
-                "--am-marquee-dur": `${durationSec.toFixed(2)}s`,
-              } as CSSProperties)
-            : undefined
-        }
       >
-        {text}
+        {content ?? text}
       </span>
     </div>
   );

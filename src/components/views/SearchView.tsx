@@ -11,12 +11,29 @@ interface SearchViewProps {
   keyword: string;
 }
 
+/**
+ * A few searches are jokes rather than queries. Matched on the keyword with every whitespace
+ * character dropped (half-width and full-width alike) and case folded, so "Nuru Po" and
+ * "nurupo" land on the same entry.
+ */
+const SEARCH_EASTER_EGGS: Record<string, string> = {
+  nurupo: "Ga!",
+  ぬるぽ: "ガッ！",
+};
+
+function searchEasterEgg(keyword: string): string | null {
+  return SEARCH_EASTER_EGGS[keyword.replace(/\s+/g, "").toLowerCase()] ?? null;
+}
+
 export function SearchView({ keyword }: SearchViewProps) {
   const [tab, setTab] = useState<"songs" | "artists" | "playlists">("songs");
   const [result, setResult] = useState<SearchResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const setRoute = useUiStore((s) => s.setRoute);
+  // Every submitted search bumps this, a repeat of the same keyword included: the route itself
+  // does not change then (so nothing above re-renders), but the query still has to run again.
+  const searchNonce = useUiStore((s) => s.searchNonce);
 
   useEffect(() => {
     if (!keyword.trim() || !isTauriRuntime()) {
@@ -44,7 +61,10 @@ export function SearchView({ keyword }: SearchViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [keyword]);
+    // `searchNonce` is the re-run trigger, not an input to the request.
+  }, [keyword, searchNonce]);
+
+  const egg = searchEasterEgg(keyword);
 
   const renderResults = () => {
     if (!result) return null;
@@ -102,13 +122,6 @@ export function SearchView({ keyword }: SearchViewProps) {
                   {artist.aliases.join(" / ")}
                 </div>
               )}
-              <div
-                className="text-[11.5px] mt-0.5 truncate max-w-full"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                {artist.albumSize.toLocaleString("zh-CN")} 张专辑 /{" "}
-                {artist.musicSize.toLocaleString("zh-CN")} 首单曲
-              </div>
             </button>
           ))}
         </div>
@@ -170,12 +183,9 @@ export function SearchView({ keyword }: SearchViewProps) {
 
   return (
     <div className="px-8 pt-2 pb-6 max-w-[1360px] mx-auto space-y-6">
-      <div
-        className="flex flex-wrap items-center justify-between gap-4 pb-3.5"
-        style={{ borderBottom: "1px solid var(--border-subtle)" }}
-      >
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-[30px] font-bold tracking-[-0.03em]">
-          搜索「{keyword}」
+          {egg ?? `搜索「${keyword}」`}
         </h1>
 
         <div

@@ -407,13 +407,20 @@ export function App() {
           style={{ opacity: mainScrolled ? 1 : 0 }}
         />
 
-        {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar */}
+        {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar.
+            It exists *for* the sidebar, so it retracts with it — collapsed, it
+            used to keep painting a full 340px cover band over the workspace,
+            which read as a leftover. Same 400ms / ease-standard as the sidebar's
+            own width morph, so the two move as one. */}
         {!routeAmbient && !reducedTransparency && auraCover && (
           <div
             aria-hidden="true"
-            className="absolute left-0 top-0 bottom-0 w-[340px] pointer-events-none z-0 overflow-hidden"
+            className="absolute left-0 top-0 bottom-0 w-[340px] pointer-events-none z-0 overflow-hidden transition-[opacity,transform]"
             style={{
-              opacity: "var(--ambient-aura-opacity)",
+              opacity: sidebarCollapsed ? 0 : "var(--ambient-aura-opacity)",
+              transform: sidebarCollapsed ? "translateX(-28px)" : "none",
+              transitionDuration: "var(--dur-slower)",
+              transitionTimingFunction: "var(--ease-standard)",
               maskImage:
                 "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
               WebkitMaskImage:
