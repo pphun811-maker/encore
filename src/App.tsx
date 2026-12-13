@@ -55,15 +55,16 @@ export function App() {
   const [mainScrolled, setMainScrolled] = useState(false);
   const [heroScrolled, setHeroScrolled] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
+  const [windowFullscreen, setWindowFullscreen] = useState(false);
   const [lyricsCovering, setLyricsCovering] = useState(false);
 
-  // Immersive true-fullscreen (covers the OS dock/taskbar) is managed here so
+  // F11 true-fullscreen (covers the OS dock/taskbar) is managed here so
   // leaving immersive always restores the pre-immersive window state.
+  // Entering immersive itself never changes the window state: a maximized
+  // window stays normally maximized with the taskbar visible.
   const trueFullscreenRef = useRef(false);
   const immersiveWindowSessionRef = useRef(false);
   const preImmersiveMaximizedRef = useRef<boolean | null>(null);
-  const fullscreenManagedRef = useRef(false);
-  const suppressMaximizedSyncRef = useRef(false);
 
   // Once the opaque LyricsOverlay finishes entering (300ms), hide the underlying workspace
   // so Chromium skips painting/compositing LiquidGlass SVG filters & blur layers behind it.
@@ -89,19 +90,22 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [windowVisible]);
 
-  // Keep outer 28px rounded window corners in sync with maximized state (0px when maximized)
+  // Keep outer 28px rounded window corners in sync with window state
+  // (0px when maximized or true-fullscreen).
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const win = getCurrentWindow();
     void win.isMaximized().then(setWindowMaximized).catch(() => {});
     void win.isFullscreen().then((v) => {
       trueFullscreenRef.current = v;
+      setWindowFullscreen(v);
     }).catch(() => {});
     const unlistenPromise = win.onResized(() => {
-      // While immersive owns fullscreen, isMaximized() can briefly read false;
-      // keep the user-facing maximized state stable until we restore it.
-      if (suppressMaximizedSyncRef.current) return;
       void win.isMaximized().then(setWindowMaximized).catch(() => {});
+      void win.isFullscreen().then((v) => {
+        trueFullscreenRef.current = v;
+        setWindowFullscreen(v);
+      }).catch(() => {});
     });
     return () => {
       void unlistenPromise.then((u) => u());
@@ -110,41 +114,38 @@ export function App() {
 
   const setImmersiveFullscreen = useCallback(async (enabled: boolean) => {
     if (!isTauriRuntime()) return;
+    const previous = trueFullscreenRef.current;
+    trueFullscreenRef.current = enabled;
+    setWindowFullscreen(enabled);
     try {
       await getCurrentWindow().setFullscreen(enabled);
-      trueFullscreenRef.current = enabled;
     } catch {
       // The window capability may be unavailable in a plain browser preview.
+      trueFullscreenRef.current = previous;
+      setWindowFullscreen(previous);
     }
   }, []);
 
-  // Maximize (dock still visible) → immersive becomes true fullscreen (dock hidden).
-  // Leaving immersive always restores the state captured on entry.
+  // Remember the window state on entry so F11 can restore it later. Entering
+  // immersive does not touch maximize/fullscreen: maximized stays maximized.
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const shouldBeImmersive = lyricsOpen && Boolean(currentTrack);
 
     if (shouldBeImmersive && !immersiveWindowSessionRef.current) {
       immersiveWindowSessionRef.current = true;
-      suppressMaximizedSyncRef.current = true;
       const win = getCurrentWindow();
       void win.isMaximized().then((maximized) => {
         preImmersiveMaximizedRef.current = maximized;
         setWindowMaximized(maximized);
-        if (maximized) {
-          fullscreenManagedRef.current = true;
-          void setImmersiveFullscreen(true);
-        }
       }).catch(() => {});
       return;
     }
 
     if (!shouldBeImmersive && immersiveWindowSessionRef.current) {
       immersiveWindowSessionRef.current = false;
-      suppressMaximizedSyncRef.current = false;
-      const wasManaged = fullscreenManagedRef.current;
       const wasMaximized = preImmersiveMaximizedRef.current;
-      if (wasManaged && trueFullscreenRef.current) {
+      if (trueFullscreenRef.current) {
         void (async () => {
           await setImmersiveFullscreen(false);
           if (wasMaximized === true) {
@@ -158,7 +159,6 @@ export function App() {
         })();
       }
       preImmersiveMaximizedRef.current = null;
-      fullscreenManagedRef.current = false;
     }
   }, [lyricsOpen, currentTrack, setImmersiveFullscreen]);
 
@@ -166,13 +166,16 @@ export function App() {
     if (!isTauriRuntime() || !immersiveWindowSessionRef.current) return;
     const win = getCurrentWindow();
     if (!trueFullscreenRef.current) {
-      if (preImmersiveMaximizedRef.current === null) {
-        void win.isMaximized().then((m) => {
-          preImmersiveMaximizedRef.current = m;
-        }).catch(() => {});
-      }
-      fullscreenManagedRef.current = true;
-      void setImmersiveFullscreen(true);
+      void (async () => {
+        if (preImmersiveMaximizedRef.current === null) {
+          try {
+            preImmersiveMaximizedRef.current = await win.isMaximized();
+          } catch {
+            // Keep the entry-time snapshot when the query fails.
+          }
+        }
+        await setImmersiveFullscreen(true);
+      })();
       return;
     }
     void (async () => {
@@ -369,10 +372,10 @@ export function App() {
       data-animations-paused={pauseAmbientAnimations ? "true" : undefined}
       data-lg-root="true"
       className={`relative h-screen w-screen overflow-hidden bg-[var(--bg-window)] isolate ${
-        windowMaximized ? "rounded-none" : "rounded-[28px]"
+        windowMaximized || windowFullscreen ? "rounded-none" : "rounded-[28px]"
       }`}
       style={
-        windowMaximized
+        windowMaximized || windowFullscreen
           ? undefined
           : {
               backgroundClip: "padding-box",
@@ -493,7 +496,7 @@ export function App() {
       <Toast />
 
       {/* Top-most anti-aliased window edge stroke (never covered by RouteAmbient or LyricsOverlay) */}
-      {!windowMaximized && (
+      {!windowMaximized && !windowFullscreen && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-[100] rounded-[inherit]"
