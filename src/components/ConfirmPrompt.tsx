@@ -15,6 +15,7 @@ export function ConfirmPrompt() {
   const dismissConfirm = useUiStore((s) => s.dismissConfirm);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
 
   const active = Boolean(request) && !lyricsOpen;
@@ -49,6 +50,7 @@ export function ConfirmPrompt() {
           variant="pill"
           radius={999}
           reducedTransparency={reducedTransparency}
+          gaussianGlass={gaussianGlass}
         >
           <div className="pl-4 pr-1.5 h-[40px] flex items-center gap-3 whitespace-nowrap">
             <span className="text-[13px] font-semibold tracking-[-0.01em]">

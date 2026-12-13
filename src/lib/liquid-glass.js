@@ -275,6 +275,10 @@ const CHANNELS = [
 // while only touching edge pixels the rounded corners already clip away.
 // Only valid for backdrop glass whose element keeps a non-zero border-radius: a square-cornered
 // element would show the un-stitched result across its whole box.
+// `material: false` (gaussian-glass mode) keeps every node of this graph — and the decoded map —
+// and only stops the rim highlight from being added in flush(), so the liquid material disappears
+// while refraction, blur and transparency stay byte-for-byte identical. Never rebuild the graph for
+// that: a structure change re-decodes the map and flashes the CSS fallback for a few frames.
 function buildGraph(filter, p, selfClipped) {
   filter.replaceChildren();
   const lensRect = [];
@@ -314,19 +318,20 @@ function buildGraph(filter, p, selfClipped) {
   }
 
   let lit = 'refracted';
+  let rimAdd = null;
   if (p.specular > 0) {
     add('feColorMatrix', { in: 'map', type: 'matrix', values: `0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 2 0 ${-(2 * NEUTRAL) / 255}`, result: 'rim' }, true);
-    add('feComposite', { in: 'rim', in2: 'refracted', operator: 'arithmetic', k1: 0, k2: 1, k3: 1, k4: 0, result: 'lit' }, true);
+    rimAdd = add('feComposite', { in: 'rim', in2: 'refracted', operator: 'arithmetic', k1: 0, k2: 1, k3: 1, k4: 0, result: 'lit' }, true);
     lit = 'lit';
   }
 
   if (selfClipped) {
-    return { image, aspect, blur, displace, lensRect };
+    return { image, aspect, blur, displace, rimAdd, lensRect };
   }
   add('feComposite', { in: lit, in2: 'lensShape', operator: 'in', result: 'lens' }, true);
   add('feComposite', { in: 'SourceGraphic', in2: 'lensShape', operator: 'out', result: 'outside' });
   add('feComposite', { in: 'lens', in2: 'outside', operator: 'over' });
-  return { image, aspect, blur, displace, lensRect };
+  return { image, aspect, blur, displace, rimAdd, lensRect };
 }
 
 // With primitiveUnits="objectBoundingBox" (the only units WebKit renders — userSpaceOnUse turns the
@@ -373,6 +378,8 @@ let uid = 0;
  *   observeResize: false  do not attach the internal ResizeObserver; the caller owns measurement and
  *                   reports the element box through setBox() (default true)
  *   fallback: str   backdrop-filter used by mode 'backdrop' outside Chromium
+ *   material: false keep the refraction but drop the specular rim material (gaussian-glass mode).
+ *                   Attribute-only change: no graph rebuild, no displacement map regeneration.
  *   sync: true      apply updates immediately instead of on the next animation frame
  *   hidden: true    no lens at all (filter removed; with clip, the element is clipped away).
  *                   Toggle with update({ hidden }) — e.g. a magnifier when the pointer leaves
@@ -385,6 +392,7 @@ export function createGlass(target, options = {}) {
   const mode = options.mode ?? 'content';
   let fallback = options.fallback ?? 'blur(12px) saturate(1.6)';
   let backdropPrefix = options.backdropPrefix ?? '';
+  let material = options.material !== false;
   const observeResize = options.observeResize !== false;
   const p = { ...DEFAULTS, ...pick(options) };
   const flags = { fit: !!options.fit, clip: !!options.clip, sync: !!options.sync, hidden: !!options.hidden };
@@ -545,6 +553,14 @@ export function createGlass(target, options = {}) {
       setRect(graph.blur, (x - pad) / W, (y - pad) / H, (w + 2 * pad) / W, (h + 2 * pad) / H);
     }
 
+    // Gaussian-glass mode: with k2 = 0 the arithmetic composite passes `refracted` through
+    // untouched, so the specular rim contributes nothing while the node (and the graph shape that
+    // the structure key caches) stays exactly as built.
+    if (graph.rimAdd) {
+      const k2 = material ? '1' : '0';
+      if (graph.rimAdd.getAttribute('k2') !== k2) graph.rimAdd.setAttribute('k2', k2);
+    }
+
     // WebKit caches filter output per filter id and keeps serving it after the graph changes;
     // a fresh id on every update forces it to re-read.
     filter.id = `${base}-v${++version}`;
@@ -572,11 +588,13 @@ export function createGlass(target, options = {}) {
       const hidden = next.hidden === undefined ? flags.hidden : !!next.hidden;
       const nextPrefix = next.backdropPrefix === undefined ? backdropPrefix : next.backdropPrefix;
       const nextFallback = next.fallback === undefined ? fallback : next.fallback;
+      const nextMaterial = next.material === undefined ? material : next.material !== false;
       // Skip no-op updates: every flush re-issues the filter id, which repaints the glass.
       if (
         hidden === flags.hidden &&
         nextPrefix === backdropPrefix &&
         nextFallback === fallback &&
+        nextMaterial === material &&
         Object.keys(changes).every((k) => changes[k] === p[k])
       ) {
         return;
@@ -584,6 +602,7 @@ export function createGlass(target, options = {}) {
       Object.assign(p, changes);
       backdropPrefix = nextPrefix;
       fallback = nextFallback;
+      material = nextMaterial;
       flags.hidden = hidden;
       schedule();
     },

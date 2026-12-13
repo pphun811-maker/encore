@@ -112,6 +112,7 @@ export function PlayerBar() {
   const toggleLike = useAuthStore((s) => s.toggleLike);
 
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const toggleLyrics = useUiStore((s) => s.toggleLyrics);
   const queueOpen = useUiStore((s) => s.queueOpen);
@@ -161,6 +162,7 @@ export function PlayerBar() {
         variant="dock"
         radius={24}
         reducedTransparency={reducedTransparency}
+        gaussianGlass={gaussianGlass}
         className="w-full"
       >
         <div className="h-[72px] px-3.5 flex items-center justify-between gap-3.5">

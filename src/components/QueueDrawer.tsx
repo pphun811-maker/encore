@@ -274,6 +274,7 @@ export function QueueDrawer() {
   const setQueueOpen = useUiStore((s) => s.setQueueOpen);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
 
   const queue = usePlayerStore((s) => s.queue);
   const queueHistory = usePlayerStore((s) => s.history);
@@ -521,6 +522,7 @@ export function QueueDrawer() {
         variant="drawer"
         radius={20}
         reducedTransparency={reducedTransparency}
+        gaussianGlass={gaussianGlass}
         className={`h-full w-full ${
           rolledUp ? "am-drawer-rolled" : ""
         }`}

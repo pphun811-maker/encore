@@ -92,6 +92,8 @@ export function SettingsDialog() {
   const updateSettings = useUiStore((s) => s.updateSettings);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const setReducedTransparency = useUiStore((s) => s.setReducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
+  const setGaussianGlass = useUiStore((s) => s.setGaussianGlass);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
 
@@ -427,6 +429,30 @@ export function SettingsDialog() {
                   checked={reducedTransparency}
                   onChange={setReducedTransparency}
                   label="降低液态玻璃透明度"
+                />
+              </div>
+
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    高斯模糊玻璃
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    去掉液态玻璃的高光与边缘质感，只保留透明、折射与模糊
+                  </div>
+                </div>
+                <AmSwitch
+                  checked={gaussianGlass}
+                  onChange={setGaussianGlass}
+                  label="高斯模糊玻璃"
                 />
               </div>
 

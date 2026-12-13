@@ -27,6 +27,7 @@ export function TitleBar({
   const goBack = useUiStore((s) => s.goBack);
   const goForward = useUiStore((s) => s.goForward);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const pageHeader = useUiStore((s) => s.pageHeader);
 
@@ -86,6 +87,7 @@ export function TitleBar({
           radius={999}
           pressSquish
           reducedTransparency={reducedTransparency}
+          gaussianGlass={gaussianGlass}
           className="h-[34px]"
         >
           <div className="h-full flex items-center px-1 gap-0.5">
@@ -142,6 +144,7 @@ export function TitleBar({
                 variant="pill"
                 radius={999}
                 reducedTransparency={reducedTransparency}
+                gaussianGlass={gaussianGlass}
                 className="h-[34px] max-w-full"
               >
                 <div
@@ -194,6 +197,7 @@ export function TitleBar({
           radius={999}
           pressSquish
           reducedTransparency={reducedTransparency}
+          gaussianGlass={gaussianGlass}
           className="h-[34px]"
         >
           <div className="h-full flex items-center px-1 gap-0.5">

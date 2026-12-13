@@ -37,6 +37,7 @@ export function Sidebar() {
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useUiStore((s) => s.setSidebarCollapsed);
   const toggleSidebarCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
@@ -176,6 +177,7 @@ export function Sidebar() {
         radius={sidebarCollapsed ? 999 : 20}
         pressSquish={sidebarCollapsed}
         reducedTransparency={reducedTransparency}
+        gaussianGlass={gaussianGlass}
         suspendRefraction={glassMorphing}
         className="h-full w-full"
       >

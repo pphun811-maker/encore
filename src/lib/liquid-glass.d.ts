@@ -25,6 +25,11 @@ export interface GlassOptions extends GlassOptics {
   /** Optional native GPU CSS backdrop-filter prefix before url(#...) in Chromium */
   backdropPrefix?: string;
   /**
+   * Keep the refraction but drop the specular rim material (gaussian-glass mode). Applied as an
+   * attribute change on the existing filter graph: no rebuild and no displacement map regeneration.
+   */
+  material?: boolean;
+  /**
    * Attach the engine's own ResizeObserver (default true). Set false when the caller owns
    * measurement and reports the box through GlassController.setBox().
    */
@@ -44,6 +49,7 @@ export interface GlassController {
       hidden?: boolean;
       backdropPrefix?: string;
       fallback?: string;
+      material?: boolean;
     },
   ): void;
   /** Report the filtered element's border box in CSS px (used with observeResize: false). */

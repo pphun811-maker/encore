@@ -23,6 +23,7 @@ export function TrackContextMenu() {
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const showToast = useUiStore((s) => s.showToast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const toggleLike = useAuthStore((s) => s.toggleLike);
@@ -382,6 +383,7 @@ export function TrackContextMenu() {
         variant="dock"
         radius={16}
         reducedTransparency={reducedTransparency}
+        gaussianGlass={gaussianGlass}
         className="w-full"
       >
         <div className="p-1.5" style={{ color: "var(--text-primary)" }}>

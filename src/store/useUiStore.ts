@@ -48,6 +48,7 @@ export interface ConfirmRequest {
 
 const REDUCED_TRANSPARENCY_KEY = "encore:reduced-transparency";
 const LEGACY_REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
+const GAUSSIAN_GLASS_KEY = "encore:gaussian-glass";
 const MAX_HISTORY = 40;
 
 function readReducedTransparency(): boolean {
@@ -55,6 +56,19 @@ function readReducedTransparency(): boolean {
     const current = window.localStorage.getItem(REDUCED_TRANSPARENCY_KEY);
     if (current !== null) return current === "1";
     return window.localStorage.getItem(LEGACY_REDUCED_TRANSPARENCY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Read synchronously on store creation so the very first painted frame already knows the mode.
+ * Going through `AppSettings` instead would leave a window where the glass renders with the
+ * liquid material and then drops it once `loadSettings()` resolves.
+ */
+function readGaussianGlass(): boolean {
+  try {
+    return window.localStorage.getItem(GAUSSIAN_GLASS_KEY) === "1";
   } catch {
     return false;
   }
@@ -76,6 +90,7 @@ interface UiState {
   searchInput: string;
   settings: AppSettings;
   reducedTransparency: boolean;
+  gaussianGlass: boolean;
   sidebarCollapsed: boolean;
   queueOpen: boolean;
   queuePanelView: QueuePanelView;
@@ -97,6 +112,7 @@ interface UiState {
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setReducedTransparency: (enabled: boolean) => void;
+  setGaussianGlass: (enabled: boolean) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
   setQueueOpen: (open: boolean) => void;
@@ -182,6 +198,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     playlistHeroStyle: "full",
   },
   reducedTransparency: readReducedTransparency(),
+  gaussianGlass: readGaussianGlass(),
   sidebarCollapsed: false,
   queueOpen: false,
   queuePanelView: "queue",
@@ -287,6 +304,18 @@ export const useUiStore = create<UiState>((set, get) => ({
       // Ignore storage failures
     }
     set({ reducedTransparency });
+  },
+
+  setGaussianGlass: (gaussianGlass) => {
+    try {
+      window.localStorage.setItem(
+        GAUSSIAN_GLASS_KEY,
+        gaussianGlass ? "1" : "0",
+      );
+    } catch {
+      // Ignore storage failures
+    }
+    set({ gaussianGlass });
   },
 
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),

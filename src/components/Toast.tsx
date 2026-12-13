@@ -4,6 +4,7 @@ import { LiquidGlass } from "./LiquidGlass";
 export function Toast() {
   const toast = useUiStore((s) => s.toast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   // The confirm prompt uses this exact capsule and position; while a decision
   // is pending it owns the slot, otherwise the two would stack on each other.
@@ -24,6 +25,7 @@ export function Toast() {
           variant="pill"
           radius={999}
           reducedTransparency={reducedTransparency}
+          gaussianGlass={gaussianGlass}
         >
           <div className="px-4 h-[36px] flex items-center justify-center text-[13px] font-semibold tracking-[-0.01em] whitespace-nowrap">
             {toast.text}

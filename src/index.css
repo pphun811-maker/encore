@@ -94,6 +94,10 @@
   --lg-hairline-light: rgba(0, 0, 0, 0.065);
   --lg-hairline-dock-light: rgba(0, 0, 0, 0.045);
   --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
+  /* Gaussian-glass mode: the material rim is gone, so the panel boundary needs a firmer
+     definition of its own — a dark outer line for separation plus a bright inner line for depth. */
+  --lg-gaussian-edge-dark-light: rgba(0, 0, 0, 0.26);
+  --lg-gaussian-edge-bright-light: rgba(255, 255, 255, 0.78);
   --lg-frosted-border-light: rgba(255, 255, 255, 0.68);
   --lg-frosted-top-light: rgba(255, 255, 255, 0.88);
   --lg-frosted-side-light: rgba(255, 255, 255, 0.46);
@@ -153,6 +157,8 @@
   --lg-hairline-dark: rgba(0, 0, 0, 0.42);
   --lg-hairline-dock-dark: rgba(0, 0, 0, 0.3);
   --lg-inner-rim-dark: rgba(255, 255, 255, 0.10);
+  --lg-gaussian-edge-dark-dark: rgba(0, 0, 0, 0.62);
+  --lg-gaussian-edge-bright-dark: rgba(255, 255, 255, 0.26);
   --lg-frosted-border-dark: rgba(255, 255, 255, 0.11);
   --lg-frosted-top-dark: rgba(255, 255, 255, 0.22);
   --lg-frosted-side-dark: rgba(255, 255, 255, 0.09);
@@ -208,6 +214,8 @@
   --lg-menu-tint: var(--lg-menu-tint-light);
   --lg-reduced-bg: var(--lg-reduced-bg-light);
   --lg-inner-rim: var(--lg-inner-rim-light);
+  --lg-gaussian-edge-dark: var(--lg-gaussian-edge-dark-light);
+  --lg-gaussian-edge-bright: var(--lg-gaussian-edge-bright-light);
   --lg-frosted-border: var(--lg-frosted-border-light);
   --lg-frosted-top: var(--lg-frosted-top-light);
   --lg-frosted-side: var(--lg-frosted-side-light);
@@ -250,6 +258,8 @@
     --lg-menu-tint: var(--lg-menu-tint-dark);
     --lg-reduced-bg: var(--lg-reduced-bg-dark);
     --lg-inner-rim: var(--lg-inner-rim-dark);
+    --lg-gaussian-edge-dark: var(--lg-gaussian-edge-dark-dark);
+    --lg-gaussian-edge-bright: var(--lg-gaussian-edge-bright-dark);
     --lg-frosted-border: var(--lg-frosted-border-dark);
     --lg-frosted-top: var(--lg-frosted-top-dark);
     --lg-frosted-side: var(--lg-frosted-side-dark);
@@ -293,6 +303,8 @@
     --lg-menu-tint: light-dark(var(--lg-menu-tint-light), var(--lg-menu-tint-dark));
     --lg-reduced-bg: light-dark(var(--lg-reduced-bg-light), var(--lg-reduced-bg-dark));
     --lg-inner-rim: light-dark(var(--lg-inner-rim-light), var(--lg-inner-rim-dark));
+    --lg-gaussian-edge-dark: light-dark(var(--lg-gaussian-edge-dark-light), var(--lg-gaussian-edge-dark-dark));
+    --lg-gaussian-edge-bright: light-dark(var(--lg-gaussian-edge-bright-light), var(--lg-gaussian-edge-bright-dark));
     --lg-frosted-border: light-dark(var(--lg-frosted-border-light), var(--lg-frosted-border-dark));
     --lg-frosted-top: light-dark(var(--lg-frosted-top-light), var(--lg-frosted-top-dark));
     --lg-frosted-side: light-dark(var(--lg-frosted-side-light), var(--lg-frosted-side-dark));
@@ -645,6 +657,28 @@ body,
 .lg-host[data-lg-reduced="true"] .lg-body-glass {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+/*
+ * Gaussian-glass mode: the liquid material is gone, the glass itself is not.
+ * Refraction (SVG feDisplacementMap), blur (backdrop-filter), transparency (tint) and the ambient
+ * elevation shadow all stay untouched; only the specular / Fresnel edge treatment disappears:
+ *   - Tier-1 rim highlight  -> switched off inside the filter (createGlass({ material: false }))
+ *   - Tier-2 Fresnel rim    -> `.lg-frosted-rim` is not mounted by LiquidGlass
+ *   - inner rim hairline    -> replaced by the firmer two-tone boundary below
+ *
+ * Without a rim the panel edge dissolves into whatever scrolls behind it, so the boundary is drawn
+ * explicitly instead: a dark hairline on the outermost pixel (separation from the backdrop) with a
+ * bright hairline right behind it (depth). Both are analytic inset box-shadows, so the rounded
+ * corners stay clean — no mask-composite, no SVG, nothing that could create a backdrop root.
+ * `.lg-body-shadow` (ambient shadow + outer hairline) is deliberately left alone: it is elevation,
+ * not material, and it carries the per-theme tuned dock hairline colours.
+ * These rules only touch .lg-body-tint, never .lg-body-glass, so no backdrop root is introduced.
+ */
+.lg-host[data-lg-gaussian="true"] .lg-body-tint {
+  box-shadow:
+    inset 0 0 0 var(--am-hairline) var(--lg-gaussian-edge-dark),
+    inset 0 0 0 calc(var(--am-hairline) * 2) var(--lg-gaussian-edge-bright);
 }
 
 /* Pure GPU press-squish for compact Liquid Glass pills (zero per-frame PNG rebuilds) */

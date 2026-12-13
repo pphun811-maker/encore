@@ -25,6 +25,12 @@ interface LiquidGlassProps extends HTMLAttributes<HTMLDivElement> {
   /** Disable refraction and use solid high-contrast tint */
   reducedTransparency?: boolean;
   /**
+   * Drop the liquid glass *material* (specular rim highlight, Fresnel edge, sheen) and keep only
+   * transparency, refraction and blur. Independent from `reducedTransparency`: this never touches
+   * the blur, the displacement map or the filter graph, so it can be toggled in place.
+   */
+  gaussianGlass?: boolean;
+  /**
    * Hold the SVG refraction off (native GPU frosted blur only) while the host is mid-morph.
    * Resizing a refracting lens regenerates a displacement map on every frame, and a tier switch
    * tears the filter graph down mid-flight; suspending keeps the morph at full frame rate and
@@ -174,6 +180,7 @@ export function LiquidGlass({
   optics,
   pressSquish = false,
   reducedTransparency = false,
+  gaussianGlass = false,
   suspendRefraction = false,
   className = "",
   style,
@@ -216,6 +223,8 @@ export function LiquidGlass({
   targetRadiusRef.current = targetRadius;
   const mergedOpticsRef = useRef<GlassOptics>(mergedOptics());
   mergedOpticsRef.current = mergedOptics();
+  const gaussianGlassRef = useRef(gaussianGlass);
+  gaussianGlassRef.current = gaussianGlass;
 
   // Lifecycle: the refraction controller is only created / destroyed when the tier itself changes.
   // Radius and optics changes are applied in place by the incremental effect below, so tweaking a
@@ -293,6 +302,7 @@ export function LiquidGlass({
       observeResize: false,
       backdropPrefix: preset.backdropPrefix,
       fallback: preset.fallback,
+      material: gaussianGlassRef.current ? false : true,
     });
     syncRef.current = syncGeometry;
 
@@ -331,10 +341,17 @@ export function LiquidGlass({
       ...mergedOpticsRef.current,
       backdropPrefix: preset.backdropPrefix,
       fallback: preset.fallback,
+      material: gaussianGlass ? false : true,
     });
     syncRef.current?.(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetRadius, opticsKey, preset.backdropPrefix, preset.fallback]);
+  }, [
+    targetRadius,
+    opticsKey,
+    preset.backdropPrefix,
+    preset.fallback,
+    gaussianGlass,
+  ]);
 
   // Re-verify geometry after hidden round trips (minimize, tray, immersive cover) and on window
   // resize: the element can come back at a new size without the observer ever seeing it.
@@ -398,6 +415,7 @@ export function LiquidGlass({
       data-lg-variant={variant}
       data-lg-tier={preset.tier}
       data-lg-reduced={reducedTransparency ? "true" : undefined}
+      data-lg-gaussian={gaussianGlass ? "true" : undefined}
       className={`lg-host lg-host-${variant} ${pressSquish ? "lg-press-squish" : ""} ${className}`}
       style={mergedStyle}
       {...rest}
@@ -413,7 +431,9 @@ export function LiquidGlass({
         {/* Sheer readability tint (+ directional -120° Fresnel CSS rim for Tier-2 panels) */}
         <span
           className={`lg-body-tint lg-tint-${variant} ${
-            !useSvgRefraction && !reducedTransparency ? "lg-frosted-rim" : ""
+            !useSvgRefraction && !reducedTransparency && !gaussianGlass
+              ? "lg-frosted-rim"
+              : ""
           }`}
         />
       </span>

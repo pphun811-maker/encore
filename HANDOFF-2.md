@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-13 16:27 +08:00
+Updated: 2026-12-13 17:26 +08:00
 Updated-by: Codex
 
 ## 项目一句话
@@ -11,6 +11,19 @@ Updated-by: Codex
 完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
 
 ## 本轮完成
+- **高斯模式边缘对比度加强（2026-12-13 17:12，用户反馈「单纯高斯模糊边界感太轻」，未构建 exe、未提交未推送）**：上一版把 `.lg-body-tint` 的 `box-shadow` 直接置 `none`，面板边界会溶进背后滚动的内容里。现在改成**双层高对比边界**：外圈暗线（与背景分离）+ 内圈亮线（立体感），都是解析式 inset box-shadow，圆角干净、不用 `mask-composite`、不用 SVG、不引入任何 Backdrop Root 因素。
+  - **新增主题变量（`src/index.css`）**：`--lg-gaussian-edge-dark` / `--lg-gaussian-edge-bright`，按既有三处主题层（`:root` 映射、`prefers-color-scheme: dark`、`@supports light-dark()`）补齐。浅色 `rgba(0,0,0,0.26)` + `rgba(255,255,255,0.78)`；深色 `rgba(0,0,0,0.62)` + `rgba(255,255,255,0.26)`。线宽跟随 `--am-hairline`（≥2dppx 自动变 0.5px）。
+  - **规则（`src/index.css`）**：`.lg-host[data-lg-gaussian="true"] .lg-body-tint { box-shadow: inset 0 0 0 var(--am-hairline) var(--lg-gaussian-edge-dark), inset 0 0 0 calc(var(--am-hairline) * 2) var(--lg-gaussian-edge-bright) }`。仍然只动 `.lg-body-tint`，**不碰 `.lg-body-glass`、不碰滤镜图、不加任何 `!important`**。
+  - **未改动**：引擎 `material` 开关、组件 `gaussianGlass` prop、`data-lg-gaussian` 属性、状态与设置面板全部保持上一版；折射/模糊/透明/环境阴影一律不动。
+- **全局「高斯模糊玻璃」模式（2026-12-13 16:49，未构建 exe、未提交未推送）**：新增设置项「高斯模糊玻璃」，开启后全站玻璃组件的**液态玻璃材质消失**，但**透明、折射、模糊全部保留**。
+  - **语义划分**：把「材质」定义为三样东西并全部关掉——Tier-1 的 SVG 镜面高光（位移贴图蓝通道）、Tier-2 的 `.lg-frosted-rim` 方向性 Fresnel 描边 + 斜向 sheen、通用 `.lg-body-tint` 内缘发丝线。**透明**（`--lg-*-tint` 背景）、**折射**（`feDisplacementMap` + 位移贴图）、**模糊**（`backdrop-filter` 前缀/首帧兜底）一律不动。
+  - **引擎层（`src/lib/liquid-glass.js` / `.d.ts`）**：新增 `material?: boolean`（默认 `true`）。`buildGraph` 现在把高光叠加节点 `feComposite(rim + refracted)` 记为 `graph.rimAdd`；`flush()` 里按 `material` 只改这个节点的 `k2` 属性（`1` → `0`，算术合成退化为原样透传 `refracted`）。**关键取舍：绝不改 `structure` key、绝不改 `specular`、绝不重建滤镜图**——否则会重生成位移贴图并闪回 CSS fallback，这正是历史「玻璃静默失效/闪帧」的根因。`update()` 增加 `material` 的 no-op 判定，避免无谓换 filter id 重绘。
+  - **组件层（`src/components/LiquidGlass.tsx`）**：新增 `gaussianGlass?: boolean` prop，宿主多挂 `data-lg-gaussian="true"`，并在 `!useSvgRefraction` 时不再挂 `.lg-frosted-rim`。**关键取舍：`gaussianGlass` 不进生命周期 Effect 的依赖数组**（护栏 P0-5 明令禁止破坏性销毁重建），只进「增量 Effect」走 `glass.update({ material })` 原地生效；生命周期 Effect 用 `gaussianGlassRef` 读取当前值，保证切换不销毁 `createGlass` 实例。
+  - **CSS（`src/index.css`）**：新增 `.lg-host[data-lg-gaussian="true"] .lg-body-tint` 规则（首版为 `box-shadow: none`，**已在同日 17:12 的「边缘对比度加强」条目中改为双层高对比边界，以该条为准**）。只动 `.lg-body-tint`，**不碰 `.lg-body-glass`，不引入任何 Backdrop Root 七禁令属性**；`.lg-body-shadow`（环境阴影 + 外圈发丝线）有意保留——它属于层级深度而非材质，且承载各主题调好的 Dock 发丝线配色。
+  - **状态（`src/store/useUiStore.ts`）**：新增 `gaussianGlass` + `setGaussianGlass`，走与 `reducedTransparency` 相同的同步 localStorage 通道（键 `encore:gaussian-glass`）。**关键取舍：不进 `AppSettings` / Rust**——走 `AppSettings` 会在 `loadSettings()` 完成前有短暂窗口先渲染液态材质再消失；同步读 localStorage 首帧即生效，且零后端改动、零 Rust 单测风险。
+  - **设置面板（`src/components/SettingsDialog.tsx`）**：在「外观与玻璃质感」组内、「降低液态玻璃透明度」正下方新增开关「高斯模糊玻璃」，描述「去掉液态玻璃的高光与边缘质感，只保留透明、折射与模糊」。
+  - **透传范围**：`Sidebar` / `TitleBar`（3 处）/ `PlayerBar` / `QueueDrawer` / `TrackContextMenu` / `Toast` / `ConfirmPrompt` 共 9 处 `<LiquidGlass>` 全部透传，零遗漏。
+  - **明确不做**：不新增任何 `!important` 模糊规则（避免与 `[data-glass-morph]` 变形期规则打架）；不碰 `MAP_AREA_BUDGET = 74_000` 与 `selfClipped`；不碰 `devGlassGuard.ts`（高斯模式保留模糊，护栏检查天然适用，无需豁免）。
 - **沉浸页窗口状态修正（2026-12-13 16:26，已构建）**：`App.tsx` 不再在窗口最大化时进入沉浸页就调用 `setFullscreen(true)`（此前会连任务栏一起吞掉）；现在进入沉浸页只记录当前最大化状态，窗口保持普通最大化。新增 `windowFullscreen` 状态，除 `isMaximized` 外同步监听 `isFullscreen` 与 `onResized`；F11 真全屏时根容器同步 `rounded-none` 并隐藏 1px 窗口描边，退出 F11 恢复 28px 圆角。全屏期间按 Esc 收起沉浸页仍会按进入前的最大化状态恢复窗口。
 - **精选卡片视觉修正与独立构建（2026-12-13 16:13，已构建并推送）**：`DiscoverView.tsx` 去掉每日歌曲推荐封面上的红色渐变，改为统一的底部黑色压暗层；私人 FM 去掉封面的 35% 不透明度、重模糊与 110% 放大，改为清晰全幅封面并使用同款压暗层，两张卡片补白色内描边。已用 `?preview=1` 在 1700×1050 双列布局下目视确认裁切与文字可读性；`pnpm exec tsc --noEmit` 通过。用户确认观感后执行 `pnpm tauri build --no-bundle`，产物 `src-tauri/target/release/encore.exe` 为 7,523,840 字节，SHA256 `9E5CC1751165F40B4B03D42139F7FF286E456489FB4879F1EEB5956C6FCBB04F`；未生成安装包，按用户要求推送代码。
 - **液态玻璃/动效/性能三批加固（2026-12-13 15:40，按 `docs/encore finale.md` 全量施工并实机验收，已提交）**：P0→P1→P2 全部落地，静态门禁与 Dev WebView2 实机验收均通过（详见「已验证」）。
@@ -151,6 +164,21 @@ Updated-by: Codex
   - `PlaylistView.tsx` 歌单搜索框去掉液态玻璃背景与圆角胶囊边框，改为透明无背景、仅左侧 1px 竖线（`borderLeft: 1px solid var(--lg-inset-border)`）。
 
 ## 已验证
+- **高斯模式 Release 构建（2026-12-13 17:20–17:24）**：`pnpm tauri build --no-bundle` 成功（`pnpm build` 3.78s + Release 编译 1m53s），产物 `src-tauri/target/release/encore.exe` 为 **7,523,840 字节**，SHA256 `D1F768F1D16703541D2F6A8BE805EE524A4714A27FA5B9AC84702C7E50499595`。未生成 NSIS/MSI（`target/release/bundle/{msi,nsis}` 均不存在），未创建 GitHub Release。**该 exe 尚未实机目视验收**（本轮所有玻璃验证都在浏览器预览里完成）。
+- **高斯模式边缘加强验证（2026-12-13 17:05–17:12，独立 Vite 预览 `http://localhost:1420/?preview=1` + 隔离浏览器实例，未构建 exe）**：`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check` 通过。
+  - **对比度量化（同一页面状态 A/B：临时把规则改回 `box-shadow: none` 截一张，再改回双层边缘截一张，逐像素比较）**：底栏上边界亮度——无边缘时边缘与外部仅差 `2.4`（几乎看不出边界）；加强后外圈暗线与外部差 `16.0`、内圈亮线与外圈差 `46.0`，边界清晰可辨。最大单通道差 `75`。
+  - **影响范围严格受限**：明显差异 4,682 个像素**全部落在底栏表面内 0–2px**；深度 >2px 仅 46 个（圆角抗锯齿），折射与模糊区域不受影响。滤镜仍为 6 步、`k2=0`、位移贴图未重生成。
+  - **全宿主覆盖**：5 个常驻宿主（3 胶囊 + 侧栏 + 底栏）全部套上新边缘，`backdrop-filter` 与折射引用未变，无玻璃层塌缩。
+  - **双主题目视**：深色下边缘清晰且不压内容；浅色下（`rgba(0,0,0,0.26)` + `rgba(255,255,255,0.78)`）边界明确、不过重。已把预览主题改回「跟随系统」。
+  - **护栏**：`[LiquidGlass Guard]` 告警 **0 条**、控制台 **0 报错**。
+  - **方法说明**：浏览器自动化环境的 `evaluate` 是只读沙箱，**无法注入样式或改写 CSS 变量**；同状态 A/B 是靠「临时改源码 → 截图 → 改回 → 截图」完成的，改动已还原并经 `git diff` 复核。
+- **高斯模糊玻璃模式验证（2026-12-13 16:40–16:48，独立 Vite 预览 `http://localhost:1420/?preview=1` + 隔离浏览器实例，未构建 exe）**：静态门禁 `pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check`、`cargo test --lib`（13 passed / 4 ignored，Rust 侧无改动）全部通过。
+  - **材质确实消失、其余三项确实保留**（4 个常驻宿主实测）：开启后 Tier-1 三处滤镜仍为 **6 步**（`feFlood/feImage/feComposite/feDisplacementMap/feColorMatrix/feComposite`），仅最后一个 `feComposite` 的 `k2` 由 `1` 变 `0`；`backdrop-filter` 仍是 `blur(…) saturate(…) url(#…)`（折射 + 模糊都在）；`.lg-body-tint` 的 `background-color` 与开启前逐值相同（透明保留）；`.lg-frosted-rim` 类被摘掉（Tier-2 材质消失）；`.lg-body-shadow` 未变。位移贴图 `feImage` 的 data URL 前缀两态一致，未重生成。**（本条测于 16:40，当时 `.lg-body-tint` 的 `box-shadow` 为 `none`；17:12 起已改为双层高对比边界，见上一条。）**
+  - **像素级 A/B（底栏 990×92 静止画面，开/关各截一张逐像素比较）**：明显差异（通道差 > 12）共 7,311 个像素，**全部落在底栏圆角矩形表面内 0–6px 的边缘带**（0px:1071 / 1px:1988 / 2px:1955 / 3px:1361 / 4px:926 / 5px:9 / 6px:1），**深度超过 6px 的区域差异为 0**——即折射与模糊区域逐像素完全一致，只有边缘材质被摘掉。左下角 3× 放大对比图目视确认：关闭时边缘有明亮高光线，开启后高光消失而折射形变与模糊不变。
+  - **稳定性**：开关往返 5 次，滤镜恒为 6 步、`k2` 正确翻转、无玻璃层塌缩、无模糊泄漏；侧栏收起（Tier-2 `sidebar` → Tier-1 `pill` 变形）后 `k2=0` 与 `data-lg-gaussian` 均正确；待播抽屉（Tier-2）开启后 `blur(28px) saturate(1.9)` 保留、`lg-frosted-rim` 已摘、`box-shadow: none`。
+  - **与「降低透明度」互不污染**：两者同开时 `reduced` 正确优先（`backdrop-filter: none`、滤镜实例数 0、无塌缩、tint 变 0.96 纯色）；关闭 `reduced` 后高斯模式仍生效，4 个滤镜实例重建且折射/模糊完整恢复。
+  - **护栏**：全程 `[LiquidGlass Guard]` 告警 **0 条**、控制台 **0 报错**、无其它警告。
+  - **预览环境说明**：验证用独立 Vite（1420 端口，已关停）与隔离的 in-app 浏览器实例，未触碰正在运行的 Release `encore.exe` 与用户应用数据；验证产物（截图与对比脚本）留在未跟踪的 `agent-work/gaussian-glass-verify/`，`agent-work/` 未被 git 跟踪，可随时删除。
 - **沉浸页最大化 / F11 修正实机验证（2026-12-13 16:26，Debug + Release）**：1707×1067、150% 缩放下，最大化窗口（`-7,-7,1714,1026`，任务栏保留）进入沉浸页后窗口矩形不变、未进入全屏；窗口化 1220×780 按 F11 后窗口矩形精确为 `0,0,1707,1067`、四角无圆角，再按 F11 回到 1220×780 且 28px 圆角恢复；最大化状态下 F11 → 全屏 → F11 / Esc 均回到最大化。`pnpm exec tsc --noEmit` 与 `pnpm tauri build --no-bundle` 通过，产物 7,523,840 字节，SHA256 `36D83411EE51D7A7B8B7D0C5231CE2BC43365DF5BC0767BABA94F4A2718E2E5B`，Release 复验通过并已启动。
 - **加固批次提交与打包（2026-12-13 15:56）**：提交 `8f16c42` 已推送 `origin/main`（`0cc854a..8f16c42`）；`pnpm build`、`cargo test --lib`（13 passed / 4 ignored）通过后运行 `pnpm tauri build --no-bundle`（2m16s），产物 `src-tauri/target/release/encore.exe` 7,523,840 字节，SHA256 `7F06CC73694ED96EE3A1805C3F7E661BAF4A7FE2801F1C56489D9A5A6B1C7DA8`。未生成 NSIS/MSI，未创建 GitHub Release；工作树干净。**该 Release exe 尚未实机目视验收**（上一轮 07:25 的 exe 才有用户验收记录）。
 - **加固批次实机验收（2026-12-13 15:20–15:40，真实 Dev WebView2 / Edge 158 / 150% 缩放 / 1220×780，通过 CDP 自动化驱动 + 用户手动确认）**：
@@ -277,6 +305,11 @@ Updated-by: Codex
 - **顶栏隔断修复复验（2026-12-12 04:05，正式版 exe 实机）**：滚动后遮罩矩形为 `[0,0,1220,124]`（覆盖全窗口）；`y=30` 处横向采样，侧栏右边缘两侧由修复前的 `24,40,51 → 22,28,34` 变为 `21,24,28 → 20,23,28`，连续无跳变；侧栏自身在遮罩底边 `y=124` 处亮度保持不变，没有引入新的横向台阶；回到列表顶部时遮罩 `opacity` 为 0。用户目视确认「没啥问题了」。`pnpm build` 与 `pnpm tauri build --no-bundle`（1m48s）均通过。
 
 ## 未验证 / 待确认
+- **高斯模糊玻璃模式（含 17:12 的边缘加强）尚未在真实 WebView2 / Release exe 中验收**：本轮验证全部在浏览器内核的独立 Vite 预览（`?preview=1` 夹具）里完成，**未构建 exe、未在真实 WebView2 窗口与真实歌单滚动下实测**。以下三项待补：
+  1. **滚动性能**：本模式理论上只少了一次算术合成（`k2=0`）而不改变滤镜步数与贴图像素数，绘制成本应与关闭时持平或略低；但**未用 `Tracing.start` + 真实 `mouseWheel` 实测**，不能下结论。
+  2. **右键菜单 / Toast / ConfirmPrompt / 登录与收藏弹窗**：预览夹具下未逐个打开验证（右键菜单与 Toast 的宿主在验证时未挂载）。
+  3. **沉浸页**：沉浸页内没有任何 `LiquidGlass` 宿主（其 Dock 是纯 CSS 胶囊），预期无变化，但未实机确认。
+- **高斯模式只覆盖 `LiquidGlass` 体系**：`dialog.am-dialog::backdrop`（`src/index.css:972` 的 `backdrop-filter: blur(10px)`）不是玻璃组件，本模式不涉及；`App.tsx:411` 的侧栏环境光晕层（`filter: blur(28px)`）也不受本模式影响。若用户期望「所有看起来像玻璃的东西都变纯高斯」，这两处需要单独确认。
 - **加固批次仍缺的三项（2026-12-13 15:40）**：① **跨屏 DPI 切换**未验证（需要不同缩放比的第二块屏）；② **系统「减弱动态效果」**下未实跑（CSS 通用降级 + `useAnimatedPresence`/`useDialogTransition` 的 reduced-motion 分支都只过了静态检查）；③ **滚动性能没有做加固前后的 A/B**——本轮只测了当前值（真实滚轮 P95 6.2ms、165Hz 满帧、底栏 6 步滤镜全程在），**不能断言相对加固前没有退化**，P0-4 单一 Observer、P0-5 不再销毁重建、P2-3 移除常驻 `will-change` 这三项对绘制耗时的影响仍未知，要下结论必须按 `docs/encore finale.md` 4.4 用 `Tracing.start` 与加固前基线交替测量。
 - **DEV 护栏的误报/漏报边界**：`devGlassGuard.ts` 在本轮实跑中确认为 0 告警、0 违规，但只在「首页 + 708 行歌单 + 抽屉/菜单/Toast/降低透明度」这条路径上验证过；沉浸页、登录弹窗、收藏弹窗、本地音乐页等路由下是否会误报未逐一走查。
 - **`useFlipReorder` 的 `signature` 语义只验证了随机播放**：队列增删（`queue.length` 变化）时只刷新基线不动画这一分支未单独构造用例。
@@ -300,6 +333,11 @@ Updated-by: Codex
 - 触摸板惯性、超高分屏缩放和 reduced-motion 下的滚动条手感未单独验收。
 
 ## 已知问题与坑
+- **高斯模糊玻璃模式的三条实现红线（2026-12-13，违反任一条都会让玻璃静默失效或闪帧）**：
+  1. **禁止用 `specular: 0` 实现「去材质」**：`specular` 参与 `liquid-glass.js` 的 `structure` key（`${chroma>0}|${blur>0}|${specular>0}`）与贴图 `mapKeyOf`，置 0 会重建滤镜图并重生成位移贴图，首帧落回 CSS fallback 闪一下。必须走新增的 `material: false`（只改 `graph.rimAdd` 的 `k2` 属性）。
+  2. **禁止把 `gaussianGlass` 加进 `LiquidGlass.tsx` 生命周期 Effect 的依赖数组**：会导致 `createGlass` 被 `destroy()` 后重建，触发护栏 P0-5 明令禁止的破坏性重建。它只属于「增量 Effect」。
+  3. **禁止复用 `data-lg-reduced` 通道**：`index.css` 的 `.lg-host[data-lg-reduced="true"] .lg-body-glass { backdrop-filter: none !important }` 会连模糊一起关掉，与「保留模糊」的需求互斥；新模式必须用独立的 `data-lg-gaussian`。
+- **高斯模式的持久化位置与 `reducedTransparency` 一致（localStorage 而非 `settings.json`）**：键为 `encore:gaussian-glass`。若将来要随 `settings.json` 迁移/备份，需同时改 `types/music.ts`、`useUiStore.ts` 的 `normalizeSettings`、`src-tauri/src/storage.rs` 的结构体 + `Default` impl + legacy 兼容单测，并接受「首帧先用液态材质、`loadSettings()` 后才切换」的窗口。
 - **禁止无差别杀浏览器进程（2026-12-13 事故）**：本轮 agent 两次执行 `Get-Process chrome | Stop-Process -Force`，把用户自己的全部 Chrome 窗口连同标签页/登录态一起杀掉，且无法恢复。根因是启动 Chrome 时没带 `--user-data-dir`，直接接进了用户真实 profile。**规则**：任何情况下都不要用进程名批量杀浏览器；需要自动化浏览器时必须用独立 `--user-data-dir` 起隔离实例，并且先征得用户同意。Encore 自带的 WebView2 同理——不要杀 `msedgewebview2.exe`。
 - **本机 9334 端口不是调试遗留**：`127.0.0.1:9334` 由用户自己的 `C:\Users\uu03\.zcode\tools\token-bar\token_bar_cdp.js`（node，12/11 起）持有，与 Encore 无关，不要当成自己的进程关掉。要给 Encore 开 CDP 请用别的端口（历史约定是 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`）。
 - **ALAC 转码缓存体积较大**：19 个样本全部转 24-bit WAV 约 2.87 GB；当前沿用现有 `audio-cache` 的 LRU 上限，用户当前设置为 5 GB。缓存清空后下次播放需要重新转码。
@@ -324,6 +362,13 @@ Updated-by: Codex
 - **歌词滚动条依赖 AMLL 内部字段**：当前读取 `@applemusic-like-lyrics/core 0.7.2` 的 `scrollEngine.offset/minOffset/maxOffset`，拖拽通过合成 `wheel` 事件驱动；升级 AMLL 后必须复验这些运行时字段和拖动手感。
 
 ## 下一步
+
+### 优先：高斯模糊玻璃模式收尾（2026-12-13 17:26，已构建独立 exe 并推送）
+
+1. **用户实机验收**：确认「高斯模糊玻璃」开启后底栏/侧栏/抽屉/胶囊的观感是否符合预期（材质消失但透明、折射、模糊都在），以及与「降低液态玻璃透明度」同开时是否期望的行为。**17:12 已按用户反馈把边界从「无边缘」加强为双层高对比线条（外圈暗线 + 内圈亮线），用户已确认「效果不错」；若仍嫌重/嫌轻，只需改 `--lg-gaussian-edge-dark` / `--lg-gaussian-edge-bright` 两个变量（`src/index.css`，浅色/深色各一对），不要改规则本身。**
+2. ~~**确认后构建 + 推送**~~：**已完成（2026-12-13 17:24）**。`pnpm tauri build --no-bundle` 产出独立 exe（7,523,840 字节，SHA256 `D1F768F1D16703541D2F6A8BE805EE524A4714A27FA5B9AC84702C7E50499595`），未生成 NSIS/MSI、未创建 GitHub Release，已按约定提交推送 `origin/main`。
+3. **补真实 WebView2 验证**：用 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` 起 Release exe，在千首歌单上对「高斯开/关」交替用 `Tracing.start` + 真实 `mouseWheel` 测绘制耗时，确认 `k2=0` 没有带来意外回归（预期持平或略低）。
+4. **补齐未走到的宿主**：右键菜单、Toast、ConfirmPrompt、登录/收藏弹窗各打开一次，确认材质同样消失且玻璃未失效。
 
 ### 优先：补齐加固批次剩下的三项验证
 
