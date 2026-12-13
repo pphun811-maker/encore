@@ -5,6 +5,7 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from "react";
+import { subscribeGlassResync } from "../lib/glassResync";
 import {
   createGlass,
   type GlassController,
@@ -23,6 +24,13 @@ interface LiquidGlassProps extends HTMLAttributes<HTMLDivElement> {
   pressSquish?: boolean;
   /** Disable refraction and use solid high-contrast tint */
   reducedTransparency?: boolean;
+  /**
+   * Hold the SVG refraction off (native GPU frosted blur only) while the host is mid-morph.
+   * Resizing a refracting lens regenerates a displacement map on every frame, and a tier switch
+   * tears the filter graph down mid-flight; suspending keeps the morph at full frame rate and
+   * re-initializes the refraction at the final, stable size.
+   */
+  suspendRefraction?: boolean;
   children: ReactNode;
 }
 
@@ -166,6 +174,7 @@ export function LiquidGlass({
   optics,
   pressSquish = false,
   reducedTransparency = false,
+  suspendRefraction = false,
   className = "",
   style,
   children,
@@ -173,7 +182,9 @@ export function LiquidGlass({
 }: LiquidGlassProps) {
   const preset = VARIANT_PRESETS[variant];
   const targetRadius = radius ?? preset.radius;
-  const useSvgRefraction = preset.tier === "refract" && !reducedTransparency;
+  const useSvgRefraction = preset.tier === "refract";
+  const activeSvg =
+    useSvgRefraction && !reducedTransparency && !suspendRefraction;
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const glassLayerRef = useRef<HTMLSpanElement | null>(null);
@@ -191,12 +202,62 @@ export function LiquidGlass({
     (typeof styleRadius === "number" && styleRadius > 0) ||
     (typeof styleRadius === "string" && parseFloat(styleRadius) > 0);
 
+  const mergedOptics = (): GlassOptics => ({
+    ...preset.optics,
+    ...(opticsKey ? (JSON.parse(opticsKey) as Partial<GlassOptics>) : {}),
+  });
+
+  // Shared by the lifecycle effect and the resync listeners below.
+  const syncRef = useRef<((force: boolean) => void) | null>(null);
+  // The lifecycle effect must not re-run when only the radius / optics change, so both the
+  // geometry sync and the controller read the current values from refs instead of closing over
+  // the render they were created in.
+  const targetRadiusRef = useRef(targetRadius);
+  targetRadiusRef.current = targetRadius;
+  const mergedOpticsRef = useRef<GlassOptics>(mergedOptics());
+  mergedOpticsRef.current = mergedOptics();
+
+  // Lifecycle: the refraction controller is only created / destroyed when the tier itself changes.
+  // Radius and optics changes are applied in place by the incremental effect below, so tweaking a
+  // lens never tears the filter down and re-blurs the surface from scratch.
   useEffect(() => {
     const host = hostRef.current;
     const glassLayer = glassLayerRef.current;
     if (!host || !glassLayer) return;
 
-    if (!useSvgRefraction) {
+    let resizeTimer: number | null = null;
+    let lastW = 0;
+    let lastH = 0;
+
+    const syncGeometry = (force: boolean) => {
+      const W = Math.round(host.offsetWidth);
+      const H = Math.round(host.offsetHeight);
+      if (W < 2 || H < 2) {
+        // Hidden / zero-sized: forget the last box so coming back always re-flushes.
+        lastW = 0;
+        lastH = 0;
+        return;
+      }
+      if (!force && W === lastW && H === lastH) return;
+      lastW = W;
+      lastH = H;
+
+      const r = Math.min(targetRadiusRef.current, W / 2, H / 2);
+      const glass = glassRef.current;
+      if (!glass) return;
+      glass.update({
+        x: 0,
+        y: 0,
+        width: W,
+        height: H,
+        radius: r,
+        hidden: false,
+      });
+      glass.setBox(W, H);
+      if (force) glass.flush();
+    };
+
+    if (!activeSvg) {
       glassLayer.style.clipPath = "";
       glassLayer.style.filter = "";
       if (reducedTransparency) {
@@ -209,6 +270,7 @@ export function LiquidGlass({
           preset.frostedFilter,
         );
       }
+      syncRef.current = null;
       return () => {
         glassLayer.style.backdropFilter = "";
         glassLayer.style.removeProperty("-webkit-backdrop-filter");
@@ -221,70 +283,108 @@ export function LiquidGlass({
     glassLayer.style.backdropFilter = preset.fallback;
     glassLayer.style.setProperty("-webkit-backdrop-filter", preset.fallback);
 
-    const mergedOptics: GlassOptics = {
-      ...preset.optics,
-      ...(opticsKey ? (JSON.parse(opticsKey) as Partial<GlassOptics>) : {}),
-    };
-
-    let resizeTimer: number | null = null;
-    let lastW = 0;
-    let lastH = 0;
-
-    const syncGeometry = () => {
-      const W = host.offsetWidth;
-      const H = host.offsetHeight;
-      if (W < 2 || H < 2) return;
-      if (Math.abs(W - lastW) < 2 && Math.abs(H - lastH) < 2) return;
-      lastW = W;
-      lastH = H;
-
-      const r = Math.min(targetRadius, W / 2, H / 2);
-      glassRef.current?.update({
-        x: 0,
-        y: 0,
-        width: W,
-        height: H,
-        radius: r,
-        hidden: false,
-      });
-    };
-
     glassRef.current = createGlass(glassLayer, {
-      ...mergedOptics,
+      ...mergedOpticsRef.current,
       mode: "backdrop",
       clip: false,
       selfClipped,
+      // React owns the only ResizeObserver; a second observer inside the engine fought it over the
+      // same box and left the map one pixel off.
+      observeResize: false,
       backdropPrefix: preset.backdropPrefix,
       fallback: preset.fallback,
     });
+    syncRef.current = syncGeometry;
 
     const observer = new ResizeObserver(() => {
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
         resizeTimer = null;
-        syncGeometry();
+        syncGeometry(false);
       }, 100);
     });
     observer.observe(host, { box: "border-box" });
-    syncGeometry();
+    syncGeometry(true);
 
     return () => {
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       observer.disconnect();
       glassRef.current?.destroy();
       glassRef.current = null;
+      syncRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    useSvgRefraction,
+    activeSvg,
     reducedTransparency,
-    targetRadius,
-    opticsKey,
-    preset.backdropPrefix,
-    preset.fallback,
     preset.frostedFilter,
-    preset.optics,
+    preset.fallback,
+    preset.backdropPrefix,
     selfClipped,
   ]);
+
+  // Incremental optics: re-points the existing controller instead of rebuilding it.
+  useEffect(() => {
+    const glass = glassRef.current;
+    if (!glass) return;
+    glass.update({
+      ...mergedOpticsRef.current,
+      backdropPrefix: preset.backdropPrefix,
+      fallback: preset.fallback,
+    });
+    syncRef.current?.(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetRadius, opticsKey, preset.backdropPrefix, preset.fallback]);
+
+  // Re-verify geometry after hidden round trips (minimize, tray, immersive cover) and on window
+  // resize: the element can come back at a new size without the observer ever seeing it.
+  useEffect(() => {
+    const resync = () => {
+      if (document.visibilityState !== "visible") return;
+      syncRef.current?.(true);
+    };
+    const unsubscribe = subscribeGlassResync(resync);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") syncRef.current?.(true);
+    };
+    const onWindowResize = () => syncRef.current?.(true);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("resize", onWindowResize);
+    return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("resize", onWindowResize);
+    };
+  }, []);
+
+  // Development-only guard: warns the moment an ancestor creates a Backdrop Root, or the glass
+  // layer collapses / loses its filter. Tree-shaken out of production builds.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const host = hostRef.current;
+    if (!host) return;
+    let timer: number | null = null;
+    const run = () => {
+      timer = null;
+      void import("../lib/devGlassGuard").then(({ inspectGlassHost }) => {
+        inspectGlassHost(host, glassLayerRef.current, {
+          variant,
+          reducedTransparency,
+        });
+      });
+    };
+    const schedule = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(run, 240);
+    };
+    schedule();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(host);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [variant, reducedTransparency, activeSvg]);
 
   const radiusCss = targetRadius >= 999 ? "9999px" : `${targetRadius}px`;
   const mergedStyle: CSSProperties = {

@@ -482,7 +482,6 @@ body,
   transition:
     width 140ms var(--ease-apple),
     background-color 140ms var(--ease-apple);
-  will-change: transform;
 }
 
 .am-auto-scrollbar:hover .am-auto-scrollbar-thumb,
@@ -559,7 +558,6 @@ body,
  * ========================================================================= */
 .lg-host {
   position: relative;
-  isolation: isolate;
 }
 
 .lg-body-stack {
@@ -583,9 +581,15 @@ body,
   transform: translateZ(0);
 }
 
-/* Drawer glass is Tier-2 CSS blur. Declare it in CSS so the very first paint
-   already has the frosted layer, before LiquidGlass's mount effect runs. */
-.lg-host-drawer .lg-body-glass {
+/* Every glass variant declares its first-paint blur in CSS so the surface is already frosted
+   before LiquidGlass's mount effect (or an async SVG map decode) lands. The :not() guard keeps
+   "reduce transparency" from flashing blur while the inline style is still the default. */
+.lg-host-sidebar:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+}
+
+.lg-host-drawer:not([data-lg-reduced="true"]) .lg-body-glass {
   backdrop-filter: blur(28px) saturate(190%);
   -webkit-backdrop-filter: blur(28px) saturate(190%);
 }
@@ -622,9 +626,25 @@ body,
 
 /* Dock glass mounts on demand for the context menu. Start with its native blur
    so the first painted frame is already glass while the SVG map is built. */
-.lg-host-dock .lg-body-glass {
+.lg-host-dock:not([data-lg-reduced="true"]) .lg-body-glass {
   backdrop-filter: blur(3px) saturate(1.55);
   -webkit-backdrop-filter: blur(3px) saturate(1.55);
+}
+
+.lg-host-pill:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(1.5px) saturate(1.45);
+  -webkit-backdrop-filter: blur(1.5px) saturate(1.45);
+}
+
+.lg-host-menu:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(10px) saturate(1.65);
+  -webkit-backdrop-filter: blur(10px) saturate(1.65);
+}
+
+/* Reduced transparency wins over every variant/morph rule above. */
+.lg-host[data-lg-reduced="true"] .lg-body-glass {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 /* Pure GPU press-squish for compact Liquid Glass pills (zero per-frame PNG rebuilds) */
@@ -644,12 +664,12 @@ body,
  * Swapping to a cheap fixed-blur tint for the duration keeps the morph at 60fps
  * and is visually indistinguishable at these speeds.
  */
-[data-glass-morph="true"] .lg-body-glass {
+[data-glass-morph="true"] .lg-host:not([data-lg-reduced="true"]) .lg-body-glass {
   backdrop-filter: blur(10px) saturate(150%) !important;
   -webkit-backdrop-filter: blur(10px) saturate(150%) !important;
 }
 
-[data-glass-morph="true"] .lg-body-tint {
+[data-glass-morph="true"] .lg-host:not([data-lg-reduced="true"]) .lg-body-tint {
   opacity: 0.94;
 }
 
@@ -911,26 +931,19 @@ dialog.am-dialog.is-closing::backdrop {
   animation: am-glass-menu-pop var(--dur-instant) var(--ease-standard) both;
 }
 
-@keyframes am-toast-in {
+/* Glass-safe toast entrance: the capsule fades/slides without ever putting an
+   opacity < 1 on an ancestor of .lg-body-glass (that would create a backdrop root). */
+@keyframes am-glass-toast-in {
   from {
-    opacity: 0;
     transform: translateY(10px) scale(0.97);
   }
   to {
-    opacity: 1;
     transform: translateY(0) scale(1);
   }
 }
 
-.am-toast-in {
-  animation: am-toast-in var(--dur-quick) var(--ease-standard) both;
-}
-
-/* Legacy fallback class kept for dialogs/popovers until Step 4 refactor */
-.am-glass {
-  background: var(--lg-menu-tint);
-  backdrop-filter: blur(20px) saturate(185%);
-  -webkit-backdrop-filter: blur(20px) saturate(185%);
+.am-glass-toast-in {
+  animation: am-glass-toast-in var(--dur-quick) var(--ease-standard) both;
 }
 
 /* Native Modal Dialogs (Modern Web Guidance) */
@@ -959,18 +972,6 @@ dialog.am-dialog::backdrop {
   backdrop-filter: blur(10px);
   overflow: hidden;
   overscroll-behavior: contain;
-}
-
-/* Apple Music Fullscreen Lyrics Backdrop & Lines (isolated GPU layer) */
-.am-lyrics-backdrop {
-  position: absolute;
-  inset: -48px;
-  background-size: cover;
-  background-position: center;
-  filter: blur(72px) saturate(185%) brightness(0.75);
-  transform: translateZ(0) scale(1.18);
-  contain: strict;
-  will-change: transform;
 }
 
 .am-lyrics-mask {
@@ -1113,20 +1114,6 @@ dialog.am-dialog::backdrop {
   animation: am-lyrics-subline-fade-in 180ms var(--ease-apple) both;
 }
 
-.am-lyric-line {
-  transform-origin: left center;
-  transition:
-    opacity 420ms var(--ease-apple),
-    transform 420ms var(--ease-apple),
-    filter 420ms var(--ease-apple),
-    background-color 160ms ease-out;
-}
-
-.am-lyric-line:hover {
-  opacity: 0.92 !important;
-  filter: blur(0px) !important;
-}
-
 /* Playing mini equalizer bars */
 @keyframes am-eq {
   0%, 100% { transform: scaleY(0.28); }
@@ -1229,43 +1216,6 @@ dialog.am-dialog::backdrop {
 
 .am-cover-fade {
   animation: am-cover-fade 320ms var(--ease-apple) both;
-}
-
-/* AMLL / Apple Music word-by-word karaoke sweep syllable */
-.am-lyric-word {
-  display: inline-block;
-  white-space: pre-wrap;
-  background-image: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.99) 0%,
-    rgba(255, 255, 255, 0.99) 46%,
-    rgba(255, 255, 255, 0.36) 54%,
-    rgba(255, 255, 255, 0.36) 100%
-  );
-  background-size: 230% 100%;
-  background-position: var(--w-pos, 100%) 0;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  transform: translate3d(0, var(--w-lift, 0px), 0) scale(var(--w-scale, 1));
-  transform-origin: center bottom;
-  will-change: background-position, transform;
-}
-
-/* AMLL / Apple Music 3-dot instrumental interlude breathing animation */
-@keyframes am-interlude-breathe {
-  0%, 100% {
-    transform: scale(0.86);
-  }
-  50% {
-    transform: scale(1.12);
-  }
-}
-
-.am-interlude-dot {
-  animation: am-interlude-breathe 2.4s ease-in-out infinite;
-  transition: opacity 280ms ease-out, transform 320ms var(--ease-apple);
 }
 
 /* Subtle cinema grain over FluidMeshBackdrop to prevent 8-bit dark banding */
@@ -1488,42 +1438,28 @@ dialog.am-dialog::backdrop {
 /* Pause infinite decorative animations when window is hidden, unfocused, or covered by LyricsOverlay */
 [data-animations-paused="true"] .am-eq-bar,
 [data-animations-paused="true"] .am-marquee-run,
-[data-animations-paused="true"] .am-interlude-dot,
 [data-animations-paused="true"] .am-buffering-sheen {
   animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .am-lyric-line,
-  .am-lyrics-backdrop,
+  /* Universal downgrade: everything snaps instantly, but transitionend / animationend
+     still fire (0.01ms instead of 0) so state machines that wait for them never hang. */
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* Infinite decorative loops are simply turned off. */
   .am-eq-bar,
   .am-marquee-run,
-  .am-cover-fade,
-  .am-interlude-dot,
-  .am-buffering-sheen,
-  .am-media-bounce,
-  .am-volume-bump,
-  .am-forward-left-arrow,
-  .am-forward-right-arrow,
-  .am-forward-left-standby,
-  .am-rewind-right-arrow,
-  .am-rewind-left-arrow,
-  .am-rewind-right-standby,
-  .am-cover-enter-next,
-  .am-cover-enter-prev,
-  .am-cover-exit-next,
-  .am-cover-exit-prev,
-  .am-route-stage,
-  .am-stage-fade-in,
-  dialog.am-dialog[open],
-  .am-menu-pop,
-  .am-glass-menu-pop,
-  .am-toast-in,
-  .am-heart-pop,
-  .am-pressable,
-  .lg-body-tint,
-  .am-header-scrim {
+  .am-buffering-sheen {
     animation: none !important;
-    transition: none !important;
   }
 }

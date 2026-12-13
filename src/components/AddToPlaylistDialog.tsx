@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ListMusic, X } from "lucide-react";
+import { useDialogTransition } from "../hooks/useDialogTransition";
 import { resizeCover } from "../lib/format";
 import { api } from "../lib/tauri";
 import { useAuthStore } from "../store/useAuthStore";
@@ -14,18 +15,11 @@ export function AddToPlaylistDialog() {
   const user = useAuthStore((s) => s.user);
   const playlists = useAuthStore((s) => s.playlists);
 
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [submittingId, setSubmittingId] = useState<number | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (track && !dialog.open) {
-      dialog.showModal();
-    } else if (!track && dialog.open) {
-      dialog.close();
-    }
-  }, [track]);
+  const { dialogProps, requestClose } = useDialogTransition(
+    Boolean(track),
+    () => setTrack(null),
+  );
 
   const ownedPlaylists = user
     ? playlists.filter((p) => !p.subscribed && p.creatorId === user.userId)
@@ -47,11 +41,8 @@ export function AddToPlaylistDialog() {
 
   return (
     <dialog
-      ref={dialogRef}
       aria-labelledby="add-pl-title"
-      onClose={() => setTrack(null)}
-      className="am-dialog"
-      {...({ closedby: "any" } as Record<string, string>)}
+      {...dialogProps}
     >
       <div className="p-6">
         <div className="flex items-center justify-between mb-4">
@@ -70,7 +61,7 @@ export function AddToPlaylistDialog() {
           </div>
           <button
             type="button"
-            onClick={() => setTrack(null)}
+            onClick={requestClose}
             aria-label="关闭"
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{
@@ -93,7 +84,7 @@ export function AddToPlaylistDialog() {
             <button
               type="button"
               onClick={() => {
-                setTrack(null);
+                requestClose();
                 setLoginOpen(true);
               }}
               className="am-pressable px-5 py-2 rounded-full text-[13px] font-semibold text-white cursor-pointer"

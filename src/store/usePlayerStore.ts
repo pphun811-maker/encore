@@ -34,6 +34,12 @@ interface PlayerState {
   muted: boolean;
   playMode: PlayMode;
   queueOrderNonce: number;
+  /**
+   * Direction of the most recent track change, so the cover stage can slide the
+   * artwork in from the correct side no matter which control triggered it
+   * (dock buttons, media keys, tray, auto-advance — not just the cover hotzones).
+   */
+  lastNavDirection: 1 | -1;
   fmMode: boolean;
   fmLoading: boolean;
   seekNonce: number;
@@ -261,6 +267,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   muted: false,
   playMode: "order",
   queueOrderNonce: 0,
+  lastNavDirection: 1,
   fmMode: false,
   fmLoading: false,
   seekNonce: 0,
@@ -745,6 +752,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
       const latestQueue = get().queue;
       if (nextIdx < latestQueue.length) {
+        set({ lastNavDirection: 1 });
         get().selectQueueIndex(nextIdx);
       }
       return;
@@ -754,6 +762,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // the same order shown in the up-next list instead of rolling a new random
     // index on every skip.
     const nextIdx = (currentIndex + 1) % queue.length;
+    set({ lastNavDirection: 1 });
     get().selectQueueIndex(nextIdx);
   },
 
@@ -765,6 +774,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
     const prevIdx = (currentIndex - 1 + queue.length) % queue.length;
+    set({ lastNavDirection: -1 });
     get().selectQueueIndex(prevIdx);
   },
 

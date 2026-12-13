@@ -13,9 +13,11 @@ import {
 import type { LyricLineMouseEvent } from "@applemusic-like-lyrics/core";
 import { LyricPlayer, type LyricPlayerRef } from "@applemusic-like-lyrics/react";
 import { Loader2 } from "lucide-react";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { formatSeconds, resizeCover } from "../lib/format";
+import { MOTION_EASE, MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
 import { useFlipReorder } from "../lib/useFlipReorder";
 import { useScrollEdges } from "../lib/useScrollEdges";
@@ -114,8 +116,10 @@ export function LyricsOverlay() {
 
   const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
 
-  const [mounted, setMounted] = useState(false);
-  const [visible, setVisible] = useState(false);
+  const { mounted, visible } = useAnimatedPresence(
+    lyricsOpen && Boolean(track),
+    MOTION_MS.base + MOTION_EXIT_BUFFER_MS,
+  );
   const [stageMode, setStageMode] = useState<StageMode>("lyrics");
   const [detectedBpm, setDetectedBpm] = useState<number | null>(null);
   const [lyricWake, setLyricWake] = useState(false);
@@ -151,6 +155,9 @@ export function LyricsOverlay() {
   const stageFlipRef = useRef<
     Array<{ el: HTMLDivElement; rect: DOMRect }> | null
   >(null);
+  // Live WAAPI animations, so a rapid mode switch cancels the in-flight glide before measuring
+  // the "First" rect again (otherwise the new one starts from a half-animated position).
+  const stageFlipAnimsRef = useRef<Map<HTMLElement, Animation>>(new Map());
   const lyricWakeTimerRef = useRef<number | null>(null);
   const dockHideTimerRef = useRef<number | null>(null);
   const dockHoveredRef = useRef(false);
@@ -193,11 +200,18 @@ export function LyricsOverlay() {
   // FLIP animation: when the stage mode changes, the cover and details blocks
   // glide from their previous rects to the new ones (position + size), so the
   // title, progress bar and controls move together instead of jumping.
+  //
+  // WAAPI instead of a CSS transition: a transition's `transitionend` bubbles from every child
+  // (hover states, sliders), which used to cut the 400ms glide short and snap the block into
+  // place. `el.animate` cannot be cut short that way, interrupts cleanly, and leaves no inline
+  // style behind when it finishes.
   useLayoutEffect(() => {
     const pairs = stageFlipRef.current;
     stageFlipRef.current = null;
+    const anims = stageFlipAnimsRef.current;
+    for (const anim of anims.values()) anim.cancel();
+    anims.clear();
     if (!pairs || pairs.length === 0 || reducedMotion.matches) return;
-    let needsAnimation = false;
     for (const { el, rect } of pairs) {
       if (!el.isConnected) continue;
       const to = el.getBoundingClientRect();
@@ -213,26 +227,32 @@ export function LyricsOverlay() {
       ) {
         continue;
       }
-      el.style.transformOrigin = "top left";
-      el.style.transition = "none";
-      el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
-      needsAnimation = true;
-    }
-    if (!needsAnimation) return;
-    void pairs[0].el.offsetWidth;
-    for (const { el } of pairs) {
-      if (!el.isConnected) continue;
-      el.style.transition = "transform 400ms var(--ease-apple)";
-      el.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
-      const onTransitionEnd = () => {
-        el.style.transition = "";
-        el.style.transform = "";
-        el.style.transformOrigin = "";
-        el.removeEventListener("transitionend", onTransitionEnd);
-      };
-      el.addEventListener("transitionend", onTransitionEnd);
+      const animation = el.animate(
+        [
+          {
+            transformOrigin: "top left",
+            transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+          },
+          { transformOrigin: "top left", transform: "none" },
+        ],
+        { duration: MOTION_MS.slower, easing: MOTION_EASE.standard },
+      );
+      anims.set(el, animation);
+      void animation.finished
+        .catch(() => {})
+        .then(() => {
+          if (anims.get(el) === animation) anims.delete(el);
+        });
     }
   }, [stageMode]);
+
+  useEffect(
+    () => () => {
+      for (const anim of stageFlipAnimsRef.current.values()) anim.cancel();
+      stageFlipAnimsRef.current.clear();
+    },
+    [],
+  );
 
   const clearDockHideTimer = useCallback(() => {
     if (dockHideTimerRef.current !== null) {
@@ -325,36 +345,23 @@ export function LyricsOverlay() {
   }, [mounted, revealDock, scheduleDockHide, clearDockHideTimer]);
 
   useEffect(() => {
-    if (lyricsOpen && track) {
-      // Fresh immersive entry (or track change): allow the one-time anchor
-      // positioning for both panels again.
-      queuePositionedForRef.current = null;
-      queueScrollTopRef.current = null;
-      lyricsSeekedForRef.current = null;
-      dockHoveredRef.current = false;
-      dockHoverArmedRef.current = false;
-      lastExplicitSeekRef.current = {
-        nonce: seekNonceRef.current,
-        preview: scrubPreviewRef.current,
-      };
-      lastPausedTimeRef.current = pausedTimeRef.current;
-      setMounted(true);
-      const raf = requestAnimationFrame(() => {
-        requestAnimationFrame(() => setVisible(true));
-      });
-      const armTimer = window.setTimeout(() => {
-        dockHoverArmedRef.current = true;
-      }, 320);
-      return () => {
-        cancelAnimationFrame(raf);
-        window.clearTimeout(armTimer);
-      };
-    }
-    setVisible(false);
-    const timer = window.setTimeout(() => {
-      setMounted(false);
-    }, 300);
-    return () => window.clearTimeout(timer);
+    if (!lyricsOpen || !track) return;
+    // Fresh immersive entry (or track change): allow the one-time anchor
+    // positioning for both panels again.
+    queuePositionedForRef.current = null;
+    queueScrollTopRef.current = null;
+    lyricsSeekedForRef.current = null;
+    dockHoveredRef.current = false;
+    dockHoverArmedRef.current = false;
+    lastExplicitSeekRef.current = {
+      nonce: seekNonceRef.current,
+      preview: scrubPreviewRef.current,
+    };
+    lastPausedTimeRef.current = pausedTimeRef.current;
+    const armTimer = window.setTimeout(() => {
+      dockHoverArmedRef.current = true;
+    }, MOTION_MS.slow);
+    return () => window.clearTimeout(armTimer);
   }, [lyricsOpen, track]);
 
   const hasTranslation = useMemo(
@@ -561,6 +568,7 @@ export function LyricsOverlay() {
     queueScrollRef,
     queueOrderNonce,
     mounted && visible && stageMode === "queue",
+    queue.length,
   );
 
   const queueEdges = useScrollEdges(
@@ -720,7 +728,7 @@ export function LyricsOverlay() {
       >
         {/* Artwork + Native Apple Music Player Controls */}
         <div
-          className={`shrink-0 transition-[width] ${
+          className={`shrink-0 ${
             isArtworkOnly
               ? "flex items-center justify-center"
               : isBalancedMargin
@@ -732,8 +740,6 @@ export function LyricsOverlay() {
               ? undefined
               : `min(${IMMERSIVE_PLAYER_WIDTH}, calc(100vw - 64px))`,
             gap: isArtworkOnly ? "clamp(44px, 5.2vw, 84px)" : undefined,
-            transitionDuration: "var(--dur-base)",
-            transitionTimingFunction: "var(--ease-standard)",
           }}
         >
           <div
@@ -1280,7 +1286,7 @@ export function LyricsOverlay() {
       {/* Bottom Apple Music Immersive Mode Dock (Lyrics / Queue / Pure Cover / Translation) */}
       <div
         aria-hidden={!dockVisible || undefined}
-        className="relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0 will-change-transform transition-[transform,opacity]"
+        className="relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0 transition-[transform,opacity]"
         style={{
           transform: dockVisible
             ? "translate3d(0, 0, 0)"

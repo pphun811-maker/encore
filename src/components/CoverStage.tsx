@@ -11,6 +11,7 @@ import {
   reducedMotion,
   type SpringController,
 } from "../lib/liquid-glass.js";
+import { usePlayerStore } from "../store/usePlayerStore";
 
 interface CoverStageProps {
   coverUrl?: string;
@@ -96,7 +97,9 @@ export function CoverStage({
     seq: 0,
   }));
 
-  const pendingDirRef = useRef<1 | -1>(1);
+  // The store records the direction of the last navigation, so the dock / media keys / tray
+  // (not only these click zones) slide the artwork in from the right side.
+  const lastNavDirection = usePlayerStore((s) => s.lastNavDirection);
 
   // Spring refs for assembly (x, y, scale) and mainCover (edgeShift, edgeRotateY)
   const asmStateRef = useRef({ x: 0, y: 0, scale: 1 });
@@ -113,17 +116,51 @@ export function CoverStage({
   useEffect(() => {
     const el = frameRef.current;
     if (!el) return;
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      const width = Math.round(el.clientWidth);
+      if (width > 0) setFrameWidth((prev) => (prev === width ? prev : width));
+    };
+    // ResizeObserver fires per frame while the stage animates; batching into one rAF and
+    // de-duplicating whole pixels keeps React from re-rendering (and rebuilding the squircle path)
+    // on every intermediate width.
     const update = () => {
-      if (el.clientWidth > 0) setFrameWidth(el.clientWidth);
+      if (!raf) raf = requestAnimationFrame(apply);
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, []);
 
   // Initialize AMLL-tuned spring controllers
   useEffect(() => {
+    const setPromoted = (promoted: boolean) => {
+      const assembly = assemblyRef.current;
+      const mainCover = mainCoverRef.current;
+      if (assembly) assembly.style.willChange = promoted ? "transform" : "";
+      if (mainCover) mainCover.style.willChange = promoted ? "transform" : "";
+    };
+
+    // Promote the layers only while a spring is actually in flight. `createSpring` reports
+    // velocity 0 on its final frame and never reports while idle, so a per-spring "running" flag
+    // (rather than a shared counter) is what stays correct across overlapping springs.
+    const running = { x: false, y: false, scale: false, shift: false, rotate: false };
+    const track =
+      (key: keyof typeof running, apply: (value: number) => void) =>
+      (value: number, velocity: number) => {
+        const active = velocity !== 0;
+        if (active !== running[key]) {
+          running[key] = active;
+          setPromoted(Object.values(running).some(Boolean));
+        }
+        apply(value);
+      };
+
     const paintAssembly = () => {
       const el = assemblyRef.current;
       if (!el) return;
@@ -143,42 +180,42 @@ export function CoverStage({
 
     const sX = createSpring(
       0,
-      (v) => {
+      track("x", (v) => {
         asmStateRef.current.x = v;
         paintAssembly();
-      },
+      }),
       { stiffness: 320, damping: 28, mass: 0.4 },
     );
     const sY = createSpring(
       0,
-      (v) => {
+      track("y", (v) => {
         asmStateRef.current.y = v;
         paintAssembly();
-      },
+      }),
       { stiffness: 320, damping: 28, mass: 0.4 },
     );
     const sScale = createSpring(
       1,
-      (v) => {
+      track("scale", (v) => {
         asmStateRef.current.scale = v;
         paintAssembly();
-      },
+      }),
       { stiffness: 280, damping: 24, mass: 0.6 },
     );
     const sShift = createSpring(
       0,
-      (v) => {
+      track("shift", (v) => {
         edgeStateRef.current.shift = v;
         paintMainCover();
-      },
+      }),
       { stiffness: 260, damping: 26, mass: 0.6 },
     );
     const sRotate = createSpring(
       0,
-      (v) => {
+      track("rotate", (v) => {
         edgeStateRef.current.rotate = v;
         paintMainCover();
-      },
+      }),
       { stiffness: 260, damping: 26, mass: 0.6 },
     );
 
@@ -198,6 +235,7 @@ export function CoverStage({
       sShift.stop();
       sRotate.stop();
       springsRef.current = null;
+      setPromoted(false);
     };
     // Mount once
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -254,12 +292,11 @@ export function CoverStage({
         exiting: prev.current.src
           ? { id: prev.current.id, src: prev.current.src }
           : null,
-        dir: pendingDirRef.current,
+        dir: lastNavDirection,
         seq: prev.seq + 1,
       };
     });
-    pendingDirRef.current = 1;
-  }, [trackId, coverUrl, trackName]);
+  }, [trackId, coverUrl, trackName, lastNavDirection]);
 
   // Clean up exiting layer after exit animation finishes (340ms)
   useEffect(() => {
@@ -309,8 +346,7 @@ export function CoverStage({
       onPointerEnter={() => setHovered(true)}
       onPointerMove={handlePointerMove}
       onPointerLeave={resetPointer}
-      className={`relative select-none transition-[width,height] duration-400 ${sizeClass}`}
-      style={{ transitionTimingFunction: "var(--ease-apple)" }}
+      className={`relative select-none ${sizeClass}`}
     >
       {/* Normalized objectBoundingBox Squircle clip-path */}
       <svg
@@ -348,7 +384,7 @@ export function CoverStage({
       {/* Spring-driven assembly: magnetic follow + pause shrink + hover wake */}
       <div
         ref={assemblyRef}
-        className="absolute inset-0 will-change-transform"
+        className="absolute inset-0"
         style={{ perspective: "1200px" }}
       >
         {/* Previous Track Peek Cover (slides out left when cursor enters left 25%) */}
@@ -392,7 +428,7 @@ export function CoverStage({
         {/* Main Cover Layer (shifts opposite during edge peek) */}
         <div
           ref={mainCoverRef}
-          className="absolute inset-0 z-[2] will-change-transform"
+          className="absolute inset-0 z-[2]"
           style={{ perspective: "1200px" }}
         >
           {/* Stationary Shadow Layer (decoupled from 3D swap to avoid Retina contentsScale bugs) */}
@@ -475,10 +511,7 @@ export function CoverStage({
         type="button"
         aria-label="上一首"
         title="上一首"
-        onClick={() => {
-          pendingDirRef.current = -1;
-          onPrevious?.();
-        }}
+        onClick={() => onPrevious?.()}
         className="absolute top-0 bottom-0 left-0 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-w-resize focus-visible:outline-2 focus-visible:outline-white/80 rounded-l-[16px]"
       />
       <button
@@ -492,10 +525,7 @@ export function CoverStage({
         type="button"
         aria-label="下一首"
         title="下一首"
-        onClick={() => {
-          pendingDirRef.current = 1;
-          onNext?.();
-        }}
+        onClick={() => onNext?.()}
         className="absolute top-0 bottom-0 right-0 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-e-resize focus-visible:outline-2 focus-visible:outline-white/80 rounded-r-[16px]"
       />
     </div>

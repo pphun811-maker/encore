@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-13 06:16 +08:00
+Updated: 2026-12-13 15:53 +08:00
 Updated-by: Codex
 
 ## 项目一句话
@@ -11,6 +11,23 @@ Updated-by: Codex
 完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
 
 ## 本轮完成
+- **液态玻璃/动效/性能三批加固（2026-12-13 15:40，按 `docs/encore finale.md` 全量施工并实机验收，已提交）**：P0→P1→P2 全部落地，静态门禁与 Dev WebView2 实机验收均通过（详见「已验证」）。
+  - **P0 玻璃核心与引擎**：
+    - 删除 `.lg-host { isolation: isolate }`（Backdrop Root 七禁令第 7 条）；五个变体全部补齐 CSS 首帧 `backdrop-filter` 并统一加 `:not([data-lg-reduced="true"])` 守卫；新增 `.lg-host[data-lg-reduced="true"] .lg-body-glass { backdrop-filter: none !important }` 兜底；`data-glass-morph` 规则改为 `[data-glass-morph="true"] .lg-host:not(...)`。
+    - `TitleBar` 标题胶囊由 `am-menu-pop` 换成只缩放的 `am-glass-menu-pop`；`Toast`/`ConfirmPrompt` 由 `am-toast-in` 换成新增的 `.am-glass-toast-in`（只位移缩放，外层不再有 `opacity < 1`）。
+    - `LiquidGlass.tsx` 拆成「生命周期 Effect（仅 tier/reduced/selfClipped 变化才 create/destroy）」+「增量 Effect（radius/optics/prefix/fallback 走 `glass.update()` 原地更新）」，新增 `suspendRefraction` prop；尺寸对比改用 `Math.round` + 精确相等检查（取消 `< 2px` 永久丢弃），`W/H < 2` 时重置 `lastW/lastH`。
+    - `liquid-glass.js` 新增 `observeResize`（React 侧设 `false`，只留一个 Observer）、`setBox()`、解码失败剔除缓存（不再把失败项标成 `decoded`）、`flush()` 开头 SVG 断连自愈、`devicePixelRatio` 变化监听（递归单次 matchMedia）。
+    - 新增 `src/lib/glassResync.ts`（`am:glass-resync` 事件，`App.tsx` 在退出沉浸覆盖/窗口恢复可见时触发）与 `src/lib/devGlassGuard.ts`（DEV-only 祖先 Backdrop Root 巡检 + 玻璃塌缩/滤镜丢失告警，`import.meta.env.DEV` 动态 import，生产构建自动摇树）。
+    - `Sidebar.tsx`：`glassMorphing` 改为渲染期置位（避免变形第 0 帧建出旧尺寸折射实例）并透传 `suspendRefraction`；结束条件改为 `<aside>` 自身 `transitionend`（过滤 `target`/`propertyName`）+ `SIDEBAR_MORPH_MS + 60ms` 兜底。
+    - 清理死类 `.am-glass`（全仓零引用）。
+  - **P1 动效竞态**：
+    - 新增 `src/lib/motion.ts`（`MOTION_MS` / `MOTION_EASE` / `MOTION_EXIT_BUFFER_MS` / `prefersReducedMotion`，与 `index.css` `--dur-*` 一一对应）、`src/hooks/useAnimatedPresence.ts`（完整追踪 `raf1/raf2/exitTimer/cancelled`）、`src/hooks/useDialogTransition.ts`（重开时立即清退场定时器）。`QueueDrawer`/`LyricsOverlay` 接入 presence，4 个原生 `<dialog>` 全部接入统一状态机（`LoginDialog`/`AddToPlaylistDialog` 补齐退场动画）。
+    - `LyricsOverlay` FLIP 改 WAAPI（`el.animate` + `prevAnim.cancel()`，不再受子元素 `transitionend` 冒泡打断）；移除 `LyricsOverlay` 的 `transition-[width]` 与 `CoverStage` 的 `transition-[width,height] duration-400`，尺寸变化全交外层 FLIP。
+    - `useFlipReorder` 依赖收敛为 `[containerRef, nonce, enabled, signature]`（新增 `signature` 形参，两处调用方传 `queue.length`），用 `Map<Element, Animation>` 记录并在重排/卸载时 `cancel()`；仅「nonce 变化且 signature 未变」才动画，避免面板刚可测时误播一次位移。
+  - **P2 布局与合成层**：
+    - `Sidebar` 过渡补上 `left`/`top`（消除折叠首帧 3–4px 跳位）；`Toast` 读取 `sidebarCollapsed`，与 `ConfirmPrompt` 折叠态统一用 `left-1/2`。
+    - `CoverStage` 的 `ResizeObserver` 改为 rAF 合批 + 整数像素去重；新增 `usePlayerStore.lastNavDirection`（`nextTrack` 写 `1`，`prevTrack` 仅在实际换曲分支写 `-1`，3.5s 回退分支不写），`CoverStage` 改读 store，底栏/沉浸页/托盘/自动切歌方向全部正确。
+    - 清理两处缓动冲突（`SettingsDialog`/`DynamicBgPopover` 滑块统一用 `--ease-emphasized`）；移除常驻 `will-change`（`QueueDrawer` 外壳、`CoverStage` 两个 3D 层改为弹簧运行期才提升、`AmSlider`、`LyricsOverlay` Dock、`PlaylistView` Hero 封面、`.am-auto-scrollbar-thumb`）；删除零引用死类 `.am-lyrics-backdrop`/`.am-lyric-line`/`.am-lyric-word`/`.am-interlude-dot`/`.am-toast-in` 及其选择器引用；`prefers-reduced-motion` 改为通用降级（`0.01ms` 保留 `transitionend` 触发）+ 无限装饰动画单独 `animation: none`。
 - **修复抽屉收回/材质与顶部收回（2026-12-13 06:16，已构建提交）**：`QueueDrawer` 的 Dock 打开与关闭统一改为从右侧滑入/滑出（320ms，轻微缩小，340ms 后卸载），不再复用顶部收起；顶部按钮的上下动画只在点击顶栏时通过固定高度 + `clip-path` 裁切执行。**关键根因：`clip-path` 挂在抽屉外壳/宿主上会让 WebView2 把其当成 backdrop root，静默关闭 `backdrop-filter`。** 现在裁切改到玻璃、tint、阴影和内容层各自执行，外壳不再裁切；`LiquidGlass` 内容层新增 `lg-content` 类供抽屉选择。展开/收起全程保留毛玻璃与外层阴影；“清空”按钮收起时淡出但保留占位，当前歌名和分隔线也做淡入淡出，避免收起时按钮跳位。
 - **右键菜单改为 Dock 同款液态玻璃 + 删除歌词抽屉标题（2026-12-13 05:42）**：`TrackContextMenu.tsx` 的菜单由 `variant="menu"` 改为 `variant="dock"`、保留 16px 圆角并移除额外的 `optics={{ blur: 4 }}`；入场动画从带 `opacity: 0` 的 `am-menu-pop` 改为只做缩放的 `am-glass-menu-pop`，避免半透明合成组压掉 `backdrop-filter`。`index.css` 为 `.lg-host-dock .lg-body-glass` 增加首帧 `blur(3px) saturate(1.55)` 兜底。`QueueDrawer.tsx` 删除歌词视图顶部的“歌词”标题，改为单行显示当前歌曲名；待播清单视图保持原标题与剩余数量。已随本次 Release 构建一并提交。
 - **右侧滚动条去重**：`App.tsx` 主页面移除 `am-scroll` 原生滚动条样式，只保留 `NativeAutoHideScrollbar` 悬浮条；`index.css` 对 `am-hide-native-scrollbar` 的 `scrollbar-width` 与 `::-webkit-scrollbar` 加 `!important` 并保持 0 宽。实机确认真实滚动容器的 `::-webkit-scrollbar` 宽度为 `0px`、DOM 中只有一条“页面滚动条”。
@@ -132,6 +149,13 @@ Updated-by: Codex
   - `PlaylistView.tsx` 歌单搜索框去掉液态玻璃背景与圆角胶囊边框，改为透明无背景、仅左侧 1px 竖线（`borderLeft: 1px solid var(--lg-inset-border)`）。
 
 ## 已验证
+- **加固批次实机验收（2026-12-13 15:20–15:40，真实 Dev WebView2 / Edge 158 / 150% 缩放 / 1220×780，通过 CDP 自动化驱动 + 用户手动确认）**：
+  - **玻璃**：4 个宿主 Backdrop Root 违规 0；DEV 护栏重载后 0 条告警；待播抽屉展开与 60px 收起全程 `blur(28px) saturate(1.9)`、宿主自身 `clip-path: none`；右键菜单与 Toast 外层 `opacity` 均为 1、首帧即带 `url(#…)` 折射；降低透明度往返 5 次无模糊泄漏、关闭后 Tier-1 折射与 Tier-2 磨砂全恢复；侧栏连按 `Ctrl+B` 10 次状态稳定、变形期不闪模糊；Toast 在侧栏展开/折叠两种状态下相对主内容区偏差均为 0px。
+  - **动效**：抽屉连点 5 次不卡死、状态与 DOM 一致；沉浸页连按 `Esc` 进出不卡死；上一首/下一首方向正确（下一首 `+1`、上一首 `-1`、>3.5s 仅回开头时方向不变）；随机播放连点 5 次（303 行）每行最多 1 个动画、无残留 transform；重新打开抽屉不触发误动画。
+  - **滚动**：708 行歌单、真实 `Input.dispatchMouseEvent(mouseWheel)` 40 次 × 3 轮，rAF 帧间隔 P95 6.2ms（165Hz 满帧）、三轮一致；底栏滤镜全程保持 6 步 `selfClipped` 图（`feFlood/feImage/feComposite/feDisplacementMap/feColorMatrix/feComposite`），滚动期间无降级。
+  - **用户手动确认**：最小化 / 托盘唤起后玻璃贴合正常，待机 GPU 占用回落到 0%。
+  - **静态门禁**：`tsc --noEmit`、`pnpm build`、`cargo test --lib`（13 passed / 4 ignored）、`git diff --check` 全部通过。
+- **护栏自身修 bug（2026-12-13 15:20）**：`devGlassGuard.ts` 最初用 `cs.backdropFilter` / `cs.maskImage` / `cs.clipPath` 读计算样式，这三个属性在 WebView2 的 `CSSStyleDeclaration` 上**读回来是 `undefined`**，与 `none` 比较恒为真，导致任何页面都刷 15 条误报、护栏完全不可用。已改为 `getPropertyValue` 读无前缀+`-webkit-` 双前缀并统一归一为 `none`。**后续任何新增检查项都不要直接读 `cs.<camelCase>` 属性。**
 - **抽屉动画与材质 Dev 实机复查（2026-12-13 06:09，已随本次构建验收）**：在运行中的 Debug WebView2（Vite HMR）用高对比度黑白棋盘背景验证：修复前棋盘格在面板下仍完全清晰，确认毛玻璃确实失效；把裁切移到玻璃层后，棋盘格被稳定模糊，展开态和 60px 收起态都有毛玻璃。逐帧检查确认 Dock 打开从右侧滑入、再次点击或点关闭后向右滑出并在 340ms 后卸载；顶部收起仍为约 320ms 的平滑裁切。顶栏清空按钮收起时淡出但保留占位，chevron/X 不跳位。右键菜单实机打开时已有玻璃、圆角与缩放入场。
 - **最终构建与 Release 实机验收（2026-12-13 06:16）**：`pnpm build` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 13 passed、4 ignored；`git diff --check` 通过。`pnpm tauri build --no-bundle` 成功（1m51s），产物 `src-tauri/target/release/encore.exe` 7,523,840 字节，SHA256 `A99EBB6D86177A3D06B58D3C8A56DD6CEC2F21BDC3C905BAB36877DF39845358`，已启动。Release 实测：待播抽屉展开态与 60px 收起态毛玻璃正常，Dock 顶部收起/Dock 关闭滑出正常，右键菜单玻璃与圆角正常。未生成安装包或 GitHub Release。
 - **本轮三项功能与抽屉透明复验（2026-12-13 05:39，Debug 实机 + Release 构建）**：`pnpm build`、`cargo test --manifest-path src-tauri/Cargo.toml --lib`（13 passed、4 ignored）与 `git diff --check` 通过。Debug WebView2 实测：Dock 气泡打开歌词抽屉，主界面不进入播放页；“歌词/待播”两个按钮可互相切换视图；真实 `BGM` 两首歌单拖动后顺序立即变化，重新进入歌单确认服务端持久化，再拖回原顺序并复核；“我喜欢的音乐”不显示拖动把手且提示“按歌单顺序排列”；抽屉打开前注入 MutationObserver/截帧，首帧已有 blur、13 帧 screencast 无透明帧。`pnpm tauri build --no-bundle` 成功（1m49s），`encore.exe` 7,523,840 字节，SHA256 `BF7B3DBF3331F5BE19FA2312B8129C04EBABE9AF2A9BCB325033EEF248CF241D`，已启动且进程响应正常。
@@ -249,6 +273,10 @@ Updated-by: Codex
 - **顶栏隔断修复复验（2026-12-12 04:05，正式版 exe 实机）**：滚动后遮罩矩形为 `[0,0,1220,124]`（覆盖全窗口）；`y=30` 处横向采样，侧栏右边缘两侧由修复前的 `24,40,51 → 22,28,34` 变为 `21,24,28 → 20,23,28`，连续无跳变；侧栏自身在遮罩底边 `y=124` 处亮度保持不变，没有引入新的横向台阶；回到列表顶部时遮罩 `opacity` 为 0。用户目视确认「没啥问题了」。`pnpm build` 与 `pnpm tauri build --no-bundle`（1m48s）均通过。
 
 ## 未验证 / 待确认
+- **加固批次仍缺的三项（2026-12-13 15:40）**：① **跨屏 DPI 切换**未验证（需要不同缩放比的第二块屏）；② **系统「减弱动态效果」**下未实跑（CSS 通用降级 + `useAnimatedPresence`/`useDialogTransition` 的 reduced-motion 分支都只过了静态检查）；③ **滚动性能没有做加固前后的 A/B**——本轮只测了当前值（真实滚轮 P95 6.2ms、165Hz 满帧、底栏 6 步滤镜全程在），**不能断言相对加固前没有退化**，P0-4 单一 Observer、P0-5 不再销毁重建、P2-3 移除常驻 `will-change` 这三项对绘制耗时的影响仍未知，要下结论必须按 `docs/encore finale.md` 4.4 用 `Tracing.start` 与加固前基线交替测量。
+- **DEV 护栏的误报/漏报边界**：`devGlassGuard.ts` 在本轮实跑中确认为 0 告警、0 违规，但只在「首页 + 708 行歌单 + 抽屉/菜单/Toast/降低透明度」这条路径上验证过；沉浸页、登录弹窗、收藏弹窗、本地音乐页等路由下是否会误报未逐一走查。
+- **`useFlipReorder` 的 `signature` 语义只验证了随机播放**：队列增删（`queue.length` 变化）时只刷新基线不动画这一分支未单独构造用例。
+- **护栏豁免规则（2026-12-13 07:40 追加）**：窗口外壳（`App.tsx` 根节点）带 Tailwind `isolate` 是有意的层叠上下文，且位于所有 `LiquidGlass` 宿主之上，不构成玻璃层与其背景之间的 Backdrop Root。护栏通过 `data-lg-root="true"` 豁免它，否则任何 DEV 运行都会刷一条误报。`LyricsOverlay.tsx:1083` 的内联 `isolation: isolate` 不影响护栏——沉浸页内没有任何 `LiquidGlass` 宿主，该节点永远不会出现在被巡检的祖先链上。
 - **新分层裁切尚未做逐帧性能量化（2026-12-13 06:16）**：Release 中目视确认毛玻璃与 320ms 收起/滑出动画正常，但未用 Tracing 对新的玻璃层 `clip-path` 过渡做帧耗时统计；若后续实机感到收起掉帧，再补测。
 - **歌单拖动排序只实测了 2 首的 `BGM` 歌单（2026-12-13）**：全量顺序提交对几十至上千首歌单的实际耗时、接口长度上限与失败提示仍需抽查；未订阅/非本人歌单已正确禁用拖动。
 - **Release 版抽屉透明修复待用户目视验收（2026-12-13）**：13 帧 screencast 与首帧样式检查均在 Debug WebView2 完成；Release 已启动，最终观感仍需用户确认。
@@ -268,6 +296,8 @@ Updated-by: Codex
 - 触摸板惯性、超高分屏缩放和 reduced-motion 下的滚动条手感未单独验收。
 
 ## 已知问题与坑
+- **禁止无差别杀浏览器进程（2026-12-13 事故）**：本轮 agent 两次执行 `Get-Process chrome | Stop-Process -Force`，把用户自己的全部 Chrome 窗口连同标签页/登录态一起杀掉，且无法恢复。根因是启动 Chrome 时没带 `--user-data-dir`，直接接进了用户真实 profile。**规则**：任何情况下都不要用进程名批量杀浏览器；需要自动化浏览器时必须用独立 `--user-data-dir` 起隔离实例，并且先征得用户同意。Encore 自带的 WebView2 同理——不要杀 `msedgewebview2.exe`。
+- **本机 9334 端口不是调试遗留**：`127.0.0.1:9334` 由用户自己的 `C:\Users\uu03\.zcode\tools\token-bar\token_bar_cdp.js`（node，12/11 起）持有，与 Encore 无关，不要当成自己的进程关掉。要给 Encore 开 CDP 请用别的端口（历史约定是 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`）。
 - **ALAC 转码缓存体积较大**：19 个样本全部转 24-bit WAV 约 2.87 GB；当前沿用现有 `audio-cache` 的 LRU 上限，用户当前设置为 5 GB。缓存清空后下次播放需要重新转码。
 - **Symphonia 不提供 ALAC 位深**：`codec_params.bits_per_sample` 对 ALAC 常为 `None`，必须使用 Lofty 索引中的 `bitDepth` 决定输出 16/24-bit；不要把 MP4 `stsd` 的 `sample_size` 当作有效位深。
 - **内嵌歌词不可同步**：样本中的 `©lyr` 是无时间轴纯文本，必须优先 sidecar lrc；没有 lrc 时宁可显示无同步歌词。
@@ -290,6 +320,17 @@ Updated-by: Codex
 - **歌词滚动条依赖 AMLL 内部字段**：当前读取 `@applemusic-like-lyrics/core 0.7.2` 的 `scrollEngine.offset/minOffset/maxOffset`，拖拽通过合成 `wheel` 事件驱动；升级 AMLL 后必须复验这些运行时字段和拖动手感。
 
 ## 下一步
+
+### 优先：补齐加固批次剩下的三项验证
+
+本轮加固已实机验收并提交，剩下三项按顺序补：
+1. **滚动性能 A/B**（唯一可能藏回归的一项）：`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` 启动，`Tracing.start` + 真实 `mouseWheel`，把加固后与加固前（`0cc854a`）**在同一页面交替测量**，比 jank / P95 / 绘制耗时。本轮只测了加固后的绝对值（真实滚轮 P95 6.2ms、165Hz 满帧），不足以证明没有退化。
+2. **跨屏 DPI**：在不同缩放比的显示器之间拖动窗口，确认底栏与胶囊边缘不糊不错位（验证新增的 `devicePixelRatio` 监听）。
+3. **系统「减弱动态效果」**：关闭 Windows 动画效果后走一遍抽屉/沉浸页/弹窗，确认瞬间完成且功能不受阻。
+
+### 已确认无需再做的排查
+
+- 「弹窗退场中途重开被旧定时器关掉」**不是真 bug**：`useDialogTransition` 的重开路径只在 `<dialog>` 仍可交互时才有意义，而模态遮罩会挡住外部触发按钮（实测 `elementFromPoint` 命中 `DIALOG`），真人鼠标不可达。2026-12-13 曾据此改过 `useUiStore`/`useDialogTransition`/`SettingsDialog`/`LoginDialog`，验证后已全部撤回，这四个文件现无该部分 diff。
 
 ### 滚动卡顿（实机已定位并修复一半以上，仍有空间）
 

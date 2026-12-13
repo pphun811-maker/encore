@@ -25,6 +25,11 @@ export interface GlassOptions extends GlassOptics {
   /** Optional native GPU CSS backdrop-filter prefix before url(#...) in Chromium */
   backdropPrefix?: string;
   /**
+   * Attach the engine's own ResizeObserver (default true). Set false when the caller owns
+   * measurement and reports the box through GlassController.setBox().
+   */
+  observeResize?: boolean;
+  /**
    * Skip the filter's own inside/outside stitch. Only valid for backdrop glass whose element clips
    * itself (border-radius), where everything outside the lens is hidden anyway.
    */
@@ -34,7 +39,15 @@ export interface GlassOptions extends GlassOptics {
 }
 
 export interface GlassController {
-  update(next?: GlassOptics & { hidden?: boolean }): void;
+  update(
+    next?: GlassOptics & {
+      hidden?: boolean;
+      backdropPrefix?: string;
+      fallback?: string;
+    },
+  ): void;
+  /** Report the filtered element's border box in CSS px (used with observeResize: false). */
+  setBox(width: number, height: number): void;
   flush(): void;
   readonly params: Required<GlassOptics>;
   readonly filterId: string;

@@ -44,7 +44,7 @@ export function ConfirmPrompt() {
           : "left-[calc(264px+(100%-264px)/2)]"
       }`}
     >
-      <div className="am-toast-in">
+      <div className="am-glass-toast-in">
         <LiquidGlass
           variant="pill"
           radius={999}

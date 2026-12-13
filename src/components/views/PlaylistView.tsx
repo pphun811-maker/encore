@@ -271,7 +271,6 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                 WebkitMaskImage: HERO_BOTTOM_FADE_MASK,
                 opacity: sidebarCollapsed ? 1 : 0,
                 transform: "translateZ(0)",
-                willChange: "opacity",
                 transitionDuration: "var(--dur-base)",
                 transitionTimingFunction: "var(--ease-standard)",
               }}

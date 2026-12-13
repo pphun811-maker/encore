@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
+import { useDialogTransition } from "../hooks/useDialogTransition";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
@@ -12,8 +13,11 @@ export function LoginDialog() {
   const showToast = useUiStore((s) => s.showToast);
   const refreshAccountData = useAuthStore((s) => s.refreshAccountData);
 
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const qrSeqRef = useRef(0);
+  const { dialogProps, requestClose } = useDialogTransition(open, () => {
+    setWebListening(false);
+    setOpen(false);
+  });
 
   const [tab, setTab] = useState<LoginTab>("qr");
 
@@ -34,12 +38,7 @@ export function LoginDialog() {
   const [cookieError, setCookieError] = useState("");
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
+    if (!open) {
       setWebListening(false);
     }
   }, [open]);
@@ -194,14 +193,8 @@ export function LoginDialog() {
 
   return (
     <dialog
-      ref={dialogRef}
       aria-labelledby="login-dialog-title"
-      onClose={() => {
-        setWebListening(false);
-        setOpen(false);
-      }}
-      className="am-dialog"
-      {...({ closedby: "any" } as Record<string, string>)}
+      {...dialogProps}
     >
       <div className="p-6">
         <div className="flex items-center justify-between mb-5">
@@ -213,7 +206,7 @@ export function LoginDialog() {
           </h1>
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={requestClose}
             aria-label="关闭登录窗口"
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors duration-150 cursor-pointer"
             style={{

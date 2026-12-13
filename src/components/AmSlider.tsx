@@ -121,8 +121,12 @@ export function AmSlider({
       (val) => {
         const el = outerRef.current;
         if (!el) return;
-        el.style.transform =
-          Math.abs(val) < 0.05 ? "" : `translate3d(${val.toFixed(2)}px, 0, 0)`;
+        const idle = Math.abs(val) < 0.05;
+        el.style.transform = idle
+          ? ""
+          : `translate3d(${val.toFixed(2)}px, 0, 0)`;
+        // Promote only while the overscroll bounce is actually moving.
+        el.style.willChange = idle ? "" : "transform";
       },
       { stiffness: 300, damping: 12, mass: 1 },
     );
@@ -358,7 +362,7 @@ export function AmSlider({
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
       onKeyDown={handleKeyDown}
-      className={`group relative h-5 flex items-center touch-none select-none rounded-full will-change-transform ${
+      className={`group relative h-5 flex items-center touch-none select-none rounded-full ${
         disabled ? "opacity-40 cursor-default" : "cursor-pointer"
       } ${className}`}
     >

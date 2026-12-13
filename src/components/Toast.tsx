@@ -4,6 +4,7 @@ import { LiquidGlass } from "./LiquidGlass";
 export function Toast() {
   const toast = useUiStore((s) => s.toast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   // The confirm prompt uses this exact capsule and position; while a decision
   // is pending it owns the slot, otherwise the two would stack on each other.
   const pendingConfirm = useUiStore((s) => s.confirm);
@@ -14,9 +15,11 @@ export function Toast() {
       key={toast.id}
       role="status"
       aria-live="polite"
-      className="absolute bottom-[98px] left-[calc(264px+(100%-264px)/2)] -translate-x-1/2 z-[60] pointer-events-none"
+      className={`absolute bottom-[98px] -translate-x-1/2 z-[60] pointer-events-none ${
+        sidebarCollapsed ? "left-1/2" : "left-[calc(264px+(100%-264px)/2)]"
+      }`}
     >
-      <div className="am-toast-in">
+      <div className="am-glass-toast-in">
         <LiquidGlass
           variant="pill"
           radius={999}

@@ -31,6 +31,7 @@ import { LocalMusicView } from "./components/views/LocalMusicView";
 import { useAudioEngine } from "./hooks/useAudioEngine";
 import { useWindowActivity } from "./hooks/useWindowActivity";
 import { resizeCover } from "./lib/format";
+import { requestGlassResync } from "./lib/glassResync";
 import { isTauriRuntime } from "./lib/tauri";
 import { useAuthStore } from "./store/useAuthStore";
 import { usePlayerStore } from "./store/usePlayerStore";
@@ -73,6 +74,20 @@ export function App() {
     }
     setLyricsCovering(false);
   }, [lyricsOpen, currentTrack]);
+
+  // Coming back from a hidden round trip (immersive cover, minimize, tray) can leave a glass lens
+  // measured against the old box, so ask every LiquidGlass instance to re-verify its geometry.
+  useEffect(() => {
+    if (lyricsCovering) return;
+    const timer = window.setTimeout(requestGlassResync, 0);
+    return () => window.clearTimeout(timer);
+  }, [lyricsCovering]);
+
+  useEffect(() => {
+    if (!windowVisible) return;
+    const timer = window.setTimeout(requestGlassResync, 0);
+    return () => window.clearTimeout(timer);
+  }, [windowVisible]);
 
   // Keep outer 28px rounded window corners in sync with maximized state (0px when maximized)
   useEffect(() => {
@@ -352,6 +367,7 @@ export function App() {
   return (
     <div
       data-animations-paused={pauseAmbientAnimations ? "true" : undefined}
+      data-lg-root="true"
       className={`relative h-screen w-screen overflow-hidden bg-[var(--bg-window)] isolate ${
         windowMaximized ? "rounded-none" : "rounded-[28px]"
       }`}

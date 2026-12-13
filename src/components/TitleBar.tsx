@@ -137,7 +137,7 @@ export function TitleBar({
                 : "max-w-[min(360px,calc(100%-264px))]"
             } ${pageHeader?.onPlay ? "pointer-events-auto" : "pointer-events-none"}`}
           >
-            <div className="am-menu-pop">
+            <div className="am-glass-menu-pop">
               <LiquidGlass
                 variant="pill"
                 radius={999}

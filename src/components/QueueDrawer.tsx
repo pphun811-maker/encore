@@ -13,9 +13,11 @@ import {
   type LyricPlayerRef,
 } from "@applemusic-like-lyrics/react";
 import { ChevronUp, Loader2, Trash2, X } from "lucide-react";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { resizeCover } from "../lib/format";
+import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
 import { useFlipReorder } from "../lib/useFlipReorder";
 import { useScrollEdges } from "../lib/useScrollEdges";
@@ -286,9 +288,10 @@ export function QueueDrawer() {
   const clearQueue = usePlayerStore((s) => s.clearQueue);
   const isLyricsView = queuePanelView === "lyrics";
 
-  const [mounted, setMounted] = useState(false);
-  const [visible, setVisible] = useState(false);
-  const [closing, setClosing] = useState(false);
+  const { mounted, visible, closing } = useAnimatedPresence(
+    queueOpen,
+    MOTION_MS.slow + MOTION_EXIT_BUFFER_MS,
+  );
   const [rolledUp, setRolledUp] = useState(false);
   const activeRowRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -296,23 +299,9 @@ export function QueueDrawer() {
   const positionedForRef = useRef<number | null>(null);
   const lastNonceRef = useRef(queueOrderNonce);
 
+  // Every open starts from the expanded state, even when the previous close was mid-roll-up.
   useEffect(() => {
-    if (queueOpen) {
-      setClosing(false);
-      setRolledUp(false);
-      setMounted(true);
-      const raf = requestAnimationFrame(() => {
-        requestAnimationFrame(() => setVisible(true));
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-    setClosing(true);
-    setVisible(false);
-    const timer = window.setTimeout(() => {
-      setMounted(false);
-      setClosing(false);
-    }, 340);
-    return () => window.clearTimeout(timer);
+    if (queueOpen) setRolledUp(false);
   }, [queueOpen]);
 
   useEffect(() => {
@@ -409,6 +398,7 @@ export function QueueDrawer() {
     listRef,
     queueOrderNonce,
     mounted && visible && !rolledUp && !isLyricsView,
+    queue.length,
   );
   const listEdges = useScrollEdges(
     listRef,
@@ -518,7 +508,9 @@ export function QueueDrawer() {
           visible && !closing
             ? "none"
             : "translate3d(calc(100% + 26px), 0, 0) scale(0.96)",
-        willChange: "transform",
+        // Promote only while the slide is in flight; a permanent will-change pins a compositor
+        // layer for the whole time the drawer is open.
+        willChange: closing || !visible ? "transform" : undefined,
         pointerEvents:
           visible && !closing ? (rolledUp ? "none" : "auto") : "none",
         transitionDuration: "var(--dur-slow)",

@@ -211,14 +211,20 @@ function lensMap(p, scale, key) {
     mapCache.delete(key); // refresh LRU position
   } else {
     const url = renderLensMap(p, scale).canvas.toDataURL('image/png');
-    entry = { key, url, decoded: false, ready: null };
+    entry = { key, url, decoded: false, failed: false, ready: null };
     const img = new Image();
     img.src = url;
     entry.ready = img
       .decode()
-      .catch(() => {})
       .then(() => {
         entry.decoded = true;
+      })
+      .catch((err) => {
+        // A failed decode must never be cached as usable: evict it so the next flush rebuilds the
+        // map, and leave the CSS fallback blur in place instead of rendering an empty lens forever.
+        entry.failed = true;
+        if (mapCache.get(key) === entry) mapCache.delete(key);
+        console.warn('[liquid-glass] displacement map decode failed; using CSS fallback', err);
       });
     if (mapCache.size >= MAP_CACHE_SIZE) mapCache.delete(mapCache.keys().next().value);
   }
@@ -364,6 +370,8 @@ let uid = 0;
  * Options: everything in DEFAULTS, plus
  *   fit: true       lens follows target's own size (x = y = 0, width/height = border box)
  *   clip: true      clip target to the lens shape (overlay-copy pattern)
+ *   observeResize: false  do not attach the internal ResizeObserver; the caller owns measurement and
+ *                   reports the element box through setBox() (default true)
  *   fallback: str   backdrop-filter used by mode 'backdrop' outside Chromium
  *   sync: true      apply updates immediately instead of on the next animation frame
  *   hidden: true    no lens at all (filter removed; with clip, the element is clipped away).
@@ -375,8 +383,9 @@ let uid = 0;
 export function createGlass(target, options = {}) {
   const base = `lg${++uid}`;
   const mode = options.mode ?? 'content';
-  const fallback = options.fallback ?? 'blur(12px) saturate(1.6)';
-  const backdropPrefix = options.backdropPrefix ?? '';
+  let fallback = options.fallback ?? 'blur(12px) saturate(1.6)';
+  let backdropPrefix = options.backdropPrefix ?? '';
+  const observeResize = options.observeResize !== false;
   const p = { ...DEFAULTS, ...pick(options) };
   const flags = { fit: !!options.fit, clip: !!options.clip, sync: !!options.sync, hidden: !!options.hidden };
   const selfClipped = !!options.selfClipped && mode === 'backdrop';
@@ -412,13 +421,29 @@ export function createGlass(target, options = {}) {
   let box = { width: target.offsetWidth, height: target.offsetHeight };
 
   // Filter coordinates are fractions of the element box, so every resize has to re-flush.
-  const observer = active
+  const observer = active && observeResize
     ? new ResizeObserver(() => {
         box = { width: target.offsetWidth, height: target.offsetHeight };
         schedule();
       })
     : null;
   observer?.observe(target);
+
+  // Moving the window between monitors with different Windows scaling changes devicePixelRatio;
+  // the map's pixel scale and the device-pixel snapping both depend on it, so re-flush on change.
+  let dprMql = null;
+  const onDprChange = () => {
+    if (destroyed) return;
+    if (dprMql) {
+      dprMql.removeEventListener('change', onDprChange);
+      dprMql = null;
+    }
+    if (typeof matchMedia !== 'function') return;
+    dprMql = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    dprMql.addEventListener('change', onDprChange);
+    schedule();
+  };
+  if (active) onDprChange();
 
   // Re-issue the filter id shortly after a map swap: WebKit loads its own copy of the data URL and
   // does not repaint the filter when that load lands. Blink does not need redundant re-invalidations.
@@ -440,6 +465,9 @@ export function createGlass(target, options = {}) {
   function flush() {
     frame = 0;
     if (destroyed || !active) return;
+    // Self-heal: HMR or an external DOM reset can detach the <defs>/<svg> host, after which
+    // url(#id) would silently stop resolving.
+    if (!filter.isConnected) defsNode().appendChild(filter);
     if (flags.hidden) {
       if (useBackdropURL) {
         target.style.backdropFilter = '';
@@ -496,7 +524,7 @@ export function createGlass(target, options = {}) {
       if (entry.decoded) show(entry, seq);
       // While a squish animation requests a new map every frame, show the newest map that has
       // finished decoding (stretched to the current rect) instead of waiting for the latest one.
-      else entry.ready.then(() => !destroyed && show(entry, seq) && schedule());
+      else entry.ready.then(() => !destroyed && entry.decoded && show(entry, seq) && schedule());
     }
     if (flags.clip) {
       const r = Math.min(p.radius, w / 2, h / 2);
@@ -542,10 +570,27 @@ export function createGlass(target, options = {}) {
     update(next = {}) {
       const changes = pick(next);
       const hidden = next.hidden === undefined ? flags.hidden : !!next.hidden;
+      const nextPrefix = next.backdropPrefix === undefined ? backdropPrefix : next.backdropPrefix;
+      const nextFallback = next.fallback === undefined ? fallback : next.fallback;
       // Skip no-op updates: every flush re-issues the filter id, which repaints the glass.
-      if (hidden === flags.hidden && Object.keys(changes).every((k) => changes[k] === p[k])) return;
+      if (
+        hidden === flags.hidden &&
+        nextPrefix === backdropPrefix &&
+        nextFallback === fallback &&
+        Object.keys(changes).every((k) => changes[k] === p[k])
+      ) {
+        return;
+      }
       Object.assign(p, changes);
+      backdropPrefix = nextPrefix;
+      fallback = nextFallback;
       flags.hidden = hidden;
+      schedule();
+    },
+    /** Report the filtered element's border box (CSS px) when observeResize is disabled. */
+    setBox(width, height) {
+      if (box.width === width && box.height === height) return;
+      box = { width, height };
       schedule();
     },
     /** Apply pending changes now (e.g. before measuring or taking a screenshot). */
@@ -564,6 +609,8 @@ export function createGlass(target, options = {}) {
       if (frame) cancelAnimationFrame(frame);
       settleTimers.forEach(clearTimeout);
       observer?.disconnect();
+      dprMql?.removeEventListener('change', onDprChange);
+      dprMql = null;
       filter.remove();
       target.style.filter = '';
       target.style.backdropFilter = '';

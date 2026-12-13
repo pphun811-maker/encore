@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, LogOut, RefreshCw, Trash2, X } from "lucide-react";
+import { useDialogTransition } from "../hooks/useDialogTransition";
 import {
   AUDIO_LEVEL_LABELS,
   formatBytes,
@@ -72,12 +73,12 @@ function AmSwitch({
       }}
     >
       <span
-        className="absolute top-[2px] left-[2px] w-[20px] h-[20px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.28)] transition-transform duration-[var(--dur-base)] ease-[var(--ease-standard)]"
+        className="absolute top-[2px] left-[2px] w-[20px] h-[20px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.28)] transition-transform duration-[var(--dur-base)]"
         style={{
           transform: checked
             ? "translate3d(18px, 0, 0)"
             : "translate3d(0, 0, 0)",
-          transitionTimingFunction: "var(--ease-apple)",
+          transitionTimingFunction: "var(--ease-emphasized)",
         }}
       />
     </button>
@@ -97,11 +98,12 @@ export function SettingsDialog() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
 
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   // Closing is animated: the sheet fades out (same curve as the confirm sheet)
   // and only then is the dialog actually taken down.
-  const closeTimerRef = useRef<number | null>(null);
-  const [closing, setClosing] = useState(false);
+  const { dialogRef, dialogProps, requestClose } = useDialogTransition(
+    open,
+    () => setOpen(false),
+  );
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [clearing, setClearing] = useState(false);
   const [listenStats, setListenStats] = useState<ListenStats | null>(null);
@@ -125,38 +127,11 @@ export function SettingsDialog() {
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-      if (isTauriRuntime()) {
-        void api.getCacheStats().then(setCacheStats).catch(() => {});
-        void loadListenStats();
-      }
-    } else if (!open && dialog.open) {
-      dialog.close();
+    if (open && dialog.open && isTauriRuntime()) {
+      void api.getCacheStats().then(setCacheStats).catch(() => {});
+      void loadListenStats();
     }
   }, [open]);
-
-  useEffect(() => {
-    return () => {
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  /** Fade the sheet out, then hand the close over to the store. */
-  const requestClose = () => {
-    if (closeTimerRef.current !== null) return;
-    setClosing(true);
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      // Only the store flag is cleared here — `onClose` resets the fade class
-      // once the element is actually gone, so the sheet never flashes back to
-      // full opacity for a frame.
-      setOpen(false);
-    }, 200);
-  };
 
   const handleClearCache = async () => {
     if (!isTauriRuntime()) return;
@@ -179,23 +154,8 @@ export function SettingsDialog() {
 
   return (
     <dialog
-      ref={dialogRef}
       aria-labelledby="settings-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        requestClose();
-      }}
-      onClose={() => {
-        setClosing(false);
-        setOpen(false);
-      }}
-      onClick={(e) => {
-        // Light dismiss (click outside the sheet) is handled here instead of
-        // via `closedby="any"`, so it can fade out like every other close.
-        if (e.target === e.currentTarget) requestClose();
-      }}
-      className={`am-dialog${closing ? " is-closing" : ""}`}
-      {...({ closedby: "closerequest" } as Record<string, string>)}
+      {...dialogProps}
     >
       <div className="flex flex-col max-h-[84vh] select-none">
         {/* Sticky Apple Sheet Header (scrollbar strictly stays inside body below) */}

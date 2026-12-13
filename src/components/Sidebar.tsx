@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -54,30 +54,41 @@ export function Sidebar() {
   // full-height glass surface re-blurs it every frame, and the sidebar/pill
   // tier switch also rebuilds the SVG refraction graph mid-flight.
   const [glassMorphing, setGlassMorphing] = useState(false);
-  const glassMorphTimerRef = useRef<number | null>(null);
-  const collapsedRef = useRef(sidebarCollapsed);
+  const [morphSeq, setMorphSeq] = useState(0);
+  const [prevCollapsed, setPrevCollapsed] = useState(sidebarCollapsed);
+  const asideRef = useRef<HTMLElement | null>(null);
 
-  useLayoutEffect(() => {
-    if (collapsedRef.current === sidebarCollapsed) return;
-    collapsedRef.current = sidebarCollapsed;
+  // Flag the morph during rendering, not in an effect: React re-renders immediately and discards
+  // the first pass without running its effects, so LiquidGlass never creates a refraction instance
+  // at the old size on the frame the toggle happens.
+  if (prevCollapsed !== sidebarCollapsed) {
+    setPrevCollapsed(sidebarCollapsed);
     setGlassMorphing(true);
-    if (glassMorphTimerRef.current !== null) {
-      window.clearTimeout(glassMorphTimerRef.current);
-    }
-    glassMorphTimerRef.current = window.setTimeout(() => {
-      glassMorphTimerRef.current = null;
-      setGlassMorphing(false);
-    }, SIDEBAR_MORPH_MS);
-  }, [sidebarCollapsed]);
+    setMorphSeq((n) => n + 1);
+  }
 
-  useEffect(
-    () => () => {
-      if (glassMorphTimerRef.current !== null) {
-        window.clearTimeout(glassMorphTimerRef.current);
-      }
-    },
-    [],
-  );
+  // Safety net only: the real end comes from the transitionend listener below. Re-armed on every
+  // toggle so a second collapse cannot be cut short by the first one's timer.
+  useEffect(() => {
+    if (!glassMorphing) return;
+    const timer = window.setTimeout(
+      () => setGlassMorphing(false),
+      SIDEBAR_MORPH_MS + 60,
+    );
+    return () => window.clearTimeout(timer);
+  }, [glassMorphing, morphSeq]);
+
+  useEffect(() => {
+    const aside = asideRef.current;
+    if (!aside) return;
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.target !== aside) return;
+      if (e.propertyName !== "width" && e.propertyName !== "height") return;
+      setGlassMorphing(false);
+    };
+    aside.addEventListener("transitionend", onTransitionEnd);
+    return () => aside.removeEventListener("transitionend", onTransitionEnd);
+  }, []);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -148,8 +159,9 @@ export function Sidebar() {
   return (
     <aside
       aria-label="侧边导航栏"
+      ref={asideRef}
       data-glass-morph={glassMorphing ? "true" : undefined}
-      className="absolute z-30 select-none transition-[width,height]"
+      className="absolute z-30 select-none transition-[width,height,left,top]"
       style={{
         left: sidebarCollapsed ? "12px" : "8px",
         top: sidebarCollapsed ? "11px" : "8px",
@@ -164,6 +176,7 @@ export function Sidebar() {
         radius={sidebarCollapsed ? 999 : 20}
         pressSquish={sidebarCollapsed}
         reducedTransparency={reducedTransparency}
+        suspendRefraction={glassMorphing}
         className="h-full w-full"
       >
         {sidebarCollapsed ? (
