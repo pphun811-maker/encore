@@ -1,7 +1,7 @@
 # HANDOFF-2
 Phase: 2
 Status: in-progress
-Updated: 2026-12-13 15:53 +08:00
+Updated: 2026-12-13 16:13 +08:00
 Updated-by: Codex
 
 ## 项目一句话
@@ -11,6 +11,7 @@ Updated-by: Codex
 完成本地音乐播放能力：递归扫描本地目录、读取标签与封面、关联同名 lrc、支持 m4a（含 Apple Music 下载的 ALAC）播放与进度拖动，并让本地歌曲复用现有队列、歌词页和播放器交互。
 
 ## 本轮完成
+- **精选卡片视觉修正与独立构建（2026-12-13 16:13，已构建并推送）**：`DiscoverView.tsx` 去掉每日歌曲推荐封面上的红色渐变，改为统一的底部黑色压暗层；私人 FM 去掉封面的 35% 不透明度、重模糊与 110% 放大，改为清晰全幅封面并使用同款压暗层，两张卡片补白色内描边。已用 `?preview=1` 在 1700×1050 双列布局下目视确认裁切与文字可读性；`pnpm exec tsc --noEmit` 通过。用户确认观感后执行 `pnpm tauri build --no-bundle`，产物 `src-tauri/target/release/encore.exe` 为 7,523,840 字节，SHA256 `9E5CC1751165F40B4B03D42139F7FF286E456489FB4879F1EEB5956C6FCBB04F`；未生成安装包，按用户要求推送代码。
 - **液态玻璃/动效/性能三批加固（2026-12-13 15:40，按 `docs/encore finale.md` 全量施工并实机验收，已提交）**：P0→P1→P2 全部落地，静态门禁与 Dev WebView2 实机验收均通过（详见「已验证」）。
   - **P0 玻璃核心与引擎**：
     - 删除 `.lg-host { isolation: isolate }`（Backdrop Root 七禁令第 7 条）；五个变体全部补齐 CSS 首帧 `backdrop-filter` 并统一加 `:not([data-lg-reduced="true"])` 守卫；新增 `.lg-host[data-lg-reduced="true"] .lg-body-glass { backdrop-filter: none !important }` 兜底；`data-glass-morph` 规则改为 `[data-glass-morph="true"] .lg-host:not(...)`。

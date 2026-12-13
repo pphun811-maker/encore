@@ -290,7 +290,7 @@ export function DiscoverView() {
               <img
                 src={resizeCover(dailyCover, 600)}
                 alt=""
-                className="absolute inset-0 w-full h-full object-cover scale-[1.03] group-hover:scale-[1.08] transition-transform duration-500"
+                className="absolute inset-0 w-full h-full object-cover scale-[1.025] group-hover:scale-[1.065] transition-transform duration-500"
                 style={{ transitionTimingFunction: "var(--ease-apple)" }}
               />
             )}
@@ -298,9 +298,10 @@ export function DiscoverView() {
               className="absolute inset-0"
               style={{
                 background:
-                  "linear-gradient(155deg, rgba(250,35,59,0.52) 0%, rgba(28,16,24,0.34) 48%, rgba(12,12,16,0.88) 100%)",
+                  "linear-gradient(to top, rgba(7,7,11,0.94) 0%, rgba(7,7,11,0.72) 24%, rgba(7,7,11,0.32) 48%, rgba(7,7,11,0.06) 72%, rgba(7,7,11,0.12) 100%)",
               }}
             />
+            <div className="absolute inset-0 rounded-[20px] ring-1 ring-inset ring-white/10 pointer-events-none" />
 
             {/* Floating Bottom Info Band */}
             <div className="relative z-10 px-6 pb-5 pt-10 flex items-end justify-between gap-4 text-white">
@@ -347,7 +348,7 @@ export function DiscoverView() {
               <img
                 src={resizeCover(fmCover, 500)}
                 alt=""
-                className="absolute inset-0 w-full h-full object-cover opacity-35 blur-md scale-110 group-hover:scale-115 transition-transform duration-500"
+                className="absolute inset-0 w-full h-full object-cover scale-[1.025] group-hover:scale-[1.065] transition-transform duration-500"
                 style={{ transitionTimingFunction: "var(--ease-apple)" }}
               />
             )}
@@ -355,9 +356,10 @@ export function DiscoverView() {
               className="absolute inset-0"
               style={{
                 background:
-                  "linear-gradient(155deg, rgba(24,24,30,0.32) 0%, rgba(16,16,22,0.55) 48%, rgba(12,12,16,0.9) 100%)",
+                  "linear-gradient(to top, rgba(7,7,11,0.94) 0%, rgba(7,7,11,0.72) 24%, rgba(7,7,11,0.32) 48%, rgba(7,7,11,0.06) 72%, rgba(7,7,11,0.12) 100%)",
               }}
             />
+            <div className="absolute inset-0 rounded-[20px] ring-1 ring-inset ring-white/10 pointer-events-none" />
 
             <div className="relative z-10 px-6 pb-5 pt-10 flex items-end justify-between gap-4 text-white">
               <div className="min-w-0">
