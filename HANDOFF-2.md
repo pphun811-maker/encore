@@ -149,6 +149,7 @@ Updated-by: Codex
   - `PlaylistView.tsx` 歌单搜索框去掉液态玻璃背景与圆角胶囊边框，改为透明无背景、仅左侧 1px 竖线（`borderLeft: 1px solid var(--lg-inset-border)`）。
 
 ## 已验证
+- **加固批次提交与打包（2026-12-13 15:56）**：提交 `8f16c42` 已推送 `origin/main`（`0cc854a..8f16c42`）；`pnpm build`、`cargo test --lib`（13 passed / 4 ignored）通过后运行 `pnpm tauri build --no-bundle`（2m16s），产物 `src-tauri/target/release/encore.exe` 7,523,840 字节，SHA256 `7F06CC73694ED96EE3A1805C3F7E661BAF4A7FE2801F1C56489D9A5A6B1C7DA8`。未生成 NSIS/MSI，未创建 GitHub Release；工作树干净。**该 Release exe 尚未实机目视验收**（上一轮 07:25 的 exe 才有用户验收记录）。
 - **加固批次实机验收（2026-12-13 15:20–15:40，真实 Dev WebView2 / Edge 158 / 150% 缩放 / 1220×780，通过 CDP 自动化驱动 + 用户手动确认）**：
   - **玻璃**：4 个宿主 Backdrop Root 违规 0；DEV 护栏重载后 0 条告警；待播抽屉展开与 60px 收起全程 `blur(28px) saturate(1.9)`、宿主自身 `clip-path: none`；右键菜单与 Toast 外层 `opacity` 均为 1、首帧即带 `url(#…)` 折射；降低透明度往返 5 次无模糊泄漏、关闭后 Tier-1 折射与 Tier-2 磨砂全恢复；侧栏连按 `Ctrl+B` 10 次状态稳定、变形期不闪模糊；Toast 在侧栏展开/折叠两种状态下相对主内容区偏差均为 0px。
   - **动效**：抽屉连点 5 次不卡死、状态与 DOM 一致；沉浸页连按 `Esc` 进出不卡死；上一首/下一首方向正确（下一首 `+1`、上一首 `-1`、>3.5s 仅回开头时方向不变）；随机播放连点 5 次（303 行）每行最多 1 个动画、无残留 transform；重新打开抽屉不触发误动画。
