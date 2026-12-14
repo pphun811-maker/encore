@@ -1,8 +1,8 @@
 import {
   memo,
+  useEffect,
   useRef,
   useState,
-  type DragEvent,
   type PointerEvent,
 } from "react";
 import {
@@ -42,6 +42,33 @@ interface TrackListProps {
   onRemoveFromPlaylist?: (track: Track) => void | Promise<void>;
 }
 
+/** One in-flight grab from the row handle. See the reorder block inside `TrackList`. */
+interface DragSession {
+  index: number;
+  pointerId: number;
+  startY: number;
+  lastY: number;
+  moved: boolean;
+  /** Insertion point, 0..rows.length, recomputed on every pointer sample. */
+  slot: number;
+  /** Row geometry cached at pointer-down (viewport coordinates, unscrolled). */
+  rows: { top: number; height: number }[];
+  /** Uniform row pitch: row height plus the 2px `space-y-0.5` gap. */
+  stride: number;
+  /** Row elements, so the empty slot can be moved without re-rendering the list. */
+  els: HTMLElement[];
+  /** Index the rows are currently displaced for (-1 = still in their real order). */
+  displaced: number;
+  scroller: HTMLElement | null;
+  scrollTop: number;
+  raf: number;
+  /** Floating copy of the row that the gesture carries under the pointer. */
+  ghost: HTMLElement | null;
+  /** Viewport position the ghost was lifted from, kept as the origin of its transform. */
+  ghostX: number;
+  ghostY: number;
+}
+
 export const TrackList = memo(function TrackList({
   tracks,
   showReason = false,
@@ -70,13 +97,13 @@ export const TrackList = memo(function TrackList({
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const setRoute = useUiStore((s) => s.setRoute);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
-  const dragArmedRef = useRef<number | null>(null);
-  const dropCommittedRef = useRef(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<DragSession | null>(null);
+  /** Pending settle timer, and the copy it is still flying. Held outside the session because the
+   *  session is dropped the moment the pointer is released. */
+  const settleRef = useRef<number | null>(null);
+  const flyingRef = useRef<HTMLElement | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dropHint, setDropHint] = useState<{
-    index: number;
-    after: boolean;
-  } | null>(null);
 
   const activeTrackId = queue[currentIndex]?.id ?? null;
   const playTrackAt = (index: number) => {
@@ -105,62 +132,299 @@ export const TrackList = memo(function TrackList({
     : "grid-cols-[36px_minmax(0,1.45fr)_minmax(0,0.85fr)_148px]";
   const canReorder = reorderable && Boolean(onReorder) && !isAlbumMode;
 
-  const handleDragStart = (
-    event: DragEvent<HTMLDivElement>,
-    index: number,
-  ) => {
-    if (!canReorder || dragArmedRef.current !== index) {
-      event.preventDefault();
+  /* Reordering is a pointer gesture, not an HTML5 drag.
+   *
+   * The rows used to be `draggable` with `dragstart`/`dragover`/`drop` handlers. That never
+   * fires in the app: on Windows, Tauri registers its own window-level drop target (the
+   * `dragDropEnabled` default) on the WebView2 side, and the webview stops delivering HTML5
+   * drag events to the page — the handle armed itself, the browser never started a drag, and
+   * nothing happened. Pointer events are unaffected by that, work identically in the browser
+   * preview, and let us decide the drop target from the pointer itself instead of from
+   * `dataTransfer` bookkeeping.
+   *
+   * The session caches every row's rect once, at pointer-down. Rows never move while dragging
+   * (no live reorder), so the only thing that can change their positions is the list scrolling —
+   * which is folded back in as `scrollTop - scrollTopAtStart`. That keeps the hit test O(rows)
+   * arithmetic per pointermove instead of O(rows) layout reads. */
+
+  const measureRows = (): {
+    rows: { top: number; height: number }[];
+    els: HTMLElement[];
+    stride: number;
+  } => {
+    const list = listRef.current;
+    if (!list) return { rows: [], els: [], stride: 58 };
+    const els = Array.from(list.children) as HTMLElement[];
+    const rows = els.map((child) => {
+      const rect = child.getBoundingClientRect();
+      return { top: rect.top, height: rect.height };
+    });
+    const stride =
+      rows.length > 1
+        ? Math.round(rows[1].top - rows[0].top)
+        : (rows[0]?.height ?? 56) + 2;
+    return { rows, els, stride };
+  };
+
+  const findScroller = (start: HTMLElement | null) => {
+    let el: HTMLElement | null = start?.parentElement ?? null;
+    while (el && el !== document.body) {
+      const style = getComputedStyle(el);
+      if (
+        /(auto|scroll)/.test(style.overflowY) &&
+        el.scrollHeight > el.clientHeight + 1
+      ) {
+        return el;
+      }
+      el = el.parentElement;
+    }
+    return null;
+  };
+
+  /** Open the drop slot by sliding the rest of the list one row over and closing the gap the
+   *  grabbed row left behind. Nothing is drawn on top of the list: the destination is shown by
+   *  the emptiness it makes, so the pointer can sit inside the slot it is about to fill.
+   *
+   *  Only the rows *between* the origin and the target move, which keeps the operation to one
+   *  transform per row and no re-render — the DOM order stays put until the drop is committed. */
+  const placeSlot = (session: DragSession, slot: number) => {
+    // The grabbed row is still in the list, so a downward slot loses one position.
+    const target = slot > session.index ? slot - 1 : slot;
+    if (target === session.displaced) return;
+    session.displaced = target;
+    session.els.forEach((el, i) => {
+      let delta = 0;
+      if (i < session.index && i >= target) delta = 1;
+      else if (i > session.index && i <= target) delta = -1;
+      el.style.transform =
+        delta === 0 ? "" : `translateY(${delta * session.stride}px)`;
+    });
+  };
+
+  /** Insertion slot from the pointer's Y: the number of row midpoints above it. */
+  const resolveSlot = (session: DragSession) => {
+    // Rows were measured before the drag; scrolling up (scrollTop grows) lifts them on screen.
+    const scrolled = session.scroller
+      ? session.scroller.scrollTop - session.scrollTop
+      : 0;
+    let slot = 0;
+    for (const row of session.rows) {
+      if (session.lastY > row.top - scrolled + row.height / 2) slot += 1;
+    }
+    session.slot = slot;
+    placeSlot(session, slot);
+  };
+
+  /** Lift a copy of the row so the gesture carries the whole row, exactly as it reads in the
+   *  list, instead of a floating caret. Cloning the node keeps that fidelity for free — the
+   *  copy is inert (no pointer events, hidden from assistive tech) and is thrown away on drop. */
+  const liftRow = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const radius = getComputedStyle(el).borderRadius || "14px";
+    const ghost = el.cloneNode(true) as HTMLElement;
+    ghost.setAttribute("data-reorder-ghost", "true");
+    ghost.setAttribute("aria-hidden", "true");
+    // `inert` keeps the copy out of the tab order and off the click path entirely.
+    ghost.setAttribute("inert", "");
+    ghost.removeAttribute("data-dragging");
+    ghost.style.cssText = [
+      "position:fixed",
+      "left:0",
+      "top:0",
+      "margin:0",
+      `width:${rect.width}px`,
+      `height:${rect.height}px`,
+      "pointer-events:none",
+      "z-index:80",
+      `border-radius:${radius}`,
+      "background-color:var(--bg-card)",
+      "box-shadow:0 18px 38px -14px rgba(0,0,0,0.46), 0 4px 12px -5px rgba(0,0,0,0.3)",
+      "will-change:transform",
+      `transform:translate3d(${rect.left}px, ${rect.top}px, 0) scale(1.012)`,
+    ].join(";");
+    document.body.appendChild(ghost);
+    return ghost;
+  };
+
+  /** Keeps a long list reachable: scrolling while the pointer parks near either edge. */
+  const autoScrollTick = () => {
+    const session = dragRef.current;
+    if (!session) return;
+    const scroller = session.scroller;
+    if (scroller) {
+      const rect = scroller.getBoundingClientRect();
+      const band = 64;
+      const fromTop = session.lastY - rect.top;
+      const fromBottom = rect.bottom - session.lastY;
+      let delta = 0;
+      if (fromTop < band) delta = -Math.ceil(((band - fromTop) / band) * 16);
+      else if (fromBottom < band)
+        delta = Math.ceil(((band - fromBottom) / band) * 16);
+      if (delta !== 0) {
+        const before = scroller.scrollTop;
+        scroller.scrollTop = before + delta;
+        if (scroller.scrollTop !== before) resolveSlot(session);
+      }
+    }
+    session.raf = requestAnimationFrame(autoScrollTick);
+  };
+
+  /** Put the floating row down.
+   *
+   *  The drop is animated instead of instantaneous: the copy glides from wherever the pointer let
+   *  go into the box the neighbours have already opened for it, and only once it has arrived is
+   *  the real row revealed there and the list re-ordered underneath. Committing first would show
+   *  the row in the slot while its copy is still in the air — two rows for the length of the
+   *  animation. A cancel takes the same trip, back to where the row came from. */
+  const stopDrag = (commit: boolean) => {
+    const session = dragRef.current;
+    if (!session) return;
+    dragRef.current = null;
+    if (session.raf) cancelAnimationFrame(session.raf);
+
+    const { index, moved, slot, ghost } = session;
+    const target = Math.max(
+      0,
+      Math.min(tracks.length - 1, slot > index ? slot - 1 : slot),
+    );
+    const reorder = commit && moved && Boolean(onReorder) && target !== index;
+    // Where the emptied box ended up: the grabbed row's own top, shifted by however many rows the
+    // neighbours gave way, and lifted by whatever the list scrolled during the gesture.
+    const scrolled = session.scroller
+      ? session.scroller.scrollTop - session.scrollTop
+      : 0;
+    const landingY =
+      (session.rows[index]?.top ?? session.ghostY) -
+      scrolled +
+      (reorder ? (target - index) * session.stride : 0);
+
+    const finish = () => {
+      settleRef.current = null;
+      flyingRef.current = null;
+      ghost?.remove();
+      // Drop the slot transition together with the transforms: if the rows were allowed to glide
+      // back while React re-orders them, the committed list would visibly travel twice.
+      listRef.current?.removeAttribute("data-reordering");
+      for (const el of session.els) el.style.transform = "";
+      setDragIndex(null);
+      if (reorder) onReorder?.(index, target);
+    };
+
+    if (!ghost) {
+      finish();
       return;
     }
-    dragArmedRef.current = null;
-    dropCommittedRef.current = false;
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", tracks[index].name);
-    setDragIndex(index);
-    setDropHint(null);
+    // Shrinking back to true size on the way in is what makes it read as the row being seated in
+    // the slot rather than as a card dropped on top of the list; the shadow drops with it so the
+    // elevation ends exactly where the resting row's does (i.e. none). Both layers have to be
+    // zeroed rather than set to `none` — a shadow list only interpolates against a matching one.
+    ghost.style.transition =
+      "transform 180ms var(--ease-standard), box-shadow 180ms var(--ease-standard)";
+    ghost.style.transform = `translate3d(${session.ghostX}px, ${landingY}px, 0) scale(1)`;
+    ghost.style.boxShadow =
+      "0 0 0 0 rgba(0,0,0,0), 0 0 0 0 rgba(0,0,0,0)";
+    // A timer, not `transitionend`: a cancel that lands back on the exact pixel it started from
+    // produces no transition at all, and the session would then never be torn down.
+    flyingRef.current = ghost;
+    settleRef.current = window.setTimeout(finish, 190);
   };
 
-  const handleRowDragOver = (
-    event: DragEvent<HTMLDivElement>,
+  const beginDrag = (
+    event: PointerEvent<HTMLButtonElement>,
     index: number,
   ) => {
-    if (!canReorder || dragIndex === null) return;
+    // A grab cannot start while the previous row is still flying into its slot: the list has not
+    // been re-ordered yet, so the geometry measured now would be one row out.
+    if (!canReorder || event.button !== 0 || settleRef.current !== null) return;
+    const list = listRef.current;
+    if (!list) return;
+    const { rows, els, stride } = measureRows();
+    if (rows.length === 0) return;
+    // Also stops text selection and the native image/link drag from taking over.
     event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    const rect = event.currentTarget.getBoundingClientRect();
-    const after = event.clientY >= rect.top + rect.height / 2;
-    setDropHint((previous) =>
-      previous?.index === index && previous.after === after
-        ? previous
-        : { index, after },
-    );
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const scroller = findScroller(list);
+    dragRef.current = {
+      index,
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      lastY: event.clientY,
+      moved: false,
+      slot: index,
+      rows,
+      stride,
+      els,
+      displaced: index,
+      scroller,
+      scrollTop: scroller?.scrollTop ?? 0,
+      raf: requestAnimationFrame(autoScrollTick),
+      ghost: null,
+      ghostX: 0,
+      ghostY: 0,
+    };
   };
 
-  const finishReorder = () => {
-    if (
-      !dropCommittedRef.current &&
-      canReorder &&
-      dragIndex !== null &&
-      dropHint !== null &&
-      onReorder
-    ) {
-      dropCommittedRef.current = true;
-      let insertIndex = dropHint.index + (dropHint.after ? 1 : 0);
-      if (dragIndex < insertIndex) insertIndex -= 1;
-      const target = Math.max(
-        0,
-        Math.min(tracks.length - 1, insertIndex),
-      );
-      if (target !== dragIndex) onReorder(dragIndex, target);
+  const moveDrag = (event: PointerEvent<HTMLButtonElement>) => {
+    const session = dragRef.current;
+    if (!session || event.pointerId !== session.pointerId) return;
+    session.lastY = event.clientY;
+    if (!session.moved) {
+      // A click on the handle must stay a click, not a one-row jump.
+      if (Math.abs(event.clientY - session.startY) < 4) return;
+      session.moved = true;
+      const el = session.els[session.index];
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        session.ghost = liftRow(el);
+        session.ghostX = rect.left;
+        session.ghostY = rect.top;
+      }
+      setDragIndex(session.index);
+    }
+    if (session.ghost) {
+      const dy = event.clientY - session.startY;
+      session.ghost.style.transform = `translate3d(${session.ghostX}px, ${
+        session.ghostY + dy
+      }px, 0) scale(1.012)`;
+    }
+    resolveSlot(session);
+  };
+
+  const endDrag = (event: PointerEvent<HTMLButtonElement>, commit: boolean) => {
+    const session = dragRef.current;
+    if (!session || event.pointerId !== session.pointerId) return;
+    // Commit first: releasing the capture fires `lostpointercapture` synchronously, and that
+    // handler has to find the session already gone instead of cancelling the drop.
+    stopDrag(commit);
+    if (event.currentTarget.hasPointerCapture(session.pointerId)) {
+      event.currentTarget.releasePointerCapture(session.pointerId);
     }
   };
 
-  const resetDragState = () => {
-    dragArmedRef.current = null;
-    setDragIndex(null);
-    setDropHint(null);
-  };
+  // Escape abandons the drag without moving anything.
+  useEffect(() => {
+    if (dragIndex === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") stopDrag(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragIndex]);
+
+  // Navigating away mid-flight unmounts the list while the copy is still a child of `<body>`,
+  // where nothing else would ever take it down.
+  useEffect(
+    () => () => {
+      if (settleRef.current !== null) {
+        window.clearTimeout(settleRef.current);
+        settleRef.current = null;
+      }
+      flyingRef.current?.remove();
+      flyingRef.current = null;
+    },
+    [],
+  );
 
   return (
     <div className="w-full select-none">
@@ -181,7 +445,11 @@ export const TrackList = memo(function TrackList({
       </div>
 
       {/* Apple Music Zebra Rows (no heavy dividers, artwork hover play mask) */}
-      <div className="space-y-0.5">
+      <div
+        className="space-y-0.5"
+        ref={listRef}
+        data-reordering={dragIndex !== null ? "true" : undefined}
+      >
         {tracks.map((track, idx) => {
           const isCurrent = track.id === activeTrackId;
           const local = mode === "local" || isLocalTrack(track);
@@ -198,16 +466,6 @@ export const TrackList = memo(function TrackList({
           return (
             <div
               key={`${track.id}-${idx}`}
-              draggable={canReorder}
-              onDragStart={(event) => handleDragStart(event, idx)}
-              onDragOver={(event) => handleRowDragOver(event, idx)}
-              onDrop={(event) => {
-                if (!canReorder) return;
-                event.preventDefault();
-                finishReorder();
-                resetDragState();
-              }}
-              onDragEnd={resetDragState}
               onDoubleClick={() => playTrackAt(idx)}
               onPointerDown={(e) => {
                 // Press-and-hold: open while the right button is held so the
@@ -237,17 +495,8 @@ export const TrackList = memo(function TrackList({
                 isCurrent
                   ? "bg-[var(--bg-active)]"
                   : "even:bg-[var(--bg-zebra)] hover:bg-[var(--bg-hover)]"
-              } ${dragIndex === idx ? "opacity-45" : ""}`}
+              }`}
             >
-              {dropHint?.index === idx && (
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none absolute left-2.5 right-2.5 z-20 h-[2px] rounded-full ${
-                    dropHint.after ? "-bottom-[1px]" : "-top-[1px]"
-                  }`}
-                  style={{ backgroundColor: "var(--accent)" }}
-                />
-              )}
               {/* Track Index (in Album mode: swaps to Apple Music play button on hover or rose-red equalizer when playing) */}
               <div className="relative flex items-center justify-center h-8">
                 {isAlbumMode ? (
@@ -329,25 +578,19 @@ export const TrackList = memo(function TrackList({
                     {canReorder && (
                       <button
                         type="button"
-                        draggable={false}
-                        onPointerDown={(
-                          event: PointerEvent<HTMLButtonElement>,
-                        ) => {
-                          if (event.button !== 0) return;
-                          dragArmedRef.current = idx;
-                        }}
-                        onPointerUp={() => {
-                          dragArmedRef.current = null;
-                        }}
-                        onPointerCancel={() => {
-                          dragArmedRef.current = null;
-                        }}
+                        onPointerDown={(event) => beginDrag(event, idx)}
+                        onPointerMove={moveDrag}
+                        onPointerUp={(event) => endDrag(event, true)}
+                        onPointerCancel={(event) => endDrag(event, false)}
+                        onLostPointerCapture={() => stopDrag(false)}
                         onClick={(event) => event.preventDefault()}
                         aria-label={t("tracklist.dragReorderAria", {
                           name: track.name,
                         })}
                         title={t("tracklist.dragReorderTitle")}
-                        className="absolute inset-0 flex items-center justify-center rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 cursor-grab active:cursor-grabbing transition-opacity duration-150"
+                        // `touch-none` hands touch presses to the pointer handlers instead of
+                        // letting the list scroll underneath them.
+                        className="absolute inset-0 flex items-center justify-center rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 cursor-grab active:cursor-grabbing touch-none transition-opacity duration-150"
                         style={{ color: "var(--text-tertiary)" }}
                       >
                         <GripVertical className="w-3.5 h-3.5" />

@@ -90,6 +90,10 @@ interface UiState {
   history: ActiveRoute[];
   historyIndex: number;
   searchInput: string;
+  /** Bumped on every submitted search. A repeat of the same keyword is not a route change (the
+   *  route object is unchanged, so `setRoute` short-circuits), but it still has to re-run the
+   *  query — otherwise a failed or stale result set can never be retried with Enter. */
+  searchNonce: number;
   settings: AppSettings;
   reducedTransparency: boolean;
   gaussianGlass: boolean;
@@ -190,6 +194,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   history: [{ kind: "discover" }],
   historyIndex: 0,
   searchInput: "",
+  searchNonce: 0,
   settings: {
     theme: "system",
     audioLevel: "lossless",
@@ -273,7 +278,13 @@ export const useUiStore = create<UiState>((set, get) => ({
   submitSearch: (keyword) => {
     const trimmed = keyword.trim();
     if (!trimmed) return;
-    set({ searchInput: trimmed });
+    // The nonce goes up on every submit, including a repeat of the keyword already on screen.
+    // `setRoute` treats an identical route as a no-op, so without this the search page would
+    // just sit on its old result (or its error) and Enter would look broken.
+    set((state) => ({
+      searchInput: trimmed,
+      searchNonce: state.searchNonce + 1,
+    }));
     get().setRoute({ kind: "search", keyword: trimmed });
   },
 

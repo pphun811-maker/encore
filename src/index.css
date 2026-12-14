@@ -95,9 +95,14 @@
   --lg-hairline-dock-light: rgba(0, 0, 0, 0.045);
   --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
   /* Gaussian-glass mode: the material rim is gone, so the panel boundary needs a firmer
-     definition of its own — a dark outer line for separation plus a bright inner line for depth. */
-  --lg-gaussian-edge-dark-light: rgba(0, 0, 0, 0.26);
-  --lg-gaussian-edge-bright-light: rgba(255, 255, 255, 0.78);
+     definition of its own — a dark outer line for separation plus a bright inner line for depth.
+     That pair only works on the dark surface: there the bright line is a highlight on a panel that
+     is already darker than the page. On a light panel the same line is white-on-white, i.e. it
+     reads as a thick white frame with nothing for the eye to attach to, so light keeps the
+     separation line only (`transparent` bright) and drops that line to a hairline that can stand
+     alone. Dark is untouched — one dark line there would just disappear into the veil. */
+  --lg-gaussian-edge-dark-light: rgba(0, 0, 0, 0.15);
+  --lg-gaussian-edge-bright-light: transparent;
   --lg-frosted-border-light: rgba(255, 255, 255, 0.68);
   --lg-frosted-top-light: rgba(255, 255, 255, 0.88);
   --lg-frosted-side-light: rgba(255, 255, 255, 0.46);
@@ -431,20 +436,20 @@ body,
 
 .am-auto-scrollbar {
   position: absolute;
-  width: 14px;
+  /* Two sizes, one look. The rail paints nothing — it is pure grab area — so it
+     rests at 8px and opens to the 14px its thumb used to swell into. The pointer
+     gets a bigger target on hover; the painted pixels never move. */
+  width: 8px;
   opacity: 0;
   pointer-events: auto;
   touch-action: none;
-  transition: opacity 160ms var(--ease-apple);
+  transition:
+    opacity 160ms var(--ease-apple),
+    width 140ms var(--ease-apple);
   --am-auto-scroll-thumb: var(--scrollbar-thumb);
   --am-auto-scroll-thumb-hover: color-mix(
     in oklab,
     var(--text-secondary) 64%,
-    transparent
-  );
-  --am-auto-scroll-track: color-mix(
-    in oklab,
-    var(--text-primary) 7%,
     transparent
   );
 }
@@ -452,7 +457,6 @@ body,
 .am-auto-scrollbar--overlay {
   --am-auto-scroll-thumb: rgba(255, 255, 255, 0.32);
   --am-auto-scroll-thumb-hover: rgba(255, 255, 255, 0.54);
-  --am-auto-scroll-track: rgba(255, 255, 255, 0.075);
 }
 
 .am-auto-scrollbar.is-visible,
@@ -460,45 +464,36 @@ body,
   opacity: 1;
 }
 
-.am-auto-scrollbar::before {
-  content: "";
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 50%;
-  width: 3px;
-  border-radius: 999px;
-  background: transparent;
-  transform: translateX(-50%);
-  transition:
-    width 150ms var(--ease-apple),
-    background-color 150ms var(--ease-apple);
+/* Hover / drag only widen the hit area (growth is leftwards, the rail is
+   right-anchored by its caller) — never the painted thumb. */
+.am-auto-scrollbar:hover,
+.am-auto-scrollbar.is-dragging {
+  width: 14px;
 }
 
-.am-auto-scrollbar:hover::before,
-.am-auto-scrollbar.is-dragging::before {
-  width: 4px;
-  background: var(--am-auto-scroll-track);
-}
-
+/* No track line behind the thumb: only the thumb itself is drawn. */
 .am-auto-scrollbar-thumb {
   position: absolute;
   top: 0;
-  left: 50%;
-  width: 6px;
+  /* Anchored to the rail's right edge rather than centred: the rail widens
+     leftwards on hover, and `left: 50%` centring would drag the thumb along with
+     it. `right: 4px` is the air between the bar and the panel edge; with a 4px
+     bar it lands on 4..8, exactly inside the 8px resting rail, and integer
+     offsets keep it on the pixel grid instead of straddling half pixels. */
+  right: 4px;
+  width: 4px;
   border-radius: 999px;
   background: var(--am-auto-scroll-thumb);
   box-shadow:
     inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
     0 1px 3px rgba(0, 0, 0, 0.14);
-  transition:
-    width 140ms var(--ease-apple),
-    background-color 140ms var(--ease-apple);
+  transition: background-color 140ms var(--ease-apple);
 }
 
+/* Hover (and drag) only brighten — no size change, so the bar never looks like
+   it grows under the pointer. */
 .am-auto-scrollbar:hover .am-auto-scrollbar-thumb,
 .am-auto-scrollbar.is-dragging .am-auto-scrollbar-thumb {
-  width: 8px;
   background: var(--am-auto-scroll-thumb-hover);
 }
 
@@ -606,34 +601,58 @@ body,
   -webkit-backdrop-filter: blur(28px) saturate(190%);
 }
 
-/* Drawer roll-up clips the glass layers directly. A clip-path on the drawer
-   shell/host would become a backdrop root in WebView2 and silently disable the
-   frosted blur, so every layer is clipped independently instead. */
-.lg-host-drawer .lg-body-glass,
-.lg-host-drawer .lg-body-tint,
-.lg-host-drawer .lg-body-shadow,
+/* Drawer roll-up: only the content layer is clipped. A clip-path on the drawer shell/host would
+   become a backdrop root in WebView2 and silently disable the frosted blur, so the decorative
+   layers each collapse their own box instead — see below. */
 .lg-host-drawer .lg-content {
   transition: clip-path var(--dur-slow) var(--ease-standard);
-}
-
-.lg-host-drawer .lg-body-glass,
-.lg-host-drawer .lg-body-tint,
-.lg-host-drawer .lg-content {
   clip-path: inset(0 0 0 0 round 20px);
 }
 
-.lg-host-drawer .lg-body-shadow {
-  clip-path: inset(-80px -80px -80px -80px round 20px);
-}
-
-.lg-host-drawer.am-drawer-rolled .lg-body-glass,
-.lg-host-drawer.am-drawer-rolled .lg-body-tint,
 .lg-host-drawer.am-drawer-rolled .lg-content {
   clip-path: inset(0 0 calc(100% - 60px) 0 round 20px);
 }
 
-.lg-host-drawer.am-drawer-rolled .lg-body-shadow {
-  clip-path: inset(-80px -80px calc(100% - 60px) -80px round 20px);
+/*
+ * The glass, elevation and tint layers collapse by shrinking their own box, never by clip-path.
+ *
+ * Blur: Chromium clips a backdrop-filter element's *painted* result with clip-path but keeps
+ * compositing the filtered backdrop over the element's full rect, so the drawer's blur used to
+ * stay full height for the whole roll-up and only vanished once the transition ended.
+ *
+ * Shadow: `box-shadow` is generated from the border box + `border-radius`, and the `round` in
+ * `inset()` only rounds the corners of the *clip rect* itself (which sat 80px outside the panel,
+ * so it never matched the panel's 20px corners). The flat cut therefore sliced the shadow off
+ * along a straight line 60px down: the left/right elevation stopped dead at that line (the
+ * "square corner"), and everything below it — the whole bottom elevation — was thrown away.
+ *
+ * Tint: it carries `.lg-frosted-rim`, whose four directional hairlines are analytic `inset`
+ * box-shadows drawn on the element's own edges — including `inset 0 -1px` for the bottom border.
+ * Clipping the tint cut that bottom hairline off with the rest of the panel, which is why the
+ * collapsed strip lost its bottom border. Collapsing the box keeps the rim wrapping all four
+ * edges of the 60px strip, with the 20px radius rounding its bottom corners.
+ *
+ * Moving `bottom` keeps `top: 0`, so each box becomes 60px tall and the native 20px
+ * `border-radius` (inherited from the host) rounds the bottom corners. The backdrop, the shadow
+ * and the rim all follow the box on every frame of the animation.
+ */
+.lg-host-drawer .lg-body-glass,
+.lg-host-drawer .lg-body-shadow {
+  transition: bottom var(--dur-slow) var(--ease-standard);
+}
+
+/* `.lg-body-tint` already transitions background-color for theme switching — restate it here,
+   otherwise this `transition` shorthand would silently drop that rule. */
+.lg-host-drawer .lg-body-tint {
+  transition:
+    bottom var(--dur-slow) var(--ease-standard),
+    background-color 200ms var(--ease-apple);
+}
+
+.lg-host-drawer.am-drawer-rolled .lg-body-glass,
+.lg-host-drawer.am-drawer-rolled .lg-body-shadow,
+.lg-host-drawer.am-drawer-rolled .lg-body-tint {
+  bottom: calc(100% - 60px);
 }
 
 /* Dock glass mounts on demand for the context menu. Start with its native blur
@@ -660,17 +679,23 @@ body,
 }
 
 /*
- * Gaussian-glass mode: the liquid material is gone, the glass itself is not.
- * Refraction (SVG feDisplacementMap), blur (backdrop-filter), transparency (tint) and the ambient
- * elevation shadow all stay untouched; only the specular / Fresnel edge treatment disappears:
- *   - Tier-1 rim highlight  -> switched off inside the filter (createGlass({ material: false }))
- *   - Tier-2 Fresnel rim    -> `.lg-frosted-rim` is not mounted by LiquidGlass
- *   - inner rim hairline    -> replaced by the firmer two-tone boundary below
+ * Gaussian-glass mode: the cheapest glass this app can render.
+ * It does NOT build the SVG refraction graph at all — `LiquidGlass` keeps `activeSvg` false, so the
+ * panel falls through to the same plain `backdrop-filter: blur() saturate()` branch Tier-2 panels
+ * already use (per-variant `frostedFilter`). No feImage, no feDisplacementMap, no displacement map
+ * decode, no per-resize filter flush: just the compositor's blur, which Chromium caches whenever the
+ * backdrop is static. (It used to keep the whole graph and only drop the specular rim inside the
+ * filter, which is why enabling it saved nothing — the map, not the rim, is the expensive part.)
+ * What remains from the liquid look is the readability tint plus the firm two-tone boundary below:
  *
- * Without a rim the panel edge dissolves into whatever scrolls behind it, so the boundary is drawn
- * explicitly instead: a dark hairline on the outermost pixel (separation from the backdrop) with a
- * bright hairline right behind it (depth). Both are analytic inset box-shadows, so the rounded
- * corners stay clean — no mask-composite, no SVG, nothing that could create a backdrop root.
+ *   - inner rim hairline -> the two-tone `box-shadow` on `.lg-body-tint`
+ *   - Tier-1 rim / Tier-2 Fresnel rim -> gone
+ *
+ * Without a refracting edge the panel would dissolve into whatever scrolls behind it, so the
+ * boundary is drawn explicitly: a dark hairline on the outermost pixel (separation from the
+ * backdrop) with a bright hairline right behind it (depth). Both are analytic inset box-shadows,
+ * so the rounded corners stay clean — no mask-composite, no SVG, nothing that could create a
+ * backdrop root.
  * `.lg-body-shadow` (ambient shadow + outer hairline) is deliberately left alone: it is elevation,
  * not material, and it carries the per-theme tuned dock hairline colours.
  * These rules only touch .lg-body-tint, never .lg-body-glass, so no backdrop root is introduced.
@@ -679,6 +704,52 @@ body,
   box-shadow:
     inset 0 0 0 var(--am-hairline) var(--lg-gaussian-edge-dark),
     inset 0 0 0 calc(var(--am-hairline) * 2) var(--lg-gaussian-edge-bright);
+}
+
+/*
+ * Performance-mode veil: one flat, colourless sheet on top of whatever tint sits below it.
+ * `background-image` paints above `background-color`, so this darkens every glass variant by the
+ * same amount without touching a single tint token (the light/dark pairs stay what they are, and
+ * the veil composes over whichever one is active). The `:not([data-lg-reduced])` guard keeps
+ * "reduce transparency" on its own opaque solid, which must not be veiled.
+ * Light gets a slightly heavier veil than dark because in light there is no tint underneath it any
+ * more at all — see the rule below.
+ * Specificity (0,4,0) beats both `.lg-tint-*` and `.lg-host[data-lg-reduced] .lg-body-tint`
+ * (0,3,0), so it wins regardless of source order.
+ */
+.lg-host[data-lg-gaussian="true"]:not([data-lg-reduced="true"]) .lg-body-tint {
+  background-image: linear-gradient(
+    light-dark(rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0.05)),
+    light-dark(rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0.05))
+  );
+}
+
+/*
+ * LIGHT theme, performance mode: the tint is removed, not thinned.
+ *
+ * A light panel's tint is white, and over a light page white is the one thing that cannot read as
+ * transparency — the veil just repaints the backdrop as paper. Shaving its alpha does not fix that
+ * (45% of a white veil is still a white veil, which is why the previous attempt at "less white"
+ * landed nowhere): the only thing that reads as "you are seeing through" is *no* white at all.
+ * So light gets no tint here. The material is the blur alone, held together by the hairline and the
+ * elevation shadow, and the only veil left is the same colourless darkening dark mode uses. What is
+ * behind the panel is what you see — which is the whole point of the mode.
+ *
+ * Dark keeps its tint on purpose: there the veil is a dark sheet over a dark page, so it reads as
+ * glass without hiding anything.
+ *
+ * Two blocks, one intent — the media query covers "system light", the attribute covers the manual
+ * switch, exactly like `.am-cover-hairline::after` further down. `light-dark()` cannot express this
+ * one: it only ever returns a colour, and what has to change here is the absence of one.
+ */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .lg-host[data-lg-gaussian="true"]:not([data-lg-reduced="true"]) .lg-body-tint {
+    background-color: transparent;
+  }
+}
+
+:root[data-theme="light"] .lg-host[data-lg-gaussian="true"]:not([data-lg-reduced="true"]) .lg-body-tint {
+  background-color: transparent;
 }
 
 /* Pure GPU press-squish for compact Liquid Glass pills (zero per-frame PNG rebuilds) */
@@ -690,21 +761,51 @@ body,
 }
 
 /*
- * Glass geometry morph mode.
- * While a Liquid Glass panel is resizing (e.g. the sidebar collapsing into its
- * pill form), the host marks itself busy. The expensive part of a glass morph is
- * that `backdrop-filter` has to re-blur a full-height surface every frame, and a
- * tier switch tears down / rebuilds the SVG refraction graph mid-animation.
- * Swapping to a cheap fixed-blur tint for the duration keeps the morph at 60fps
- * and is visually indistinguishable at these speeds.
+ * Sidebar geometry morph (full panel ⇄ 112px pill).
+ *
+ * Width / height / left / top interpolate on the aside, and every glass layer is `inset: 0` with
+ * `border-radius: inherit`, so the whole surface follows the box on every frame — nothing here
+ * touches the glass itself.
+ *
+ * The content cannot interpolate (the two states render different trees), so `Sidebar` mounts the
+ * *destination* tree on the click frame and keeps the tree being left on top of it for one 120ms
+ * fade: the swap reads as a dissolve rather than a cut, and the destination is already live, so the
+ * toggle on the other side can be hit again immediately. `forwards` holds it at 0 for the rest of the
+ * morph; the layer is unmounted when the morph ends.
+ *
+ * `opacity` sits on that leaving layer, inside `.lg-content` — never on an ancestor of
+ * `.lg-body-glass` — so the Backdrop Root guardrail is untouched.
  */
-[data-glass-morph="true"] .lg-host:not([data-lg-reduced="true"]) .lg-body-glass {
-  backdrop-filter: blur(10px) saturate(150%) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(150%) !important;
+@keyframes am-sidebar-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
-[data-glass-morph="true"] .lg-host:not([data-lg-reduced="true"]) .lg-body-tint {
-  opacity: 0.94;
+.am-sidebar-exit {
+  animation: am-sidebar-exit 120ms var(--ease-apple) forwards;
+}
+
+/*
+ * Identity cross-fade. The sidebar ⇄ pill switch (elevation, tint, frosted rim vs SVG specular)
+ * deliberately only happens while the box is already at its 112px size, so transitioning these two
+ * properties turns the swap into the surface settling instead of a one-frame pop. `.am-glass-fade`
+ * restates the tint transition for the standalone pills further down — same specificity, later in
+ * the file — so those keep their opacity-led version.
+ */
+.lg-host-sidebar .lg-body-shadow,
+.lg-host-pill .lg-body-shadow {
+  transition: box-shadow 180ms var(--ease-apple);
+}
+
+.lg-host-sidebar .lg-body-tint,
+.lg-host-pill .lg-body-tint {
+  transition:
+    background-color 200ms var(--ease-apple),
+    box-shadow 180ms var(--ease-apple);
 }
 
 /*
@@ -1088,19 +1189,55 @@ dialog.am-dialog.is-closing::backdrop {
   animation: am-glass-menu-pop var(--dur-instant) var(--ease-standard) both;
 }
 
-/* Glass-safe toast entrance: the capsule fades/slides without ever putting an
-   opacity < 1 on an ancestor of .lg-body-glass (that would create a backdrop root). */
-@keyframes am-glass-toast-in {
-  from {
-    transform: translateY(10px) scale(0.97);
-  }
-  to {
-    transform: translateY(0) scale(1);
-  }
+/*
+ * Shared enter/exit for floating liquid-glass capsules: the TitleBar context pill (page /
+ * playlist name) and the bottom toast + confirm slot. `.is-shown` is driven by
+ * `useAnimatedPresence` (see `GLASS_FADE_MS` in `src/lib/motion.ts`), which also keeps the node
+ * mounted for the exit half — previously the top pill unmounted instantly and the bottom slot
+ * only ever played a one-shot entrance.
+ *
+ * Opacity placement (护栏 1): the prohibition is about an `opacity < 1` on an *ancestor* of
+ * `.lg-body-glass` — that makes a Backdrop Root and kills the blur. This block never touches the
+ * host or the wrapper's opacity, only the glass layers themselves. An element's own opacity is
+ * composited *after* its `backdrop-filter`, so the blur fades in strength along with the fade
+ * instead of snapping in. `.lg-body-glass` has to be included: it also carries the SVG refraction
+ * and the specular rim, so leaving it opaque would let an empty glass capsule shrink and then
+ * hard-cut at unmount — the exact "no animation on hide" this fixes.
+ * `.lg-body-shadow` is elevation (a plain box-shadow sibling, no backdrop-filter involved).
+ */
+.am-glass-fade {
+  transition: transform var(--dur-quick) var(--ease-standard);
 }
 
-.am-glass-toast-in {
-  animation: am-glass-toast-in var(--dur-quick) var(--ease-standard) both;
+/* Direction only — same animation, same timing. The TitleBar pill sits at the top and drops
+   down into place (`-3px` start); the bottom toast / confirm slot rises from below. */
+.am-glass-fade--from-below {
+  --am-glass-fade-y: 8px;
+}
+
+/* `.lg-body-tint` already transitions background-color for theme switching — restate it here,
+   otherwise this `transition` shorthand would silently drop that rule. */
+.am-glass-fade .lg-body-tint {
+  transition:
+    opacity var(--dur-quick) var(--ease-standard),
+    background-color 200ms var(--ease-apple);
+}
+
+.am-glass-fade .lg-body-shadow,
+.am-glass-fade .lg-body-glass,
+.am-glass-fade .lg-content {
+  transition: opacity var(--dur-quick) var(--ease-standard);
+}
+
+.am-glass-fade:not(.is-shown) {
+  transform: translateY(var(--am-glass-fade-y, -3px)) scale(0.9);
+}
+
+.am-glass-fade:not(.is-shown) .lg-body-shadow,
+.am-glass-fade:not(.is-shown) .lg-body-glass,
+.am-glass-fade:not(.is-shown) .lg-body-tint,
+.am-glass-fade:not(.is-shown) .lg-content {
+  opacity: 0;
 }
 
 /* Native Modal Dialogs (Modern Web Guidance) */
@@ -1282,6 +1419,27 @@ dialog.am-dialog::backdrop {
   animation: am-eq 0.9s ease-in-out infinite;
 }
 
+/*
+ * Apple continuous-curvature corners for artwork, natively.
+ *
+ * `corner-shape` (Chromium 139+) turns a `border-radius` into a superellipse
+ * instead of a quarter circle, so the corner leaves the edge tangentially and
+ * bends gradually instead of snapping into an arc. The radius stays the source of
+ * truth: pair this class with an explicit `border-radius` (px) wherever used.
+ *
+ * Why native instead of the old SVG `<clipPath>` + matching `<path>` stroke: the
+ * artwork is clipped by one path and the specular rim was drawn along a second
+ * copy of it. Two rasterisations of the same curve never land on identical
+ * antialiased pixels — and the drift peaks exactly at the corners, where the
+ * curvature is highest. There the seam between them let the backdrop show
+ * through: a see-through sliver hugging the inside of the corner. One shape,
+ * one rasteriser, no seam. Engines without `corner-shape` just keep the plain
+ * rounded corner.
+ */
+.am-squircle {
+  corner-shape: squircle;
+}
+
 /* Apple Music physical album cover 1px specular hairline border */
 .am-cover-hairline {
   position: relative;
@@ -1311,6 +1469,27 @@ dialog.am-dialog::backdrop {
   contain-intrinsic-size: auto 56px;
 }
 
+/* Playlist reorder: the pointer is captured by the row handle for the whole gesture, so any
+ * other row the cursor happens to pass over must stop reacting to hover — without this the
+ * list lights up row by row as the pointer travels and reads as stray hovers, not a drag. */
+[data-reordering="true"] .am-track-row:not([data-dragging="true"]) {
+  pointer-events: none;
+}
+
+/* Reorder: the grabbed row is lifted out as a floating copy (a plain DOM clone, so it keeps the
+ * row's own look) and its box in the list is emptied — the destination is shown by the gap the
+ * rest of the list opens up, not by a line drawn across it. Rows are moved with a transform on
+ * the same inline style the gesture writes, so the transition has to live here.
+ * The grabbed row itself is only emptied visually: its box stays in flow, which is what gives
+ * `placeSlot` a fixed pitch to shift the neighbours by. */
+[data-reordering="true"] .am-track-row {
+  transition: transform 180ms var(--ease-standard);
+}
+
+[data-reordering="true"] .am-track-row[data-dragging="true"] {
+  opacity: 0;
+}
+
 .am-track-row[data-compact="true"] {
   contain-intrinsic-size: auto 48px;
 }
@@ -1324,22 +1503,113 @@ dialog.am-dialog::backdrop {
   box-shadow: inset 0 0 0 var(--am-hairline) rgba(255, 255, 255, 0.12);
 }
 
-/* Apple Music edge-fade smooth marquee */
+/* Apple Music edge-fade smooth marquee.
+ *
+ * At rest the left fade sits OUTSIDE the box. A mask gradient starts at
+ * `transparent 0%`, i.e. exactly on the marquee's left edge, and the title is
+ * left-aligned flush to that same edge, so the first glyph would sit inside the
+ * ramp and read as half-faded even while the text is parked and not scrolling.
+ *
+ * Base state is therefore geometric: the mask is sized wider than the element and
+ * pinned right, so the mask box begins to the left of the element. A 6% ramp on a
+ * 106.4%-wide mask lands its first opaque stop exactly on the element's left edge
+ * (1 - 0.06 = 0.94, 1/0.94 = 1.0638) - the whole ramp is cropped away and only the
+ * right "forwards" fade remains. The number is tied to the 6% stop below: if that
+ * changes, mask-size must become 100% / (100% - left stop).
+ *
+ * The travelling state brings the ramp back in - see `.am-marquee-fade-run`.
+ *
+ * The forwards (right) ramp gets the same treatment the artwork masks do: four
+ * eased stops over ~14% of the box instead of one hard pair. A single `#000 92%`
+ * stop dissolves less than one glyph, so an overflowing title ends on a glyph
+ * sliced at nearly full opacity - it reads as "the name finishes here" while the
+ * marquee keeps scrolling, which looks like a bug rather than a truncation.
+ */
 .am-marquee-mask {
   mask-image: linear-gradient(
     to right,
     transparent 0%,
     #000 6%,
-    #000 92%,
+    #000 87%,
+    rgba(0, 0, 0, 0.82) 90.5%,
+    rgba(0, 0, 0, 0.5) 94%,
+    rgba(0, 0, 0, 0.2) 97.5%,
     transparent 100%
   );
   -webkit-mask-image: linear-gradient(
     to right,
     transparent 0%,
     #000 6%,
-    #000 92%,
+    #000 87%,
+    rgba(0, 0, 0, 0.82) 90.5%,
+    rgba(0, 0, 0, 0.5) 94%,
+    rgba(0, 0, 0, 0.2) 97.5%,
     transparent 100%
   );
+  mask-size: 106.4% 100%;
+  -webkit-mask-size: 106.4% 100%;
+  mask-position: right center;
+  -webkit-mask-position: right center;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+}
+
+/*
+ * ...but a fade that is always cropped away is no fade at all: scrolling past the
+ * left edge would be a hard cut. So the ramp is brought back IN only while the
+ * title is travelling, by animating `mask-size` between the two states - 106.4%
+ * (ramp parked outside, resting title untouched) and 100% (ramp on the box's own
+ * left edge, dissolving glyphs as they leave).
+ *
+ * Phases are tied to `am-marquee-glide`, in percent of the same duration: the span
+ * rests 0-20%, travels 20-72%, dwells at the far end 72-86%, returns 86-100%.
+ * The ramp's own slide is a short 2% window in both directions - deliberately the
+ * SAME length in and out, so switching the fade on and off feels like one gesture
+ * rather than two different ones, and deliberately short: a ramp that takes a tenth
+ * of a 12s cycle (1.2s) to arrive reads as the fade *fading in*, which is not what
+ * an edge fade is supposed to do.
+ *
+ * In: 20% -> 22%, i.e. exactly when the travel starts. That is safe because a glyph
+ * has to move ~6% of the box (the ramp's width) before it starts dissolving, and
+ * with `ease-in-out` over the 52% travel that is ~9% of the cycle even for a title
+ * that overflows by several hundred pixels - the ramp is fully in long before that.
+ * Out: 0% -> 2%, right after the title has landed back on its start position. It
+ * cannot start earlier: retracting during the return trips the fade off while the
+ * first glyph is still travelling back into place. `--am-marquee-dur` is set on the
+ * container by AmMarquee for exactly this.
+ *
+ * Why `mask-size` and not `mask-position`: both interpolate, but moving the mask
+ * box rightwards drags the `87%` right-hand stop inwards with it, which makes the
+ * right edge opaque and cuts glyphs there. Sizing only moves the left end.
+ */
+.am-marquee-fade-run {
+  animation: am-marquee-fade-phase var(--am-marquee-dur, 10s) linear infinite;
+}
+
+@keyframes am-marquee-fade-phase {
+  /* The seam. The span has just landed back on its start position in this very
+     frame, and the ramp is still IN — it has been in for the whole return trip,
+     so the first glyph keeps dissolving back into place instead of popping. The
+     retreat only starts now, once the title is fully reset. */
+  0% {
+    mask-size: 100% 100%;
+    -webkit-mask-size: 100% 100%;
+  }
+  /* Parked outside again within 2% of the cycle, so it is gone almost immediately
+     once the title has stopped moving, and the parked title is clean for the rest
+     of the pause and the next departure. */
+  2%,
+  20% {
+    mask-size: 106.4% 100%;
+    -webkit-mask-size: 106.4% 100%;
+  }
+  /* Slides back in over the same 2% as the travel begins, and is held all the way
+     to the next seam: travel, far dwell, return, and the landing itself. */
+  22%,
+  100% {
+    mask-size: 100% 100%;
+    -webkit-mask-size: 100% 100%;
+  }
 }
 
 @keyframes am-marquee-glide {
@@ -1595,6 +1865,7 @@ dialog.am-dialog::backdrop {
 /* Pause infinite decorative animations when window is hidden, unfocused, or covered by LyricsOverlay */
 [data-animations-paused="true"] .am-eq-bar,
 [data-animations-paused="true"] .am-marquee-run,
+[data-animations-paused="true"] .am-marquee-fade-run,
 [data-animations-paused="true"] .am-buffering-sheen {
   animation-play-state: paused !important;
 }
@@ -1613,9 +1884,13 @@ dialog.am-dialog::backdrop {
     scroll-behavior: auto !important;
   }
 
-  /* Infinite decorative loops are simply turned off. */
+  /* Infinite decorative loops are simply turned off. The mask phase animation
+     must go too: at 0.01ms it would cycle thousands of times a second and the
+     left edge would flicker, whereas its resting state (ramp cropped away) is
+     exactly the correct no-motion rendering. */
   .am-eq-bar,
   .am-marquee-run,
+  .am-marquee-fade-run,
   .am-buffering-sheen {
     animation: none !important;
   }

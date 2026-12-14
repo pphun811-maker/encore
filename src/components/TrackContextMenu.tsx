@@ -248,7 +248,7 @@ export function TrackContextMenu() {
       className={primaryItemClass}
     >
       <ListPlus className="w-4 h-4 shrink-0" />
-      <span>{t("menu.playNext")}</span>
+      <span>{t("menu.playNextShort")}</span>
     </button>,
   );
 
@@ -306,9 +306,7 @@ export function TrackContextMenu() {
         >
           <UserRound className="w-4 h-4 shrink-0" />
           <span className="truncate">
-            {clickableArtists.length > 1
-              ? t("menu.artist", { name: artist.name })
-              : t("menu.viewArtist", { name: artist.name })}
+            {t("menu.artist", { name: artist.name })}
           </span>
         </button>,
       );

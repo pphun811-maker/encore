@@ -690,6 +690,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       fmMode: false,
       lyrics: [],
       lyricsTrackId: null,
+      // The history block is rendered from this log, so a "clear" that left it
+      // behind looked like the clear had only half worked: the panel kept a
+      // column of tracks with nothing playing. Both views read the same list,
+      // so emptying it here is what makes the button mean what it says.
+      history: [],
     });
     get().persistNow();
   },
@@ -713,12 +718,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   /**
-   * Play a track right now without disturbing the rest of the queue.
-   * Used by the recent-play history block: the picked track leaves its old
-   * position (so it can never be queued twice) and takes over the current
-   * slot, while the song it interrupted is logged as played. Everything after
-   * the current slot keeps its order, so earlier tracks never come back as
-   * "up next".
+   * Play `track` in the current slot, leaving the rest of the queue exactly as
+   * it is.
+   *
+   * The recent-play block is a pure log, so a pick from it only does two things:
+   * the interrupted song is appended to the log, and the current slot's song is
+   * replaced by the picked one. The picked song is NOT moved out of its old
+   * queue position — the previous implementation spliced it out and overwrote
+   * the current slot, which deleted one queue entry per click and shifted every
+   * index in between, so a few history picks quietly ate the playlist.
    */
   playTrackNow: (track) => {
     const { queue, currentIndex, orderedQueue, sourcePlaylistId } = get();
@@ -734,24 +742,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // manual block exactly like starting another list does.
     if (guardManualNextList(() => get().playTrackNow(track))) return;
 
-    const existingIndex = queue.findIndex((item) => item.id === track.id);
-
+    // Replace in place: same length, same order, nothing else moves.
     const nextQueue = [...queue];
-    let nextIndex = currentIndex;
-    if (existingIndex >= 0) {
-      nextQueue.splice(existingIndex, 1);
-      if (existingIndex < currentIndex) nextIndex = currentIndex - 1;
-    }
-    if (nextIndex < 0 || nextIndex >= nextQueue.length) return;
-    nextQueue[nextIndex] = track;
+    nextQueue[currentIndex] = track;
 
     // Keep the ordered snapshot in the same shape so turning shuffle off later
-    // still restores an order containing what is actually playing.
+    // still restores an order containing what is actually playing. It is a
+    // snapshot of the same slot, so the entry is swapped rather than moved.
     let nextOrdered: Track[] | null = null;
     if (orderedQueue) {
       nextOrdered = [...orderedQueue];
-      const dup = nextOrdered.findIndex((item) => item.id === track.id);
-      if (dup >= 0) nextOrdered.splice(dup, 1);
       const at = prevTrack
         ? nextOrdered.findIndex((item) => item.id === prevTrack.id)
         : -1;
@@ -761,7 +761,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       queue: nextQueue,
       orderedQueue: nextOrdered,
-      currentIndex: nextIndex,
+      currentIndex,
       trackNonce: get().trackNonce + 1,
       history: pushHistory(get().history, prevTrack),
       isPlaying: true,

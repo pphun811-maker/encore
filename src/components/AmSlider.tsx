@@ -366,17 +366,29 @@ export function AmSlider({
         disabled ? "opacity-40 cursor-default" : "cursor-pointer"
       } ${className}`}
     >
-      {/* Hover / Drag Floating Time Preview Pill (zero nested backdrop-filter) */}
+      {/* Hover / Drag Floating Time Preview Pill — plain frosted glass: a light
+          tint plus a straight `backdrop-filter: blur()`, same fallback the perf
+          mode uses for the panels. No SVG refraction, no nested glass layers. */}
       {tooltipData && formatTooltip && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums whitespace-nowrap shadow-md transition-[opacity,transform] duration-120 z-30"
           style={{
             left: `clamp(22px, ${tooltipData.pct}%, calc(100% - 22px))`,
+            // Thin tint only — the blur does the separating, so the chip can be
+            // far more transparent than a solid one and still hold the digits.
+            // `color-mix` keeps the theme token's exact colour and just scales
+            // its alpha, so light/dark both stay on-palette.
             backgroundColor:
               variant === "overlay"
-                ? "rgba(24, 24, 28, 0.92)"
-                : "var(--text-primary)",
+                ? "rgba(24, 24, 28, 0.42)"
+                : "color-mix(in oklab, var(--text-primary) 46%, transparent)",
+            // The pill is only ~20px tall, so a panel-sized radius (10px+) reads
+            // as smeared rather than frosted: it eats the whole height. 4px is
+            // just enough to dissolve the digits behind it while the chip's own
+            // edges stay crisp.
+            backdropFilter: "blur(4px) saturate(140%)",
+            WebkitBackdropFilter: "blur(4px) saturate(140%)",
             color:
               variant === "overlay" ? "#ffffff" : "var(--bg-window)",
           }}

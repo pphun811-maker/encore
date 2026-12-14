@@ -1,8 +1,8 @@
 # HANDOFF-3
 Phase: 3
 Status: in-progress
-Updated: 2026-12-15 00:02 +08:00
-Updated-by: Codex
+Updated: 2026-12-15 00:25 +08:00
+Updated-by: Antigravity
 
 ## 项目一句话
 **Encore**（原 Music Lite）是面向 Windows 个人日常使用的轻量桌面音乐播放器：Tauri 2 + React 19 + TypeScript + Tailwind 4 + Rust，支持本地无损音乐库与网易云在线播放，视觉走 Apple Music 液态玻璃风格，并要求低资源占用（待机 GPU/CPU 归零、千首歌单滚动不掉帧）。
@@ -34,7 +34,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 6. `mix-blend-mode` 不为 `normal`
 7. `isolation: isolate`
 
-正确做法：玻璃表面进出场只做 `transform`（位移/缩放）；透明度只加在 `.lg-body-tint` / `.lg-content` 上；裁切动画必须像 `QueueDrawer` 那样分别作用在 `.lg-body-glass` / `.lg-body-tint` / `.lg-body-shadow` / `.lg-content` 四层。
+正确做法：玻璃表面进出场只做 `transform`（位移/缩放）；透明度只加在 `.lg-body-tint` / `.lg-content` 上；收起类裁切动画只作用在 `.lg-content` 上，**`.lg-body-glass` / `.lg-body-shadow` / `.lg-body-tint` 都不许用 `clip-path`**，要收就收它们自己的盒子（`bottom: calc(100% - 60px)`，`top` 保持 0，继承的 20px `border-radius` 负责圆角），见 `QueueDrawer` 的 `am-drawer-rolled`。三个原因各不相同：玻璃层是因为 Chromium 只用 `clip-path` 裁绘制结果、`backdrop-filter` 仍按元素矩形合成（表现为「动画期间模糊不收、结束后突然消失」）；阴影层是因为 `box-shadow` 按 border-box + `border-radius` 生成，`inset()` 里的 `round` 只圆裁剪矩形自身的四角（矩形比元素大 80px 时对不上），平切会同时削掉底角圆角和整条底部 elevation；tint 层是因为 `.lg-frosted-rim` 的四条方向发丝边是画在**元素自身边缘**上的 `inset` box-shadow（底部是 `inset 0 -1px`），裁切会把它连同整块面板一起切掉，收起后就没有底边了。
 
 ### 2. 材质、圆角与性能底线
 - Tier-1（`dock` / `pill` / `menu`，单 Pass SVG 折射 + 硬件模糊）与 Tier-2（`sidebar` / `drawer`，原生 GPU `backdrop-filter` + `.lg-frosted-rim`）分级不得改动，不得把 Tier-1 换成纯 CSS 毛玻璃。
@@ -45,17 +45,17 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **滚动期间不得做任何肉眼可见的降级**：玻璃不能消失、不能变样，也不能「滚动降级、停下恢复」。
 
 ### 3. LiquidGlass 生命周期红线
-- 生命周期 Effect 只依赖 `activeSvg`（= `useSvgRefraction && !reducedTransparency && !suspendRefraction`）、`reducedTransparency`、`selfClipped`；`radius` / `optics` / `prefix` / `fallback` 一律走「增量 Effect」的 `glass.update()` 原地更新。
+- 生命周期 Effect 只依赖 `activeSvg`（= `useSvgRefraction && !reducedTransparency && !suspendRefraction && !gaussianGlass`）、`reducedTransparency`、`selfClipped`；`radius` / `optics` / `prefix` / `fallback` 一律走「增量 Effect」的 `glass.update()` 原地更新。
 - 任何参数变化都不得 `destroy()` 后重建 `createGlass`：会重生成位移贴图并闪回 CSS fallback，这是历史「玻璃静默失效/闪帧」的根因。
 - 侧栏折叠/展开必须透传 `suspendRefraction`；变形结束靠 `<aside>` 自身 `transitionend` + `SIDEBAR_MORPH_MS + 60ms` 兜底。
 - 尺寸对比用 `Math.round` + 精确相等（不要 `< 2px` 永久丢弃）；`W/H < 2` 时重置 `lastW` / `lastH`。
 
-### 4. 高斯模糊玻璃模式（`gaussianGlass`）三条红线
-1. **禁止用 `specular: 0` 去材质**：`specular` 参与 `structure` key 与 `mapKeyOf`，置 0 会重建滤镜图并重生成贴图。只能用 `material: false`（仅把 `graph.rimAdd` 的 `k2` 由 1 改 0）。
-2. **禁止把 `gaussianGlass` 放进生命周期 Effect 的依赖数组**：会触发破坏性重建。它只能进增量 Effect，生命周期 Effect 用 `gaussianGlassRef` 读取。
-3. **禁止复用 `data-lg-reduced` 通道**：那条规则会 `backdrop-filter: none !important`，连模糊一起关掉。高斯模式必须用独立的 `data-lg-gaussian`。
+### 4. 高斯模糊玻璃模式（性能模式，`gaussianGlass`）红线
+1. **性能模式已真正降级为纯 `backdrop-filter`**：`activeSvg` 包含 `&& !gaussianGlass`，开启后走 `!activeSvg` 分支并使用更短的 `preset.gaussianFilter`，不再建滤镜图或解码位移图。
+2. **禁止复用 `data-lg-reduced` 通道**：那条规则会 `backdrop-filter: none !important`，连模糊一起关掉。性能模式必须用独立的 `data-lg-gaussian`。
 - 持久化走 localStorage（键 `encore:gaussian-glass`，与 `encore:reduced-transparency` 同通道），**不进 `AppSettings` / Rust**：走 `settings.json` 会在 `loadSettings()` 完成前先渲染液态材质再消失。
-- 边缘强度只调浅色的 `--lg-gaussian-edge-dark-light` / `--lg-gaussian-edge-bright-light` 与深色的 `--lg-gaussian-edge-dark-dark` / `--lg-gaussian-edge-bright-dark`，不要改规则本身。
+- 边缘强度只调 token，不改规则：**浅色**只剩一条分离线（`--lg-gaussian-edge-bright-light: transparent`，`--lg-gaussian-edge-dark-light` 0.15），**深色**仍是双色（0.62 + 0.26）。浅色当年是有亮线的，但白面板上那条亮线是白压白、只剩下"很粗的白框"观感，用户 2026-12-14 明确要求浅色去掉、深色保留；`transparent` 是唯一正确写法（删掉规则会让深色也变单线，深色单线会溶进色纱里看不见）。
+- 性能模式**浅色**的 tint 直接**整个去掉**（不是调小）：`@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) … .lg-body-tint }` + `:root[data-theme="light"] …` 两段都置 `background-color: transparent`；深色不动。原因：白色 veil 只要存在就是"白纸"，缩 alpha 治不了（45% 的白还是白）；浅色只剩模糊 + 中性色纱（`--lg-gaussian` 那条 `linear-gradient`，浅 0.07 / 深 0.05）。所以浅色性能模式**没有**可调的 tint 值，要更实只能在 `lg-tint-*` 之外另开机制——先别开。
 - 该模式只覆盖 `LiquidGlass` 体系：`dialog.am-dialog::backdrop` 的 `blur(10px)` 与侧栏环境光晕的 `filter: blur(28px)` 不受影响。
 
 ### 5. DEV 护栏（`devGlassGuard.ts`）
@@ -92,6 +92,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - 滚动时降级/关闭 Dock 折射；给 `.lg-body-glass` 加 `will-change`。
 
 ## 本轮完成（Phase 3 起点，最新在前）
+- **安全合并本地 `moment`（`714be3e` / `a03c7fc`）至 `main`（2026-12-15，未推送）**：先建立只读备份分支 `backup/main-20261215`（`f590bce`）与 `backup/moment-20261215`（`714be3e`），再执行 `git merge --no-ff moment` 合入协作者 `a03c7fc` 全部 UI/DWM/性能模式/动效改动与今日 `main` 的 4 个功能提交（AI 伴奏、歌单删歌、待播列表 4px 即时拖动、i18n、沉浸页 Dock 动画）。逐一解决 11 个冲突文件并复核 10 个自动合并文件；中文文案统一采用 `a03c7fc` 新版定稿（`性能模式`、`降低UI透明度`、`待播列表`、`喜欢`、`艺人：`/`专辑：`、`下一首`、`剩 N 首`）并同步更新 `src/i18n/locales/{zh-CN,en}.ts`（新增 `queue.clearQueue`、`queue.resizeAria`、`queue.resizeTitle`、`menu.playNextShort`），确保 `src/components` 无残留硬编码中文。
 - **待播列表拖动触发提速（2026-12-15）**：`useLongPressReorder` 删除鼠标/笔的 320ms 长按等待，改为按下后 `pointermove` 累计移动达到 4px 即激活拖动，并在同一事件内立即定位 ghost、更新换位目标；原先 7px 移动取消逻辑仅保留给触屏，配合 320ms 长按避免抢占列表竖向滚动。小于 4px 的普通点击仍走原 `onClick`，激活拖动后继续抑制误点击。同步将中英文提示改为「按住拖动排序」/「Press & drag to reorder」，并更新 CSS 注释。
 - **沉浸播放页 Dock 按钮悬停向左展开交互（2026-12-14）**：在 `src/index.css` 新增 `.am-dock-row` / `.am-dock-btn` / `.am-dock-cw-slot` 样式，采用 `interpolate-size: allow-keywords` + `inline-size: 2rem → max-content`（展开 `--dur-slow` 320ms / `--ease-emphasized`，收回放缓至 460ms / `--ease-fade`）与文字不换行裁切渐显（展开 220ms 延迟 40ms、收回 260ms），并在居中容器右侧放置零高度 `:has()` 镜像配重块（展开/收回曲线与按钮 1:1 同步），使外框同步变宽/收窄的同时保持 Dock 右侧锚点严格不动、按钮以右侧为锚点向左平滑伸展并向右收拢，避免快速划过或相邻切换抖动。同步改造 `LyricsOverlay.tsx`（「歌词」「待播」按钮、伴奏激活无进度时恢复 `w-8` 正圆，以及 `handleImmersivePointerMove` 改为读取 `dockPillRef.getBoundingClientRect()` 覆盖向左伸展后的左侧热区）与 `DynamicBgPopover.tsx`（「动态」按钮），保留原有图标、文案与点击逻辑；`prefers-reduced-motion` 自动沿用全局降级。
 - **国际化 i18n 基础架构与英语支持（2026-12-14）**：新增零依赖强类型国际化模块 `src/i18n/{index.ts,locales/zh-CN.ts,locales/en.ts}`（`en` 以 `Record<MessageKey, string>` 静态校验 100% 键对齐，后续扩展其他语言只需新增词典并注册 `SUPPORTED_LOCALES`）。语言偏好同步持久化至 `localStorage`（键 `encore:locale`，首帧无闪烁，首次自动按 `navigator.language` 匹配 `zh-CN` / `en`）并同步 `document.documentElement.lang`；在 `SettingsDialog.tsx`「外观与玻璃质感」顶部新增「界面语言 / Language」切换控件。全量迁移 `App.tsx`、全部 8 个视图、侧栏/标题栏/播放栏/抽屉/沉浸页/右键菜单/全部弹窗、全部 Zustand store 与 `useAudioEngine.ts` 的 UI 文案与 `format.ts` 播放量/时长/音质格式化（保持 UI 零中点 `·` 约束）。Rust 端新增 `set_locale` 命令同步更新 `tray.rs` 托盘菜单与 `taskbar.rs` Windows 任务栏缩略图按钮提示。
@@ -100,12 +101,13 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **人声消除准度与抗失真升级（2026-12-14）**：排查确认旧版模糊失真与人声残留源于五大因素：① `UVR_MDXNET_KARA_2.onnx` 本身 `Inst_SIR` 仅 17.35 dB、`Voc_SDR` 仅 5.43 dB，且主输出伴奏会截断 `>17.64kHz` 高频空气感；② 推理前未按 UVR5 归零低频 `0..3` bin；③ 分块仅 0.4% 线性渐变而非 Hann 重叠相加；④ 未做峰值归一化导致响度大的流行歌在 16-bit WAV 削波；⑤ 未启用反相去噪。本轮 [runtime.rs](src-tauri/src/karaoke/runtime.rs) 升级默认模型至 **`Kim_Vocal_2.onnx`**（63.7 MB，`primary_stem="Vocals"`，`N_FFT=7680`、`DIM_F=3072`、`compensate=1.009`，SHA-256 `ce74ef3b...`，UVR5 MD5 `970b3f94...`，官方 MUSDB18 `Inst_SIR=25.46 dB` 相比 KARA_2 提升 +8.1 dB、`Voc_SDR=10.18 dB` 提升 +4.75 dB，且 `inst = 原曲 - vocal` 完整无损保留 `>17.64kHz` 高频与纯乐器段），下载完成后自动清理旧模型；[mdx.rs](src-tauri/src/karaoke/mdx.rs) 与 [karaoke/mod.rs](src-tauri/src/karaoke/mod.rs) 补齐低频 `0..3` bin 归零、输入峰值归一化 `0.9` + 双轨等比防削波护栏（`<=0.995`）、25% Hann 窗重叠相加（1.48s 平滑过渡）以及 DirectML 端反相去噪 `(model(+x)-model(-x))/2`（CPU 回退保持单遍兼顾耗时）；[cache.rs](src-tauri/src/audio_proxy/cache.rs) 将缓存后缀升至 `_kara3_` 避免命中旧模糊缓存。明确不采用 439–909 MB 的 Mel-Band RoFormer ONNX（显存 >2GB 且 DirectML/CPU 耗时过长）。
 - **伴奏加载加速与缓存秒切优化（2026-12-14）**：① [mdx.rs](src-tauri/src/karaoke/mdx.rs) 重采样改为多线程 256 相位×16-tap Blackman-sinc 查找表（96kHz 解码+重采样 `8.6s → 0.52s`，16.5× 提速）；推理改为静态 `[1, 4, 2048, 256]` + 三路 CPU/GPU 并行流水线（GPU 推理同时并行跑下一块 STFT 与上一块 ISTFT，复用零分配 scratch），实测避开了 DirectML 动态 `batch=4` 尾批重编译陷阱并提速 34–40%；双轨 WAV 改为双线程大缓冲直写。② [karaoke/mod.rs](src-tauri/src/karaoke/mod.rs) 伴奏开启期间保持 ONNX 会话常驻（切歌 0ms 复用，关闭伴奏 60s 后自动释放显存/内存）；未缓存的 Hi-Res 歌曲优先拉 44.1kHz `lossless` 避免苦等百兆 FLAC。③ [karaokeEngine.ts](src/lib/karaokeEngine.ts) + [useAudioEngine.ts](src/hooks/useAudioEngine.ts) + [audio_proxy/mod.rs](src-tauri/src/audio_proxy/mod.rs)：本地流缓冲升至 512KB，前端跳过 `decodeAudioData`（避免 Chromium 44.1→48kHz 离线重采样）直接 `Int16Array` 解交织填 `AudioBuffer`；命中磁盘缓存不闪“准备中”直接秒切；伴奏开启期间保留最近 2 首内存 LRU（关闭伴奏即清零释放）。
 - **本地 AI 伴奏模式（双轨缓存 + Web Audio 混音，2026-12-14）**：新增 `src-tauri/src/karaoke/{runtime,mdx,mod}.rs` 与 `src/lib/karaokeEngine.ts`。Rust 端采用 `ort =2.0.0-rc.15`（`load-dynamic` + `directml` + `preload-dylibs` + `api-22`），首次开启伴奏按需下载 NuGet `onnxruntime.dll`（1.22.1）、`DirectML.dll`（1.15.4）与 `UVR_MDXNET_KARA_2.onnx`（多源回退 + SHA-256 `bf32e151...` 校验）至 `%APPDATA%\com.encore.app\karaoke-runtime\`，不打进可执行文件；DirectML 初始化失败自动回退 CPU，Session 空闲 60s 自动释放显存/内存。分离管线以 Symphonia 全格式解码 + 48-tap 窗函数 sinc 重采样至 44.1kHz + `rustfft` STFT/ISTFT（经官方 UVR5 `model_data.json` 哈希 `1d64a6d2c30f709b8c9b4ce1366d96ee` 实查确认：`n_fft=5120`、`hop=1024`、`dim_f=2048`、`dim_t=256`、`compensate=1.065`、`primary_stem="Instrumental"`，伴奏为模型主输出、`vocal = 原曲 - inst`）分块推理并支持切歌立即取消，产物 `{stem_key}_kara2_{inst,vocal}.wav` 复用 `audio-cache` LRU 清理（`evict_if_needed_protecting` 双轨联合保护）并通过 `/karaoke/{stem_key}/{stem}` 提供 Range 访问。前端将 `audioTempo.ts` 升级为共享 `AudioContext` + `AnalyserNode` 单例，由 `KaraokeMixerEngine` 在同一时钟同步混音双轨（默认人声 `0.2`，0–1，切歌保持伴奏开启并在后台自动分离下一首）；关闭伴奏 100% 回到原生 `<audio>` 直通并释放 `AudioBuffer` 与空闲上下文。仅在沉浸歌词页底部纯 CSS 控制栏增加麦克风开关、下载/分离进度与无圆点胶囊人声滑块（不触碰 `LiquidGlass`）。
+- **协作者 `moment`（`a03c7fc` / `714be3e`）已合入核心改动（2026-12-13~14）**：① **DWM 透明态重建**：新增 `src-tauri/src/window_backdrop.rs` 修复 F11/最大化后圆角变黑直角。② **性能模式真降级**：`activeSvg` 增加 `&& !gaussianGlass`（纯 `backdrop-filter` + 更短 `gaussianFilter`），浅色去白边去 tint，设置改名「性能模式」。③ **侧栏与顶栏**：收起形变重做（`radius=20`、目标树当帧挂载 + 120ms `.am-sidebar-exit` 交叉淡化）、封面氛围同步收起、搜索/收起互换、去侧栏滚动条、顶部胶囊统一 8px 内缩、全局滚动条去轨道线缩 4px thumb、统一 `.am-glass-fade` 进出场。④ **抽屉与歌词**：待播/歌词抽屉去分割线、底部拖拽调高（`DRAWER_MIN_HEIGHT=235`）、收起改收盒子（`glass/shadow/tint` 不再用 `clip-path`）、新增 `src/lib/lyricAutoAlign.ts` 换句自动归位、删掉 `LyricAutoHideScrollbar`、抽屉「译/音」改纯文字浮底、历史播放改纯日志（不 splice 队列）且清空同步清历史、移除沉浸页清空按钮。⑤ **歌单/播放栏/沉浸页/搜索**：歌单拖动从 HTML5 改为指针手势整行跟手 + 180ms 吸附动画；全屏歌单 Hero 改双层嵌套 mask；底栏左右 8px 对齐 + 歌名/作者横向排版 + 跑马灯 2% 相位左渐隐；进度条悬停胶囊微磨砂；沉浸页封面改原生 `.am-squircle`（`cornerRatio=0.10`）+ 唱片模式歌名 ×1.25；搜索回车恒重查（`searchNonce`）+ `nurupo`/`ぬるぽ` 彩蛋 + 去歌手卡统计行；全站中文文案收口与 `.gitignore` 补入 `.WorkBuddy/`。
 - **高斯模糊玻璃 + 边缘对比度（2026-12-13，提交 `dc77914` 已推送）**：新增设置项「高斯模糊玻璃」，开启后去掉液态材质（Tier-1 SVG 镜面高光、Tier-2 `.lg-frosted-rim`、`.lg-body-tint` 内缘发丝线），保留透明/折射/模糊；边缘改为双层高对比 inset `box-shadow`（外圈暗线 + 内圈亮线），线宽跟随 `--am-hairline`。全部 `<LiquidGlass>` 调用点均已透传。
 - **沉浸页窗口状态修正（`98a76a3`）**：进入沉浸页不再 `setFullscreen(true)` 吞掉任务栏，只记录最大化状态；新增 `windowFullscreen` 同步监听 `isFullscreen` / `onResized`，F11 时根容器 `rounded-none` 并隐藏窗口描边。
 - **精选卡片（`a0cee1f`）**：每日推荐/私人 FM 卡片统一底部黑色压暗层 + 白色内描边，去掉红色渐变与 35% 透明度重模糊。
 - **液态玻璃/动效/性能三批加固（`8f16c42`，按 `docs/encore finale.md` 全量落地）**：P0 玻璃核心与引擎（删 `.lg-host` 的 `isolation`、首帧兜底、Effect 拆分、`suspendRefraction`、单一 Observer、解码失败剔缓存、SVG 断连自愈、DPR 监听、`glassResync`、`devGlassGuard`）；P1 动效竞态（`motion.ts`、`useAnimatedPresence`、`useDialogTransition`、4 个 `<dialog>` 统一状态机、WAAPI FLIP、`useFlipReorder` 依赖收敛）；P2 布局与合成层（侧栏过渡补 `left/top`、Toast 折叠态居中、`CoverStage` rAF 合批、`lastNavDirection`、清常驻 `will-change`、通用 `prefers-reduced-motion` 降级）。
 - **抽屉/右键/滚动条**：`QueueDrawer` 的 Dock 开合统一为右侧滑入滑出（320ms，340ms 后卸载），裁切下沉到四层；右键菜单改 `variant="dock"` + 只缩放入场；全页面统一 `NativeAutoHideScrollbar`。
-- **歌单拖动排序**：`TrackList` 拖动把手/插入线，仅本人创建且 `specialType === 0` 的歌单开放；后端 `ncm_playlist_reorder_tracks` 全量提交，失败回滚。
+- **歌单拖动排序**：`TrackList` 拖动把手/插入线，仅本人创建且 `specialType === 0` 的歌单开放；后端 `ncm_playlist_reorder_tracks` 全量提交，失败回滚。（**输入层已于 2026-12-14 从 HTML5 拖拽改为指针手势，见上方 `moment` 合入条目**：HTML5 拖拽在 Windows/WebView2 下不触发。）
 - **Dock 歌词按钮改为抽屉**：与待播共用 `QueueDrawer`，重复点击当前视图收起。
 - **合并 `origin/moment`（`8034664`）**：逐文件取用而非 `git merge`（对方把玻璃换成纯 CSS、方向相反）；明确不采用其 CSS 玻璃方案、`package-lock.json`、Dock 细横条、删「唱片」按钮等做法。
 - **界面布局双模式**：`immersiveMarginMode`（默认 `balanced`）与 `playlistHeroStyle`（默认 `full`）贯通 `types/music.ts` / `useUiStore.ts` / `storage.rs` / `SettingsDialog.tsx`，旧 `settings.json` 自动补默认值。
@@ -122,6 +124,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **便携包（一次性）**：`src-tauri/target/portable/Encore-0.1.0-win64-portable.zip`；未改构建脚本，日常仍只跑 `--no-bundle`。
 
 ## 已验证
+- **合并 `moment` 后验证（2026-12-15）**：`pnpm exec tsc --noEmit`、`pnpm build`、`cargo check`、`cargo test --lib`（17 passed / 6 ignored）与 `git diff --check` 全部通过；已在本地完成合并提交（未 `git push`），未重跑 `pnpm tauri build --no-bundle`。
 - **待播拖动提速构建（2026-12-15）**：`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check`、`pnpm tauri build --no-bundle` 通过；产物 `src-tauri/target/release/encore.exe` 8,679,424 字节，SHA256 `4963BD175389E0F400EE25ABEA6C1950DA37FDDF72BE8334EFF7E2D0C607AD44`；未生成安装包、未建 GitHub Release。
 - **最新构建与实机审阅（2026-12-14）**：Debug 版实机审阅沉浸页 Dock 悬停展开与收回节奏通过；`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check`、`pnpm tauri build --no-bundle` 通过，产物 `src-tauri/target/release/encore.exe` 8,679,424 字节，SHA256 `8B868F6F4AB59D15F06C69F23E7546E516675C089D9E31166471E936695F709E`；未生成安装包、未建 GitHub Release。
 - **伴奏双策略 Release 实测基准（RTX 4070 DirectML，`bench_real_karaoke_pipeline`）**：会话加载 `Kim_Vocal_2` 466ms / `Inst_HQ_4` 144ms；`1394402692_hires.flac`（3分29秒 96kHz）标准单遍 5.50s / 高精度双模型 `Min-Spec` 融合 9.86s（`kim 4.76s + hq4 4.09s + fuse 0.50s`，伴奏 RMS 由 `-12.16 dB` 提升至 `-11.63 dB` 保住 `+0.53 dB` 乐器/合成器能量，峰值 `0.9950` 零削波）；`22050541_hires.flac`（5分08秒 44.1kHz）标准单遍 7.97s / 高精度双模型融合 14.14s（误吸进人声轨的乐器能量再降 `-0.40 dB`）；二次播放命中磁盘缓存均约 50ms 秒切。
@@ -136,6 +139,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **听歌上报**：真实账号今日时长增长、最近播放新增两条 `osx` 记录，确认 weblog 被网易云接受。
 
 ## 未验证 / 待确认
+- **合并后实机验收**：合并后的 `main` 尚未在真实 WebView2 / Release exe 中联调验收（重点确认：性能模式浅/深色、侧栏形变、抽屉调高 + 待播列表 4px 拖动 + 纯日志历史、沉浸页 Dock 悬停展开 + 伴奏控制 + 歌词自动归位、歌单指针拖拽 + 右键删歌、中英文切换后全部文案）。
 - **本轮新功能未实机验收**：两个待播列表的拖动排序（鼠标/笔 4px 即时激活、触屏 320ms 长按、长列表动画、自动滚动、Escape/失焦、减弱动态效果）与歌单右键删歌的真实网易云账号回包和失败回滚均未在 Release/WebView2 实跑；`op=del` 服务端响应待确认。
 - **伴奏模式实机听感与交互验收**：尚未在真实 Release 窗口中实测真实流行歌曲的分离听感（含 MP3/AAC 编码头延迟与歌词逐字对齐）、拖动进度/点击歌词/单曲循环/切歌衔接、以及无 DX12 显卡环境下的 CPU 回退耗时。
 - **高斯模式（含边缘加强）未在真实 WebView2 / Release exe 验收**：滚动性能未做 `Tracing.start` + 真实 `mouseWheel` A/B；右键菜单 / Toast / ConfirmPrompt / 登录与收藏弹窗未逐个打开；沉浸页未实机确认。
@@ -160,14 +164,14 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **`resolvePlaySource` 只区分私人 FM 与歌单**：专辑/艺人/每日推荐统一上报 `source="list"`，可能影响网易云来源归类。
 - **滚动成本结论**：贵的是播放栏 SVG 滤镜的逐块像素合成与镜面高光（约占剩余绘制耗时一半），不是列表；`feDisplacementMap` 的 Skia 实现机制尚未确认，目前只有「成本与贴图像素数成正比」这一条可靠。
 - **行内封面合成层**：`.am-track-row .am-cover-hairline { transform: none }` 已取消逐行合成层，其它位置保留。
-- **AMLL 内部字段依赖**：歌词滚动条读取 `@applemusic-like-lyrics/core 0.7.2` 的 `scrollEngine.offset/minOffset/maxOffset`，升级 AMLL 后必须复验拖动手感。
+- **AMLL 内部字段依赖**：`useLyricAutoAlign` 读取 `@applemusic-like-lyrics/core 0.7.2` 内部状态，升级 AMLL 后必须复验歌词自动归位。
 - **测量方法坑**：同配置不同时间结果会漂移，必须把对照版本在同一页面交替测量；165Hz 下每帧预算约 6.06ms（不是 16.67ms）；按 trace 的 `thread_name` 识别 `CrRendererMain` / `Compositor` / `CrGpuMain`，不要按任务数量猜；热更新会换 filter id，脚本要从当前 `backdrop-filter` 里读；实验脚本收尾必须把原始 `backdrop-filter` 写回，否则玻璃静默失效、看起来像「变流畅了」。
 
 ## 下一步
-1. **高斯模式实机收尾**：用 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` 起 Release，在千首歌单上对开/关交替做 `Tracing.start` + 真实 `mouseWheel`，确认无回归；逐个打开右键菜单 / Toast / ConfirmPrompt / 登录 / 收藏弹窗。
-2. **补齐加固三项验证**：滚动性能与加固前（`0cc854a`）同页交替 A/B、跨屏 DPI、系统「减弱动态效果」。
-3. **滚动性能剩余空间**：镜面高光是最贵一步（单独去掉可省约 122ms，但外观必须保留）；折射强度本身无优化空间；2408 首超大歌单需实机重测列表残留成本。
-4. **逐项体验 moment 新交互**并确认无回归（含待播列表按住即拖）。
+1. **合并后实机联调与构建**：确认合并结果后运行 `pnpm tauri build --no-bundle` 并实机验收合并后的全部交互（性能模式、侧栏/抽屉、待播拖动、伴奏模式、歌单指针拖拽与删歌、中英文切换）；确认无误后再 `git push`。
+2. **高斯模式实机收尾**：用 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` 起 Release，在千首歌单上对开/关交替做 `Tracing.start` + 真实 `mouseWheel`，确认无回归；逐个打开右键菜单 / Toast / ConfirmPrompt / 登录 / 收藏弹窗。
+3. **补齐加固三项验证**：滚动性能与加固前（`0cc854a`）同页交替 A/B、跨屏 DPI、系统「减弱动态效果」。
+4. **滚动性能剩余空间**：镜面高光是最贵一步（单独去掉可省约 122ms，但外观必须保留）；折射强度本身无优化空间；2408 首超大歌单需实机重测列表残留成本。
 5. **实测上报时机**（切歌 / 暂停 60s），对照网易云最近播放与今日时长。
 6. **ALAC 首播等待**：若仍嫌长，评估只对 ALAC 转码或 16-bit 省空间模式。
 7. 常规收尾：正常推送代码，不生成安装包、不建 GitHub Release。

@@ -8,6 +8,8 @@ pub mod storage;
 #[cfg(windows)]
 pub mod taskbar;
 pub mod tray;
+#[cfg(windows)]
+pub mod window_backdrop;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -671,6 +673,8 @@ pub fn run() {
             tray::setup_tray(app)?;
             #[cfg(windows)]
             taskbar::setup_taskbar(app);
+            #[cfg(windows)]
+            window_backdrop::setup(app);
             Ok(())
         })
         .on_window_event({
@@ -705,6 +709,11 @@ pub fn run() {
                         if last_visible.swap(active, Ordering::SeqCst) != active {
                             let _ = window.emit("window:visibility", active);
                         }
+                        // Fullscreen / maximize / restore rebuild the non-client
+                        // frame, which drops the window's DWM transparency and
+                        // turns the rounded app corners into black squares.
+                        #[cfg(windows)]
+                        window_backdrop::schedule(window.app_handle().clone());
                     }
                     WindowEvent::Focused(true) => {
                         let is_minimized = window.is_minimized().unwrap_or(false);

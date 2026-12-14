@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +20,7 @@ import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
+import { useLyricAutoAlign } from "../lib/lyricAutoAlign";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
@@ -29,12 +31,32 @@ import { useUiStore } from "../store/useUiStore";
 import type { Track } from "../types/music";
 import { AmPauseIcon, AmPlayIcon } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
-import { LyricAutoHideScrollbar } from "./AutoHideScrollbar";
 import { LiquidGlass } from "./LiquidGlass";
 
 // Same hairline for both section breaks (history → up next, and the manual
 // 下一首 block), mirroring the immersive queue so the two lists read alike.
 const QUEUE_DIVIDER_CLASS = "mx-2.5 my-1.5 h-px";
+
+// The panel hangs from a fixed top edge (60px) and leaves room for the player
+// bar below, so its full height is `100vh - 172px`. The bottom bar trims that
+// height down; the floor keeps the header plus a row or two of content.
+const DRAWER_VERTICAL_RESERVE = 172;
+// 168 × 1.4: the floor still has to fit the header and a couple of queue rows
+// without squashing the list.
+const DRAWER_MIN_HEIGHT = 235;
+
+// The singing line is parked 20% down the panel (≈80% of the way up from its
+// bottom edge) at the default full height. It is deliberately a viewport
+// *ratio*: shrinking the panel lifts the line with the viewport, which is what
+// we want — up to a point. At the 235px floor the lyric strip is only ~150px
+// tall, so 20% would put the line's centre 30px from the top edge: the current
+// line gets clipped and the previous one disappears. The anchor therefore never
+// climbs closer than LYRIC_ANCHOR_MIN_PX to the top, which leaves a sliver of
+// the previous line visible at the minimum height. The floor only engages in
+// the last stretch of the drag, so the default height is untouched.
+const LYRIC_ANCHOR_RATIO = 0.2;
+const LYRIC_ANCHOR_MIN_PX = 44;
+
 
 function DrawerLyrics({
   track,
@@ -59,9 +81,45 @@ function DrawerLyrics({
   const { visible: windowVisible } = useWindowActivity();
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const maintainAutoAlign = useLyricAutoAlign(lyricPlayerRef, viewportRef);
   const positionedTrackRef = useRef<number | null>(null);
   const lastSeekRef = useRef(seekNonce);
   const lastPausedTimeRef = useRef(currentTime);
+
+  // The panel's height is written straight to the DOM while dragging (no state
+  // change to react to), so the lyric viewport's own ResizeObserver is what
+  // keeps the anchor honest.
+  const [alignPosition, setAlignPosition] = useState(LYRIC_ANCHOR_RATIO);
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    let frame = 0;
+    const apply = () => {
+      frame = 0;
+      const height = viewport.clientHeight;
+      if (height <= 0) return;
+      const next = Math.min(
+        Math.max(LYRIC_ANCHOR_RATIO, LYRIC_ANCHOR_MIN_PX / height),
+        1,
+      );
+      setAlignPosition((prev) =>
+        Math.abs(prev - next) < 0.0005 ? prev : next,
+      );
+    };
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(apply);
+    };
+    apply();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(viewport);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, []);
 
   const displayLyrics = useMemo(() => structuredClone(lyrics), [lyrics]);
   const hasTranslation = useMemo(
@@ -119,13 +177,21 @@ function DrawerLyrics({
         Math.max(0, Math.round(getLiveAudioTime() * 1000)),
         false,
       );
+      maintainAutoAlign();
       rafId = requestAnimationFrame(tick);
     };
     tick();
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [active, displayLyrics, isPlaying, track, windowVisible]);
+  }, [
+    active,
+    displayLyrics,
+    isPlaying,
+    maintainAutoAlign,
+    track,
+    windowVisible,
+  ]);
 
   const handleLineClick = useCallback(
     (event: LyricLineMouseEvent) => {
@@ -148,8 +214,9 @@ function DrawerLyrics({
   );
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col">
+    <div className="relative flex-1 min-h-0 flex flex-col">
       <div
+        ref={viewportRef}
         className="relative flex-1 min-h-0 am-lyrics-mask"
         data-show-translation={showLyricTranslation ? "true" : "false"}
         data-show-romaji={showLyricRomaji ? "true" : "false"}
@@ -185,7 +252,10 @@ function DrawerLyrics({
             lyricLines={displayLyrics}
             playing={isPlaying}
             disabled={!active || !windowVisible}
-            alignPosition={0.42}
+            // 20% from the top at full height; rises with the shrinking panel
+            // but stops ~44px from the top edge so the previous line stays
+            // partly visible at the minimum height.
+            alignPosition={alignPosition}
             alignAnchor="center"
             wordFadeWidth={0.5}
             enableSpring
@@ -194,84 +264,74 @@ function DrawerLyrics({
             onLyricLineClick={handleLineClick}
           />
         )}
-        {!lyricsLoading && displayLyrics.length > 0 && (
-          <LyricAutoHideScrollbar
-            lyricPlayerRef={lyricPlayerRef}
-            className="right-0 top-6 bottom-6 z-20"
-            ariaLabel={t("lyrics.drawerScrollbar")}
-          />
-        )}
       </div>
 
-      <div
-        className="h-11 px-3 flex items-center justify-between shrink-0"
-        style={{ borderTop: "1px solid var(--border-subtle)" }}
-      >
-        <span
-          className="text-[11.5px]"
-          style={{ color: "var(--text-tertiary)" }}
-        >
-          {t("lyrics.clickToSeek")}
-        </span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() =>
-              void updateSettings({
-                showLyricTranslation: !showLyricTranslation,
-              })
-            }
-            aria-label={t("lyrics.translation")}
-            aria-pressed={showLyricTranslation}
-            title={
-              showLyricTranslation
-                ? t("lyrics.hideTranslation")
-                : t("lyrics.showTranslation")
-            }
-            className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer ${
-              hasTranslation ? "" : "opacity-40"
-            }`}
-            style={{
-              color: showLyricTranslation
-                ? "var(--accent)"
-                : "var(--text-tertiary)",
-              backgroundColor: showLyricTranslation
-                ? "var(--lg-sidebar-active-bg)"
-                : undefined,
-            }}
-          >
-            {t("lyrics.translationBadge")}
-          </button>
-          {hasRomaji && (
+      {/* The translation / romaji toggles float over the bottom of the lyric
+          area instead of owning a row of their own. They sit outside the masked
+          viewport (a child of `.am-lyrics-mask` would be eaten by its bottom
+          fade).
+
+          Deliberately bare: no tint, no border, no backdrop frost. A backdrop
+          blur under them was tried in several shapes (tinted capsule, blur-only,
+          masked feather, stacked layers) and always ended up either showing a
+          plate or reading as transparency, so the toggles are plain glyphs that
+          let the lyrics run underneath. */}
+      {!lyricsLoading && displayLyrics.length > 0 && (
+        <div className="absolute bottom-1 right-1.5 z-30 p-1.5">
+          <div className="relative flex items-center gap-0.5">
             <button
               type="button"
               onClick={() =>
                 void updateSettings({
-                  showLyricRomaji: !showLyricRomaji,
+                  showLyricTranslation: !showLyricTranslation,
                 })
               }
-              aria-label={t("lyrics.romaji")}
-              aria-pressed={showLyricRomaji}
+              aria-label={t("lyrics.translation")}
+              aria-pressed={showLyricTranslation}
               title={
-                showLyricRomaji
-                  ? t("lyrics.hideRomaji")
-                  : t("lyrics.showRomaji")
+                showLyricTranslation
+                  ? t("lyrics.hideTranslation")
+                  : t("lyrics.showTranslation")
               }
-              className="am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer"
+              className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-semibold cursor-pointer transition-opacity duration-150 hover:opacity-80 ${
+                hasTranslation ? "" : "opacity-40"
+              }`}
               style={{
-                color: showLyricRomaji
+                color: showLyricTranslation
                   ? "var(--accent)"
                   : "var(--text-tertiary)",
-                backgroundColor: showLyricRomaji
-                  ? "var(--lg-sidebar-active-bg)"
-                  : undefined,
               }}
             >
-              {t("lyrics.romajiBadge")}
+              {t("lyrics.translationBadge")}
             </button>
-          )}
+            {hasRomaji && (
+              <button
+                type="button"
+                onClick={() =>
+                  void updateSettings({
+                    showLyricRomaji: !showLyricRomaji,
+                  })
+                }
+                aria-label={t("lyrics.romaji")}
+                aria-pressed={showLyricRomaji}
+                title={
+                  showLyricRomaji
+                    ? t("lyrics.hideRomaji")
+                    : t("lyrics.showRomaji")
+                }
+                className="am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-semibold cursor-pointer transition-opacity duration-150 hover:opacity-80"
+                style={{
+                  color: showLyricRomaji
+                    ? "var(--accent)"
+                    : "var(--text-tertiary)",
+                }}
+              >
+                {t("lyrics.romajiBadge")}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -304,12 +364,71 @@ export function QueueDrawer() {
     MOTION_MS.slow + MOTION_EXIT_BUFFER_MS,
   );
   const [rolledUp, setRolledUp] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  const asideRef = useRef<HTMLElement | null>(null);
   const activeRowRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const listScrollTopRef = useRef<number | null>(null);
   const positionedForRef = useRef<number | null>(null);
   const lastNonceRef = useRef(queueOrderNonce);
   const queueDragCancelRef = useRef<(() => boolean) | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startHeight: number;
+  } | null>(null);
+
+  // Height overrides are written straight to the box instead of going through
+  // state: one update per pointer sample would re-render every queue row (and
+  // the AMLL player in lyrics view) on each frame of the drag, while only the
+  // bottom edge actually moves.
+  const applyHeight = (height: number | null) => {
+    const host = asideRef.current;
+    if (!host) return;
+    // The `null` branch repeats the value the JSX renders, so later React
+    // renders (which only write style keys whose prop value changed) leave the
+    // dragged height alone.
+    host.style.height =
+      height === null ? "calc(100vh - 172px)" : `${height}px`;
+  };
+
+  // The panel hangs from a fixed top edge, so the bottom bar is a window edge:
+  // dragging it down shortens the panel, dragging up restores it.
+  const beginResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const host = asideRef.current;
+    if (!host) return;
+    event.preventDefault();
+    // Capture so the drag survives leaving the 24px strip or the window.
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      // offsetHeight is the layout box, unaffected by the 0.96 entrance scale.
+      startHeight: host.offsetHeight,
+    };
+    setResizing(true);
+  };
+
+  const moveResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const max = Math.max(
+      DRAWER_MIN_HEIGHT,
+      window.innerHeight - DRAWER_VERTICAL_RESERVE,
+    );
+    const next = drag.startHeight + (event.clientY - drag.startY);
+    applyHeight(Math.round(Math.min(Math.max(next, DRAWER_MIN_HEIGHT), max)));
+  };
+
+  const endResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setResizing(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
 
   // Every open starts from the expanded state, even when the previous close was mid-roll-up.
   useEffect(() => {
@@ -383,18 +502,16 @@ export function QueueDrawer() {
   });
   const currentRow = queueRows[0] ?? null;
   const upcomingRows = queueRows.slice(1);
-  // Only tracks still queued *below* the current one are suppressed from the
-  // history block (they already show as up next). The current song is exempt:
-  // its earlier plays are real entries and stay visible while it plays.
-  const queuedBelowIds = new Set(
-    queueRows.slice(1).map((row) => row.track.id),
-  );
+  // The history block is a pure log: every entry the store recorded keeps its
+  // place, duplicates included, even when the same song is also queued below or
+  // is the one playing right now. It used to be filtered against the up-next
+  // rows, which made entries appear and disappear as the queue moved — that is
+  // what read as "the history reorders itself when I pick something".
   // Oldest first, so the track that just finished sits directly above the
   // current song — same descending reading order as the up-next list below.
   // Duplicates are allowed in the log, so keys need an occurrence suffix.
   const historyOccurrences = new Map<number, number>();
   const historyRows = queueHistory
-    .filter((track) => !queuedBelowIds.has(track.id))
     .slice(0, 15)
     .reverse()
     .map((track) => {
@@ -440,9 +557,15 @@ export function QueueDrawer() {
     queueReorder.activeKey,
     queueReorder.activeKey ? MOTION_MS.base : MOTION_MS.flip,
   );
+  // `queuePanelView` belongs in the revision: the hook binds to whatever
+  // element the ref points at when it runs, and the list is unmounted while the
+  // lyrics view is showing. Opening lyrics first left the hook with no element,
+  // and switching to the queue then reused the untouched `{ atTop, atBottom }`
+  // defaults, which collapse both fades in `.am-queue-mask` — the panel looked
+  // like its masks had stopped working.
   const listEdges = useScrollEdges(
     listRef,
-    `${queue.length}-${currentIndex}-${mounted}-${rolledUp}`,
+    `${queue.length}-${currentIndex}-${mounted}-${rolledUp}-${queuePanelView}`,
   );
 
   if (!mounted) return null;
@@ -565,10 +688,13 @@ export function QueueDrawer() {
 
   return (
     <aside
+      ref={asideRef}
       aria-label={isLyricsView ? t("player.lyricsPanel") : t("player.queue")}
       className="absolute top-[60px] right-3 w-[346px] z-40 select-none transition-transform"
       style={{
         height: "calc(100vh - 172px)",
+        // A px height must not outlive the window it was measured in.
+        maxHeight: "calc(100vh - 172px)",
         transformOrigin: "top right",
         transform:
           visible && !closing
@@ -592,13 +718,12 @@ export function QueueDrawer() {
           rolledUp ? "am-drawer-rolled" : ""
         }`}
       >
-        {/* Top Bar (click title or chevron to roll up / expand smoothly) */}
+        {/* Top Bar (click title or chevron to roll up / expand smoothly).
+            No hairline under it: the header reads as part of the panel body,
+            matching the immersive queue where the title floats over the list. */}
         <div
-          className="px-4 h-[60px] flex items-center justify-between shrink-0 transition-colors duration-[var(--dur-slow)]"
+          className="px-4 h-[60px] flex items-center justify-between shrink-0"
           style={{
-            borderBottom: rolledUp
-              ? "1px solid transparent"
-              : "1px solid var(--border-subtle)",
             pointerEvents:
               rolledUp && visible && !closing ? "auto" : undefined,
           }}
@@ -622,33 +747,29 @@ export function QueueDrawer() {
                 {currentTrack?.name ?? t("queue.noTrack")}
               </p>
             ) : (
-              <>
-                <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="text-[15.5px] font-bold tracking-[-0.02em] group-hover:text-[var(--accent)] transition-colors duration-150 shrink-0">
-                    {t("player.queue")}
-                  </h2>
-                  {currentTrack && (
-                    <span
-                      aria-hidden={!rolledUp}
-                      className="min-w-0 text-[12px] truncate transition-opacity duration-[var(--dur-slow)]"
-                      style={{
-                        color: "var(--text-secondary)",
-                        opacity: rolledUp ? 1 : 0,
-                      }}
-                    >
-                      {currentTrack.name}
-                    </span>
-                  )}
-                </div>
-                <p
-                  className="text-[11.5px] tabular-nums mt-0.5"
+              <div className="flex items-baseline gap-2 min-w-0">
+                <h2 className="text-[15.5px] font-bold tracking-[-0.02em] group-hover:text-[var(--accent)] transition-colors duration-150 shrink-0">
+                  {t("player.queue")}
+                </h2>
+                <span
+                  className="text-[11.5px] tabular-nums shrink-0"
                   style={{ color: "var(--text-tertiary)" }}
                 >
-                  {upcomingRows.length > 1
-                    ? t("queue.remainingDragHint", { count: remainingCount })
-                    : t("queue.remaining", { count: remainingCount })}
-                </p>
-              </>
+                  {t("queue.remainingShort", { count: remainingCount })}
+                </span>
+                {currentTrack && (
+                  <span
+                    aria-hidden={!rolledUp}
+                    className="min-w-0 flex-1 self-center text-[12px] truncate transition-opacity duration-[var(--dur-slow)]"
+                    style={{
+                      color: "var(--text-secondary)",
+                      opacity: rolledUp ? 1 : 0,
+                    }}
+                  >
+                    {currentTrack.name}
+                  </span>
+                )}
+              </div>
             )}
           </button>
 
@@ -658,14 +779,15 @@ export function QueueDrawer() {
                 type="button"
                 onClick={clearQueue}
                 aria-hidden={rolledUp}
+                aria-label={t("queue.clearQueue")}
+                title={t("queue.clearQueue")}
                 tabIndex={rolledUp ? -1 : 0}
-                className={`am-pressable px-2.5 h-7 rounded-full text-[12px] font-medium hover:bg-[var(--lg-inset-bg)] flex items-center gap-1 cursor-pointer transition-opacity duration-[var(--dur-slow)] ${
+                className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer transition-opacity duration-[var(--dur-slow)] ${
                   rolledUp ? "opacity-0 pointer-events-none" : "opacity-100"
                 }`}
                 style={{ color: "var(--text-secondary)" }}
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{t("common.clear")}</span>
+                <Trash2 className="w-4 h-4" />
               </button>
             )}
             <button
@@ -818,21 +940,30 @@ export function QueueDrawer() {
             </div>
           )}
 
-          {/* Bottom Roll-Up Handle Strip */}
-          <button
-            type="button"
-            onClick={() => setRolledUp(true)}
-            aria-label={
-              isLyricsView ? t("queue.collapseLyrics") : t("queue.collapseQueue")
-            }
-            title={t("queue.collapse")}
-            className="group h-6 w-full shrink-0 flex items-center justify-center cursor-pointer"
+          {/* Bottom resize handle: drag to change the panel height. The grab
+              area spans the full strip (24px tall) so the thin pill stays easy
+              to catch, and double-click restores the default height. */}
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={t("queue.resizeAria")}
+            title={t("queue.resizeTitle")}
+            onPointerDown={beginResize}
+            onPointerMove={moveResize}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            onDoubleClick={() => applyHeight(null)}
+            className="group h-6 w-full shrink-0 flex items-center justify-center cursor-ns-resize touch-none"
           >
             <span
-              className="block w-10 h-1 rounded-full opacity-35 group-hover:opacity-75 group-hover:w-12 transition-[width,opacity] duration-150"
+              className={`block h-1 rounded-full transition-[width,opacity] duration-150 ${
+                resizing
+                  ? "w-12 opacity-80"
+                  : "w-10 opacity-35 group-hover:opacity-75 group-hover:w-12"
+              }`}
               style={{ backgroundColor: "var(--text-secondary)" }}
             />
-          </button>
+          </div>
         </div>
       </LiquidGlass>
     </aside>
