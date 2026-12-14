@@ -504,7 +504,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                   : savingAction === "remove"
                     ? t("playlist.removingTrack")
                     : canReorderPlaylist
-                      ? t("playlist.dragToReorder")
+                      ? null
                       : t("playlist.orderedByPlaylist")}
             </span>
           </div>

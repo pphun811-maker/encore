@@ -217,10 +217,17 @@ export const TrackList = memo(function TrackList({
 
   /** Lift a copy of the row so the gesture carries the whole row, exactly as it reads in the
    *  list, instead of a floating caret. Cloning the node keeps that fidelity for free — the
-   *  copy is inert (no pointer events, hidden from assistive tech) and is thrown away on drop. */
-  const liftRow = (el: HTMLElement) => {
+   *  copy is inert (no pointer events, hidden from assistive tech) and is thrown away on drop.
+   *
+   *  The copy is painted with the *hover* of the row it came from, not with a card colour: a
+   *  lifted row that is a different shade from the one the pointer was over reads as another
+   *  object being dragged around. Those hover tints are translucent (`--bg-hover`, and the
+   *  accent wash `--bg-active` on the playing row), so they are layered over the window colour
+   *  the list itself sits on — otherwise the rows underneath would show through the copy. */
+  const liftRow = (el: HTMLElement, isCurrent: boolean) => {
     const rect = el.getBoundingClientRect();
     const radius = getComputedStyle(el).borderRadius || "14px";
+    const tint = isCurrent ? "var(--bg-active)" : "var(--bg-hover)";
     const ghost = el.cloneNode(true) as HTMLElement;
     ghost.setAttribute("data-reorder-ghost", "true");
     ghost.setAttribute("aria-hidden", "true");
@@ -235,14 +242,28 @@ export const TrackList = memo(function TrackList({
       `width:${rect.width}px`,
       `height:${rect.height}px`,
       "pointer-events:none",
-      "z-index:80",
+      // Below every panel that floats over the list, above the rows themselves.
+      "z-index:30",
       `border-radius:${radius}`,
-      "background-color:var(--bg-card)",
+      "background-color:var(--bg-window)",
+      `background-image:linear-gradient(${tint},${tint})`,
       "box-shadow:0 18px 38px -14px rgba(0,0,0,0.46), 0 4px 12px -5px rgba(0,0,0,0.3)",
       "will-change:transform",
       `transform:translate3d(${rect.left}px, ${rect.top}px, 0) scale(1.012)`,
     ].join(";");
-    document.body.appendChild(ghost);
+    // **The copy mounts inside the app's workspace, not on `<body>`.**
+    //
+    //  The root app div carries `isolate`, i.e. `isolation: isolate`, which makes it a stacking
+    //  context. A copy parented to `<body>` is a *sibling* of that context, so any positive
+    //  `z-index` on it outranks the whole app — the queue drawer (`z-40`) and the immersive
+    //  overlay (`z-50`) are all trapped one level down and can never paint over it, which is
+    //  exactly the "dragged song floats on top of the panel" bug. Mounting the copy inside the
+    //  workspace puts it back in the same context as those panels, where the numbers mean what
+    //  they say and the copy can slide under them.
+    const host =
+      listRef.current?.closest<HTMLElement>("[data-app-workspace]") ??
+      document.body;
+    host.appendChild(ghost);
     return ghost;
   };
 
@@ -375,7 +396,10 @@ export const TrackList = memo(function TrackList({
       const el = session.els[session.index];
       if (el) {
         const rect = el.getBoundingClientRect();
-        session.ghost = liftRow(el);
+        session.ghost = liftRow(
+          el,
+          tracks[session.index]?.id === activeTrackId,
+        );
         session.ghostX = rect.left;
         session.ghostY = rect.top;
       }
@@ -651,9 +675,20 @@ export const TrackList = memo(function TrackList({
                   </button>
                 )}
 
-                <div className="min-w-0 flex-1">
+                {/* Album mode has no cover and no album column, so the title and the artist share
+                    one line: name pinned to the left, artist parked against the actions so the
+                    pair reads as a single credit line instead of a cramped two-storey block. */}
+                <div
+                  className={
+                    isAlbumMode
+                      ? "flex min-w-0 flex-1 items-center gap-4"
+                      : "min-w-0 flex-1"
+                  }
+                >
                   <div
-                    className="text-[14px] font-medium tracking-[-0.01em] truncate leading-snug"
+                    className={`text-[14px] font-medium tracking-[-0.01em] leading-snug ${
+                      isAlbumMode ? "min-w-0 flex-1 truncate" : "truncate"
+                    }`}
                     style={{
                       color: isCurrent
                         ? "var(--accent)"
@@ -663,7 +698,11 @@ export const TrackList = memo(function TrackList({
                     {track.name}
                   </div>
                   <div
-                    className="text-[12.5px] truncate flex items-center gap-2 mt-0.5"
+                    className={`text-[12.5px] flex items-center gap-2 ${
+                      isAlbumMode
+                        ? "min-w-0 max-w-[46%] shrink-0 truncate"
+                        : "truncate mt-0.5"
+                    }`}
                     style={{ color: "var(--text-secondary)" }}
                   >
                     <ArtistLinks

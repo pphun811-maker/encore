@@ -459,6 +459,7 @@ export function App() {
 
         {/* Right Main Content Workspace (expands smoothly to full width when left sidebar rolls up) */}
         <div
+          data-app-workspace="true"
           className={`relative h-full flex flex-col overflow-hidden z-10 transition-[margin-left] ${
             sidebarCollapsed ? "ml-0" : "ml-[264px]"
           }`}

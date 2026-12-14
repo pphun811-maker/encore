@@ -114,9 +114,7 @@ export const en: Record<MessageKey, string> = {
   "queue.empty": "Up Next is empty",
   "queue.noTrack": "Not Playing",
   "queue.remaining": "{count} songs remaining",
-  "queue.remainingDragHint": "{count} remaining, press and drag to reorder",
   "queue.remainingShort": "{count} left",
-  "queue.dragHint": "Press & drag to reorder",
   "queue.clearQueue": "Clear Up Next",
   "queue.resizeAria": "Drag to resize panel height",
   "queue.resizeTitle": "Drag to resize, double-click to reset",
@@ -396,7 +394,6 @@ export const en: Record<MessageKey, string> = {
   "playlist.searchAria": "Search songs, artists, or albums in playlist",
   "playlist.savingOrder": "Saving order…",
   "playlist.removingTrack": "Removing song…",
-  "playlist.dragToReorder": "Drag songs to reorder",
   "playlist.orderedByPlaylist": "Playlist order",
   "playlist.noMatches": 'No songs matching "{query}"',
 

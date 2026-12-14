@@ -545,7 +545,6 @@ export function QueueDrawer() {
       !rolledUp &&
       !isLyricsView &&
       upcomingRows.length > 1,
-    variant: "drawer",
     onReorder: reorderQueue,
   });
   queueDragCancelRef.current = queueReorder.cancelDrag;
