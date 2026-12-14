@@ -12,7 +12,7 @@ import {
 } from "react";
 import type { LyricLineMouseEvent } from "@applemusic-like-lyrics/core";
 import { LyricPlayer, type LyricPlayerRef } from "@applemusic-like-lyrics/react";
-import { Loader2 } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
@@ -119,6 +119,7 @@ export function LyricsOverlay() {
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
   const toggleLoopOne = usePlayerStore((s) => s.toggleLoopOne);
   const selectQueueIndex = usePlayerStore((s) => s.selectQueueIndex);
+  const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
   const playTrackNow = usePlayerStore((s) => s.playTrackNow);
   const reorderQueue = usePlayerStore((s) => s.reorderQueue);
   const toggleKaraoke = usePlayerStore((s) => s.toggleKaraoke);
@@ -651,7 +652,6 @@ export function LyricsOverlay() {
       visible &&
       stageMode === "queue" &&
       upcomingRows.length > 1,
-    variant: "immersive",
     onReorder: reorderQueue,
   });
   queueDragCancelRef.current = queueReorder.cancelDrag;
@@ -740,57 +740,74 @@ export function LyricsOverlay() {
     const isCur = idx === currentIndex;
     const isReordering =
       reorderable && queueReorder.activeKey === flipKey;
+    // The row is a `<button>` and so is the remove affordance, so the two cannot nest: the copy
+    // that carries the flip/reorder keys is a wrapper around both, exactly like the drawer's rows.
     return (
-      <button
+      <div
+        key={flipKey}
         data-flip-key={flipKey}
         data-reorder-key={reorderable ? flipKey : undefined}
         data-reordering={isReordering ? "true" : undefined}
-        type="button"
-        ref={isCur ? activeQueueRowRef : undefined}
-        aria-current={isCur ? "true" : undefined}
-        onPointerDown={
-          reorderable
-            ? (event) => queueReorder.onPointerDown(flipKey, event)
-            : undefined
-        }
-        onClick={() => (isCur ? togglePlay() : selectQueueIndex(idx))}
-        className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${
-          isCur
-            ? "bg-white/[0.06] border border-white/10"
-            : "hover:bg-white/10"
-        } ${reorderable ? "cursor-grab" : ""} ${
+        className={`group/queue relative rounded-[14px] ${
           isReordering ? "am-queue-drag-placeholder" : ""
         }`}
       >
-        <div className="am-cover-hairline relative w-11 h-11 rounded-[8px] overflow-hidden shrink-0 bg-white/10">
-          <img
-            src={resizeCover(item.album.picUrl, 120)}
-            alt=""
-            draggable={false}
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
-            {isCur && isPlaying ? (
-              <AmPauseIcon className="w-4 h-4" />
-            ) : (
-              <AmPlayIcon className="w-4 h-4 ml-0.5" />
-            )}
+        <button
+          type="button"
+          ref={isCur ? activeQueueRowRef : undefined}
+          aria-current={isCur ? "true" : undefined}
+          onPointerDown={
+            reorderable
+              ? (event) => queueReorder.onPointerDown(flipKey, event)
+              : undefined
+          }
+          onClick={() => (isCur ? togglePlay() : selectQueueIndex(idx))}
+          className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${
+            isCur
+              ? "bg-white/[0.06] border border-white/10"
+              : "group-hover/queue:bg-white/10"
+          } ${reorderable ? "cursor-grab" : ""}`}
+        >
+          <div className="am-cover-hairline relative w-11 h-11 rounded-[8px] overflow-hidden shrink-0 bg-white/10">
+            <img
+              src={resizeCover(item.album.picUrl, 120)}
+              alt=""
+              draggable={false}
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+              {isCur && isPlaying ? (
+                <AmPauseIcon className="w-4 h-4" />
+              ) : (
+                <AmPlayIcon className="w-4 h-4 ml-0.5" />
+              )}
+            </div>
           </div>
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-[14.5px] leading-[20px] font-semibold text-white truncate">
-            {item.name}
+          <div className="min-w-0 flex-1">
+            <div className="text-[14.5px] leading-[20px] font-semibold text-white truncate">
+              {item.name}
+            </div>
+            <div className="text-[12.5px] leading-[17px] text-white/62 truncate mt-0.5">
+              {item.artists.map((a) => a.name).join(" / ")}
+            </div>
           </div>
-          <div className="text-[12.5px] leading-[17px] text-white/62 truncate mt-0.5">
-            {item.artists.map((a) => a.name).join(" / ")}
-          </div>
-        </div>
-        {isCur && (
-          <span className="text-[11px] font-semibold text-white/50 shrink-0">
-            {t("immersive.nowPlaying")}
-          </span>
-        )}
-      </button>
+          {isCur && (
+            <span className="text-[11px] font-semibold text-white/50 shrink-0 transition-opacity duration-150 group-hover/queue:opacity-0">
+              {t("immersive.nowPlaying")}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          data-reorder-ignore="true"
+          onClick={() => removeFromQueue(idx)}
+          aria-label={t("queue.removeTrack", { name: item.name })}
+          className="am-pressable absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover/queue:opacity-100 hover:bg-white/10 transition-opacity duration-150 cursor-pointer"
+          style={{ color: "rgba(255, 255, 255, 0.42)" }}
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
     );
   };
 
@@ -1299,11 +1316,6 @@ export function LyricsOverlay() {
                 {t("player.queue")}
               </h2>
               <div className="flex items-baseline gap-3 shrink-0">
-                {upcomingRows.length > 1 && (
-                  <span className="text-[11.5px] text-white/42">
-                    {t("queue.dragHint")}
-                  </span>
-                )}
                 <span className="text-[12.5px] text-white/55 tabular-nums">
                   {t("queue.remainingShort", { count: remainingCount })}
                 </span>

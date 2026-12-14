@@ -502,7 +502,9 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                   : savingAction === "remove"
                     ? t("playlist.removingTrack")
                     : canEditPlaylist
-                      ? t("playlist.dragToReorder")
+                      ? // No "drag to reorder" hint: the row handle shows up on hover, and the
+                        // line only ever crowded the search field.
+                        null
                       : t("playlist.orderedByPlaylist")}
             </span>
           </div>

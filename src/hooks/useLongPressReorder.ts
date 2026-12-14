@@ -20,7 +20,6 @@ interface UseLongPressReorderOptions {
   items: ReorderableItem[];
   containerRef: RefObject<HTMLElement | null>;
   enabled: boolean;
-  variant: "drawer" | "immersive";
   onReorder: (fromIndex: number, toIndex: number) => void;
 }
 
@@ -68,6 +67,17 @@ const SETTLE_MS = MOTION_MS.quick;
 
 const GHOST_SHADOW =
   "0 18px 42px -12px rgba(0, 0, 0, 0.46), 0 4px 12px -4px rgba(0, 0, 0, 0.22)";
+
+/** One frosted sheet for both queue surfaces.
+ *
+ *  The copy is painted with the row's own *hover* — a faint veil over whatever sits behind the
+ *  list — and then blurs that backdrop. The blur is what keeps the rows underneath from reading
+ *  through the copy as doubled text while still letting the artwork show through, which is why the
+ *  drawer and the immersive queue share one declaration instead of each inventing a plate. The tint
+ *  is `light-dark()` so it stays correct in both themes; mixing own colours here would have the two
+ *  surfaces drift apart again the moment either is retouched. */
+const GHOST_FROST_TINT = "light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.1))";
+const GHOST_FROST_FILTER = "blur(18px) saturate(150%)";
 const GHOST_SETTLED_SHADOW =
   "0 6px 18px -8px rgba(0, 0, 0, 0.28)";
 
@@ -93,7 +103,6 @@ export function useLongPressReorder({
   items,
   containerRef,
   enabled,
-  variant,
   onReorder,
 }: UseLongPressReorderOptions) {
   const [orderedKeys, setOrderedKeysState] = useState<string[]>(() =>
@@ -107,8 +116,6 @@ export function useLongPressReorder({
   itemsRef.current = items;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
-  const variantRef = useRef(variant);
-  variantRef.current = variant;
   const onReorderRef = useRef(onReorder);
   onReorderRef.current = onReorder;
 
@@ -566,6 +573,13 @@ export function useLongPressReorder({
       .forEach((node) => node.setAttribute("tabindex", "-1"));
 
     const computed = window.getComputedStyle(row);
+    // `aria-current` is set on the playing row by both queue surfaces. Read it from the source row
+    // (the copy dropped its own above): that row's resting paint is not a hover paint.
+    const isCurrent = row.getAttribute("aria-current") === "true";
+    // The copy is painted with the row's own *hover* plus a blur of what is behind it (see
+    // `GHOST_FROST_TINT`): the old opaque near-black box in the immersive queue made the dragged row
+    // look like a different object than the one the pointer was over, and both surfaces now lift the
+    // row the same way instead of each keeping a plate of its own.
     Object.assign(ghost.style, {
       position: "fixed",
       left: `${rect.left}px`,
@@ -584,16 +598,15 @@ export function useLongPressReorder({
       fontSize: computed.fontSize,
       lineHeight: computed.lineHeight,
       borderRadius: computed.borderRadius,
-      backgroundColor:
-        variantRef.current === "immersive"
-          ? "rgba(30, 30, 36, 0.97)"
-          : "var(--bg-window)",
-      border:
-        variantRef.current === "immersive"
-          ? "1px solid rgba(255, 255, 255, 0.13)"
-          : "1px solid var(--border-subtle)",
+      backgroundColor: GHOST_FROST_TINT,
+      border: isCurrent
+        ? "1px solid var(--lg-sidebar-active-border)"
+        : "0",
       boxShadow: "0 0 0 rgba(0, 0, 0, 0)",
     });
+    ghost.style.setProperty("backdrop-filter", GHOST_FROST_FILTER);
+    ghost.style.setProperty("-webkit-backdrop-filter", GHOST_FROST_FILTER);
+
     document.body.appendChild(ghost);
 
     if (!prefersReducedMotion()) {

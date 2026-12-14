@@ -112,9 +112,7 @@ export const zhCN = {
   "queue.empty": "待播列表为空",
   "queue.noTrack": "暂无播放歌曲",
   "queue.remaining": "剩 {count} 首歌曲",
-  "queue.remainingDragHint": "剩 {count} 首歌曲，按住拖动排序",
   "queue.remainingShort": "剩 {count} 首",
-  "queue.dragHint": "按住拖动排序",
   "queue.clearQueue": "清空待播列表",
   "queue.resizeAria": "拖动调整面板高度",
   "queue.resizeTitle": "拖动调整高度，双击复位",
@@ -377,7 +375,6 @@ export const zhCN = {
   "playlist.searchAria": "在歌单中搜索歌曲、歌手或专辑",
   "playlist.savingOrder": "正在保存顺序…",
   "playlist.removingTrack": "正在移除歌曲…",
-  "playlist.dragToReorder": "拖动歌曲可调整顺序",
   "playlist.orderedByPlaylist": "按歌单顺序排列",
   "playlist.noMatches": "没有找到包含「{query}」的歌曲",
 
