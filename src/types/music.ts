@@ -10,6 +10,7 @@ export type DynamicBgStyle = 1 | 2 | 3 | 4 | 5;
 export type DynamicBgSpeed = 1 | 2 | 3;
 export type ImmersiveMarginMode = "balanced" | "wide";
 export type PlaylistHeroStyle = "full" | "classic";
+export type KaraokeQuality = "standard" | "high";
 
 export interface UserProfile {
   userId: number;
@@ -172,6 +173,7 @@ export interface AppSettings {
   dynamicBgBpmSync: boolean;
   immersiveMarginMode: ImmersiveMarginMode;
   playlistHeroStyle: PlaylistHeroStyle;
+  karaokeQuality: KaraokeQuality;
 }
 
 export interface TrackContextMenuState {
@@ -182,6 +184,7 @@ export interface TrackContextMenuState {
   trackIndex?: number;
   queueIndex?: number;
   playbackMode?: "replace" | "insert-next";
+  onRemoveFromPlaylist?: () => void | Promise<void>;
   /**
    * True when the menu was opened by holding the right button down (press-hold
    * gesture) rather than a normal click, so releasing the button over an item
@@ -229,6 +232,42 @@ export interface PlayReportResult {
   startplayCode: number;
   playCode: number;
   playedSeconds: number;
+}
+
+export type KaraokePhase =
+  | "idle"
+  | "downloading"
+  | "loading"
+  | "separating"
+  | "decoding"
+  | "active"
+  | "error";
+
+export interface KaraokeRuntimeStatus {
+  ready: boolean;
+  hasOrt: boolean;
+  hasDml: boolean;
+  hasModel: boolean;
+  hasHighModel: boolean;
+  runtimeDir: string;
+  provider: string | null;
+}
+
+export interface KaraokeStartResult {
+  jobId: number;
+  stemKey: string;
+  ready: boolean;
+  cached: boolean;
+  provider: string | null;
+}
+
+export interface KaraokeProgressEvent {
+  jobId: number;
+  stemKey: string;
+  phase: "downloading" | "loading" | "separating" | "ready" | "cancelled" | "error";
+  progress: number;
+  message: string;
+  provider: string | null;
 }
 
 export type ActiveRoute =

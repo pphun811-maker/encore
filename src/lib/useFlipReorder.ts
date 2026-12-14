@@ -1,6 +1,16 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { MOTION_EASE, MOTION_MS, prefersReducedMotion } from "./motion";
 
+function currentTranslateY(element: Element): number {
+  const transform = window.getComputedStyle(element).transform;
+  if (!transform || transform === "none") return 0;
+  try {
+    return new DOMMatrixReadOnly(transform).m42;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * FLIP animation for a list whose DOM order changes.
  *
@@ -12,12 +22,18 @@ import { MOTION_EASE, MOTION_MS, prefersReducedMotion } from "./motion";
  * `signature` is an optional "the row set changed" hint (e.g. queue length). It re-measures
  * without animating, so the next reorder never compares against positions from a list that no
  * longer exists.
+ *
+ * `ignoredKey` lets direct-manipulation dragging keep the lifted row under the pointer while the
+ * remaining rows still FLIP into their preview slots. `durationMs` lets that preview use a snappier
+ * duration than a full shuffle, while normal reorder/shuffle calls keep `--dur-flip`.
  */
 export function useFlipReorder(
   containerRef: React.RefObject<HTMLElement | null>,
-  nonce: number,
+  nonce: number | string,
   enabled: boolean,
   signature?: string | number,
+  ignoredKey?: string | null,
+  durationMs: number = MOTION_MS.flip,
 ) {
   const prevRects = useRef<Map<string, number> | null>(null);
   const prevNonce = useRef(nonce);
@@ -44,16 +60,49 @@ export function useFlipReorder(
       return;
     }
 
-    const rows = Array.from(
+    for (const [element, animation] of activeAnims.current) {
+      if (element.isConnected) continue;
+      animation.cancel();
+      activeAnims.current.delete(element);
+    }
+
+    const allRows = Array.from(
       container.querySelectorAll<HTMLElement>("[data-flip-key]"),
+    );
+    if (ignoredKey) {
+      for (const row of allRows) {
+        if (row.dataset.flipKey !== ignoredKey) continue;
+        activeAnims.current.get(row)?.cancel();
+        activeAnims.current.delete(row);
+      }
+    }
+    const rows = allRows.filter(
+      (row) => row.dataset.flipKey !== ignoredKey,
     );
     const containerTop =
       container.getBoundingClientRect().top - container.scrollTop;
     const nextRects = new Map<string, number>();
+    const activeShifts = new Map<Element, number>();
     for (const row of rows) {
       const key = row.dataset.flipKey;
       if (!key) continue;
-      nextRects.set(key, row.getBoundingClientRect().top - containerTop);
+      const rawTop = row.getBoundingClientRect().top - containerTop;
+      const activeAnimation = activeAnims.current.get(row);
+      let shift = 0;
+      // Baselines always describe layout slots, never an in-flight WAAPI
+      // translation; otherwise a later interruption would add that shift twice.
+      if (
+        activeAnimation &&
+        activeAnimation.playState !== "finished" &&
+        activeAnimation.playState !== "idle"
+      ) {
+        shift = currentTranslateY(row);
+        activeShifts.set(row, shift);
+      }
+      nextRects.set(
+        key,
+        rawTop - shift,
+      );
     }
 
     // Only a nonce bump means "the order was rearranged". Anything else that re-runs this effect
@@ -71,28 +120,53 @@ export function useFlipReorder(
         const oldTop = before.get(key);
         const newTop = nextRects.get(key);
         if (oldTop === undefined || newTop === undefined) continue;
-        const delta = oldTop - newTop;
-        if (Math.abs(delta) < 1) continue;
-        // A row can still be travelling from the previous shuffle; stacking another translation
-        // on top of it is what made rapid shuffle clicks look scrambled.
-        activeAnims.current.get(row)?.cancel();
+        // A row can still be travelling from the previous reorder. Read its live translation
+        // before cancelling so the next animation starts from the exact visible position instead
+        // of snapping back to the previous logical slot.
+        const previousAnim = activeAnims.current.get(row);
+        const fromTop =
+          previousAnim && previousAnim.playState !== "finished"
+            ? oldTop +
+              (activeShifts.get(row) ?? currentTranslateY(row))
+            : oldTop;
+        const delta = fromTop - newTop;
+        if (previousAnim) {
+          previousAnim.cancel();
+          activeAnims.current.delete(row);
+        }
+        if (Math.abs(delta) < 0.5) continue;
         const animation = row.animate(
           [
             { transform: `translateY(${delta}px)` },
             { transform: "translateY(0px)" },
           ],
           {
-            // Mirrors --dur-flip / --ease-standard in index.css.
-            duration: MOTION_MS.flip,
+            duration: durationMs,
             easing: MOTION_EASE.standard,
           },
         );
         activeAnims.current.set(row, animation);
+        animation.addEventListener(
+          "finish",
+          () => {
+            if (activeAnims.current.get(row) === animation) {
+              activeAnims.current.delete(row);
+            }
+          },
+          { once: true },
+        );
       }
     }
 
     prevRects.current = nextRects;
     prevNonce.current = nonce;
     prevSignature.current = signature;
-  }, [containerRef, nonce, enabled, signature]);
+  }, [
+    containerRef,
+    nonce,
+    enabled,
+    signature,
+    ignoredKey,
+    durationMs,
+  ]);
 }

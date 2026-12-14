@@ -15,8 +15,10 @@ import { LyricPlayer, type LyricPlayerRef } from "@applemusic-like-lyrics/react"
 import { Loader2 } from "lucide-react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
+import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { formatSeconds, resizeCover } from "../lib/format";
+import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EASE, MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
 import { useFlipReorder } from "../lib/useFlipReorder";
@@ -41,6 +43,7 @@ import {
   AmRepeatIcon,
   AmRepeatOneIcon,
   AmShuffleIcon,
+  AmSingIcon,
   AmVolumeIcon,
 } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
@@ -95,6 +98,13 @@ export function LyricsOverlay() {
   const playMode = usePlayerStore((s) => s.playMode);
   const lyrics = usePlayerStore((s) => s.lyrics);
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
+  const karaokeEnabled = usePlayerStore((s) => s.karaokeEnabled);
+  const karaokeVocalLevel = usePlayerStore((s) => s.karaokeVocalLevel);
+  const karaokePhase = usePlayerStore((s) => s.karaokePhase);
+  const karaokeProgress = usePlayerStore((s) => s.karaokeProgress);
+  const karaokeMessage = usePlayerStore((s) => s.karaokeMessage);
+  const karaokeProvider = usePlayerStore((s) => s.karaokeProvider);
+  const karaokeQuality = useUiStore((s) => s.settings.karaokeQuality);
 
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const setIsPlaying = usePlayerStore((s) => s.setIsPlaying);
@@ -108,6 +118,9 @@ export function LyricsOverlay() {
   const toggleLoopOne = usePlayerStore((s) => s.toggleLoopOne);
   const selectQueueIndex = usePlayerStore((s) => s.selectQueueIndex);
   const playTrackNow = usePlayerStore((s) => s.playTrackNow);
+  const reorderQueue = usePlayerStore((s) => s.reorderQueue);
+  const toggleKaraoke = usePlayerStore((s) => s.toggleKaraoke);
+  const setKaraokeVocalLevel = usePlayerStore((s) => s.setKaraokeVocalLevel);
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const toggleLike = useAuthStore((s) => s.toggleLike);
@@ -138,6 +151,7 @@ export function LyricsOverlay() {
   const queueScrollTopRef = useRef<number | null>(null);
   const queuePositionedForRef = useRef<number | null>(null);
   const queueLastNonceRef = useRef(queueOrderNonce);
+  const queueDragCancelRef = useRef<(() => boolean) | null>(null);
   const lyricsSeekedForRef = useRef<number | null>(null);
   // Guard the two time-sync effects below so merely toggling lyrics/queue does
   // not look like a seek. The one-time entry seek is handled by the rAF clock.
@@ -165,6 +179,7 @@ export function LyricsOverlay() {
   // on the home mini-cover cannot latch the dock open as the overlay mounts.
   const dockHoverArmedRef = useRef(false);
   const dynamicMenuOpenRef = useRef(false);
+  const karaokeSliderActiveRef = useRef(false);
 
   const wakeLyrics = useCallback((durationMs = 2000) => {
     if (lyricWakeTimerRef.current !== null) {
@@ -269,10 +284,20 @@ export function LyricsOverlay() {
   const scheduleDockHide = useCallback(
     (delayMs = 1400) => {
       clearDockHideTimer();
-      if (dockHoveredRef.current || dynamicMenuOpenRef.current) return;
+      if (
+        dockHoveredRef.current ||
+        dynamicMenuOpenRef.current ||
+        karaokeSliderActiveRef.current
+      ) {
+        return;
+      }
       dockHideTimerRef.current = window.setTimeout(() => {
         dockHideTimerRef.current = null;
-        if (!dockHoveredRef.current && !dynamicMenuOpenRef.current) {
+        if (
+          !dockHoveredRef.current &&
+          !dynamicMenuOpenRef.current &&
+          !karaokeSliderActiveRef.current
+        ) {
           setDockVisible(false);
         }
       }, delayMs);
@@ -293,7 +318,7 @@ export function LyricsOverlay() {
         revealDock();
         return;
       }
-      if (!dynamicMenuOpenRef.current) {
+      if (!dynamicMenuOpenRef.current && !karaokeSliderActiveRef.current) {
         scheduleDockHide(0);
       }
     },
@@ -386,6 +411,11 @@ export function LyricsOverlay() {
     if (!mounted) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (queueDragCancelRef.current?.()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (useUiStore.getState().confirm) {
         e.preventDefault();
         e.stopPropagation();
@@ -564,11 +594,54 @@ export function LyricsOverlay() {
     [seekTo, setIsPlaying],
   );
 
+  // Up-next lists the current track and everything after it; earlier queue
+  // entries are represented by the read-only recent-history block instead.
+  const idOccurrences = new Map<number, number>();
+  const queueRows = queue.slice(currentIndex).map((item, offset) => {
+    const idx = currentIndex + offset;
+    const occurrence = idOccurrences.get(item.id) ?? 0;
+    idOccurrences.set(item.id, occurrence + 1);
+    return { item, idx, flipKey: `${item.id}#${occurrence}` };
+  });
+  const currentRow = queueRows[0] ?? null;
+  const upcomingRows = queueRows.slice(1);
+
+  // Songs the user queued with "下一首播放" form a block directly above the
+  // current song; everything after it is the playlist in its original order, so
+  // a hairline is drawn between the two blocks. The count keeps that boundary
+  // steady while a row is dragged across it.
+  const manualBlockCount = manualNextBlockLength(
+    queue,
+    currentIndex,
+    insertedNextIds,
+  );
+  const userBlockDivider = (offset: number) =>
+    manualBlockCount > 0 &&
+    offset === manualBlockCount &&
+    offset < queueRows.length - 1;
+
+  const queueReorder = useLongPressReorder({
+    items: upcomingRows.map(({ idx, flipKey }) => ({
+      key: flipKey,
+      index: idx,
+    })),
+    containerRef: queueScrollRef,
+    enabled:
+      mounted &&
+      visible &&
+      stageMode === "queue" &&
+      upcomingRows.length > 1,
+    variant: "immersive",
+    onReorder: reorderQueue,
+  });
+  queueDragCancelRef.current = queueReorder.cancelDrag;
   useFlipReorder(
     queueScrollRef,
-    queueOrderNonce,
+    `${queueOrderNonce}:${queueReorder.previewNonce}`,
     mounted && visible && stageMode === "queue",
     queue.length,
+    queueReorder.activeKey,
+    queueReorder.activeKey ? MOTION_MS.base : MOTION_MS.flip,
   );
 
   const queueEdges = useScrollEdges(
@@ -602,15 +675,6 @@ export function LyricsOverlay() {
     ? `max(0px, calc(${stageSideMargin} - 8px))`
     : "16px";
 
-  // Up-next lists the current track and everything after it; earlier queue
-  // entries are represented by the read-only recent-history block instead.
-  const idOccurrences = new Map<number, number>();
-  const queueRows = queue.slice(currentIndex).map((item, offset) => {
-    const idx = currentIndex + offset;
-    const occurrence = idOccurrences.get(item.id) ?? 0;
-    idOccurrences.set(item.id, occurrence + 1);
-    return { item, idx, flipKey: `${item.id}#${occurrence}` };
-  });
   // Only tracks still queued *below* the current one are suppressed from the
   // history block (they already show as up next). The current song is exempt:
   // its earlier plays are real entries and must stay visible while it plays.
@@ -630,17 +694,6 @@ export function LyricsOverlay() {
       return { item, flipKey: `history-${item.id}#${occurrence}` };
     });
   const remainingCount = Math.max(queue.length - currentIndex, 0);
-  // Songs the user queued with "下一首播放" form a block directly above the
-  // current song; everything after it is the playlist in its original order, so
-  // a hairline is drawn between the two blocks. `null` means no divider.
-  const insertedIdSet = new Set(insertedNextIds);
-  let userBlockEnd: number | null = null;
-  for (let offset = 1; offset < queueRows.length; offset += 1) {
-    if (!insertedIdSet.has(queueRows[offset].item.id)) break;
-    userBlockEnd = offset;
-  }
-  const userBlockDivider = (offset: number) =>
-    userBlockEnd !== null && offset === userBlockEnd && offset < queueRows.length - 1;
 
   const handleOpenMore = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -651,6 +704,75 @@ export function LyricsOverlay() {
       track,
       queueIndex: currentIndex,
     });
+  };
+  const upcomingRowByKey = new Map(
+    upcomingRows.map((row) => [row.flipKey, row]),
+  );
+  const visibleUpcomingRows = queueReorder.orderedKeys.flatMap((key) => {
+    const row = upcomingRowByKey.get(key);
+    return row ? [row] : [];
+  });
+
+  const renderQueueRow = (
+    row: (typeof queueRows)[number],
+    reorderable = false,
+  ) => {
+    const { item, idx, flipKey } = row;
+    const isCur = idx === currentIndex;
+    const isReordering =
+      reorderable && queueReorder.activeKey === flipKey;
+    return (
+      <button
+        data-flip-key={flipKey}
+        data-reorder-key={reorderable ? flipKey : undefined}
+        data-reordering={isReordering ? "true" : undefined}
+        type="button"
+        ref={isCur ? activeQueueRowRef : undefined}
+        aria-current={isCur ? "true" : undefined}
+        onPointerDown={
+          reorderable
+            ? (event) => queueReorder.onPointerDown(flipKey, event)
+            : undefined
+        }
+        onClick={() => (isCur ? togglePlay() : selectQueueIndex(idx))}
+        className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${
+          isCur
+            ? "bg-white/[0.06] border border-white/10"
+            : "hover:bg-white/10"
+        } ${reorderable ? "cursor-grab" : ""} ${
+          isReordering ? "am-queue-drag-placeholder" : ""
+        }`}
+      >
+        <div className="am-cover-hairline relative w-11 h-11 rounded-[8px] overflow-hidden shrink-0 bg-white/10">
+          <img
+            src={resizeCover(item.album.picUrl, 120)}
+            alt=""
+            draggable={false}
+            className="w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+            {isCur && isPlaying ? (
+              <AmPauseIcon className="w-4 h-4" />
+            ) : (
+              <AmPlayIcon className="w-4 h-4 ml-0.5" />
+            )}
+          </div>
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[14.5px] leading-[20px] font-semibold text-white truncate">
+            {item.name}
+          </div>
+          <div className="text-[12.5px] leading-[17px] text-white/62 truncate mt-0.5">
+            {item.artists.map((a) => a.name).join(" / ")}
+          </div>
+        </div>
+        {isCur && (
+          <span className="text-[11px] font-semibold text-white/50 shrink-0">
+            正在播放
+          </span>
+        )}
+      </button>
+    );
   };
 
   return (
@@ -1150,9 +1272,16 @@ export function LyricsOverlay() {
               <h2 className="text-[19px] font-bold tracking-[-0.02em] text-white">
                 待播清单
               </h2>
-              <span className="text-[12.5px] text-white/55 tabular-nums">
-                剩 {remainingCount} 首
-              </span>
+              <div className="flex items-baseline gap-3 shrink-0">
+                {upcomingRows.length > 1 && (
+                  <span className="text-[11.5px] text-white/42">
+                    长按拖动排序
+                  </span>
+                )}
+                <span className="text-[12.5px] text-white/55 tabular-nums">
+                  剩 {remainingCount} 首
+                </span>
+              </div>
             </div>
             <div
               ref={queueScrollRef}
@@ -1161,7 +1290,9 @@ export function LyricsOverlay() {
               }}
               data-at-top={queueEdges.atTop ? "true" : "false"}
               data-at-bottom={queueEdges.atBottom ? "true" : "false"}
-              className="am-queue-mask flex-1 min-h-0 overflow-y-auto am-scroll py-3 pr-2 space-y-1"
+              className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-scroll py-3 pr-2 space-y-1 ${
+                queueReorder.activeKey ? "am-queue-drag-list" : ""
+              }`}
             >
               {historyRows.length > 0 && (
                 <Fragment>
@@ -1204,62 +1335,19 @@ export function LyricsOverlay() {
                   />
                 </Fragment>
               )}
-              {queueRows.map(({ item, idx, flipKey }) => {
-                const isCur = idx === currentIndex;
-                return (
-                  <Fragment key={flipKey}>
-                    <button
-                      data-flip-key={flipKey}
-                      type="button"
-                      ref={isCur ? activeQueueRowRef : undefined}
-                      aria-current={isCur ? "true" : undefined}
-                      onClick={() =>
-                        isCur ? togglePlay() : selectQueueIndex(idx)
-                      }
-                      className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${
-                        isCur
-                          ? "bg-white/[0.06] border border-white/10"
-                          : "hover:bg-white/10"
-                      }`}
-                    >
-                      <div className="am-cover-hairline relative w-11 h-11 rounded-[8px] overflow-hidden shrink-0 bg-white/10">
-                        <img
-                          src={resizeCover(item.album.picUrl, 120)}
-                          alt=""
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
-                          {isCur && isPlaying ? (
-                            <AmPauseIcon className="w-4 h-4" />
-                          ) : (
-                            <AmPlayIcon className="w-4 h-4 ml-0.5" />
-                          )}
-                        </div>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[14.5px] leading-[20px] font-semibold text-white truncate">
-                          {item.name}
-                        </div>
-                        <div className="text-[12.5px] leading-[17px] text-white/62 truncate mt-0.5">
-                          {item.artists.map((a) => a.name).join(" / ")}
-                        </div>
-                      </div>
-                      {isCur && (
-                        <span className="text-[11px] font-semibold text-white/50 shrink-0">
-                          正在播放
-                        </span>
-                      )}
-                    </button>
-                    {userBlockDivider(idx - currentIndex) && (
-                      <div
-                        aria-hidden
-                        className={QUEUE_DIVIDER_CLASS}
-                        data-queue-divider="inserted"
-                      />
-                    )}
-                  </Fragment>
-                );
-              })}
+              {currentRow && renderQueueRow(currentRow)}
+              {visibleUpcomingRows.map((row, position) => (
+                <Fragment key={row.flipKey}>
+                  {renderQueueRow(row, upcomingRows.length > 1)}
+                  {userBlockDivider(position + 1) && (
+                    <div
+                      aria-hidden
+                      className={QUEUE_DIVIDER_CLASS}
+                      data-queue-divider="inserted"
+                    />
+                  )}
+                </Fragment>
+              ))}
               </div>
             </div>
             </div>
@@ -1347,6 +1435,87 @@ export function LyricsOverlay() {
             isPlaying={isPlaying}
             onOpenChange={handleDynamicBgOpenChange}
           />
+
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                karaokeSliderActiveRef.current = false;
+                revealDock();
+                toggleKaraoke();
+              }}
+              title={
+                !karaokeEnabled
+                  ? karaokeQuality === "high"
+                    ? "开启伴奏模式（高精度）"
+                    : "开启伴奏模式"
+                  : karaokePhase === "active"
+                    ? karaokeProvider
+                      ? `关闭伴奏模式（${karaokeQuality === "high" ? "高精度 " : ""}${karaokeProvider}）`
+                      : "关闭伴奏模式"
+                    : karaokeMessage || "正在处理伴奏，点击取消"
+              }
+              aria-label="伴奏模式"
+              aria-pressed={karaokeEnabled}
+              className={`am-pressable h-8 rounded-full inline-flex items-center justify-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
+                karaokeEnabled
+                  ? "px-2.5 bg-white/24 text-white"
+                  : "w-8 text-white/55 hover:bg-white/12 hover:text-white/90"
+              }`}
+            >
+              {karaokeEnabled &&
+              karaokePhase !== "active" &&
+              karaokePhase !== "idle" &&
+              karaokePhase !== "error" ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <AmSingIcon filled={karaokeEnabled} className="w-4 h-4 shrink-0" />
+              )}
+              {karaokeEnabled &&
+                karaokePhase !== "active" &&
+                karaokePhase !== "idle" &&
+                karaokePhase !== "error" && (
+                  <span className="text-[11.5px] tabular-nums whitespace-nowrap pr-0.5">
+                    {karaokePhase === "downloading"
+                      ? `下载 ${Math.round(karaokeProgress * 100)}%`
+                      : karaokePhase === "separating"
+                        ? `分离 ${Math.round(karaokeProgress * 100)}%`
+                        : "准备中"}
+                  </span>
+                )}
+            </button>
+
+            {karaokeEnabled && karaokePhase === "active" && (
+              <div className="flex items-center gap-1.5 pl-2 pr-2.5 h-8 rounded-full bg-white/[0.10]">
+                <span className="text-[11px] font-medium text-white/62 select-none whitespace-nowrap">
+                  人声
+                </span>
+                <div
+                  className="flex items-center"
+                  onPointerDown={() => {
+                    karaokeSliderActiveRef.current = true;
+                    revealDock();
+                  }}
+                >
+                  <AmSlider
+                    value={karaokeVocalLevel}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    ariaLabel="人声音量"
+                    variant="overlay"
+                    formatTooltip={(val) => `人声 ${Math.round(val * 100)}%`}
+                    onChange={(val) => setKaraokeVocalLevel(val)}
+                    onCommit={() => {
+                      karaokeSliderActiveRef.current = false;
+                      scheduleDockHide(800);
+                    }}
+                    className="w-[76px]"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
 
           {stageMode === "lyrics" && (
             <button

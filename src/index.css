@@ -836,6 +836,37 @@ body,
   transform: scale(0.988);
 }
 
+/* Queue long-press reorder: the real row keeps its slot as a quiet placeholder
+   while a cloned, body-mounted copy follows the pointer above every panel. */
+.am-queue-drag-placeholder {
+  background: color-mix(in oklab, currentColor 6%, transparent) !important;
+  border-color: transparent !important;
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklab, currentColor 12%, transparent) !important;
+}
+
+.am-queue-drag-placeholder > * {
+  visibility: hidden;
+}
+
+.am-queue-drag-list {
+  overflow-anchor: none;
+}
+
+.am-queue-drag-ghost {
+  outline: none !important;
+}
+
+.am-queue-drag-ghost * {
+  pointer-events: none !important;
+}
+
+body.am-queue-dragging,
+body.am-queue-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
 /* Transport controls: hover/focus feedback is scale + brightness, never a ring or plate */
 .am-transport-btn {
   transition:

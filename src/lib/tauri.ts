@@ -4,6 +4,8 @@ import type {
   AppSettings,
   ArtistDetail,
   CacheStats,
+  KaraokeRuntimeStatus,
+  KaraokeStartResult,
   ListenStats,
   LocalLibrarySnapshot,
   LyricData,
@@ -35,6 +37,24 @@ export const api = {
     invoke<void>("set_taskbar_playing", { playing }),
   getCacheStats: () => invoke<CacheStats>("get_cache_stats"),
   clearAudioCache: () => invoke<CacheStats>("clear_audio_cache"),
+  karaokeStatus: (quality?: string) =>
+    invoke<KaraokeRuntimeStatus>("karaoke_status", {
+      quality: quality ?? null,
+    }),
+  karaokeStart: (
+    trackId: number,
+    isLocal: boolean,
+    level?: string,
+    quality?: string,
+  ) =>
+    invoke<KaraokeStartResult>("karaoke_start", {
+      trackId,
+      isLocal,
+      level: level ?? null,
+      quality: quality ?? null,
+    }),
+  karaokeCancel: () => invoke<void>("karaoke_cancel"),
+  karaokeReleaseSession: () => invoke<void>("karaoke_release_session"),
   getLocalLibrary: () => invoke<LocalLibrarySnapshot>("get_local_library"),
   pickLocalMusicFolder: () =>
     invoke<string | null>("pick_local_music_folder"),
@@ -72,6 +92,8 @@ export const api = {
     invoke<void>("ncm_like_song", { songId, like }),
   ncmPlaylistAddTrack: (playlistId: number, songId: number) =>
     invoke<void>("ncm_playlist_add_track", { playlistId, songId }),
+  ncmPlaylistRemoveTrack: (playlistId: number, songId: number) =>
+    invoke<void>("ncm_playlist_remove_track", { playlistId, songId }),
   ncmPlaylistReorderTracks: (playlistId: number, trackIds: number[]) =>
     invoke<void>("ncm_playlist_reorder_tracks", { playlistId, trackIds }),
   ncmSearch: (keyword: string, limit = 40, offset = 0) =>

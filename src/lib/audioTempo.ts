@@ -444,12 +444,16 @@ export class BpmEstimator {
   }
 }
 
-interface SharedAudioNodes {
+interface SharedAudioHub {
   ctx: AudioContext;
   analyser: AnalyserNode;
+  attachedElements: WeakSet<HTMLAudioElement>;
+  mediaElementCount: number;
 }
 
-interface AudioTap extends SharedAudioNodes {
+interface AudioTap {
+  ctx: AudioContext;
+  analyser: AnalyserNode;
   floatBins: Float32Array<ArrayBuffer>;
   prevBands: Float32Array;
   fluxPeak: number;
@@ -457,15 +461,81 @@ interface AudioTap extends SharedAudioNodes {
   lastFluxTimeMs: number;
 }
 
-// Store the MediaElementSource -> AnalyserNode graph on globalThis so Vite HMR never
-// calls `createMediaElementSource(audio)` twice (which throws InvalidStateError and silences BPM).
-const SHARED_NODES_KEY = "__encoreAudioTempoNodes__";
-function getSharedNodesMap(): WeakMap<HTMLAudioElement, SharedAudioNodes> {
+// Store the single shared AudioContext + AnalyserNode on globalThis so Vite HMR never
+// calls `createMediaElementSource(audio)` twice and karaoke dual-stem mixing reuses
+// the exact same AudioContext & AnalyserNode (keeping BPM sync live in karaoke mode).
+const SHARED_HUB_KEY = "__encoreSharedAudioHub__";
+let karaokeAudioPlaying = false;
+
+export function setKaraokeAudioPlaying(playing: boolean): void {
+  karaokeAudioPlaying = playing;
+}
+
+function getExistingSharedHub(): SharedAudioHub | null {
   const g = globalThis as Record<string, unknown>;
-  if (!(g[SHARED_NODES_KEY] instanceof WeakMap)) {
-    g[SHARED_NODES_KEY] = new WeakMap<HTMLAudioElement, SharedAudioNodes>();
+  const hub = g[SHARED_HUB_KEY] as SharedAudioHub | undefined;
+  return hub ?? null;
+}
+
+function ensureSharedAudioHub(): SharedAudioHub | null {
+  const existing = getExistingSharedHub();
+  if (existing) return existing;
+
+  const AudioCtx = getAudioContextConstructor();
+  if (!AudioCtx) return null;
+
+  try {
+    const ctx = new AudioCtx();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0;
+    analyser.connect(ctx.destination);
+
+    const ensureRunning = () => {
+      if (ctx.state === "suspended" && karaokeAudioPlaying) {
+        void ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", ensureRunning, { passive: true });
+
+    const hub: SharedAudioHub = {
+      ctx,
+      analyser,
+      attachedElements: new WeakSet<HTMLAudioElement>(),
+      mediaElementCount: 0,
+    };
+    (globalThis as Record<string, unknown>)[SHARED_HUB_KEY] = hub;
+    return hub;
+  } catch (err) {
+    console.warn("[audio-tempo] Web Audio context unavailable:", err);
+    return null;
   }
-  return g[SHARED_NODES_KEY] as WeakMap<HTMLAudioElement, SharedAudioNodes>;
+}
+
+/**
+ * Acquire the shared AudioContext + AnalyserNode without attaching `<audio>` to
+ * Web Audio (so turning karaoke off returns to 100% native `<audio>` passthrough
+ * whenever BPM sync hasn't tapped `<audio>`).
+ */
+export function acquireSharedAudioContext(): {
+  ctx: AudioContext;
+  analyser: AnalyserNode;
+} | null {
+  const hub = ensureSharedAudioHub();
+  if (!hub) return null;
+  return { ctx: hub.ctx, analyser: hub.analyser };
+}
+
+/**
+ * Suspend the shared AudioContext when karaoke is inactive and no `<audio>` element
+ * is routed through it, keeping idle Web Audio CPU at 0%.
+ */
+export function suspendSharedAudioContextIfIdle(): void {
+  const hub = getExistingSharedHub();
+  if (!hub || karaokeAudioPlaying || hub.mediaElementCount > 0) return;
+  if (hub.ctx.state === "running") {
+    void hub.ctx.suspend().catch(() => {});
+  }
 }
 
 const audioTaps = new WeakMap<HTMLAudioElement, AudioTap>();
@@ -500,32 +570,25 @@ function getAudioContextConstructor(): typeof AudioContext | null {
 function attachAudioTap(audio: HTMLAudioElement): AudioTap | null {
   const existing = audioTaps.get(audio);
   if (existing) {
-    if (existing.ctx.state === "suspended" && !audio.paused) {
+    if (existing.ctx.state === "suspended" && (!audio.paused || karaokeAudioPlaying)) {
       void existing.ctx.resume().catch(() => {});
     }
     return existing;
   }
 
-  const sharedMap = getSharedNodesMap();
-  let shared = sharedMap.get(audio);
+  const hub = ensureSharedAudioHub();
+  if (!hub) return null;
 
-  if (!shared) {
-    const AudioCtx = getAudioContextConstructor();
-    if (!AudioCtx) return null;
-
+  if (!hub.attachedElements.has(audio)) {
     try {
-      const ctx = new AudioCtx();
-      const source = ctx.createMediaElementSource(audio);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 1024;
-      analyser.smoothingTimeConstant = 0;
-
-      source.connect(analyser);
-      analyser.connect(ctx.destination);
+      const source = hub.ctx.createMediaElementSource(audio);
+      source.connect(hub.analyser);
+      hub.attachedElements.add(audio);
+      hub.mediaElementCount += 1;
 
       const ensureRunning = () => {
-        if (ctx.state === "suspended") {
-          void ctx.resume().catch(() => {});
+        if (hub.ctx.state === "suspended") {
+          void hub.ctx.resume().catch(() => {});
         }
       };
       audio.addEventListener("play", ensureRunning);
@@ -534,21 +597,18 @@ function attachAudioTap(audio: HTMLAudioElement): AudioTap | null {
       if (!audio.paused) {
         ensureRunning();
       }
-
-      shared = { ctx, analyser };
-      sharedMap.set(audio, shared);
     } catch (err) {
       console.warn("[audio-tempo] Web Audio tap unavailable:", err);
       return null;
     }
-  } else if (shared.ctx.state === "suspended" && !audio.paused) {
-    void shared.ctx.resume().catch(() => {});
+  } else if (hub.ctx.state === "suspended" && (!audio.paused || karaokeAudioPlaying)) {
+    void hub.ctx.resume().catch(() => {});
   }
 
-  const binCount = shared.analyser.frequencyBinCount;
+  const binCount = hub.analyser.frequencyBinCount;
   const tap: AudioTap = {
-    ctx: shared.ctx,
-    analyser: shared.analyser,
+    ctx: hub.ctx,
+    analyser: hub.analyser,
     floatBins: new Float32Array(new ArrayBuffer(binCount * 4)),
     prevBands: new Float32Array(BAND_EDGES_HZ.length),
     fluxPeak: 0.04,
@@ -650,16 +710,17 @@ export class LiveAudioTempoMonitor {
     }
 
     if (
-      !audio ||
-      audio.paused ||
-      audio.muted ||
-      audio.volume < 0.005 ||
-      audio.readyState < 2
+      !karaokeAudioPlaying &&
+      (!audio ||
+        audio.paused ||
+        audio.muted ||
+        audio.volume < 0.005 ||
+        audio.readyState < 2)
     ) {
       return this.estimator.idle(nowMs);
     }
 
-    const tap = attachAudioTap(audio);
+    const tap = audio ? attachAudioTap(audio) : null;
     if (!tap || tap.ctx.state !== "running") {
       return this.estimator.idle(nowMs);
     }

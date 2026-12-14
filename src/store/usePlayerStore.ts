@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import { parseLyrics } from "../lib/lyrics";
 import { setLocalMediaProxyPort } from "../lib/localMedia";
+import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { isLocalTrack } from "../lib/track";
-import type { LyricLine, PlayMode, Track } from "../types/music";
+import type { KaraokePhase, LyricLine, PlayMode, Track } from "../types/music";
 import { useUiStore } from "./useUiStore";
 
 interface PlayerState {
@@ -49,6 +50,12 @@ interface PlayerState {
   lyricsLoading: boolean;
   sourcePlaylistId: number | null;
   hydrated: boolean;
+  karaokeEnabled: boolean;
+  karaokeVocalLevel: number;
+  karaokePhase: KaraokePhase;
+  karaokeProgress: number;
+  karaokeMessage: string;
+  karaokeProvider: string | null;
 
   initPlayer: () => Promise<void>;
   currentTrack: () => Track | null;
@@ -64,6 +71,7 @@ interface PlayerState {
   clearInsertedNext: () => void;
   playTrackAfterCurrent: (track: Track) => void;
   removeFromQueue: (index: number) => void;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
   selectQueueIndex: (index: number) => void;
   playTrackNow: (track: Track) => void;
@@ -84,6 +92,15 @@ interface PlayerState {
   loadMoreFm: () => Promise<void>;
   trashCurrentFm: () => Promise<void>;
   loadLyricsForTrack: (track: Track) => Promise<void>;
+  setKaraokeEnabled: (enabled: boolean) => void;
+  toggleKaraoke: () => void;
+  setKaraokeVocalLevel: (level: number) => void;
+  setKaraokeStatus: (patch: {
+    phase?: KaraokePhase;
+    progress?: number;
+    message?: string;
+    provider?: string | null;
+  }) => void;
   persistNow: () => void;
   schedulePersist: () => void;
 }
@@ -144,13 +161,18 @@ function insertAfterTrack(
 function stripInsertedRun(
   list: Track[],
   startIndex: number,
-  marks: Set<number>,
+  insertedNextIds: readonly number[],
 ): Track[] {
-  if (startIndex < 0 || startIndex >= list.length) return list;
-  let end = startIndex + 1;
-  while (end < list.length && marks.has(list[end].id)) end += 1;
-  if (end === startIndex + 1) return list;
-  return [...list.slice(0, startIndex + 1), ...list.slice(end)];
+  const runLength = manualNextBlockLength(
+    list,
+    startIndex,
+    insertedNextIds,
+  );
+  if (runLength === 0) return list;
+  return [
+    ...list.slice(0, startIndex + 1),
+    ...list.slice(startIndex + 1 + runLength),
+  ];
 }
 
 function playModeChange(state: PlayerState, next: PlayMode): Partial<PlayerState> {
@@ -277,6 +299,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsLoading: false,
   sourcePlaylistId: null,
   hydrated: false,
+  karaokeEnabled: false,
+  karaokeVocalLevel: 0.2,
+  karaokePhase: "idle",
+  karaokeProgress: 0,
+  karaokeMessage: "",
+  karaokeProvider: null,
 
   initPlayer: async () => {
     if (!isTauriRuntime()) {
@@ -434,9 +462,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     // Walk past the contiguous manual block that sits right behind the current
     // track — the same run the queue UI outlines with a divider.
-    const marks = new Set(insertedNextIds);
-    let end = currentIndex + 1;
-    while (end < queue.length && marks.has(queue[end].id)) end += 1;
+    const end =
+      currentIndex +
+      1 +
+      manualNextBlockLength(queue, currentIndex, insertedNextIds);
     const insertAt = Math.min(end, queue.length);
 
     // Same rule as "下一首播放": a copy that sits further down the playlist is
@@ -490,14 +519,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   clearInsertedNext: () => {
     const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
     if (insertedNextIds.length === 0) return;
-    const marks = new Set(insertedNextIds);
-    const nextQueue = stripInsertedRun(queue, currentIndex, marks);
+    const nextQueue = stripInsertedRun(
+      queue,
+      currentIndex,
+      insertedNextIds,
+    );
     const orderedStart = orderedQueue
       ? orderedQueue.findIndex((t) => t.id === queue[currentIndex]?.id)
       : -1;
     const nextOrdered =
       orderedQueue && orderedStart >= 0
-        ? stripInsertedRun(orderedQueue, orderedStart, marks)
+        ? stripInsertedRun(
+            orderedQueue,
+            orderedStart,
+            insertedNextIds,
+          )
         : orderedQueue;
 
     set({ queue: nextQueue, orderedQueue: nextOrdered, insertedNextIds: [] });
@@ -584,6 +620,60 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
     set({ queue: nextQueue, orderedQueue: nextOrdered, currentIndex: nextIdx });
+    get().persistNow();
+  },
+
+  reorderQueue: (fromIndex, toIndex) => {
+    const {
+      queue,
+      orderedQueue,
+      currentIndex,
+      insertedNextIds,
+      queueOrderNonce,
+    } = get();
+    if (
+      fromIndex <= currentIndex ||
+      toIndex <= currentIndex ||
+      fromIndex >= queue.length ||
+      toIndex >= queue.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+
+    // The "下一首播放" block is a positional run right after the current
+    // track. Keep that boundary stable while dragging across it, then rebuild
+    // the marks from the rows that occupy the run in the new order.
+    const manualBlockCount = manualNextBlockLength(
+      queue,
+      currentIndex,
+      insertedNextIds,
+    );
+
+    const nextQueue = [...queue];
+    const [moved] = nextQueue.splice(fromIndex, 1);
+    if (!moved) return;
+    nextQueue.splice(toIndex, 0, moved);
+
+    const nextInsertedNextIds =
+      manualBlockCount > 0
+        ? nextQueue
+            .slice(
+              currentIndex + 1,
+              currentIndex + 1 + manualBlockCount,
+            )
+            .map((track) => track.id)
+        : insertedNextIds;
+
+    // A manual drag becomes the new baseline too. Otherwise turning shuffle
+    // off would discard this arrangement and restore marks for a different
+    // order than the one the user just chose.
+    set({
+      queue: nextQueue,
+      orderedQueue: orderedQueue ? [...nextQueue] : null,
+      insertedNextIds: nextInsertedNextIds,
+      queueOrderNonce: queueOrderNonce + 1,
+    });
     get().persistNow();
   },
 
@@ -876,6 +966,35 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       .catch(() => {});
   },
 
+  setKaraokeEnabled: (enabled) => {
+    set((state) => ({
+      karaokeEnabled: enabled,
+      karaokePhase: enabled ? state.karaokePhase : "idle",
+      karaokeProgress: enabled ? state.karaokeProgress : 0,
+      karaokeMessage: enabled ? state.karaokeMessage : "",
+    }));
+  },
+
+  toggleKaraoke: () => {
+    const next = !get().karaokeEnabled;
+    get().setKaraokeEnabled(next);
+  },
+
+  setKaraokeVocalLevel: (level) => {
+    const clamped = Math.max(0, Math.min(1, level));
+    set({ karaokeVocalLevel: clamped });
+  },
+
+  setKaraokeStatus: (patch) => {
+    set((state) => ({
+      karaokePhase: patch.phase ?? state.karaokePhase,
+      karaokeProgress: patch.progress ?? state.karaokeProgress,
+      karaokeMessage: patch.message ?? state.karaokeMessage,
+      karaokeProvider:
+        patch.provider !== undefined ? patch.provider : state.karaokeProvider,
+    }));
+  },
+
   schedulePersist: () => {
     if (persistDebounceTimer !== null) {
       window.clearTimeout(persistDebounceTimer);
@@ -902,12 +1021,19 @@ usePlayerStore.subscribe((state, prev) => {
   ) {
     return;
   }
-  const kept = insertedNextIds.filter((id) => {
-    for (let i = currentIndex + 1; i < queue.length; i += 1) {
-      if (queue[i].id === id) return true;
-    }
-    return false;
-  });
+  const available = new Map<number, number>();
+  for (let i = currentIndex + 1; i < queue.length; i += 1) {
+    const id = queue[i].id;
+    available.set(id, (available.get(id) ?? 0) + 1);
+  }
+  const kept: number[] = [];
+  for (const id of insertedNextIds) {
+    const count = available.get(id) ?? 0;
+    if (count === 0) continue;
+    kept.push(id);
+    if (count === 1) available.delete(id);
+    else available.set(id, count - 1);
+  }
   if (kept.length !== insertedNextIds.length) {
     usePlayerStore.setState({ insertedNextIds: kept });
   }

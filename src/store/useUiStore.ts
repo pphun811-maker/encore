@@ -7,6 +7,7 @@ import type {
   DynamicBgSpeed,
   DynamicBgStyle,
   ImmersiveMarginMode,
+  KaraokeQuality,
   PlaylistHeroStyle,
   ThemeMode,
   Track,
@@ -153,6 +154,10 @@ function normalizePlaylistHeroStyle(value: unknown): PlaylistHeroStyle {
   return value === "classic" ? "classic" : "full";
 }
 
+function normalizeKaraokeQuality(value: unknown): KaraokeQuality {
+  return value === "high" ? "high" : "standard";
+}
+
 function normalizeSettings(raw: AppSettings): AppSettings {
   return {
     ...raw,
@@ -166,6 +171,7 @@ function normalizeSettings(raw: AppSettings): AppSettings {
       raw.immersiveMarginMode,
     ),
     playlistHeroStyle: normalizePlaylistHeroStyle(raw.playlistHeroStyle),
+    karaokeQuality: normalizeKaraokeQuality(raw.karaokeQuality),
   };
 }
 
@@ -196,6 +202,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     dynamicBgBpmSync: true,
     immersiveMarginMode: "balanced",
     playlistHeroStyle: "full",
+    karaokeQuality: "standard",
   },
   reducedTransparency: readReducedTransparency(),
   gaussianGlass: readGaussianGlass(),

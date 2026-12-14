@@ -15,8 +15,10 @@ import {
 import { ChevronUp, Loader2, Trash2, X } from "lucide-react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
+import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { resizeCover } from "../lib/format";
+import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
 import { useFlipReorder } from "../lib/useFlipReorder";
@@ -286,6 +288,7 @@ export function QueueDrawer() {
   const playTrackNow = usePlayerStore((s) => s.playTrackNow);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
+  const reorderQueue = usePlayerStore((s) => s.reorderQueue);
   const clearQueue = usePlayerStore((s) => s.clearQueue);
   const isLyricsView = queuePanelView === "lyrics";
 
@@ -299,6 +302,7 @@ export function QueueDrawer() {
   const listScrollTopRef = useRef<number | null>(null);
   const positionedForRef = useRef<number | null>(null);
   const lastNonceRef = useRef(queueOrderNonce);
+  const queueDragCancelRef = useRef<(() => boolean) | null>(null);
 
   // Every open starts from the expanded state, even when the previous close was mid-roll-up.
   useEffect(() => {
@@ -308,7 +312,13 @@ export function QueueDrawer() {
   useEffect(() => {
     if (!mounted) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setQueueOpen(false);
+      if (e.key !== "Escape") return;
+      if (queueDragCancelRef.current?.()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      setQueueOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -364,6 +374,8 @@ export function QueueDrawer() {
     idOccurrences.set(track.id, occurrence + 1);
     return { track, idx, flipKey: `${track.id}#${occurrence}` };
   });
+  const currentRow = queueRows[0] ?? null;
+  const upcomingRows = queueRows.slice(1);
   // Only tracks still queued *below* the current one are suppressed from the
   // history block (they already show as up next). The current song is exempt:
   // its earlier plays are real entries and stay visible while it plays.
@@ -386,20 +398,40 @@ export function QueueDrawer() {
   const remainingCount = Math.max(queue.length - currentIndex, 0);
   // Songs added through "下一首播放" sit as one block right above the untouched
   // playlist, so a hairline marks where the user's picks end.
-  const insertedIdSet = new Set(insertedNextIds);
-  let userBlockEnd: number | null = null;
-  for (let offset = 1; offset < queueRows.length; offset += 1) {
-    if (!insertedIdSet.has(queueRows[offset].track.id)) break;
-    userBlockEnd = offset;
-  }
+  const manualBlockCount = manualNextBlockLength(
+    queue,
+    currentIndex,
+    insertedNextIds,
+  );
   const userBlockDivider = (offset: number) =>
-    userBlockEnd !== null && offset === userBlockEnd && offset < queueRows.length - 1;
+    manualBlockCount > 0 &&
+    offset === manualBlockCount &&
+    offset < queueRows.length - 1;
 
+  const queueReorder = useLongPressReorder({
+    items: upcomingRows.map(({ idx, flipKey }) => ({
+      key: flipKey,
+      index: idx,
+    })),
+    containerRef: listRef,
+    enabled:
+      mounted &&
+      visible &&
+      !closing &&
+      !rolledUp &&
+      !isLyricsView &&
+      upcomingRows.length > 1,
+    variant: "drawer",
+    onReorder: reorderQueue,
+  });
+  queueDragCancelRef.current = queueReorder.cancelDrag;
   useFlipReorder(
     listRef,
-    queueOrderNonce,
+    `${queueOrderNonce}:${queueReorder.previewNonce}`,
     mounted && visible && !rolledUp && !isLyricsView,
     queue.length,
+    queueReorder.activeKey,
+    queueReorder.activeKey ? MOTION_MS.base : MOTION_MS.flip,
   );
   const listEdges = useScrollEdges(
     listRef,
@@ -409,94 +441,120 @@ export function QueueDrawer() {
   if (!mounted) return null;
 
   const currentTrack = queue[currentIndex] ?? null;
+  const upcomingRowByKey = new Map(
+    upcomingRows.map((row) => [row.flipKey, row]),
+  );
+  const visibleUpcomingRows = queueReorder.orderedKeys.flatMap((key) => {
+    const row = upcomingRowByKey.get(key);
+    return row ? [row] : [];
+  });
 
   const renderRow = (
     track: Track,
     idx: number,
     active: boolean,
     flipKey: string,
-  ) => (
-    <div
-      key={flipKey}
-      data-flip-key={flipKey}
-      ref={active ? activeRowRef : undefined}
-      aria-current={active ? "true" : undefined}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        openTrackMenu({
-          x: e.clientX,
-          y: e.clientY,
-          track,
-          queueIndex: idx,
-        });
-      }}
-      className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-[14px] transition-colors duration-150 ${
-        active ? "" : "hover:bg-[var(--lg-inset-bg)]"
-      }`}
-      style={
-        active
-          ? {
-              backgroundColor: "var(--lg-sidebar-active-bg)",
-              border: "1px solid var(--lg-sidebar-active-border)",
-            }
-          : undefined
-      }
-    >
-      <div className="flex items-center gap-2.5 min-w-0 flex-1 text-left">
-        <button
-          type="button"
-          onClick={() => (active ? togglePlay() : selectQueueIndex(idx))}
-          aria-label={
-            active && isPlaying ? `暂停 ${track.name}` : `播放 ${track.name}`
-          }
-          className="am-pressable am-cover-hairline relative w-10 h-10 rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-sm cursor-pointer"
-        >
-          <img
-            src={resizeCover(track.album.picUrl, 96)}
-            alt=""
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
-            {active && isPlaying ? (
-              <AmPauseIcon className="w-3.5 h-3.5" />
-            ) : (
-              <AmPlayIcon className="w-3.5 h-3.5 ml-0.5" />
-            )}
-          </div>
-        </button>
-
-        <div className="min-w-0 flex-1">
+    reorderable = false,
+  ) => {
+    const isReordering =
+      reorderable && queueReorder.activeKey === flipKey;
+    return (
+      <div
+        key={flipKey}
+        data-flip-key={flipKey}
+        data-reorder-key={reorderable ? flipKey : undefined}
+        data-reordering={isReordering ? "true" : undefined}
+        ref={active ? activeRowRef : undefined}
+        aria-current={active ? "true" : undefined}
+        onPointerDown={
+          reorderable
+            ? (event) => queueReorder.onPointerDown(flipKey, event)
+            : undefined
+        }
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (queueReorder.activeKey) return;
+          openTrackMenu({
+            x: e.clientX,
+            y: e.clientY,
+            track,
+            queueIndex: idx,
+          });
+        }}
+        className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-[14px] transition-colors duration-150 ${
+          active ? "" : "hover:bg-[var(--lg-inset-bg)]"
+        } ${reorderable ? "cursor-grab" : ""} ${
+          isReordering ? "am-queue-drag-placeholder" : ""
+        }`}
+        style={
+          active
+            ? {
+                backgroundColor: "var(--lg-sidebar-active-bg)",
+                border: "1px solid var(--lg-sidebar-active-border)",
+              }
+            : undefined
+        }
+      >
+        <div className="flex items-center gap-2.5 min-w-0 flex-1 text-left">
           <button
             type="button"
-            onClick={() => selectQueueIndex(idx)}
-            className="block max-w-full text-[13px] leading-[18px] font-semibold truncate text-left cursor-pointer"
-            style={{
-              color: active ? "var(--accent)" : "var(--text-primary)",
-            }}
+            onClick={() => (active ? togglePlay() : selectQueueIndex(idx))}
+            aria-label={
+              active && isPlaying
+                ? `暂停 ${track.name}`
+                : `播放 ${track.name}`
+            }
+            className="am-pressable am-cover-hairline relative w-10 h-10 rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-sm cursor-pointer"
           >
-            {track.name}
+            <img
+              src={resizeCover(track.album.picUrl, 96)}
+              alt=""
+              draggable={false}
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+              {active && isPlaying ? (
+                <AmPauseIcon className="w-3.5 h-3.5" />
+              ) : (
+                <AmPlayIcon className="w-3.5 h-3.5 ml-0.5" />
+              )}
+            </div>
           </button>
-          <div
-            className="text-[11.5px] leading-[17px] truncate mt-0.5"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <ArtistLinks artists={track.artists} />
+
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => selectQueueIndex(idx)}
+              className="block max-w-full text-[13px] leading-[18px] font-semibold truncate text-left cursor-pointer"
+              style={{
+                color: active ? "var(--accent)" : "var(--text-primary)",
+              }}
+            >
+              {track.name}
+            </button>
+            <div
+              className="text-[11.5px] leading-[17px] truncate mt-0.5"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ArtistLinks artists={track.artists} />
+            </div>
           </div>
         </div>
-      </div>
 
-      <button
-        type="button"
-        onClick={() => removeFromQueue(idx)}
-        aria-label={`移除 ${track.name}`}
-        className="am-pressable w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-[var(--lg-inset-bg-hover)] transition-opacity duration-150 cursor-pointer shrink-0"
-        style={{ color: "var(--text-tertiary)" }}
-      >
-        <X className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  );
+        <button
+          type="button"
+          data-reorder-ignore="true"
+          onClick={() => removeFromQueue(idx)}
+          aria-label={`移除 ${track.name}`}
+          className="am-pressable w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-[var(--lg-inset-bg-hover)] transition-opacity duration-150 cursor-pointer shrink-0"
+          style={{ color: "var(--text-tertiary)" }}
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  };
 
   return (
     <aside
@@ -579,7 +637,9 @@ export function QueueDrawer() {
                   className="text-[11.5px] tabular-nums mt-0.5"
                   style={{ color: "var(--text-tertiary)" }}
                 >
-                  剩 {remainingCount} 首歌曲
+                  {upcomingRows.length > 1
+                    ? `剩 ${remainingCount} 首歌曲，长按拖动排序`
+                    : `剩 ${remainingCount} 首歌曲`}
                 </p>
               </>
             )}
@@ -658,7 +718,9 @@ export function QueueDrawer() {
               }}
               data-at-top={listEdges.atTop ? "true" : "false"}
               data-at-bottom={listEdges.atBottom ? "true" : "false"}
-              className="am-queue-mask flex-1 min-h-0 overflow-y-auto am-scroll am-scroll-compact pl-2.5 pr-1.5 mr-1 py-2.5 space-y-4"
+              className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-scroll am-scroll-compact pl-2.5 pr-1.5 mr-1 py-2.5 space-y-4 ${
+                queueReorder.activeKey ? "am-queue-drag-list" : ""
+              }`}
             >
               {queue.length === 0 ? (
                 <div
@@ -712,21 +774,36 @@ export function QueueDrawer() {
                       />
                     </Fragment>
                   )}
-                  {queueRows.map(({ track, idx, flipKey }) => (
-                    <Fragment key={flipKey}>
-                      {renderRow(track, idx, idx === currentIndex, flipKey)}
-                      {userBlockDivider(idx - currentIndex) && (
-                        <div
-                          aria-hidden
-                          data-queue-divider="inserted"
-                          className={QUEUE_DIVIDER_CLASS}
-                          style={{
-                            backgroundColor: "var(--border-subtle)",
-                          }}
-                        />
-                      )}
-                    </Fragment>
-                  ))}
+                  {currentRow &&
+                    renderRow(
+                      currentRow.track,
+                      currentRow.idx,
+                      true,
+                      currentRow.flipKey,
+                    )}
+                  {visibleUpcomingRows.map(
+                    ({ track, idx, flipKey }, position) => (
+                      <Fragment key={flipKey}>
+                        {renderRow(
+                          track,
+                          idx,
+                          false,
+                          flipKey,
+                          upcomingRows.length > 1,
+                        )}
+                        {userBlockDivider(position + 1) && (
+                          <div
+                            aria-hidden
+                            data-queue-divider="inserted"
+                            className={QUEUE_DIVIDER_CLASS}
+                            style={{
+                              backgroundColor: "var(--border-subtle)",
+                            }}
+                          />
+                        )}
+                      </Fragment>
+                    ),
+                  )}
                 </div>
               )}
             </div>

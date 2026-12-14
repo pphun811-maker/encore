@@ -1,5 +1,6 @@
 pub mod audio_proxy;
 pub mod bpm;
+pub mod karaoke;
 pub mod local;
 pub mod ncm;
 pub mod state;
@@ -16,6 +17,8 @@ use tokio::sync::RwLock;
 
 use crate::audio_proxy::cache::{AudioCache, CacheStats};
 use crate::audio_proxy::start_audio_proxy;
+use crate::karaoke::runtime::KaraokeRuntimeStatus;
+use crate::karaoke::{KaraokeManager, KaraokeStartResult};
 use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
     AlbumDetail, ArtistDetail, ListenStats, LyricData, PlayReportResult, PlaylistDetail,
@@ -221,6 +224,50 @@ fn get_cache_stats(state: State<'_, AppState>) -> CacheStats {
 #[tauri::command]
 fn clear_audio_cache(state: State<'_, AppState>) -> CacheStats {
     state.cache.clear_all()
+}
+
+#[tauri::command]
+async fn karaoke_status(
+    state: State<'_, AppState>,
+    quality: Option<String>,
+) -> Result<KaraokeRuntimeStatus, String> {
+    let q_str = match quality {
+        Some(q) => q,
+        None => state.settings.read().await.karaoke_quality.clone(),
+    };
+    Ok(state
+        .karaoke
+        .runtime_status(crate::karaoke::runtime::KaraokeQuality::from_str_lossy(&q_str)))
+}
+
+#[tauri::command]
+async fn karaoke_start(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    track_id: u64,
+    is_local: bool,
+    level: Option<String>,
+    quality: Option<String>,
+) -> Result<KaraokeStartResult, String> {
+    let lvl = level.unwrap_or_else(|| "lossless".to_string());
+    let q_str = match quality {
+        Some(q) => q,
+        None => state.settings.read().await.karaoke_quality.clone(),
+    };
+    let q = crate::karaoke::runtime::KaraokeQuality::from_str_lossy(&q_str);
+    Ok(state
+        .karaoke
+        .start_separation(app, track_id, is_local, lvl, q))
+}
+
+#[tauri::command]
+fn karaoke_cancel(state: State<'_, AppState>) {
+    state.karaoke.cancel_current();
+}
+
+#[tauri::command]
+fn karaoke_release_session(state: State<'_, AppState>) {
+    state.karaoke.release_session_now();
 }
 
 #[tauri::command]
@@ -453,6 +500,19 @@ async fn ncm_playlist_add_track(
 }
 
 #[tauri::command]
+async fn ncm_playlist_remove_track(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    song_id: u64,
+) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_remove_track(playlist_id, song_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_playlist_reorder_tracks(
     state: State<'_, AppState>,
     playlist_id: u64,
@@ -574,6 +634,12 @@ pub fn run() {
                 storage.local_library_path(),
                 storage.local_cover_dir(),
             ));
+            let karaoke = Arc::new(KaraokeManager::new(
+                storage.karaoke_runtime_dir(),
+                cache.clone(),
+                local_library.clone(),
+                ncm.clone(),
+            ));
 
             let proxy_port = tauri::async_runtime::block_on(start_audio_proxy(
                 ncm.clone(),
@@ -588,6 +654,7 @@ pub fn run() {
                 ncm,
                 cache,
                 local_library,
+                karaoke,
                 proxy_port,
                 storage,
                 settings: RwLock::new(settings),
@@ -651,6 +718,10 @@ pub fn run() {
             save_playback_state,
             get_cache_stats,
             clear_audio_cache,
+            karaoke_status,
+            karaoke_start,
+            karaoke_cancel,
+            karaoke_release_session,
             get_local_library,
             pick_local_music_folder,
             scan_local_music,
@@ -673,6 +744,7 @@ pub fn run() {
             ncm_liked_ids,
             ncm_like_song,
             ncm_playlist_add_track,
+            ncm_playlist_remove_track,
             ncm_playlist_reorder_tracks,
             ncm_search,
             ncm_lyric,

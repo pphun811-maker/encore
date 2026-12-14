@@ -16,6 +16,7 @@ import type {
   DynamicBgSpeed,
   DynamicBgStyle,
   ImmersiveMarginMode,
+  KaraokeQuality,
   ListenStats,
   PlaylistHeroStyle,
   ThemeMode,
@@ -46,6 +47,13 @@ const PLAYLIST_HERO_STYLES: Array<{
 }> = [
   { value: "full", label: "全屏封面" },
   { value: "classic", label: "普通封面" },
+];
+const KARAOKE_QUALITIES: Array<{
+  value: KaraokeQuality;
+  label: string;
+}> = [
+  { value: "standard", label: "标准" },
+  { value: "high", label: "高精度" },
 ];
 
 function AmSwitch({
@@ -748,6 +756,47 @@ export function SettingsDialog() {
                   </button>
                 );
               })}
+            </div>
+
+            <div
+              className="rounded-[18px] overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">伴奏分离策略</div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    标准模式单模型轻量分离（约 64 MB），高精度采用双模型频域保护融合，大幅减少误杀合成器与乐器（额外下载约 56 MB）
+                  </div>
+                </div>
+                <div
+                  className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[176px] shrink-0"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {KARAOKE_QUALITIES.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() =>
+                        void updateSettings({ karaokeQuality: opt.value })
+                      }
+                      className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                        settings.karaokeQuality === opt.value
+                          ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </section>
 

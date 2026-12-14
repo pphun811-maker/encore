@@ -87,7 +87,48 @@ impl AudioCache {
         self.dir.join(format!(".tmp_{song_id}_{clean_level}"))
     }
 
+    pub fn karaoke_stem_path(&self, stem_key: &str, stem: &str) -> PathBuf {
+        let clean_key = sanitize_stem_key(stem_key);
+        let clean_stem = sanitize_stem_name(stem);
+        self.dir.join(format!("{clean_key}_kara3_{clean_stem}.wav"))
+    }
+
+    pub fn karaoke_temp_path(&self, stem_key: &str, stem: &str) -> PathBuf {
+        let clean_key = sanitize_stem_key(stem_key);
+        let clean_stem = sanitize_stem_name(stem);
+        self.dir
+            .join(format!(".tmp_{clean_key}_kara3_{clean_stem}.wav"))
+    }
+
+    pub fn lookup_karaoke_stem(&self, stem_key: &str, stem: &str) -> Option<CachedFile> {
+        let path = self.karaoke_stem_path(stem_key, stem);
+        let meta = fs::metadata(&path).ok()?;
+        if meta.is_file() && meta.len() > 44 {
+            touch_file(&path);
+            Some(CachedFile {
+                path,
+                content_type: "audio/wav",
+                size: meta.len(),
+            })
+        } else {
+            None
+        }
+    }
+
+    pub fn lookup_karaoke_stems(&self, stem_key: &str) -> Option<(CachedFile, CachedFile)> {
+        let inst = self.lookup_karaoke_stem(stem_key, "inst")?;
+        let vocal = self.lookup_karaoke_stem(stem_key, "vocal")?;
+        Some((inst, vocal))
+    }
+
     pub fn evict_if_needed(&self, protect: Option<&Path>) {
+        match protect {
+            Some(path) => self.evict_if_needed_protecting(&[path]),
+            None => self.evict_if_needed_protecting(&[]),
+        }
+    }
+
+    pub fn evict_if_needed_protecting(&self, protect: &[&Path]) {
         let max_bytes = self.max_bytes();
         if max_bytes == 0 {
             return;
@@ -126,7 +167,7 @@ impl AudioCache {
             if total <= max_bytes {
                 break;
             }
-            if protect.is_some_and(|p| p == path.as_path()) {
+            if protect.iter().any(|p| *p == path.as_path()) {
                 continue;
             }
             if fs::remove_file(&path).is_ok() {
@@ -205,6 +246,26 @@ fn sanitize_level(level: &str) -> &'static str {
         "exhigh" => "exhigh",
         "hires" => "hires",
         _ => "lossless",
+    }
+}
+
+fn sanitize_stem_key(stem_key: &str) -> String {
+    let cleaned: String = stem_key
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        "unknown".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn sanitize_stem_name(stem: &str) -> &'static str {
+    match stem {
+        "vocal" => "vocal",
+        _ => "inst",
     }
 }
 

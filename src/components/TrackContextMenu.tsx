@@ -181,7 +181,7 @@ export function TrackContextMenu() {
 
   if (!menu) return null;
 
-  const { track, queueIndex } = menu;
+  const { track, queueIndex, onRemoveFromPlaylist } = menu;
   const local = isLocalTrack(track);
   const liked = !local && likedIds.has(track.id);
   const clickableArtists = local
@@ -360,6 +360,25 @@ export function TrackContextMenu() {
       >
         <Trash2 className="w-4 h-4 shrink-0" />
         <span>从待播清单移除</span>
+      </button>,
+    );
+  }
+
+  if (onRemoveFromPlaylist) {
+    rows.push(
+      <button
+        key="remove-from-playlist"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          closeTrackMenu();
+          void onRemoveFromPlaylist();
+        }}
+        className={itemClass}
+        style={{ color: "var(--accent)" }}
+      >
+        <Trash2 className="w-4 h-4 shrink-0" />
+        <span>从歌单中移除</span>
       </button>,
     );
   }

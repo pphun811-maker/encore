@@ -33,6 +33,8 @@ pub struct AppSettings {
     pub immersive_margin_mode: String,
     #[serde(default = "default_playlist_hero_style")]
     pub playlist_hero_style: String,
+    #[serde(default = "default_karaoke_quality")]
+    pub karaoke_quality: String,
 }
 
 fn default_theme() -> String {
@@ -59,6 +61,9 @@ fn default_immersive_margin_mode() -> String {
 fn default_playlist_hero_style() -> String {
     "full".to_string()
 }
+fn default_karaoke_quality() -> String {
+    "standard".to_string()
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -75,6 +80,7 @@ impl Default for AppSettings {
             dynamic_bg_bpm_sync: true,
             immersive_margin_mode: default_immersive_margin_mode(),
             playlist_hero_style: default_playlist_hero_style(),
+            karaoke_quality: default_karaoke_quality(),
         }
     }
 }
@@ -195,6 +201,10 @@ impl Storage {
 
     pub fn audio_cache_dir(&self) -> PathBuf {
         self.base_dir.join("audio-cache")
+    }
+
+    pub fn karaoke_runtime_dir(&self) -> PathBuf {
+        self.base_dir.join("karaoke-runtime")
     }
 
     pub fn local_library_path(&self) -> PathBuf {

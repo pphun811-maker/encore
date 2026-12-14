@@ -596,3 +596,43 @@ export function AmDynamicBgIcon({
     </svg>
   );
 }
+
+/** Apple Music Sing style microphone with subtle vocal sparkle icon */
+export function AmSingIcon({
+  className = "w-4 h-4",
+  filled = false,
+  ...props
+}: IconProps & { filled?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <rect
+        x="8.2"
+        y="3.4"
+        width="6.4"
+        height="10.4"
+        rx="3.2"
+        fill={filled ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.85"
+      />
+      <path
+        d="M5.6 11.2a5.8 5.8 0 0 0 11.6 0M11.4 17v3.4M8.5 20.4h5.8"
+        stroke="currentColor"
+        strokeWidth="1.85"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        fill="currentColor"
+        d="M19.2 3.4c.14 0 .27.09.32.23l.52 1.52 1.52.52c.14.05.23.18.23.32s-.09.27-.23.32l-1.52.52-.52 1.52a.34.34 0 0 1-.64 0l-.52-1.52-1.52-.52a.34.34 0 0 1 0-.64l1.52-.52.52-1.52c.05-.14.18-.23.32-.23Z"
+        opacity={filled ? 1 : 0.78}
+      />
+    </svg>
+  );
+}

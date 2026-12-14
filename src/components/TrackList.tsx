@@ -37,6 +37,8 @@ interface TrackListProps {
   /** Enable pointer dragging to change the playlist order */
   reorderable?: boolean;
   onReorder?: (from: number, to: number) => void;
+  /** Let the track menu remove this row from the currently open playlist */
+  onRemoveFromPlaylist?: (track: Track) => void | Promise<void>;
 }
 
 export const TrackList = memo(function TrackList({
@@ -49,6 +51,7 @@ export const TrackList = memo(function TrackList({
   playbackMode = "replace",
   reorderable = false,
   onReorder,
+  onRemoveFromPlaylist,
 }: TrackListProps) {
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -215,6 +218,9 @@ export const TrackList = memo(function TrackList({
                   tracks,
                   trackIndex: idx,
                   playbackMode,
+                  onRemoveFromPlaylist: onRemoveFromPlaylist
+                    ? () => onRemoveFromPlaylist(track)
+                    : undefined,
                   hold: true,
                 });
               }}
@@ -506,6 +512,9 @@ export const TrackList = memo(function TrackList({
                       tracks,
                       trackIndex: idx,
                       playbackMode,
+                      onRemoveFromPlaylist: onRemoveFromPlaylist
+                        ? () => onRemoveFromPlaylist(track)
+                        : undefined,
                     });
                   }}
                   aria-label="更多操作"

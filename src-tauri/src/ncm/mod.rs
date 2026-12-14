@@ -704,20 +704,17 @@ impl NcmClient {
         res
     }
 
-    pub async fn playlist_add_track(&self, playlist_id: u64, song_id: u64) -> NcmResult<()> {
+    async fn manipulate_playlist_tracks(
+        &self,
+        payload: serde_json::Value,
+        accepted_codes: &[i64],
+        fallback_message: &str,
+    ) -> NcmResult<()> {
         if !self.has_session().await {
             return Err(NcmError::Unauthorized);
         }
         let data = self
-            .post_eapi(
-                "/api/playlist/manipulate/tracks",
-                json!({
-                    "op": "add",
-                    "pid": playlist_id,
-                    "trackIds": format!("[{song_id}]"),
-                    "imme": "true"
-                }),
-            )
+            .post_eapi("/api/playlist/manipulate/tracks", payload)
             .await?;
         let status = data
             .get("body")
@@ -725,20 +722,48 @@ impl NcmClient {
             .and_then(|v| v.as_i64())
             .or_else(|| data.get("code").and_then(|v| v.as_i64()))
             .unwrap_or(200);
-        if status == 200 || status == 502 {
-            // 502 = song already in playlist
+        if accepted_codes.contains(&status) {
             Ok(())
         } else {
             let msg = data
                 .get("message")
                 .and_then(|v| v.as_str())
-                .unwrap_or("添加到歌单失败")
+                .unwrap_or(fallback_message)
                 .to_string();
             Err(NcmError::Api {
                 code: status,
                 message: msg,
             })
         }
+    }
+
+    pub async fn playlist_add_track(&self, playlist_id: u64, song_id: u64) -> NcmResult<()> {
+        self.manipulate_playlist_tracks(
+            json!({
+                "op": "add",
+                "pid": playlist_id,
+                "trackIds": serde_json::to_string(&[song_id])?,
+                "imme": "true"
+            }),
+            // 502 = song already in playlist
+            &[200, 502],
+            "添加到歌单失败",
+        )
+        .await
+    }
+
+    pub async fn playlist_remove_track(&self, playlist_id: u64, song_id: u64) -> NcmResult<()> {
+        self.manipulate_playlist_tracks(
+            json!({
+                "op": "del",
+                "pid": playlist_id,
+                "trackIds": serde_json::to_string(&[song_id])?,
+                "imme": "true"
+            }),
+            &[200],
+            "从歌单移除歌曲失败",
+        )
+        .await
     }
 
     pub async fn playlist_reorder_tracks(
@@ -752,36 +777,16 @@ impl NcmClient {
         if track_ids.is_empty() {
             return Err(NcmError::Other("歌单内没有可排序的歌曲".to_string()));
         }
-        let track_ids = serde_json::to_string(track_ids)?;
-        let data = self
-            .post_eapi(
-                "/api/playlist/manipulate/tracks",
-                json!({
-                    "op": "update",
-                    "pid": playlist_id,
-                    "trackIds": track_ids
-                }),
-            )
-            .await?;
-        let status = data
-            .get("body")
-            .and_then(|b| b.get("code"))
-            .and_then(|v| v.as_i64())
-            .or_else(|| data.get("code").and_then(|v| v.as_i64()))
-            .unwrap_or(200);
-        if status == 200 {
-            Ok(())
-        } else {
-            let msg = data
-                .get("message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("保存歌单顺序失败")
-                .to_string();
-            Err(NcmError::Api {
-                code: status,
-                message: msg,
-            })
-        }
+        self.manipulate_playlist_tracks(
+            json!({
+                "op": "update",
+                "pid": playlist_id,
+                "trackIds": serde_json::to_string(track_ids)?
+            }),
+            &[200],
+            "保存歌单顺序失败",
+        )
+        .await
     }
 
     pub async fn search(&self, keyword: &str, limit: u32, offset: u32) -> NcmResult<SearchResult> {

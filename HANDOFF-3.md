@@ -1,7 +1,7 @@
 # HANDOFF-3
 Phase: 3
 Status: in-progress
-Updated: 2026-12-13 17:35 +08:00
+Updated: 2026-12-14 22:51 +08:00
 Updated-by: Codex
 
 ## 项目一句话
@@ -92,6 +92,11 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - 滚动时降级/关闭 Dock 折射；给 `.lg-body-glass` 加 `will-change`。
 
 ## 本轮完成（Phase 3 起点，最新在前）
+- **歌单右键删歌 + 两个待播列表长按拖动换位（2026-12-14，未构建）**：`TrackList` / `TrackContextMenu` / `PlaylistView` 复用现有全局菜单与乐观更新链路，仅对本人创建且 `specialType === 0` 的歌单提供「从歌单中移除」，失败回滚并 Toast；`ncm/mod.rs` 将 add/del/update 共用 EAPI 歌单操作收口到 `manipulate_playlist_tracks`，新增 `playlist_remove_track`、`ncm_playlist_remove_track` 与 `api.ncmPlaylistRemoveTrack`。`QueueDrawer` 与沉浸页 `LyricsOverlay` 共用新增 `useLongPressReorder`（320ms 长按、7px 取消阈值、body 克隆浮层跟手、上下边缘自动滚动、Escape/失焦取消、点击抑制、`prefers-reduced-motion` 降级），并扩展既有 `useFlipReorder` 支持预览顺序、忽略拖动行、当前位移连续插值；`usePlayerStore.reorderQueue` 只移动当前曲之后的待播歌曲、持久化并在随机播放时同步 `orderedQueue`，使手动排序与「下一首播放」标记状态保持一致。新增 `manualNextBlockLength` 按出现次数计算手动队列连续块，修复相邻重复歌曲导致的分隔线/标记错位。
+- **伴奏高精度防误杀合成器策略（可选项，2026-12-14）**：针对单模型 `Kim_Vocal_2` 偶发将高频合成器/电音主音误判为人声的问题，新增可持久化设置项 `karaokeQuality: "standard" | "high"`（默认 `"standard"`，贯通 [storage.rs](src-tauri/src/storage.rs)、[types/music.ts](src/types/music.ts)、[useUiStore.ts](src/store/useUiStore.ts)、[SettingsDialog.tsx](src/components/SettingsDialog.tsx)「播放与默认音质 → 伴奏分离策略」、[useAudioEngine.ts](src/hooks/useAudioEngine.ts)、[LyricsOverlay.tsx](src/components/LyricsOverlay.tsx)）。① **标准模式（`standard`）**：单遍 `Kim_Vocal_2.onnx`（63.7 MB + UVR5 完整 DSP + 25% Hann 重叠，3 分半曲目 ~5.5 秒极速分离）。② **高精度模式（`high`）**：[mdx.rs](src-tauri/src/karaoke/mdx.rs) 参数化 `MdxModelSpec` 并新增 4096 点 75% 重叠频域 `fuse_vocals_min_spec`（双通道并行），[runtime.rs](src-tauri/src/karaoke/runtime.rs) 与 [karaoke/mod.rs](src-tauri/src/karaoke/mod.rs) 按需下载官方 `UVR-MDX-NET-Inst_HQ_4.onnx`（56.3 MB，全 22.05 kHz 频宽，`N_FFT=5120`/`DIM_F=2560`/`compensate=1.019`，UVR5 MD5 `0f2a6bc5...`，SHA-256 `3c4b5b9b...`，MUSDB18 伴奏 SDR 15.51 dB 居 MDX-Net 第一），与 `Kim_Vocal_2` 做双模型频域 `Min-Spec` 保守融合（任一模型判为乐器的频点自动保底保留，双方同相认定的人声取相干相位+最小幅值消除），大幅减少误杀合成器与单模型伪影；高精度缓存键带 `_hq` 后缀与标准缓存独立隔离，播放中切换策略无缝对齐当前 Web Audio 播放时刻交接，会话池按需双缓存并在关闭伴奏 60s 后统一释放显存。③ **已实测淘汰的候选**：`audiojs/mel-roformer.fp16.onnx`（442.6 MB）在 DirectML 上因权重 FP16 但算子走 FP32，实测单块 8 秒耗时 6.4s（整曲 >5 分钟）；第三方 `diarizeapp/scnet-xl-vocal-onnx` 实测输出张量幅值畸变（`w_peak=257`、相关性 `0.0008`），均已证伪放弃。
+- **人声消除准度与抗失真升级（2026-12-14）**：排查确认旧版模糊失真与人声残留源于五大因素：① `UVR_MDXNET_KARA_2.onnx` 本身 `Inst_SIR` 仅 17.35 dB、`Voc_SDR` 仅 5.43 dB，且主输出伴奏会截断 `>17.64kHz` 高频空气感；② 推理前未按 UVR5 归零低频 `0..3` bin；③ 分块仅 0.4% 线性渐变而非 Hann 重叠相加；④ 未做峰值归一化导致响度大的流行歌在 16-bit WAV 削波；⑤ 未启用反相去噪。本轮 [runtime.rs](src-tauri/src/karaoke/runtime.rs) 升级默认模型至 **`Kim_Vocal_2.onnx`**（63.7 MB，`primary_stem="Vocals"`，`N_FFT=7680`、`DIM_F=3072`、`compensate=1.009`，SHA-256 `ce74ef3b...`，UVR5 MD5 `970b3f94...`，官方 MUSDB18 `Inst_SIR=25.46 dB` 相比 KARA_2 提升 +8.1 dB、`Voc_SDR=10.18 dB` 提升 +4.75 dB，且 `inst = 原曲 - vocal` 完整无损保留 `>17.64kHz` 高频与纯乐器段），下载完成后自动清理旧模型；[mdx.rs](src-tauri/src/karaoke/mdx.rs) 与 [karaoke/mod.rs](src-tauri/src/karaoke/mod.rs) 补齐低频 `0..3` bin 归零、输入峰值归一化 `0.9` + 双轨等比防削波护栏（`<=0.995`）、25% Hann 窗重叠相加（1.48s 平滑过渡）以及 DirectML 端反相去噪 `(model(+x)-model(-x))/2`（CPU 回退保持单遍兼顾耗时）；[cache.rs](src-tauri/src/audio_proxy/cache.rs) 将缓存后缀升至 `_kara3_` 避免命中旧模糊缓存。明确不采用 439–909 MB 的 Mel-Band RoFormer ONNX（显存 >2GB 且 DirectML/CPU 耗时过长）。
+- **伴奏加载加速与缓存秒切优化（2026-12-14）**：① [mdx.rs](src-tauri/src/karaoke/mdx.rs) 重采样改为多线程 256 相位×16-tap Blackman-sinc 查找表（96kHz 解码+重采样 `8.6s → 0.52s`，16.5× 提速）；推理改为静态 `[1, 4, 2048, 256]` + 三路 CPU/GPU 并行流水线（GPU 推理同时并行跑下一块 STFT 与上一块 ISTFT，复用零分配 scratch），实测避开了 DirectML 动态 `batch=4` 尾批重编译陷阱并提速 34–40%；双轨 WAV 改为双线程大缓冲直写。② [karaoke/mod.rs](src-tauri/src/karaoke/mod.rs) 伴奏开启期间保持 ONNX 会话常驻（切歌 0ms 复用，关闭伴奏 60s 后自动释放显存/内存）；未缓存的 Hi-Res 歌曲优先拉 44.1kHz `lossless` 避免苦等百兆 FLAC。③ [karaokeEngine.ts](src/lib/karaokeEngine.ts) + [useAudioEngine.ts](src/hooks/useAudioEngine.ts) + [audio_proxy/mod.rs](src-tauri/src/audio_proxy/mod.rs)：本地流缓冲升至 512KB，前端跳过 `decodeAudioData`（避免 Chromium 44.1→48kHz 离线重采样）直接 `Int16Array` 解交织填 `AudioBuffer`；命中磁盘缓存不闪“准备中”直接秒切；伴奏开启期间保留最近 2 首内存 LRU（关闭伴奏即清零释放）。
+- **本地 AI 伴奏模式（双轨缓存 + Web Audio 混音，2026-12-14）**：新增 `src-tauri/src/karaoke/{runtime,mdx,mod}.rs` 与 `src/lib/karaokeEngine.ts`。Rust 端采用 `ort =2.0.0-rc.15`（`load-dynamic` + `directml` + `preload-dylibs` + `api-22`），首次开启伴奏按需下载 NuGet `onnxruntime.dll`（1.22.1）、`DirectML.dll`（1.15.4）与 `UVR_MDXNET_KARA_2.onnx`（多源回退 + SHA-256 `bf32e151...` 校验）至 `%APPDATA%\com.encore.app\karaoke-runtime\`，不打进可执行文件；DirectML 初始化失败自动回退 CPU，Session 空闲 60s 自动释放显存/内存。分离管线以 Symphonia 全格式解码 + 48-tap 窗函数 sinc 重采样至 44.1kHz + `rustfft` STFT/ISTFT（经官方 UVR5 `model_data.json` 哈希 `1d64a6d2c30f709b8c9b4ce1366d96ee` 实查确认：`n_fft=5120`、`hop=1024`、`dim_f=2048`、`dim_t=256`、`compensate=1.065`、`primary_stem="Instrumental"`，伴奏为模型主输出、`vocal = 原曲 - inst`）分块推理并支持切歌立即取消，产物 `{stem_key}_kara2_{inst,vocal}.wav` 复用 `audio-cache` LRU 清理（`evict_if_needed_protecting` 双轨联合保护）并通过 `/karaoke/{stem_key}/{stem}` 提供 Range 访问。前端将 `audioTempo.ts` 升级为共享 `AudioContext` + `AnalyserNode` 单例，由 `KaraokeMixerEngine` 在同一时钟同步混音双轨（默认人声 `0.2`，0–1，切歌保持伴奏开启并在后台自动分离下一首）；关闭伴奏 100% 回到原生 `<audio>` 直通并释放 `AudioBuffer` 与空闲上下文。仅在沉浸歌词页底部纯 CSS 控制栏增加麦克风开关、下载/分离进度与无圆点胶囊人声滑块（不触碰 `LiquidGlass`）。
 - **高斯模糊玻璃 + 边缘对比度（2026-12-13，提交 `dc77914` 已推送）**：新增设置项「高斯模糊玻璃」，开启后去掉液态材质（Tier-1 SVG 镜面高光、Tier-2 `.lg-frosted-rim`、`.lg-body-tint` 内缘发丝线），保留透明/折射/模糊；边缘改为双层高对比 inset `box-shadow`（外圈暗线 + 内圈亮线），线宽跟随 `--am-hairline`。全部 `<LiquidGlass>` 调用点均已透传。
 - **沉浸页窗口状态修正（`98a76a3`）**：进入沉浸页不再 `setFullscreen(true)` 吞掉任务栏，只记录最大化状态；新增 `windowFullscreen` 同步监听 `isFullscreen` / `onResized`，F11 时根容器 `rounded-none` 并隐藏窗口描边。
 - **精选卡片（`a0cee1f`）**：每日推荐/私人 FM 卡片统一底部黑色压暗层 + 白色内描边，去掉红色渐变与 35% 透明度重模糊。
@@ -114,8 +119,11 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **便携包（一次性）**：`src-tauri/target/portable/Encore-0.1.0-win64-portable.zip`；未改构建脚本，日常仍只跑 `--no-bundle`。
 
 ## 已验证
-- **最新构建**：`pnpm tauri build --no-bundle` 通过，产物 `src-tauri/target/release/encore.exe` 7,523,840 字节，SHA256 `D1F768F1D16703541D2F6A8BE805EE524A4714A27FA5B9AC84702C7E50499595`；未生成安装包、未建 GitHub Release；`git status` 干净（仅未跟踪的 `agent-work/`）。
-- **静态门禁**：`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check` 通过；`cargo test --lib` 13 passed / 4 ignored。
+- **本轮静态验证（2026-12-14）**：`pnpm exec tsc --noEmit`、`git diff --check` 通过；按要求未执行 `pnpm build`、`pnpm tauri build`，未推送。
+- **最新构建（2026-12-14）**：`pnpm tauri build --no-bundle` 通过，产物 `src-tauri/target/release/encore.exe` 8,654,848 字节，SHA256 `E83D99165490D09E011423EB8347E58BC2527B95BD25F898B84222B7CBBA594A`；未生成安装包、未建 GitHub Release。
+- **伴奏双策略 Release 实测基准（RTX 4070 DirectML，`bench_real_karaoke_pipeline`）**：会话加载 `Kim_Vocal_2` 466ms / `Inst_HQ_4` 144ms；`1394402692_hires.flac`（3分29秒 96kHz）标准单遍 5.50s / 高精度双模型 `Min-Spec` 融合 9.86s（`kim 4.76s + hq4 4.09s + fuse 0.50s`，伴奏 RMS 由 `-12.16 dB` 提升至 `-11.63 dB` 保住 `+0.53 dB` 乐器/合成器能量，峰值 `0.9950` 零削波）；`22050541_hires.flac`（5分08秒 44.1kHz）标准单遍 7.97s / 高精度双模型融合 14.14s（误吸进人声轨的乐器能量再降 `-0.40 dB`）；二次播放命中磁盘缓存均约 50ms 秒切。
+- **静态门禁与单测**：`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check` 通过；`cargo test --lib` 17 passed / 6 ignored（含 `N_FFT=7680` & `5120` STFT/ISTFT 往返 `<1e-5`、25% Hann 重叠相加单位增益 `<1e-5`、`test_min_spec_fusion_rescues_false_positive_synth` 合成器误杀挽救 `<2e-3` 与 48kHz→44.1kHz sinc 重采样单测）。
+- **伴奏端到端冒烟测试**：实跑 `live_download_and_directml_smoke` 通过——从 NuGet 下载并解压 `onnxruntime.dll`（16.5 MB）与 `DirectML.dll`（18.5 MB），下载并校验 `UVR_MDXNET_KARA_2.onnx`（52,786,726 字节），确认 `provider=DirectML` 显卡会话加载成功并完成真实 ONNX 分离（双轨采样对齐误差 `<1e-5`）。
 - **高斯模式（浏览器预览）**：开关往返 5 次滤镜恒为 6 步、`k2` 正确翻转；像素 A/B 显示差异全部落在底栏边缘 0–6px，内部折射/模糊逐像素一致；与「降低透明度」互不污染；护栏 0 告警、控制台 0 报错。
 - **边缘加强量化**：无边缘时边界亮度差 2.4，加强后外圈 16.0、内圈 46.0；差异像素全部在 0–2px 内。
 - **滚动性能（真实 WebView2 / 150% / 165Hz / 1237 行）**：播放栏绘制 451ms → 210ms（-53%），合成器忙碌 36% → 21%，滚轮输入到上屏 P95 33ms → 18ms，掉帧 5% → 0%；加固后复测 P95 6.2ms、165Hz 满帧。
@@ -125,6 +133,8 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **听歌上报**：真实账号今日时长增长、最近播放新增两条 `osx` 记录，确认 weblog 被网易云接受。
 
 ## 未验证 / 待确认
+- **本轮新功能未实机验收**：两个待播列表的长按拖拽（真实鼠标/触控、长列表动画、自动滚动、Escape/失焦、减弱动态效果）与歌单右键删歌的真实网易云账号回包和失败回滚均未在 Release/WebView2 实跑；`op=del` 服务端响应待确认。
+- **伴奏模式实机听感与交互验收**：尚未在真实 Release 窗口中实测真实流行歌曲的分离听感（含 MP3/AAC 编码头延迟与歌词逐字对齐）、拖动进度/点击歌词/单曲循环/切歌衔接、以及无 DX12 显卡环境下的 CPU 回退耗时。
 - **高斯模式（含边缘加强）未在真实 WebView2 / Release exe 验收**：滚动性能未做 `Tracing.start` + 真实 `mouseWheel` A/B；右键菜单 / Toast / ConfirmPrompt / 登录与收藏弹窗未逐个打开；沉浸页未实机确认。
 - **加固批次还缺三项**：跨屏 DPI 切换、系统「减弱动态效果」实跑、滚动性能加固前后 A/B（只测了当前绝对值，不能断言无回归）。
 - `devGlassGuard` 只在「首页 + 708 行歌单 + 抽屉/菜单/Toast/降低透明度」路径验证过；沉浸页 / 登录弹窗 / 收藏弹窗 / 本地音乐页是否会误报未走查。

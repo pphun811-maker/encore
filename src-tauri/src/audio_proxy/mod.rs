@@ -77,6 +77,7 @@ pub async fn start_audio_proxy(
         .route("/cover", get(cover_handler))
         .route("/local/{track_id}", get(local_audio_handler))
         .route("/local-cover/{track_id}", get(local_cover_handler))
+        .route("/karaoke/{stem_key}/{stem}", get(karaoke_stem_handler))
         .with_state(state);
 
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -364,6 +365,24 @@ async fn local_audio_handler(
     .await
 }
 
+async fn karaoke_stem_handler(
+    State(state): State<ProxyState>,
+    Path((stem_key, stem)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if stem != "inst" && stem != "vocal" {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(cached) = state.cache.lookup_karaoke_stem(&stem_key, &stem) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let range_header = headers
+        .get(RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    serve_local_file(cached.path, cached.size, cached.content_type, range_header).await
+}
+
 async fn ensure_local_wav(state: &ProxyState, entry: &LocalEntry) -> Result<std::path::PathBuf, String> {
     let _guard = state.local_transcode_lock.lock().await;
     let track_id = entry.track.id;
@@ -631,7 +650,7 @@ async fn serve_local_file(
             }
             let chunk_len = end - start + 1;
             let limited = file.take(chunk_len);
-            let stream = ReaderStream::with_capacity(limited, 64 * 1024);
+            let stream = ReaderStream::with_capacity(limited, 512 * 1024);
 
             return Response::builder()
                 .status(StatusCode::PARTIAL_CONTENT)
@@ -655,7 +674,7 @@ async fn serve_local_file(
         }
     }
 
-    let stream = ReaderStream::with_capacity(file, 64 * 1024);
+    let stream = ReaderStream::with_capacity(file, 512 * 1024);
     Response::builder()
         .status(StatusCode::OK)
         .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")

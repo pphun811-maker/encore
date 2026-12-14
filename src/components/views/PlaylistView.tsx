@@ -58,7 +58,9 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [orderSaving, setOrderSaving] = useState(false);
+  const [savingAction, setSavingAction] = useState<
+    "reorder" | "remove" | null
+  >(null);
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
@@ -146,18 +148,19 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     });
   }, [detail?.tracks, query]);
 
-  const canReorder =
+  const canEditPlaylist =
     detail !== null &&
     user !== null &&
     detail.creatorId === user.userId &&
     detail.specialType === 0;
+  const playlistSaving = savingAction !== null;
 
   const handleReorder = useCallback(
     async (from: number, to: number) => {
       if (
         !detail ||
-        !canReorder ||
-        orderSaving ||
+        !canEditPlaylist ||
+        savingAction !== null ||
         hasQuery ||
         from === to
       ) {
@@ -172,7 +175,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       setDetail((current) =>
         current ? { ...current, tracks: nextTracks } : current,
       );
-      setOrderSaving(true);
+      setSavingAction("reorder");
       try {
         await api.ncmPlaylistReorderTracks(
           detail.id,
@@ -186,10 +189,52 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         );
         showToast(`保存歌单顺序失败：${String(err)}`);
       } finally {
-        setOrderSaving(false);
+        setSavingAction(null);
       }
     },
-    [canReorder, detail, hasQuery, orderSaving, showToast],
+    [canEditPlaylist, detail, hasQuery, savingAction, showToast],
+  );
+
+  const handleRemoveTrack = useCallback(
+    async (track: PlaylistDetail["tracks"][number]) => {
+      if (!detail || !canEditPlaylist || savingAction !== null) return;
+      const removedIndex = detail.tracks.indexOf(track);
+      if (removedIndex < 0) return;
+
+      const previousTracks = detail.tracks;
+      const previousTrackCount = detail.trackCount;
+      const nextTracks = previousTracks.filter(
+        (_, index) => index !== removedIndex,
+      );
+      setDetail((current) =>
+        current && current.id === detail.id
+          ? {
+              ...current,
+              tracks: nextTracks,
+              trackCount: Math.max(0, current.trackCount - 1),
+            }
+          : current,
+      );
+      setSavingAction("remove");
+      try {
+        await api.ncmPlaylistRemoveTrack(detail.id, track.id);
+        showToast(`已从歌单移除《${track.name}》`);
+      } catch (err) {
+        setDetail((current) =>
+          current && current.id === detail.id
+            ? {
+                ...current,
+                tracks: previousTracks,
+                trackCount: previousTrackCount,
+              }
+            : current,
+        );
+        showToast(`从歌单移除失败：${String(err)}`);
+      } finally {
+        setSavingAction(null);
+      }
+    },
+    [canEditPlaylist, detail, savingAction, showToast],
   );
 
   if (loading) {
@@ -435,11 +480,13 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             >
               {hasQuery
                 ? `${filteredTracks.length} 个结果`
-                : orderSaving
+                : savingAction === "reorder"
                   ? "正在保存顺序…"
-                  : canReorder
-                    ? "拖动歌曲可调整顺序"
-                    : "按歌单顺序排列"}
+                  : savingAction === "remove"
+                    ? "正在移除歌曲…"
+                    : canEditPlaylist
+                      ? "拖动歌曲可调整顺序"
+                      : "按歌单顺序排列"}
             </span>
           </div>
         )}
@@ -455,9 +502,14 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             tracks={filteredTracks}
             sourcePlaylistId={detail.id}
             reorderable={
-              canReorder && !hasQuery && !orderSaving && !loading
+              canEditPlaylist && !hasQuery && !playlistSaving && !loading
             }
             onReorder={handleReorder}
+            onRemoveFromPlaylist={
+              canEditPlaylist && !playlistSaving
+                ? handleRemoveTrack
+                : undefined
+            }
           />
         )}
       </div>
