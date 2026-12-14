@@ -1,7 +1,7 @@
 # HANDOFF-3
 Phase: 3
 Status: in-progress
-Updated: 2026-12-14 23:05 +08:00
+Updated: 2026-12-14 23:55 +08:00
 Updated-by: Antigravity (Gemini 4 Neon)
 
 ## 项目一句话
@@ -92,6 +92,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - 滚动时降级/关闭 Dock 折射；给 `.lg-body-glass` 加 `will-change`。
 
 ## 本轮完成（Phase 3 起点，最新在前）
+- **沉浸播放页 Dock 按钮悬停向左展开交互（2026-12-14）**：在 `src/index.css` 新增 `.am-dock-row` / `.am-dock-btn` / `.am-dock-cw-slot` 样式，采用 `interpolate-size: allow-keywords` + `inline-size: 2rem → max-content`（展开 `--dur-slow` 320ms / `--ease-emphasized`，收回放缓至 460ms / `--ease-fade`）与文字不换行裁切渐显（展开 220ms 延迟 40ms、收回 260ms），并在居中容器右侧放置零高度 `:has()` 镜像配重块（展开/收回曲线与按钮 1:1 同步），使外框同步变宽/收窄的同时保持 Dock 右侧锚点严格不动、按钮以右侧为锚点向左平滑伸展并向右收拢，避免快速划过或相邻切换抖动。同步改造 `LyricsOverlay.tsx`（「歌词」「待播」按钮、伴奏激活无进度时恢复 `w-8` 正圆，以及 `handleImmersivePointerMove` 改为读取 `dockPillRef.getBoundingClientRect()` 覆盖向左伸展后的左侧热区）与 `DynamicBgPopover.tsx`（「动态」按钮），保留原有图标、文案与点击逻辑；`prefers-reduced-motion` 自动沿用全局降级。
 - **国际化 i18n 基础架构与英语支持（2026-12-14）**：新增零依赖强类型国际化模块 `src/i18n/{index.ts,locales/zh-CN.ts,locales/en.ts}`（`en` 以 `Record<MessageKey, string>` 静态校验 100% 键对齐，后续扩展其他语言只需新增词典并注册 `SUPPORTED_LOCALES`）。语言偏好同步持久化至 `localStorage`（键 `encore:locale`，首帧无闪烁，首次自动按 `navigator.language` 匹配 `zh-CN` / `en`）并同步 `document.documentElement.lang`；在 `SettingsDialog.tsx`「外观与玻璃质感」顶部新增「界面语言 / Language」切换控件。全量迁移 `App.tsx`、全部 8 个视图、侧栏/标题栏/播放栏/抽屉/沉浸页/右键菜单/全部弹窗、全部 Zustand store 与 `useAudioEngine.ts` 的 UI 文案与 `format.ts` 播放量/时长/音质格式化（保持 UI 零中点 `·` 约束）。Rust 端新增 `set_locale` 命令同步更新 `tray.rs` 托盘菜单与 `taskbar.rs` Windows 任务栏缩略图按钮提示。
 - **歌单右键删歌 + 两个待播列表长按拖动换位（2026-12-14，未构建）**：`TrackList` / `TrackContextMenu` / `PlaylistView` 复用现有全局菜单与乐观更新链路，仅对本人创建且 `specialType === 0` 的歌单提供「从歌单中移除」，失败回滚并 Toast；`ncm/mod.rs` 将 add/del/update 共用 EAPI 歌单操作收口到 `manipulate_playlist_tracks`，新增 `playlist_remove_track`、`ncm_playlist_remove_track` 与 `api.ncmPlaylistRemoveTrack`。`QueueDrawer` 与沉浸页 `LyricsOverlay` 共用新增 `useLongPressReorder`（320ms 长按、7px 取消阈值、body 克隆浮层跟手、上下边缘自动滚动、Escape/失焦取消、点击抑制、`prefers-reduced-motion` 降级），并扩展既有 `useFlipReorder` 支持预览顺序、忽略拖动行、当前位移连续插值；`usePlayerStore.reorderQueue` 只移动当前曲之后的待播歌曲、持久化并在随机播放时同步 `orderedQueue`，使手动排序与「下一首播放」标记状态保持一致。新增 `manualNextBlockLength` 按出现次数计算手动队列连续块，修复相邻重复歌曲导致的分隔线/标记错位。
 - **伴奏高精度防误杀合成器策略（可选项，2026-12-14）**：针对单模型 `Kim_Vocal_2` 偶发将高频合成器/电音主音误判为人声的问题，新增可持久化设置项 `karaokeQuality: "standard" | "high"`（默认 `"standard"`，贯通 [storage.rs](src-tauri/src/storage.rs)、[types/music.ts](src/types/music.ts)、[useUiStore.ts](src/store/useUiStore.ts)、[SettingsDialog.tsx](src/components/SettingsDialog.tsx)「播放与默认音质 → 伴奏分离策略」、[useAudioEngine.ts](src/hooks/useAudioEngine.ts)、[LyricsOverlay.tsx](src/components/LyricsOverlay.tsx)）。① **标准模式（`standard`）**：单遍 `Kim_Vocal_2.onnx`（63.7 MB + UVR5 完整 DSP + 25% Hann 重叠，3 分半曲目 ~5.5 秒极速分离）。② **高精度模式（`high`）**：[mdx.rs](src-tauri/src/karaoke/mdx.rs) 参数化 `MdxModelSpec` 并新增 4096 点 75% 重叠频域 `fuse_vocals_min_spec`（双通道并行），[runtime.rs](src-tauri/src/karaoke/runtime.rs) 与 [karaoke/mod.rs](src-tauri/src/karaoke/mod.rs) 按需下载官方 `UVR-MDX-NET-Inst_HQ_4.onnx`（56.3 MB，全 22.05 kHz 频宽，`N_FFT=5120`/`DIM_F=2560`/`compensate=1.019`，UVR5 MD5 `0f2a6bc5...`，SHA-256 `3c4b5b9b...`，MUSDB18 伴奏 SDR 15.51 dB 居 MDX-Net 第一），与 `Kim_Vocal_2` 做双模型频域 `Min-Spec` 保守融合（任一模型判为乐器的频点自动保底保留，双方同相认定的人声取相干相位+最小幅值消除），大幅减少误杀合成器与单模型伪影；高精度缓存键带 `_hq` 后缀与标准缓存独立隔离，播放中切换策略无缝对齐当前 Web Audio 播放时刻交接，会话池按需双缓存并在关闭伴奏 60s 后统一释放显存。③ **已实测淘汰的候选**：`audiojs/mel-roformer.fp16.onnx`（442.6 MB）在 DirectML 上因权重 FP16 但算子走 FP32，实测单块 8 秒耗时 6.4s（整曲 >5 分钟）；第三方 `diarizeapp/scnet-xl-vocal-onnx` 实测输出张量幅值畸变（`w_peak=257`、相关性 `0.0008`），均已证伪放弃。
@@ -120,8 +121,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **便携包（一次性）**：`src-tauri/target/portable/Encore-0.1.0-win64-portable.zip`；未改构建脚本，日常仍只跑 `--no-bundle`。
 
 ## 已验证
-- **本轮静态验证（2026-12-14）**：`pnpm exec tsc --noEmit`、`git diff --check` 通过；按要求未执行 `pnpm build`、`pnpm tauri build`，未推送。
-- **最新构建（2026-12-14）**：`pnpm tauri build --no-bundle` 通过，产物 `src-tauri/target/release/encore.exe` 8,654,848 字节，SHA256 `E83D99165490D09E011423EB8347E58BC2527B95BD25F898B84222B7CBBA594A`；未生成安装包、未建 GitHub Release。
+- **最新构建与实机审阅（2026-12-14）**：Debug 版实机审阅沉浸页 Dock 悬停展开与收回节奏通过；`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check`、`pnpm tauri build --no-bundle` 通过，产物 `src-tauri/target/release/encore.exe` 8,679,424 字节，SHA256 `8B868F6F4AB59D15F06C69F23E7546E516675C089D9E31166471E936695F709E`；未生成安装包、未建 GitHub Release。
 - **伴奏双策略 Release 实测基准（RTX 4070 DirectML，`bench_real_karaoke_pipeline`）**：会话加载 `Kim_Vocal_2` 466ms / `Inst_HQ_4` 144ms；`1394402692_hires.flac`（3分29秒 96kHz）标准单遍 5.50s / 高精度双模型 `Min-Spec` 融合 9.86s（`kim 4.76s + hq4 4.09s + fuse 0.50s`，伴奏 RMS 由 `-12.16 dB` 提升至 `-11.63 dB` 保住 `+0.53 dB` 乐器/合成器能量，峰值 `0.9950` 零削波）；`22050541_hires.flac`（5分08秒 44.1kHz）标准单遍 7.97s / 高精度双模型融合 14.14s（误吸进人声轨的乐器能量再降 `-0.40 dB`）；二次播放命中磁盘缓存均约 50ms 秒切。
 - **静态门禁与单测**：`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check` 通过；`cargo test --lib` 17 passed / 6 ignored（含 `N_FFT=7680` & `5120` STFT/ISTFT 往返 `<1e-5`、25% Hann 重叠相加单位增益 `<1e-5`、`test_min_spec_fusion_rescues_false_positive_synth` 合成器误杀挽救 `<2e-3` 与 48kHz→44.1kHz sinc 重采样单测）。
 - **伴奏端到端冒烟测试**：实跑 `live_download_and_directml_smoke` 通过——从 NuGet 下载并解压 `onnxruntime.dll`（16.5 MB）与 `DirectML.dll`（18.5 MB），下载并校验 `UVR_MDXNET_KARA_2.onnx`（52,786,726 字节），确认 `provider=DirectML` 显卡会话加载成功并完成真实 ONNX 分离（双轨采样对齐误差 `<1e-5`）。

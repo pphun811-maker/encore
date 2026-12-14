@@ -836,6 +836,98 @@ body,
   transform: scale(0.988);
 }
 
+/* Immersive Dock hover-expand buttons: collapsed icon-only circles that expand
+   leftward from a right anchor while the outer capsule grows in lockstep. */
+.am-dock-row {
+  interpolate-size: allow-keywords;
+}
+
+.am-dock-btn {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  inline-size: 2rem;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  overflow: hidden;
+  white-space: nowrap;
+  /* Gentler, unhurried collapse back to icon width */
+  transition:
+    inline-size 460ms var(--ease-fade),
+    padding-left 460ms var(--ease-fade),
+    padding-right 460ms var(--ease-fade),
+    transform var(--dur-base) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-emphasized),
+    color var(--dur-quick) var(--ease-emphasized),
+    opacity var(--dur-quick) var(--ease-emphasized);
+}
+
+.am-dock-btn:is(:hover, :focus-visible) {
+  inline-size: max-content;
+  padding-left: 0.75rem;
+  padding-right: 0.875rem;
+  /* Crisp, responsive expansion on hover */
+  transition:
+    inline-size var(--dur-slow) var(--ease-emphasized),
+    padding-left var(--dur-slow) var(--ease-emphasized),
+    padding-right var(--dur-slow) var(--ease-emphasized),
+    transform var(--dur-base) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-emphasized),
+    color var(--dur-quick) var(--ease-emphasized),
+    opacity var(--dur-quick) var(--ease-emphasized);
+}
+
+.am-dock-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.am-dock-btn-label {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 260ms var(--ease-fade);
+}
+
+.am-dock-btn:is(:hover, :focus-visible) .am-dock-btn-label {
+  opacity: 1;
+  transition: opacity 220ms var(--ease-fade) 40ms;
+}
+
+.am-dock-btn-text {
+  display: inline-block;
+  padding-left: 0.375rem;
+  white-space: nowrap;
+}
+
+/* Zero-height counterweight mirroring the hovered button's width delta (16px + text)
+   inside the centered flex row so the Dock's right edge stays mathematically anchored. */
+.am-dock-cw-slot {
+  box-sizing: border-box;
+  display: inline-block;
+  flex-shrink: 0;
+  inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: inline-size 460ms var(--ease-fade);
+}
+
+.am-dock-cw-text {
+  display: inline-block;
+  padding-left: 1rem;
+  white-space: nowrap;
+}
+
+.am-dock-row:has([data-dock-item="lyrics"]:is(:hover, :focus-visible))
+  .am-dock-cw-slot[data-for="lyrics"],
+.am-dock-row:has([data-dock-item="queue"]:is(:hover, :focus-visible))
+  .am-dock-cw-slot[data-for="queue"],
+.am-dock-row:has([data-dock-item="dynbg"]:is(:hover, :focus-visible))
+  .am-dock-cw-slot[data-for="dynbg"] {
+  inline-size: max-content;
+  transition: inline-size var(--dur-slow) var(--ease-emphasized);
+}
+
 /* Queue long-press reorder: the real row keeps its slot as a quiet placeholder
    while a cloned, body-mounted copy follows the pointer above every panel. */
 .am-queue-drag-placeholder {

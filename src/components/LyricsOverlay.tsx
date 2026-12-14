@@ -310,11 +310,14 @@ export function LyricsOverlay() {
   const handleImmersivePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (!mounted || !dockHoverArmedRef.current) return;
-      const halfWidth =
-        (dockPillRef.current?.offsetWidth ?? 380) / 2 + DOCK_PILL_HOVER_PAD;
-      const inDockArea =
-        Math.abs(event.clientX - window.innerWidth / 2) <= halfWidth &&
-        event.clientY >= window.innerHeight - 62;
+      const pillRect = dockPillRef.current?.getBoundingClientRect();
+      const inDockArea = pillRect
+        ? event.clientX >= pillRect.left - DOCK_PILL_HOVER_PAD &&
+          event.clientX <= pillRect.right + DOCK_PILL_HOVER_PAD &&
+          event.clientY >= window.innerHeight - 62
+        : Math.abs(event.clientX - window.innerWidth / 2) <=
+            190 + DOCK_PILL_HOVER_PAD &&
+          event.clientY >= window.innerHeight - 62;
       dockHoveredRef.current = inDockArea;
       if (inDockArea) {
         revealDock();
@@ -1384,7 +1387,7 @@ export function LyricsOverlay() {
       {/* Bottom Apple Music Immersive Mode Dock (Lyrics / Queue / Pure Cover / Translation) */}
       <div
         aria-hidden={!dockVisible || undefined}
-        className="relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0 transition-[transform,opacity]"
+        className="am-dock-row relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0 transition-[transform,opacity]"
         style={{
           transform: dockVisible
             ? "translate3d(0, 0, 0)"
@@ -1405,39 +1408,48 @@ export function LyricsOverlay() {
         >
           <button
             type="button"
+            data-dock-item="lyrics"
             onClick={() => toggleStageMode("lyrics")}
             title={t("immersive.lyricsViewTitle")}
             aria-label={t("immersive.lyricsView")}
             aria-pressed={stageMode === "lyrics"}
-            className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
+            className={`am-dock-btn h-8 rounded-full inline-flex items-center text-[12.5px] font-semibold cursor-pointer ${
               stageMode === "lyrics"
                 ? "bg-white/24 text-white"
                 : "text-white/62 hover:text-white hover:bg-white/10"
             }`}
           >
-            <AmLyricsIcon filled={stageMode === "lyrics"} className="w-4 h-4" />
-            <span>{t("player.lyrics")}</span>
+            <AmLyricsIcon
+              filled={stageMode === "lyrics"}
+              className="w-4 h-4 shrink-0"
+            />
+            <span className="am-dock-btn-label">
+              <span className="am-dock-btn-text">{t("player.lyrics")}</span>
+            </span>
           </button>
 
           <button
             type="button"
+            data-dock-item="queue"
             onClick={() => toggleStageMode("queue")}
             title={t("immersive.queueViewTitle")}
             aria-label={t("player.queue")}
             aria-pressed={stageMode === "queue"}
-            className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
+            className={`am-dock-btn h-8 rounded-full inline-flex items-center text-[12.5px] font-semibold cursor-pointer ${
               stageMode === "queue"
                 ? "bg-white/24 text-white"
                 : "text-white/62 hover:text-white hover:bg-white/10"
             }`}
           >
-            <AmQueueIcon className="w-4 h-4" />
-            <span>{t("player.queueShort")}</span>
+            <AmQueueIcon className="w-4 h-4 shrink-0" />
+            <span className="am-dock-btn-label">
+              <span className="am-dock-btn-text">{t("player.queueShort")}</span>
+            </span>
           </button>
 
           <div
             aria-hidden="true"
-            className="w-px h-4 bg-white/18 mx-0.5"
+            className="w-px h-4 bg-white/18 mx-0.5 shrink-0"
           />
 
           <DynamicBgTrigger
@@ -1446,7 +1458,7 @@ export function LyricsOverlay() {
             onOpenChange={handleDynamicBgOpenChange}
           />
 
-          <div className="inline-flex items-center gap-1">
+          <div className="inline-flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -1469,9 +1481,13 @@ export function LyricsOverlay() {
               }
               aria-label={t("karaoke.aria")}
               aria-pressed={karaokeEnabled}
-              className={`am-pressable h-8 rounded-full inline-flex items-center justify-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
+              className={`am-pressable h-8 rounded-full inline-flex items-center justify-center gap-1.5 text-[12.5px] font-semibold cursor-pointer shrink-0 ${
                 karaokeEnabled
-                  ? "px-2.5 bg-white/24 text-white"
+                  ? karaokePhase !== "active" &&
+                    karaokePhase !== "idle" &&
+                    karaokePhase !== "error"
+                    ? "px-2.5 bg-white/24 text-white"
+                    : "w-8 bg-white/24 text-white"
                   : "w-8 text-white/55 hover:bg-white/12 hover:text-white/90"
               }`}
             >
@@ -1553,7 +1569,7 @@ export function LyricsOverlay() {
               }
               aria-label={t("lyrics.translation")}
               aria-pressed={showLyricTranslation}
-              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer ${
+              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer shrink-0 ${
                 showLyricTranslation
                   ? "bg-white/24 text-white"
                   : "text-white/55 hover:bg-white/12 hover:text-white/90"
@@ -1577,7 +1593,7 @@ export function LyricsOverlay() {
               }
               aria-label={t("lyrics.romaji")}
               aria-pressed={showLyricRomaji}
-              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer ${
+              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer shrink-0 ${
                 showLyricRomaji
                   ? "bg-white/24 text-white"
                   : "text-white/55 hover:bg-white/12 hover:text-white/90"
@@ -1586,6 +1602,30 @@ export function LyricsOverlay() {
               {t("lyrics.romajiBadge")}
             </button>
           )}
+        </div>
+
+        <div
+          aria-hidden="true"
+          className="inline-flex items-center h-0 overflow-hidden pointer-events-none select-none shrink-0"
+        >
+          <span
+            className="am-dock-cw-slot text-[12.5px] font-semibold"
+            data-for="lyrics"
+          >
+            <span className="am-dock-cw-text">{t("player.lyrics")}</span>
+          </span>
+          <span
+            className="am-dock-cw-slot text-[12.5px] font-semibold"
+            data-for="queue"
+          >
+            <span className="am-dock-cw-text">{t("player.queueShort")}</span>
+          </span>
+          <span
+            className="am-dock-cw-slot text-[12.5px] font-semibold"
+            data-for="dynbg"
+          >
+            <span className="am-dock-cw-text">{t("dynbg.short")}</span>
+          </span>
         </div>
       </div>
     </div>

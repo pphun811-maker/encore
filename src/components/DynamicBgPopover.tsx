@@ -142,6 +142,7 @@ export function DynamicBgTrigger({
       <button
         ref={btnRef}
         type="button"
+        data-dock-item="dynbg"
         onClick={() => setOpen((v) => !v)}
         title={
           dynamicBgBpmSync
@@ -154,14 +155,16 @@ export function DynamicBgTrigger({
         aria-label={t("dynbg.settingsAria")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={`am-pressable h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
+        className={`am-dock-btn h-8 rounded-full inline-flex items-center text-[12.5px] font-semibold cursor-pointer ${
           dynamicBackground || open
             ? "bg-white/24 text-white"
             : "text-white/55 hover:bg-white/12 hover:text-white/90"
         }`}
       >
-        <AmDynamicBgIcon className="w-4 h-4" />
-        <span>{t("dynbg.short")}</span>
+        <AmDynamicBgIcon className="w-4 h-4 shrink-0" />
+        <span className="am-dock-btn-label">
+          <span className="am-dock-btn-text">{t("dynbg.short")}</span>
+        </span>
       </button>
 
       {open &&
