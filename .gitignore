@@ -20,4 +20,5 @@ Thumbs.db
 *.log
 
 .zcode/
+.WorkBuddy/
 .workbuddy/
