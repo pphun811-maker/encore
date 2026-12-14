@@ -7,6 +7,7 @@ import type {
   AppSettings,
   DynamicBgSpeed,
   DynamicBgStyle,
+  ImmersiveDockMode,
   ImmersiveMarginMode,
   KaraokeQuality,
   PlaylistHeroStyle,
@@ -155,6 +156,11 @@ function normalizeImmersiveMarginMode(value: unknown): ImmersiveMarginMode {
   return value === "wide" ? "wide" : "balanced";
 }
 
+function normalizeImmersiveDockMode(value: unknown): ImmersiveDockMode {
+  if (value === "always-text" || value === "icon-only") return value;
+  return "dynamic";
+}
+
 function normalizePlaylistHeroStyle(value: unknown): PlaylistHeroStyle {
   return value === "classic" ? "classic" : "full";
 }
@@ -175,6 +181,7 @@ function normalizeSettings(raw: AppSettings): AppSettings {
     immersiveMarginMode: normalizeImmersiveMarginMode(
       raw.immersiveMarginMode,
     ),
+    immersiveDockMode: normalizeImmersiveDockMode(raw.immersiveDockMode),
     playlistHeroStyle: normalizePlaylistHeroStyle(raw.playlistHeroStyle),
     karaokeQuality: normalizeKaraokeQuality(raw.karaokeQuality),
   };
@@ -207,6 +214,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     dynamicBgSpeed: 2,
     dynamicBgBpmSync: true,
     immersiveMarginMode: "balanced",
+    immersiveDockMode: "dynamic",
     playlistHeroStyle: "full",
     karaokeQuality: "standard",
   },

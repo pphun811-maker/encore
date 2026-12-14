@@ -313,6 +313,12 @@ export const en: Record<MessageKey, string> = {
     "Balanced keeps equal margins around all four edges of the window",
   "settings.marginBalanced": "Balanced",
   "settings.marginWide": "Wide",
+  "settings.immersiveDockMode": "Immersive Dock Mode",
+  "settings.immersiveDockModeDesc":
+    "Choose how labels appear on the bottom bar: always visible, on hover, or icon-only",
+  "settings.dockAlwaysText": "Always Labels",
+  "settings.dockDynamic": "Dynamic",
+  "settings.dockIconOnly": "Icons Only",
   "settings.playlistCover": "Playlist Header",
   "settings.playlistCoverDesc":
     "Full Bleed fills the top of the playlist view; Classic uses a square cover",

@@ -937,8 +937,9 @@ body,
   transform: scale(0.988);
 }
 
-/* Immersive Dock hover-expand buttons: collapsed icon-only circles that expand
-   leftward from a right anchor while the outer capsule grows in lockstep. */
+/* Immersive Dock controls: dynamic mode expands labels leftward from a right
+   anchor while the outer capsule grows in lockstep; always-text and icon-only
+   reuse the same buttons without the hover growth. */
 .am-dock-row {
   interpolate-size: allow-keywords;
 }
@@ -962,7 +963,8 @@ body,
     opacity var(--dur-quick) var(--ease-emphasized);
 }
 
-.am-dock-btn:is(:hover, :focus-visible) {
+.am-dock-row[data-dock-mode="dynamic"]
+  .am-dock-btn:is(:hover, :focus-visible) {
   inline-size: max-content;
   padding-left: 0.75rem;
   padding-right: 0.875rem;
@@ -990,9 +992,21 @@ body,
   transition: opacity 260ms var(--ease-fade);
 }
 
-.am-dock-btn:is(:hover, :focus-visible) .am-dock-btn-label {
+.am-dock-row[data-dock-mode="dynamic"]
+  .am-dock-btn:is(:hover, :focus-visible)
+  .am-dock-btn-label {
   opacity: 1;
   transition: opacity 220ms var(--ease-fade) 40ms;
+}
+
+.am-dock-row[data-dock-mode="always-text"] .am-dock-btn {
+  inline-size: max-content;
+  padding-left: 0.75rem;
+  padding-right: 0.875rem;
+}
+
+.am-dock-row[data-dock-mode="always-text"] .am-dock-btn-label {
+  opacity: 1;
 }
 
 .am-dock-btn-text {
@@ -1019,11 +1033,17 @@ body,
   white-space: nowrap;
 }
 
-.am-dock-row:has([data-dock-item="lyrics"]:is(:hover, :focus-visible))
+.am-dock-row[data-dock-mode="dynamic"]:has(
+    [data-dock-item="lyrics"]:is(:hover, :focus-visible)
+  )
   .am-dock-cw-slot[data-for="lyrics"],
-.am-dock-row:has([data-dock-item="queue"]:is(:hover, :focus-visible))
+.am-dock-row[data-dock-mode="dynamic"]:has(
+    [data-dock-item="queue"]:is(:hover, :focus-visible)
+  )
   .am-dock-cw-slot[data-for="queue"],
-.am-dock-row:has([data-dock-item="dynbg"]:is(:hover, :focus-visible))
+.am-dock-row[data-dock-mode="dynamic"]:has(
+    [data-dock-item="dynbg"]:is(:hover, :focus-visible)
+  )
   .am-dock-cw-slot[data-for="dynbg"] {
   inline-size: max-content;
   transition: inline-size var(--dur-slow) var(--ease-emphasized);

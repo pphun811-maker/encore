@@ -31,6 +31,8 @@ pub struct AppSettings {
     pub dynamic_bg_bpm_sync: bool,
     #[serde(default = "default_immersive_margin_mode")]
     pub immersive_margin_mode: String,
+    #[serde(default = "default_immersive_dock_mode")]
+    pub immersive_dock_mode: String,
     #[serde(default = "default_playlist_hero_style")]
     pub playlist_hero_style: String,
     #[serde(default = "default_karaoke_quality")]
@@ -58,6 +60,9 @@ fn default_dynamic_bg_speed() -> u8 {
 fn default_immersive_margin_mode() -> String {
     "balanced".to_string()
 }
+fn default_immersive_dock_mode() -> String {
+    "dynamic".to_string()
+}
 fn default_playlist_hero_style() -> String {
     "full".to_string()
 }
@@ -79,6 +84,7 @@ impl Default for AppSettings {
             dynamic_bg_speed: default_dynamic_bg_speed(),
             dynamic_bg_bpm_sync: true,
             immersive_margin_mode: default_immersive_margin_mode(),
+            immersive_dock_mode: default_immersive_dock_mode(),
             playlist_hero_style: default_playlist_hero_style(),
             karaoke_quality: default_karaoke_quality(),
         }
@@ -327,6 +333,7 @@ mod tests {
         assert_eq!(parsed.dynamic_bg_speed, 2);
         assert!(parsed.dynamic_bg_bpm_sync);
         assert_eq!(parsed.immersive_margin_mode, "balanced");
+        assert_eq!(parsed.immersive_dock_mode, "dynamic");
         assert_eq!(parsed.playlist_hero_style, "full");
     }
 }

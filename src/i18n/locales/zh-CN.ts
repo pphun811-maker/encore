@@ -304,6 +304,12 @@ export const zhCN = {
     "等距边距让内容区距窗口上、下、左、右的留白保持一致",
   "settings.marginBalanced": "等距边距",
   "settings.marginWide": "宽幅边距",
+  "settings.immersiveDockMode": "沉浸播放页 Dock 模式",
+  "settings.immersiveDockModeDesc":
+    "选择底部控制栏文字显示方式：文字常显、动态收放或纯图标",
+  "settings.dockAlwaysText": "文字常显",
+  "settings.dockDynamic": "动态收放",
+  "settings.dockIconOnly": "纯图标",
   "settings.playlistCover": "歌单封面",
   "settings.playlistCoverDesc":
     "全屏封面铺满歌单页顶部，普通封面使用独立方形封面",

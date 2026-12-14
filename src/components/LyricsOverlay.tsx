@@ -84,6 +84,9 @@ export function LyricsOverlay() {
   const immersiveMarginMode = useUiStore(
     (s) => s.settings.immersiveMarginMode,
   );
+  const immersiveDockMode = useUiStore(
+    (s) => s.settings.immersiveDockMode,
+  );
   const updateSettings = useUiStore((s) => s.updateSettings);
 
   const queue = usePlayerStore((s) => s.queue);
@@ -1400,6 +1403,7 @@ export function LyricsOverlay() {
       {/* Bottom Apple Music Immersive Mode Dock (Lyrics / Queue / Pure Cover / Translation) */}
       <div
         aria-hidden={!dockVisible || undefined}
+        data-dock-mode={immersiveDockMode}
         className="am-dock-row relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0 transition-[transform,opacity]"
         style={{
           transform: dockVisible

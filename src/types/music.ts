@@ -9,6 +9,7 @@ export type PlayMode = "order" | "shuffle" | "loop-one";
 export type DynamicBgStyle = 1 | 2 | 3 | 4 | 5;
 export type DynamicBgSpeed = 1 | 2 | 3;
 export type ImmersiveMarginMode = "balanced" | "wide";
+export type ImmersiveDockMode = "always-text" | "dynamic" | "icon-only";
 export type PlaylistHeroStyle = "full" | "classic";
 export type KaraokeQuality = "standard" | "high";
 
@@ -172,6 +173,7 @@ export interface AppSettings {
   dynamicBgSpeed: DynamicBgSpeed;
   dynamicBgBpmSync: boolean;
   immersiveMarginMode: ImmersiveMarginMode;
+  immersiveDockMode: ImmersiveDockMode;
   playlistHeroStyle: PlaylistHeroStyle;
   karaokeQuality: KaraokeQuality;
 }

@@ -16,6 +16,7 @@ import type {
   CacheStats,
   DynamicBgSpeed,
   DynamicBgStyle,
+  ImmersiveDockMode,
   ImmersiveMarginMode,
   KaraokeQuality,
   ListenStats,
@@ -661,6 +662,68 @@ export function SettingsDialog() {
                       }
                       className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
                         settings.immersiveMarginMode === opt.value
+                          ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div
+                    id="settings-immersive-dock-mode"
+                    className="text-[13.5px] font-medium"
+                  >
+                    {t("settings.immersiveDockMode")}
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {t("settings.immersiveDockModeDesc")}
+                  </div>
+                </div>
+                <div
+                  role="group"
+                  aria-labelledby="settings-immersive-dock-mode"
+                  className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[276px] shrink-0"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {(
+                    [
+                      {
+                        value: "always-text",
+                        label: t("settings.dockAlwaysText"),
+                      },
+                      { value: "dynamic", label: t("settings.dockDynamic") },
+                      {
+                        value: "icon-only",
+                        label: t("settings.dockIconOnly"),
+                      },
+                    ] as Array<{ value: ImmersiveDockMode; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={
+                        settings.immersiveDockMode === opt.value
+                      }
+                      onClick={() =>
+                        void updateSettings({
+                          immersiveDockMode: opt.value,
+                        })
+                      }
+                      className={`py-1 text-[12.5px] font-medium whitespace-nowrap rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                        settings.immersiveDockMode === opt.value
                           ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
