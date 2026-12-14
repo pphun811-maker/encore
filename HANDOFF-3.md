@@ -1,7 +1,7 @@
 # HANDOFF-3
 Phase: 3
 Status: in-progress
-Updated: 2026-12-15 03:28 +08:00
+Updated: 2026-12-15 03:35 +08:00
 Updated-by: OpenAI Codex
 
 ## 项目一句话
@@ -92,6 +92,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - 滚动时降级/关闭 Dock 折射；给 `.lg-body-glass` 加 `will-change`。
 
 ## 本轮完成（Phase 3 起点，最新在前）
+- **合并最新 `moment` 至 `autumnlake` 并修正拖动浮层（2026-12-15）**：本地 `moment` 备份在 `backup/moment-20261215` 后更新到 `origin/moment` `24ffb8b`；将 `autumnlake` 备份到 `backup/autumnlake-20261215`（`f5ad145`），以合并提交 `d620e42` 并入对方的沉浸页待播删除键、专辑行横排、浮层次级修正、去除拖拽提示与三份交接记录。`PlaylistView` 冲突保留本地 `canReorderPlaylist` / `canRemoveFromPlaylist` 拆分并采纳无提示状态位。合并后修复三处细节（`51f58d3`）：`TrackList.liftRow` 浮层 `z-index:30 → 20`，避免与底栏同级压住 Dock；`LyricsOverlay` 将拖动 `onPointerDown` 移到行包装层，使克隆按完整行盒量取；`createGhost` 继承源行 `color-scheme`，修正浅色主题下被挂到 `body` 的沉浸页 `light-dark()` 浮层 tint 解析错误。
 - **沉浸播放页 Dock 三模式（2026-12-15）**：新增可持久化设置 `immersiveDockMode`（默认 `dynamic`，兼容旧 `settings.json`），贯通 `src/types/music.ts`、`src/store/useUiStore.ts`、`src-tauri/src/storage.rs`、`src/components/SettingsDialog.tsx` 与中英文 i18n；在「界面布局」中提供「文字常显 / 动态收放 / 纯图标」三选一。用户已审阅认可，提交 `b4c5443` 已推送 `origin/autumnlake`。
 - **Dock 三态复用既有框架（2026-12-15）**：`LyricsOverlay.tsx` 把模式透传为 `.am-dock-row[data-dock-mode]`；`src/index.css` 基于现有 `.am-dock-btn` / `.am-dock-btn-label` / `.am-dock-cw-slot` 扩展三态，`always-text` 始终展开、`dynamic` 保留悬停/键盘焦点向左展开与右锚点配重、`icon-only` 悬停也不展开；翻译「译」、罗马音「音」、伴奏进度与滑块不属于可展开标签，保持原功能徽标。
 - **红心歌单支持拖动排序（2026-12-15，`autumnlake` 分支，已实机验收并推送 `origin/autumnlake`）**：`src/components/views/PlaylistView.tsx` 将原 `canEditPlaylist` 拆分为 `canReorderPlaylist`（允许本人创建的普通歌单 `specialType === 0` 与红心歌单 `specialType === 5`）与 `canRemoveFromPlaylist`（保持仅限 `specialType === 0`，避免右键移除绕过红心取消喜欢链路导致 `likedIds` 不同步）；同步修正乐观更新时的歌单 ID 守卫，复用现有 `TrackList` 指针拖拽与 `api.ncmPlaylistReorderTracks` 提交流程及失败回滚。
@@ -130,6 +131,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **便携包（一次性）**：`src-tauri/target/portable/Encore-0.1.0-win64-portable.zip`；未改构建脚本，日常仍只跑 `--no-bundle`。
 
 ## 已验证
+- **最新 `moment` 合并、修正与打包（2026-12-15）**：`pnpm exec tsc --noEmit`、`pnpm build`、`cargo test --lib`（17 passed / 6 ignored）、`git diff --check` 与 `pnpm tauri build --no-bundle` 通过；合并提交 `d620e42`、修正提交 `51f58d3` 均在本地 `autumnlake`（未推送），独立产物 `src-tauri/target/release/encore.exe` 8,687,104 字节，SHA256 `568120B8B5B5764D356BD53B43DA9106CA86C98F7F7EFDDB3389F388F3729EBD`；未生成 NSIS/MSI，未建 GitHub Release。
 - **沉浸 Dock 三模式（2026-12-15，Debug WebView2 实机 + Release 构建）**：`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check`、`cargo test --lib`（17 passed / 6 ignored）与 `pnpm tauri build --no-bundle` 通过；Debug 实测三模式宽度/透明度/悬停行为与 `dynamic` 右边缘严格锚定（`707.2px → 707.2px`），设置写入 `settings.json` 并跨页面 reload 保持，中英文选项无溢出，`[LiquidGlass Guard]` 0 告警；用户已审阅认可。Release 独立产物 `src-tauri/target/release/encore.exe` 8,687,104 字节，SHA256 `A45C50B760FA75FE397F3878D7B9597CA023197BBF734609515FA3A8850C5D02`，未生成安装包、未建 GitHub Release。
 - **红心歌单拖动排序构建与实机验收（2026-12-15，`autumnlake`）**：`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check` 与 `pnpm tauri build --no-bundle` 全部通过（独立产物 `src-tauri/target/release/encore.exe` 8,685,568 字节，SHA256 `4BBC2BBCA1FC6F6B39D3FDC0832FCA133540901BBED08208F89E4EBBDA3C56F2`，未生成安装包、未建 GitHub Release）；用户已在 Release 实机验证红心歌单（`specialType === 5`）拖动排序与保存正常。
 - **合并 `moment` 后验证、推送与打包（2026-12-15）**：`pnpm exec tsc --noEmit`、`pnpm build`、`cargo check`、`cargo test --lib`（17 passed / 6 ignored）与 `git diff --check` 全部通过；合并提交 `89ec550` 已推送至 `origin/main`，并完成 `pnpm tauri build --no-bundle`，独立产物 `src-tauri/target/release/encore.exe` 为 8,685,568 字节，SHA256 `05780CAC736355252BF0ED115C6BE28EB007C68CA468246E6A4CE2C2573CEEAB`；未生成安装包、未建 GitHub Release。
@@ -147,7 +149,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **听歌上报**：真实账号今日时长增长、最近播放新增两条 `osx` 记录，确认 weblog 被网易云接受。
 
 ## 未验证 / 待确认
-- **合并后实机验收**：合并后的 `main` 尚未在真实 WebView2 / Release exe 中联调验收（重点确认：性能模式浅/深色、侧栏形变、抽屉调高 + 待播列表 4px 拖动 + 纯日志历史、沉浸页 Dock 悬停展开 + 伴奏控制 + 歌词自动归位、歌单指针拖拽 + 右键删歌、中英文切换后全部文案）。
+- **本次合并后实机验收**：`autumnlake` 已合并 `origin/moment` 并打包，但尚未在真实 WebView2 / Release exe 中联调验收（重点确认：性能模式浅/深色、侧栏形变、抽屉调高 + 待播列表 4px 拖动 + 纯日志历史、沉浸页 Dock 悬停展开 + 伴奏控制 + 歌词自动归位 + X 删待播、专辑行横排、歌单浮层位于 Dock 下方、浅色主题下沉浸页拖动浮层配色、歌单指针拖拽 + 右键删歌、中英文切换后全部文案）。
 - **本轮新功能未实机验收**：两个待播列表的拖动排序（鼠标/笔 4px 即时激活、触屏 320ms 长按、长列表动画、自动滚动、Escape/失焦、减弱动态效果）与歌单右键删歌的真实网易云账号回包和失败回滚均未在 Release/WebView2 实跑；`op=del` 服务端响应待确认。
 - **伴奏模式实机听感与交互验收**：尚未在真实 Release 窗口中实测真实流行歌曲的分离听感（含 MP3/AAC 编码头延迟与歌词逐字对齐）、拖动进度/点击歌词/单曲循环/切歌衔接、以及无 DX12 显卡环境下的 CPU 回退耗时。
 - **高斯模式（含边缘加强）未在真实 WebView2 / Release exe 验收**：滚动性能未做 `Tracing.start` + 真实 `mouseWheel` A/B；右键菜单 / Toast / ConfirmPrompt / 登录与收藏弹窗未逐个打开；沉浸页未实机确认。
@@ -176,7 +178,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **测量方法坑**：同配置不同时间结果会漂移，必须把对照版本在同一页面交替测量；165Hz 下每帧预算约 6.06ms（不是 16.67ms）；按 trace 的 `thread_name` 识别 `CrRendererMain` / `Compositor` / `CrGpuMain`，不要按任务数量猜；热更新会换 filter id，脚本要从当前 `backdrop-filter` 里读；实验脚本收尾必须把原始 `backdrop-filter` 写回，否则玻璃静默失效、看起来像「变流畅了」。
 
 ## 下一步
-1. **合并后实机联调**：对已打包并推送的合并版本实机验收合并后的全部交互（性能模式、侧栏/抽屉、待播拖动、伴奏模式、歌单指针拖拽与删歌、中英文切换）。
+1. **合并后实机联调**：对已打包但尚未推送的 `autumnlake` 合并版本实机验收合并后的全部交互（性能模式、侧栏/抽屉、待播拖动、伴奏模式、歌单指针拖拽与删歌、中英文切换）；确认无误后再推送。
 2. **高斯模式实机收尾**：用 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` 起 Release，在千首歌单上对开/关交替做 `Tracing.start` + 真实 `mouseWheel`，确认无回归；逐个打开右键菜单 / Toast / ConfirmPrompt / 登录 / 收藏弹窗。
 3. **补齐加固三项验证**：滚动性能与加固前（`0cc854a`）同页交替 A/B、跨屏 DPI、系统「减弱动态效果」。
 4. **滚动性能剩余空间**：镜面高光是最贵一步（单独去掉可省约 122ms，但外观必须保留）；折射强度本身无优化空间；2408 首超大歌单需实机重测列表残留成本。
