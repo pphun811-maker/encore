@@ -168,18 +168,18 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     });
   }, [detail?.tracks, query]);
 
-  const canEditPlaylist =
-    detail !== null &&
-    user !== null &&
-    detail.creatorId === user.userId &&
-    detail.specialType === 0;
+  const isOwnPlaylist =
+    detail !== null && user !== null && detail.creatorId === user.userId;
+  const canReorderPlaylist =
+    isOwnPlaylist && (detail.specialType === 0 || detail.specialType === 5);
+  const canRemoveFromPlaylist = isOwnPlaylist && detail.specialType === 0;
   const playlistSaving = savingAction !== null;
 
   const handleReorder = useCallback(
     async (from: number, to: number) => {
       if (
         !detail ||
-        !canEditPlaylist ||
+        !canReorderPlaylist ||
         savingAction !== null ||
         hasQuery ||
         from === to
@@ -193,7 +193,9 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       nextTracks.splice(to, 0, moved);
 
       setDetail((current) =>
-        current ? { ...current, tracks: nextTracks } : current,
+        current && current.id === detail.id
+          ? { ...current, tracks: nextTracks }
+          : current,
       );
       setSavingAction("reorder");
       try {
@@ -212,12 +214,12 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         setSavingAction(null);
       }
     },
-    [canEditPlaylist, detail, hasQuery, savingAction, showToast],
+    [canReorderPlaylist, detail, hasQuery, savingAction, showToast],
   );
 
   const handleRemoveTrack = useCallback(
     async (track: PlaylistDetail["tracks"][number]) => {
-      if (!detail || !canEditPlaylist || savingAction !== null) return;
+      if (!detail || !canRemoveFromPlaylist || savingAction !== null) return;
       const removedIndex = detail.tracks.indexOf(track);
       if (removedIndex < 0) return;
 
@@ -254,7 +256,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         setSavingAction(null);
       }
     },
-    [canEditPlaylist, detail, savingAction, showToast],
+    [canRemoveFromPlaylist, detail, savingAction, showToast],
   );
 
   if (loading) {
@@ -501,7 +503,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                   ? t("playlist.savingOrder")
                   : savingAction === "remove"
                     ? t("playlist.removingTrack")
-                    : canEditPlaylist
+                    : canReorderPlaylist
                       ? t("playlist.dragToReorder")
                       : t("playlist.orderedByPlaylist")}
             </span>
@@ -519,11 +521,11 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             tracks={filteredTracks}
             sourcePlaylistId={detail.id}
             reorderable={
-              canEditPlaylist && !hasQuery && !playlistSaving && !loading
+              canReorderPlaylist && !hasQuery && !playlistSaving && !loading
             }
             onReorder={handleReorder}
             onRemoveFromPlaylist={
-              canEditPlaylist && !playlistSaving
+              canRemoveFromPlaylist && !playlistSaving
                 ? handleRemoveTrack
                 : undefined
             }

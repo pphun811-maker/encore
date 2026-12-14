@@ -1,8 +1,8 @@
 # HANDOFF-3
 Phase: 3
 Status: in-progress
-Updated: 2026-12-15 01:05 +08:00
-Updated-by: Codex
+Updated: 2026-12-15 01:18 +08:00
+Updated-by: Antigravity / Gemini 4 Neon
 
 ## 项目一句话
 **Encore**（原 Music Lite）是面向 Windows 个人日常使用的轻量桌面音乐播放器：Tauri 2 + React 19 + TypeScript + Tailwind 4 + Rust，支持本地无损音乐库与网易云在线播放，视觉走 Apple Music 液态玻璃风格，并要求低资源占用（待机 GPU/CPU 归零、千首歌单滚动不掉帧）。
@@ -92,6 +92,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - 滚动时降级/关闭 Dock 折射；给 `.lg-body-glass` 加 `will-change`。
 
 ## 本轮完成（Phase 3 起点，最新在前）
+- **红心歌单支持拖动排序（2026-12-15，`autumnlake` 分支，暂未推送）**：`src/components/views/PlaylistView.tsx` 将原 `canEditPlaylist` 拆分为 `canReorderPlaylist`（允许本人创建的普通歌单 `specialType === 0` 与红心歌单 `specialType === 5`）与 `canRemoveFromPlaylist`（保持仅限 `specialType === 0`，避免右键移除绕过红心取消喜欢链路导致 `likedIds` 不同步）；同步修正乐观更新时的歌单 ID 守卫，复用现有 `TrackList` 指针拖拽与 `api.ncmPlaylistReorderTracks` 提交流程及失败回滚。
 - **安全合并本地 `moment`（`714be3e` / `a03c7fc`）至 `main`（2026-12-15，提交 `89ec550`，已推送 `origin/main`）**：先建立只读备份分支 `backup/main-20261215`（`f590bce`）与 `backup/moment-20261215`（`714be3e`），再执行 `git merge --no-ff moment` 合入协作者 `a03c7fc` 全部 UI/DWM/性能模式/动效改动与今日 `main` 的 4 个功能提交（AI 伴奏、歌单删歌、待播列表 4px 即时拖动、i18n、沉浸页 Dock 动画）。逐一解决 11 个冲突文件并复核 10 个自动合并文件；中文文案统一采用 `a03c7fc` 新版定稿（`性能模式`、`降低UI透明度`、`待播列表`、`喜欢`、`艺人：`/`专辑：`、`下一首`、`剩 N 首`）并同步更新 `src/i18n/locales/{zh-CN,en}.ts`（新增 `queue.clearQueue`、`queue.resizeAria`、`queue.resizeTitle`、`menu.playNextShort`），确保 `src/components` 无残留硬编码中文。
 - **待播列表拖动触发提速（2026-12-15）**：`useLongPressReorder` 删除鼠标/笔的 320ms 长按等待，改为按下后 `pointermove` 累计移动达到 4px 即激活拖动，并在同一事件内立即定位 ghost、更新换位目标；原先 7px 移动取消逻辑仅保留给触屏，配合 320ms 长按避免抢占列表竖向滚动。小于 4px 的普通点击仍走原 `onClick`，激活拖动后继续抑制误点击。同步将中英文提示改为「按住拖动排序」/「Press & drag to reorder」，并更新 CSS 注释。
 - **沉浸播放页 Dock 按钮悬停向左展开交互（2026-12-14）**：在 `src/index.css` 新增 `.am-dock-row` / `.am-dock-btn` / `.am-dock-cw-slot` 样式，采用 `interpolate-size: allow-keywords` + `inline-size: 2rem → max-content`（展开 `--dur-slow` 320ms / `--ease-emphasized`，收回放缓至 460ms / `--ease-fade`）与文字不换行裁切渐显（展开 220ms 延迟 40ms、收回 260ms），并在居中容器右侧放置零高度 `:has()` 镜像配重块（展开/收回曲线与按钮 1:1 同步），使外框同步变宽/收窄的同时保持 Dock 右侧锚点严格不动、按钮以右侧为锚点向左平滑伸展并向右收拢，避免快速划过或相邻切换抖动。同步改造 `LyricsOverlay.tsx`（「歌词」「待播」按钮、伴奏激活无进度时恢复 `w-8` 正圆，以及 `handleImmersivePointerMove` 改为读取 `dockPillRef.getBoundingClientRect()` 覆盖向左伸展后的左侧热区）与 `DynamicBgPopover.tsx`（「动态」按钮），保留原有图标、文案与点击逻辑；`prefers-reduced-motion` 自动沿用全局降级。
@@ -124,6 +125,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **便携包（一次性）**：`src-tauri/target/portable/Encore-0.1.0-win64-portable.zip`；未改构建脚本，日常仍只跑 `--no-bundle`。
 
 ## 已验证
+- **红心歌单拖动排序（2026-12-15，`autumnlake`）**：`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check` 全部通过；未实机调用真实网易云账号验证红心歌单排序回包。
 - **合并 `moment` 后验证、推送与打包（2026-12-15）**：`pnpm exec tsc --noEmit`、`pnpm build`、`cargo check`、`cargo test --lib`（17 passed / 6 ignored）与 `git diff --check` 全部通过；合并提交 `89ec550` 已推送至 `origin/main`，并完成 `pnpm tauri build --no-bundle`，独立产物 `src-tauri/target/release/encore.exe` 为 8,685,568 字节，SHA256 `05780CAC736355252BF0ED115C6BE28EB007C68CA468246E6A4CE2C2573CEEAB`；未生成安装包、未建 GitHub Release。
 - **待播拖动提速构建（2026-12-15）**：`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check`、`pnpm tauri build --no-bundle` 通过；产物 `src-tauri/target/release/encore.exe` 8,679,424 字节，SHA256 `4963BD175389E0F400EE25ABEA6C1950DA37FDDF72BE8334EFF7E2D0C607AD44`；未生成安装包、未建 GitHub Release。
 - **最新构建与实机审阅（2026-12-14）**：Debug 版实机审阅沉浸页 Dock 悬停展开与收回节奏通过；`pnpm exec tsc --noEmit`、`pnpm build`、`git diff --check`、`pnpm tauri build --no-bundle` 通过，产物 `src-tauri/target/release/encore.exe` 8,679,424 字节，SHA256 `8B868F6F4AB59D15F06C69F23E7546E516675C089D9E31166471E936695F709E`；未生成安装包、未建 GitHub Release。
@@ -139,6 +141,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **听歌上报**：真实账号今日时长增长、最近播放新增两条 `osx` 记录，确认 weblog 被网易云接受。
 
 ## 未验证 / 待确认
+- **红心歌单拖动排序实机回包**：网易云后端对 `specialType === 5` 红心歌单调用 `/api/playlist/manipulate/tracks`（`op=update`）的实际响应与持久化效果待真实账号实机验证（接口失败时前端会自动回滚顺序并 Toast 提示）。
 - **合并后实机验收**：合并后的 `main` 尚未在真实 WebView2 / Release exe 中联调验收（重点确认：性能模式浅/深色、侧栏形变、抽屉调高 + 待播列表 4px 拖动 + 纯日志历史、沉浸页 Dock 悬停展开 + 伴奏控制 + 歌词自动归位、歌单指针拖拽 + 右键删歌、中英文切换后全部文案）。
 - **本轮新功能未实机验收**：两个待播列表的拖动排序（鼠标/笔 4px 即时激活、触屏 320ms 长按、长列表动画、自动滚动、Escape/失焦、减弱动态效果）与歌单右键删歌的真实网易云账号回包和失败回滚均未在 Release/WebView2 实跑；`op=del` 服务端响应待确认。
 - **伴奏模式实机听感与交互验收**：尚未在真实 Release 窗口中实测真实流行歌曲的分离听感（含 MP3/AAC 编码头延迟与歌词逐字对齐）、拖动进度/点击歌词/单曲循环/切歌衔接、以及无 DX12 显卡环境下的 CPU 回退耗时。
