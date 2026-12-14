@@ -682,10 +682,14 @@ export function computeSixBandFlux(
 export class LiveAudioTempoMonitor {
   private readonly estimator = new BpmEstimator();
   private lastTrackId: number | null = null;
+  private nativeFluxPeak = 0.04;
+  private nativeEnergyPeak = 0.08;
 
   reset(trackId?: number): void {
     const cached = trackId !== undefined ? trackBpmCache.get(trackId) : undefined;
     this.estimator.reset(cached);
+    this.nativeFluxPeak = 0.04;
+    this.nativeEnergyPeak = 0.08;
     if (trackId !== undefined) {
       this.lastTrackId = trackId;
     }
@@ -693,10 +697,70 @@ export class LiveAudioTempoMonitor {
 
   /** Inject an authoritative BPM from Rust offline analysis (locks instantaneously) */
   setKnownBpm(trackId: number, bpm: number): TempoTelemetry {
+    if (this.lastTrackId !== trackId) {
+      this.nativeFluxPeak = 0.04;
+      this.nativeEnergyPeak = 0.08;
+    }
     rememberTrackBpm(trackId, Math.round(bpm));
     this.lastTrackId = trackId;
     this.estimator.setAuthoritativeBpm(bpm);
     return this.estimator.getTelemetry();
+  }
+
+  /**
+   * Consume a native engine spectrum frame without touching Web Audio.
+   * Native energy is already normalized low-band RMS, while flux keeps the
+   * raw scale emitted by `DspMeter`, so both peaks adapt independently.
+   */
+  pushNativeSpectrum(
+    trackId: number,
+    energy: number,
+    flux: number,
+    nowMs = performance.now(),
+  ): TempoTelemetry {
+    if (this.lastTrackId !== trackId) {
+      this.lastTrackId = trackId;
+      this.estimator.reset(trackBpmCache.get(trackId));
+      this.nativeFluxPeak = 0.04;
+      this.nativeEnergyPeak = 0.08;
+    }
+
+    const safeEnergy = Number.isFinite(energy) ? Math.max(0, energy) : 0;
+    const safeFlux = Number.isFinite(flux) ? Math.max(0, flux) : 0;
+    if (safeEnergy < 1e-4 && safeFlux < 1e-5) {
+      return this.estimator.idle(nowMs);
+    }
+
+    this.nativeFluxPeak = Math.max(safeFlux, this.nativeFluxPeak * 0.996, 1e-5);
+    this.nativeEnergyPeak = Math.max(
+      safeEnergy,
+      this.nativeEnergyPeak * 0.996,
+      1e-4,
+    );
+
+    const normFlux = clamp(safeFlux / this.nativeFluxPeak, 0, 2.0);
+    const normEnergy = clamp(
+      (safeEnergy / this.nativeEnergyPeak) * 0.72 + normFlux * 0.28,
+      0,
+      1,
+    );
+
+    const telemetry = this.estimator.push(nowMs, normFlux, normEnergy);
+    if (telemetry.bpm !== null) {
+      rememberTrackBpm(trackId, telemetry.bpm);
+    }
+    return telemetry;
+  }
+
+  /** Decay energy while preserving any BPM already locked for the track. */
+  idle(trackId: number, nowMs = performance.now()): TempoTelemetry {
+    if (this.lastTrackId !== trackId) {
+      this.lastTrackId = trackId;
+      this.estimator.reset(trackBpmCache.get(trackId));
+      this.nativeFluxPeak = 0.04;
+      this.nativeEnergyPeak = 0.08;
+    }
+    return this.estimator.idle(nowMs);
   }
 
   sample(

@@ -972,6 +972,7 @@ dependencies = [
  "tracing-subscriber",
  "walkdir 3.1.0",
  "windows",
+ "windows-core",
  "zip",
 ]
 
@@ -3860,6 +3861,7 @@ dependencies = [
  "lazy_static",
  "log",
  "num-complex",
+ "rustfft",
  "smallvec",
 ]
 

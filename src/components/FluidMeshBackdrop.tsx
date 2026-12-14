@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   BackgroundRender,
   IsolationRenderer,
@@ -18,7 +19,7 @@ import {
 } from "../lib/customBgRenderers";
 import { buildProxiedCoverUrl, resizeCover } from "../lib/format";
 import { reducedMotion } from "../lib/liquid-glass.js";
-import { api, isTauriRuntime } from "../lib/tauri";
+import { api, isTauriRuntime, type AudioSpectrumEvent } from "../lib/tauri";
 import { usePlayerStore } from "../store/usePlayerStore";
 import type { AudioLevel, DynamicBgSpeed, DynamicBgStyle } from "../types/music";
 
@@ -164,6 +165,9 @@ export function FluidMeshBackdrop({
 
   const [webglReady, setWebglReady] = useState(true);
   const [albumReady, setAlbumReady] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(
+    () => reducedMotion.matches,
+  );
 
   const styleConfig = STYLE_CONFIG[style] ?? STYLE_CONFIG[1];
   const speedMult = SPEED_MULTIPLIER[speed] ?? 1.0;
@@ -174,7 +178,7 @@ export function FluidMeshBackdrop({
     dynamicBackground &&
     isPlaying &&
     windowFocused &&
-    !reducedMotion.matches;
+    !prefersReducedMotion;
   const isStatic = !shouldFlow;
   // When BPM sync is enabled: default smoothly to Speed 1 while detecting, then let BPM
   // take full control once detected. When off, manual Speed 1/2/3 drives constant speed.
@@ -208,6 +212,17 @@ export function FluidMeshBackdrop({
     return () => {
       isUnmountingRef.current = true;
     };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setPrefersReducedMotion(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
   }, []);
 
   const clearStaticSettleTimer = () => {
@@ -482,6 +497,93 @@ export function FluidMeshBackdrop({
 
   // Real-time BPM & rhythm modulation loop (only active when playing, visible, focused, and bpmSync=true)
   useEffect(() => {
+    if (isTauriRuntime()) {
+      if (!shouldFlow || !bpmSync) {
+        const bg = bgRef.current;
+        if (bg) {
+          bg.setLowFreqVolume(0);
+          bg.setFlowSpeed(baseTargetFlowSpeed);
+        }
+        if (!bpmSync && lastReportedBpmRef.current !== null) {
+          lastReportedBpmRef.current = null;
+          onBpmChangeRef.current?.(null);
+        }
+        void api.audioSetVisualizerActive(false).catch(() => {});
+        return;
+      }
+
+      if (!tempoMonitorRef.current) {
+        tempoMonitorRef.current = new LiveAudioTempoMonitor();
+      }
+      const monitor = tempoMonitorRef.current;
+
+      // Immediately apply cached/known BPM speed or Speed-1 fallback on frame 0
+      const initialCached = getCachedTrackBpm(trackId);
+      if (initialCached !== null) {
+        const initTelemetry = monitor.setKnownBpm(trackId, initialCached);
+        if (lastReportedBpmRef.current !== initTelemetry.bpm) {
+          lastReportedBpmRef.current = initTelemetry.bpm;
+          onBpmChangeRef.current?.(initTelemetry.bpm);
+        }
+        bgRef.current?.setFlowSpeed(
+          styleConfig.baseFlowSpeed * initTelemetry.speedMultiplier,
+        );
+      } else {
+        bgRef.current?.setFlowSpeed(undetectedFallbackSpeed);
+      }
+
+      let disposed = false;
+      let unlisten: (() => void) | null = null;
+      let lastApplyMs = 0;
+
+      void api.audioSetVisualizerActive(true).catch(() => {});
+      void listen<AudioSpectrumEvent>("audio:spectrum", (event) => {
+        if (disposed) return;
+
+        const now = performance.now();
+        const telemetry = monitor.pushNativeSpectrum(
+          trackId,
+          event.payload.energy,
+          event.payload.flux,
+          now,
+        );
+        if (now - lastApplyMs < TEMPO_APPLY_INTERVAL_MS) return;
+        lastApplyMs = now;
+
+        const bg = bgRef.current;
+        if (!bg) return;
+
+        const dynamicSpeed =
+          telemetry.bpm !== null
+            ? styleConfig.baseFlowSpeed * telemetry.speedMultiplier
+            : undetectedFallbackSpeed;
+        bg.setFlowSpeed(dynamicSpeed);
+        bg.setLowFreqVolume(
+          styleConfig.supportsLowFreq ? telemetry.energy : 0,
+        );
+
+        if (telemetry.bpm !== lastReportedBpmRef.current) {
+          lastReportedBpmRef.current = telemetry.bpm;
+          onBpmChangeRef.current?.(telemetry.bpm);
+        }
+      })
+        .then((stop) => {
+          if (disposed) {
+            stop();
+            return;
+          }
+          unlisten = stop;
+        })
+        .catch(() => {});
+
+      return () => {
+        disposed = true;
+        unlisten?.();
+        unlisten = null;
+        void api.audioSetVisualizerActive(false).catch(() => {});
+      };
+    }
+
     if (!shouldFlow || !bpmSync) {
       const bg = bgRef.current;
       if (bg) {

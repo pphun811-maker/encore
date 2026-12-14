@@ -1,8 +1,10 @@
+pub mod audio_engine;
 pub mod audio_proxy;
 pub mod bpm;
 pub mod karaoke;
 pub mod local;
 pub mod ncm;
+pub mod smtc;
 pub mod state;
 pub mod storage;
 #[cfg(windows)]
@@ -17,7 +19,9 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::RwLock;
 
-use crate::audio_proxy::cache::{AudioCache, CacheStats};
+use crate::audio_engine::types::TrackSpec;
+use crate::audio_engine::{AudioEngine, TauriEventSink};
+use crate::audio_proxy::cache::{new_in_flight_downloads, AudioCache, CacheStats};
 use crate::audio_proxy::start_audio_proxy;
 use crate::karaoke::runtime::KaraokeRuntimeStatus;
 use crate::karaoke::{KaraokeManager, KaraokeStartResult};
@@ -27,6 +31,7 @@ use crate::ncm::models::{
     PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
 };
 use crate::ncm::NcmClient;
+use crate::smtc::{SmtcController, SmtcMetadata};
 use crate::state::AppState;
 use crate::storage::{AppSettings, PersistedPlaybackState, Storage};
 
@@ -209,13 +214,19 @@ fn save_playback_state(
 }
 
 #[tauri::command]
-fn set_taskbar_playing(app: tauri::AppHandle, playing: bool) {
+fn set_taskbar_playing(app: tauri::AppHandle, state: State<'_, AppState>, playing: bool) {
+    state.smtc.set_playing(playing);
     #[cfg(windows)]
     taskbar::set_playing(&app, playing);
     #[cfg(not(windows))]
     {
         let _ = (app, playing);
     }
+}
+
+#[tauri::command]
+fn smtc_set_metadata(state: State<'_, AppState>, meta: Option<SmtcMetadata>) {
+    state.smtc.set_metadata(meta);
 }
 
 #[tauri::command]
@@ -233,6 +244,93 @@ fn get_cache_stats(state: State<'_, AppState>) -> CacheStats {
 #[tauri::command]
 fn clear_audio_cache(state: State<'_, AppState>) -> CacheStats {
     state.cache.clear_all()
+}
+
+#[tauri::command]
+async fn audio_load_track(
+    state: State<'_, AppState>,
+    spec: TrackSpec,
+    start_sec: f64,
+    auto_play: bool,
+) -> Result<(), String> {
+    state
+        .audio_engine
+        .load_track(spec, start_sec, auto_play)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn audio_set_next(state: State<'_, AppState>, spec: Option<TrackSpec>) {
+    state.audio_engine.set_next(spec);
+}
+
+#[tauri::command]
+fn audio_play(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.audio_engine.play().map_err(|e| e.to_string())?;
+    state.smtc.set_playing(true);
+    #[cfg(windows)]
+    taskbar::set_playing(&app, true);
+    #[cfg(not(windows))]
+    let _ = app;
+    Ok(())
+}
+
+#[tauri::command]
+fn audio_pause(app: tauri::AppHandle, state: State<'_, AppState>) {
+    state.audio_engine.pause();
+    state.smtc.set_playing(false);
+    #[cfg(windows)]
+    taskbar::set_playing(&app, false);
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+#[tauri::command]
+fn audio_seek(state: State<'_, AppState>, seconds: f64) -> Result<(), String> {
+    state
+        .audio_engine
+        .seek(seconds)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn audio_set_volume(state: State<'_, AppState>, volume: f32, muted: bool) {
+    state.audio_engine.set_volume(volume, muted);
+}
+
+#[tauri::command]
+fn audio_stop(app: tauri::AppHandle, state: State<'_, AppState>) {
+    state.audio_engine.stop();
+    state.smtc.set_stopped();
+    #[cfg(windows)]
+    taskbar::set_playing(&app, false);
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+#[tauri::command]
+fn audio_set_karaoke(
+    state: State<'_, AppState>,
+    stem_key: Option<String>,
+    vocal_level: f32,
+) -> Result<(), String> {
+    state
+        .audio_engine
+        .set_karaoke(stem_key, vocal_level)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn audio_set_karaoke_vocal_level(state: State<'_, AppState>, vocal_level: f32) {
+    state.audio_engine.set_karaoke_vocal_level(vocal_level);
+}
+
+#[tauri::command]
+fn audio_set_visualizer_active(state: State<'_, AppState>, active: bool) {
+    state.audio_engine.set_visualizer_active(active);
 }
 
 #[tauri::command]
@@ -625,12 +723,26 @@ pub fn run() {
         .with_max_level(tracing::Level::INFO)
         .try_init();
 
+    // Register AppUserModelID before creating windows / WebView2 / SMTC so Windows 11
+    // displays "Encore" instead of "Unknown App" / "未知应用" in the SMTC flyout.
+    smtc::register_process_app_identity(None);
+
     tauri::Builder::default()
         .setup(|app| {
             let data_dir = app
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("encore"));
+            let _ = std::fs::create_dir_all(&data_dir);
+            let app_icon_path = data_dir.join("app-icon.ico");
+            let icon_bytes = include_bytes!("../icons/icon.ico");
+            let needs_icon_write = std::fs::metadata(&app_icon_path)
+                .map(|m| m.len() != icon_bytes.len() as u64)
+                .unwrap_or(true);
+            if needs_icon_write {
+                let _ = std::fs::write(&app_icon_path, icon_bytes);
+            }
+            smtc::update_app_identity_icon(&app_icon_path);
             let storage = Arc::new(Storage::new(data_dir));
             let cookies = storage.load_cookies();
             let settings = storage.load_settings();
@@ -650,20 +762,45 @@ pub fn run() {
                 ncm.clone(),
             ));
 
+            let in_flight = new_in_flight_downloads();
             let proxy_port = tauri::async_runtime::block_on(start_audio_proxy(
                 ncm.clone(),
                 cache.clone(),
                 local_library.clone(),
+                in_flight.clone(),
             ))
             .expect("failed to start local audio proxy");
+
+            let rt_handle = tauri::async_runtime::handle().inner().clone();
+            let audio_engine = Arc::new(
+                AudioEngine::new(
+                    ncm.clone(),
+                    cache.clone(),
+                    local_library.clone(),
+                    in_flight.clone(),
+                    rt_handle.clone(),
+                    Arc::new(TauriEventSink::new(app.handle().clone())),
+                )
+                .expect("failed to start native audio engine"),
+            );
+
+            let smtc = Arc::new(SmtcController::new(
+                app.handle(),
+                local_library.clone(),
+                ncm.clone(),
+                rt_handle.clone(),
+            ));
 
             let bpm_cache = storage.load_bpm_cache();
 
             app.manage(AppState {
                 ncm,
                 cache,
+                in_flight,
                 local_library,
                 karaoke,
+                audio_engine,
+                smtc,
                 proxy_port,
                 storage,
                 settings: RwLock::new(settings),
@@ -734,6 +871,16 @@ pub fn run() {
             save_playback_state,
             get_cache_stats,
             clear_audio_cache,
+            audio_load_track,
+            audio_set_next,
+            audio_play,
+            audio_pause,
+            audio_seek,
+            audio_set_volume,
+            audio_stop,
+            audio_set_karaoke,
+            audio_set_karaoke_vocal_level,
+            audio_set_visualizer_active,
             karaoke_status,
             karaoke_start,
             karaoke_cancel,
@@ -770,6 +917,7 @@ pub fn run() {
             ncm_report_play,
             ncm_listen_stats,
             set_taskbar_playing,
+            smtc_set_metadata,
             set_locale,
         ])
         .run(tauri::generate_context!())

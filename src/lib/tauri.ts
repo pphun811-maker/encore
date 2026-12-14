@@ -3,6 +3,7 @@ import type {
   AlbumDetail,
   AppSettings,
   ArtistDetail,
+  AudioLevel,
   CacheStats,
   KaraokeRuntimeStatus,
   KaraokeStartResult,
@@ -21,6 +22,54 @@ import type {
   UserProfile,
 } from "../types/music";
 
+export interface AudioTrackSpec {
+  trackId: number;
+  trackNonce: number;
+  isLocal: boolean;
+  audioLevel: AudioLevel;
+  durationMs: number;
+}
+
+export interface SmtcMetadataPayload {
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string;
+  isLocal: boolean;
+  durationMs: number;
+}
+
+export interface AudioClockEvent {
+  trackNonce: number;
+  positionSec: number;
+  durationSec: number;
+  isPlaying: boolean;
+}
+
+export interface AudioTrackTransitionEvent {
+  fromTrackNonce: number;
+  toTrackNonce: number;
+  reason: "gapless" | "ended";
+  durationSec: number;
+}
+
+export interface AudioStateEvent {
+  trackNonce: number;
+  buffering: boolean;
+  error?: string;
+}
+
+export interface AudioSpectrumEvent {
+  energy: number;
+  flux: number;
+}
+
+export interface SmtcControlEvent {
+  action: "play" | "pause" | "toggle" | "next" | "prev" | "seek";
+  positionSec?: number;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -38,6 +87,28 @@ export const api = {
   setLocale: (locale: string) => invoke<void>("set_locale", { locale }),
   getCacheStats: () => invoke<CacheStats>("get_cache_stats"),
   clearAudioCache: () => invoke<CacheStats>("clear_audio_cache"),
+  audioLoadTrack: (
+    spec: AudioTrackSpec,
+    startSec: number,
+    autoPlay: boolean,
+  ) => invoke<void>("audio_load_track", { spec, startSec, autoPlay }),
+  audioSetNext: (spec: AudioTrackSpec | null) =>
+    invoke<void>("audio_set_next", { spec }),
+  audioPlay: () => invoke<void>("audio_play"),
+  audioPause: () => invoke<void>("audio_pause"),
+  audioSeek: (seconds: number) =>
+    invoke<void>("audio_seek", { seconds }),
+  audioSetVolume: (volume: number, muted: boolean) =>
+    invoke<void>("audio_set_volume", { volume, muted }),
+  audioStop: () => invoke<void>("audio_stop"),
+  audioSetKaraoke: (stemKey: string | null, vocalLevel: number) =>
+    invoke<void>("audio_set_karaoke", { stemKey, vocalLevel }),
+  audioSetKaraokeVocalLevel: (vocalLevel: number) =>
+    invoke<void>("audio_set_karaoke_vocal_level", { vocalLevel }),
+  audioSetVisualizerActive: (active: boolean) =>
+    invoke<void>("audio_set_visualizer_active", { active }),
+  smtcSetMetadata: (meta: SmtcMetadataPayload | null) =>
+    invoke<void>("smtc_set_metadata", { meta }),
   karaokeStatus: (quality?: string) =>
     invoke<KaraokeRuntimeStatus>("karaoke_status", {
       quality: quality ?? null,

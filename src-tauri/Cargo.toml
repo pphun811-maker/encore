@@ -35,7 +35,10 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 lofty = "0.26"
-symphonia = { version = "0.6", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+symphonia = { version = "0.6", default-features = false, features = [
+    "aac", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav",
+    "opt-simd",
+] }
 hound = "3.5"
 walkdir = "3"
 encoding_rs = "0.8"
@@ -46,6 +49,7 @@ sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -54,6 +58,18 @@ windows = { version = "0.62", features = [
     "Win32_UI_Controls",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_Media_Audio",
+    "Win32_Media_Multimedia",
+    "Win32_Security",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Foundation",
+    "Media",
+    "Media_Control",
+    "Storage_Streams",
+    "Win32_System_WinRT",
 ] }
 
 [profile.release]

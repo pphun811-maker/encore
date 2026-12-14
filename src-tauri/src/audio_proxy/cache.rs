@@ -1,9 +1,19 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
+
+/// Shared in-flight download registry keyed by `(song_id, level)` so `audio_proxy` and
+/// `audio_engine` never collide when committing cached audio files on Windows.
+pub type InFlightDownloads = Arc<tokio::sync::Mutex<HashSet<(u64, String)>>>;
+
+pub fn new_in_flight_downloads() -> InFlightDownloads {
+    Arc::new(tokio::sync::Mutex::new(HashSet::new()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,6 +95,12 @@ impl AudioCache {
     pub fn temp_path(&self, song_id: u64, level: &str) -> PathBuf {
         let clean_level = sanitize_level(level);
         self.dir.join(format!(".tmp_{song_id}_{clean_level}"))
+    }
+
+    pub fn temp_path_with_nonce(&self, song_id: u64, level: &str, nonce: u64) -> PathBuf {
+        let clean_level = sanitize_level(level);
+        self.dir
+            .join(format!(".tmp_{song_id}_{clean_level}_{nonce}"))
     }
 
     pub fn karaoke_stem_path(&self, stem_key: &str, stem: &str) -> PathBuf {

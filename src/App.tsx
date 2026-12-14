@@ -385,8 +385,10 @@ export function App() {
             }
       }
     >
-      {/* Hidden native audio element backed by Rust HTTP Range proxy + LRU cache */}
-      <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />
+      {/* Fallback HTML audio element for non-Tauri browser preview only; Tauri uses native Rust WASAPI + SMTC */}
+      {!isTauriRuntime() && (
+        <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />
+      )}
 
       {/* Main app shell: hidden from compositor once opaque LyricsOverlay fully covers it */}
       <div
