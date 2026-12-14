@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { useI18n } from "../i18n";
 import { useUiStore } from "../store/useUiStore";
 import type { ArtistBrief } from "../types/music";
 
@@ -13,8 +14,9 @@ export function ArtistLinks({
   className = "",
   linkClassName = "hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer",
 }: ArtistLinksProps) {
+  const { t } = useI18n();
   if (!artists || artists.length === 0) {
-    return <span className={className}>未知艺人</span>;
+    return <span className={className}>{t("common.unknownArtist")}</span>;
   }
 
   return (

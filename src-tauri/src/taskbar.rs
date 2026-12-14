@@ -29,8 +29,8 @@ struct TaskbarState {
     hwnd: HWND,
     play_icon: HICON,
     pause_icon: HICON,
-    _prev_icon: HICON,
-    _next_icon: HICON,
+    prev_icon: HICON,
+    next_icon: HICON,
     playing: bool,
 }
 
@@ -40,6 +40,7 @@ thread_local! {
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static DESIRED_PLAYING: AtomicBool = AtomicBool::new(false);
+static IS_ENGLISH: AtomicBool = AtomicBool::new(false);
 
 pub fn setup_taskbar(app: &App) {
     let Some(window) = app.get_webview_window("main") else {
@@ -71,8 +72,9 @@ pub fn setup_taskbar(app: &App) {
         let next_icon = load_icon(include_bytes!("../icons/taskbar/next.ico"), "next");
 
         let initial_playing = DESIRED_PLAYING.load(Ordering::Relaxed);
+        let is_en = IS_ENGLISH.load(Ordering::Relaxed);
         let buttons = [
-            make_button(BUTTON_PREV, prev_icon, "上一首"),
+            make_button(BUTTON_PREV, prev_icon, if is_en { "Previous" } else { "上一首" }),
             make_button(
                 BUTTON_PLAY_PAUSE,
                 if initial_playing {
@@ -80,9 +82,15 @@ pub fn setup_taskbar(app: &App) {
                 } else {
                     play_icon
                 },
-                if initial_playing { "暂停" } else { "播放" },
+                if initial_playing {
+                    if is_en { "Pause" } else { "暂停" }
+                } else if is_en {
+                    "Play"
+                } else {
+                    "播放"
+                },
             ),
-            make_button(BUTTON_NEXT, next_icon, "下一首"),
+            make_button(BUTTON_NEXT, next_icon, if is_en { "Next" } else { "下一首" }),
         ];
         if let Err(error) = taskbar.ThumbBarAddButtons(hwnd, &buttons) {
             eprintln!("taskbar: ThumbBarAddButtons failed: {error}");
@@ -96,8 +104,8 @@ pub fn setup_taskbar(app: &App) {
                 hwnd,
                 play_icon,
                 pause_icon,
-                _prev_icon: prev_icon,
-                _next_icon: next_icon,
+                prev_icon,
+                next_icon,
                 playing: initial_playing,
             });
         });
@@ -137,7 +145,58 @@ fn start_sync_timer(app: AppHandle) {
     });
 }
 
+pub fn set_locale(app: &AppHandle, locale: &str) {
+    let is_en = locale.eq_ignore_ascii_case("en")
+        || locale.to_ascii_lowercase().starts_with("en-");
+    IS_ENGLISH.store(is_en, Ordering::Relaxed);
+    let app = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let playing = DESIRED_PLAYING.load(Ordering::Relaxed);
+        TASKBAR.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            let Some(state) = guard.as_mut() else {
+                return;
+            };
+            state.playing = playing;
+            update_all_buttons(state, playing);
+        });
+    });
+}
+
+fn update_all_buttons(state: &TaskbarState, playing: bool) {
+    let is_en = IS_ENGLISH.load(Ordering::Relaxed);
+    let buttons = [
+        make_button(
+            BUTTON_PREV,
+            state.prev_icon,
+            if is_en { "Previous" } else { "上一首" },
+        ),
+        make_button(
+            BUTTON_PLAY_PAUSE,
+            if playing {
+                state.pause_icon
+            } else {
+                state.play_icon
+            },
+            if playing {
+                if is_en { "Pause" } else { "暂停" }
+            } else if is_en {
+                "Play"
+            } else {
+                "播放"
+            },
+        ),
+        make_button(
+            BUTTON_NEXT,
+            state.next_icon,
+            if is_en { "Next" } else { "下一首" },
+        ),
+    ];
+    let _ = unsafe { state.taskbar.ThumbBarUpdateButtons(state.hwnd, &buttons) };
+}
+
 fn update_play_button(state: &TaskbarState, playing: bool) {
+    let is_en = IS_ENGLISH.load(Ordering::Relaxed);
     let button = make_button(
         BUTTON_PLAY_PAUSE,
         if playing {
@@ -145,7 +204,13 @@ fn update_play_button(state: &TaskbarState, playing: bool) {
         } else {
             state.play_icon
         },
-        if playing { "暂停" } else { "播放" },
+        if playing {
+            if is_en { "Pause" } else { "暂停" }
+        } else if is_en {
+            "Play"
+        } else {
+            "播放"
+        },
     );
     let _ = unsafe { state.taskbar.ThumbBarUpdateButtons(state.hwnd, &[button]) };
 }

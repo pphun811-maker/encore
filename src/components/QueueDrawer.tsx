@@ -17,6 +17,7 @@ import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import { useWindowActivity } from "../hooks/useWindowActivity";
+import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
@@ -42,6 +43,7 @@ function DrawerLyrics({
   track: Track | null;
   active: boolean;
 }) {
+  const { t } = useI18n();
   const lyrics = usePlayerStore((s) => s.lyrics);
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -158,14 +160,14 @@ function DrawerLyrics({
             style={{ color: "var(--text-tertiary)" }}
           >
             <Loader2 className="w-4 h-4 animate-spin" />
-            正在加载歌词…
+            {t("lyrics.loading")}
           </div>
         ) : displayLyrics.length === 0 ? (
           <div
             className="h-full px-6 flex items-center justify-center text-center text-[13.5px] leading-relaxed"
             style={{ color: "var(--text-tertiary)" }}
           >
-            纯音乐，或暂未收录同步歌词
+            {t("lyrics.instrumental")}
           </div>
         ) : (
           <LyricPlayer
@@ -196,7 +198,7 @@ function DrawerLyrics({
           <LyricAutoHideScrollbar
             lyricPlayerRef={lyricPlayerRef}
             className="right-0 top-6 bottom-6 z-20"
-            ariaLabel="抽屉歌词滚动条"
+            ariaLabel={t("lyrics.drawerScrollbar")}
           />
         )}
       </div>
@@ -209,7 +211,7 @@ function DrawerLyrics({
           className="text-[11.5px]"
           style={{ color: "var(--text-tertiary)" }}
         >
-          点击歌词可跳转
+          {t("lyrics.clickToSeek")}
         </span>
         <div className="flex items-center gap-1">
           <button
@@ -219,12 +221,14 @@ function DrawerLyrics({
                 showLyricTranslation: !showLyricTranslation,
               })
             }
-            aria-label="歌词翻译"
+            aria-label={t("lyrics.translation")}
             aria-pressed={showLyricTranslation}
             title={
-              showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译"
+              showLyricTranslation
+                ? t("lyrics.hideTranslation")
+                : t("lyrics.showTranslation")
             }
-            className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer ${
+            className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer ${
               hasTranslation ? "" : "opacity-40"
             }`}
             style={{
@@ -236,7 +240,7 @@ function DrawerLyrics({
                 : undefined,
             }}
           >
-            译
+            {t("lyrics.translationBadge")}
           </button>
           {hasRomaji && (
             <button
@@ -246,12 +250,14 @@ function DrawerLyrics({
                   showLyricRomaji: !showLyricRomaji,
                 })
               }
-              aria-label="罗马音"
+              aria-label={t("lyrics.romaji")}
               aria-pressed={showLyricRomaji}
               title={
-                showLyricRomaji ? "隐藏罗马音" : "显示罗马音"
+                showLyricRomaji
+                  ? t("lyrics.hideRomaji")
+                  : t("lyrics.showRomaji")
               }
-              className="am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer"
+              className="am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{
                 color: showLyricRomaji
                   ? "var(--accent)"
@@ -261,7 +267,7 @@ function DrawerLyrics({
                   : undefined,
               }}
             >
-              音
+              {t("lyrics.romajiBadge")}
             </button>
           )}
         </div>
@@ -271,6 +277,7 @@ function DrawerLyrics({
 }
 
 export function QueueDrawer() {
+  const { t } = useI18n();
   const queueOpen = useUiStore((s) => s.queueOpen);
   const queuePanelView = useUiStore((s) => s.queuePanelView);
   const setQueueOpen = useUiStore((s) => s.setQueueOpen);
@@ -502,8 +509,8 @@ export function QueueDrawer() {
             onClick={() => (active ? togglePlay() : selectQueueIndex(idx))}
             aria-label={
               active && isPlaying
-                ? `暂停 ${track.name}`
-                : `播放 ${track.name}`
+                ? t("common.pauseTrack", { name: track.name })
+                : t("common.playTrack", { name: track.name })
             }
             className="am-pressable am-cover-hairline relative w-10 h-10 rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-sm cursor-pointer"
           >
@@ -546,7 +553,7 @@ export function QueueDrawer() {
           type="button"
           data-reorder-ignore="true"
           onClick={() => removeFromQueue(idx)}
-          aria-label={`移除 ${track.name}`}
+          aria-label={t("queue.removeTrack", { name: track.name })}
           className="am-pressable w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-[var(--lg-inset-bg-hover)] transition-opacity duration-150 cursor-pointer shrink-0"
           style={{ color: "var(--text-tertiary)" }}
         >
@@ -558,7 +565,7 @@ export function QueueDrawer() {
 
   return (
     <aside
-      aria-label={isLyricsView ? "歌词面板" : "待播清单"}
+      aria-label={isLyricsView ? t("player.lyricsPanel") : t("player.queue")}
       className="absolute top-[60px] right-3 w-[346px] z-40 select-none transition-transform"
       style={{
         height: "calc(100vh - 172px)",
@@ -603,22 +610,22 @@ export function QueueDrawer() {
             title={
               rolledUp
                 ? isLyricsView
-                  ? "向下展开歌词"
-                  : "向下展开待播清单"
+                  ? t("queue.expandLyrics")
+                  : t("queue.expandQueue")
                 : isLyricsView
-                  ? "向上收起歌词"
-                  : "向上收起待播清单"
+                  ? t("queue.collapseLyrics")
+                  : t("queue.collapseQueue")
             }
           >
             {isLyricsView ? (
               <p className="text-[14px] font-semibold tracking-[-0.015em] truncate group-hover:text-[var(--accent)] transition-colors duration-150">
-                {currentTrack?.name ?? "暂无播放歌曲"}
+                {currentTrack?.name ?? t("queue.noTrack")}
               </p>
             ) : (
               <>
                 <div className="flex items-center gap-2 min-w-0">
                   <h2 className="text-[15.5px] font-bold tracking-[-0.02em] group-hover:text-[var(--accent)] transition-colors duration-150 shrink-0">
-                    待播清单
+                    {t("player.queue")}
                   </h2>
                   {currentTrack && (
                     <span
@@ -638,8 +645,8 @@ export function QueueDrawer() {
                   style={{ color: "var(--text-tertiary)" }}
                 >
                   {upcomingRows.length > 1
-                    ? `剩 ${remainingCount} 首歌曲，长按拖动排序`
-                    : `剩 ${remainingCount} 首歌曲`}
+                    ? t("queue.remainingDragHint", { count: remainingCount })
+                    : t("queue.remaining", { count: remainingCount })}
                 </p>
               </>
             )}
@@ -658,7 +665,7 @@ export function QueueDrawer() {
                 style={{ color: "var(--text-secondary)" }}
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>清空</span>
+                <span>{t("common.clear")}</span>
               </button>
             )}
             <button
@@ -667,13 +674,13 @@ export function QueueDrawer() {
               aria-label={
                 rolledUp
                   ? isLyricsView
-                    ? "展开歌词"
-                    : "展开待播清单"
+                    ? t("queue.expandLyricsAria")
+                    : t("queue.expandQueueAria")
                   : isLyricsView
-                    ? "收起歌词"
-                    : "向上收起待播清单"
+                    ? t("queue.collapseLyricsAria")
+                    : t("queue.collapseQueue")
               }
-              title={rolledUp ? "向下展开" : "向上收起"}
+              title={rolledUp ? t("queue.expand") : t("queue.collapse")}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -686,8 +693,10 @@ export function QueueDrawer() {
             <button
               type="button"
               onClick={() => setQueueOpen(false)}
-              aria-label={isLyricsView ? "关闭歌词面板" : "关闭待播清单"}
-              title="关闭"
+              aria-label={
+                isLyricsView ? t("queue.closeLyrics") : t("queue.closeQueue")
+              }
+              title={t("common.close")}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -727,7 +736,7 @@ export function QueueDrawer() {
                   className="py-16 text-center text-[13px]"
                   style={{ color: "var(--text-tertiary)" }}
                 >
-                  待播清单为空
+                  {t("queue.empty")}
                 </div>
               ) : (
                 <div className="space-y-0.5">
@@ -814,9 +823,9 @@ export function QueueDrawer() {
             type="button"
             onClick={() => setRolledUp(true)}
             aria-label={
-              isLyricsView ? "向上收起歌词" : "向上收起待播清单"
+              isLyricsView ? t("queue.collapseLyrics") : t("queue.collapseQueue")
             }
-            title="向上收起"
+            title={t("queue.collapse")}
             className="group h-6 w-full shrink-0 flex items-center justify-center cursor-pointer"
           >
             <span

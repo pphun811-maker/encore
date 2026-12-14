@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
 import { useDialogTransition } from "../hooks/useDialogTransition";
+import { t as i18nT, useI18n } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
@@ -8,6 +9,7 @@ import { useUiStore } from "../store/useUiStore";
 type LoginTab = "qr" | "web" | "cookie";
 
 export function LoginDialog() {
+  const { t } = useI18n();
   const open = useUiStore((s) => s.loginOpen);
   const setOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
@@ -23,15 +25,13 @@ export function LoginDialog() {
 
   const [qrSvg, setQrSvg] = useState<string>("");
   const [qrKey, setQrKey] = useState<string>("");
-  const [qrStatus, setQrStatus] = useState<string>("正在生成二维码…");
+  const [qrStatus, setQrStatus] = useState<string>(() => i18nT("login.qrGenerating"));
   const [qrError, setQrError] = useState<string>("");
   const [qrExpired, setQrExpired] = useState(false);
   const [qrLoading, setQrLoading] = useState(false);
 
   const [webListening, setWebListening] = useState(false);
-  const [webStatus, setWebStatus] = useState<string>(
-    "点击下方按钮打开网易云音乐官方网页，登录成功后会自动同步账号并关闭窗口。",
-  );
+  const [webStatus, setWebStatus] = useState<string>(() => i18nT("login.webInitial"));
 
   const [cookieInput, setCookieInput] = useState("");
   const [cookieSubmitting, setCookieSubmitting] = useState(false);
@@ -45,7 +45,7 @@ export function LoginDialog() {
 
   const loadQrCode = useCallback(async () => {
     if (!isTauriRuntime()) {
-      setQrStatus("请在 Tauri 桌面客户端内扫码登录");
+      setQrStatus(i18nT("login.qrDesktopOnly"));
       return;
     }
     const seq = ++qrSeqRef.current;
@@ -53,17 +53,17 @@ export function LoginDialog() {
     setQrExpired(false);
     setQrError("");
     setQrKey("");
-    setQrStatus("正在生成二维码…");
+    setQrStatus(i18nT("login.qrGenerating"));
     try {
       const res = await api.ncmQrKey();
       if (seq !== qrSeqRef.current) return;
       setQrKey(res.unikey);
       setQrSvg(res.qrSvg);
-      setQrStatus("请使用网易云音乐 App 扫码登录");
+      setQrStatus(i18nT("login.qrScanPrompt"));
     } catch (err) {
       if (seq !== qrSeqRef.current) return;
       setQrError(String(err));
-      setQrStatus("生成二维码失败");
+      setQrStatus(i18nT("login.qrGenerateFailed"));
     } finally {
       if (seq === qrSeqRef.current) {
         setQrLoading(false);
@@ -97,30 +97,33 @@ export function LoginDialog() {
         setQrError("");
         if (res.code === 800) {
           setQrExpired(true);
-          setQrStatus("二维码已过期，请点击刷新");
+          setQrStatus(i18nT("login.qrExpired"));
         } else if (res.code === 801) {
-          setQrStatus("请使用网易云音乐 App 扫码登录");
+          setQrStatus(i18nT("login.qrScanPrompt"));
         } else if (res.code === 802) {
           setQrStatus(
             res.nickname
-              ? `已扫码（${res.nickname}），请在手机上点击确认登录`
-              : "已扫码，请在手机上点击确认登录",
+              ? i18nT("login.qrScannedWithName", { nickname: res.nickname })
+              : i18nT("login.qrScanned"),
           );
         } else if (res.code === 803) {
           stopped = true;
-          setQrStatus("授权成功，正在同步歌单与每日推荐…");
+          setQrStatus(i18nT("login.qrAuthorizing"));
           await refreshAccountData();
-          showToast("登录成功");
+          showToast(i18nT("login.successToast"));
           setOpen(false);
         } else {
           // Surface any unexpected / risk-control code clearly (e.g. 8821, -462)
           setQrError(
-            `状态码 ${res.code}：${res.message || "触发网易云风控限制，建议切换「官方网页登录」"}`,
+            i18nT("login.qrCodeError", {
+              code: res.code,
+              message: res.message || i18nT("login.qrRiskFallback"),
+            }),
           );
         }
       } catch (err) {
         if (stopped) return;
-        setQrError(`检查扫码状态失败：${String(err)}`);
+        setQrError(i18nT("login.qrCheckFailed", { error: String(err) }));
       }
     }, 2000);
 
@@ -143,9 +146,9 @@ export function LoginDialog() {
         if (profile) {
           stopped = true;
           setWebListening(false);
-          setWebStatus(`已同步账号：${profile.nickname}，正在加载歌单…`);
+          setWebStatus(i18nT("login.webSynced", { nickname: profile.nickname }));
           await refreshAccountData();
-          showToast(`欢迎回来，${profile.nickname}`);
+          showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
           setOpen(false);
         }
       } catch {
@@ -164,16 +167,16 @@ export function LoginDialog() {
     try {
       await api.ncmOpenWebLogin();
       setWebListening(true);
-      setWebStatus("请在弹出的网易云官网窗口中完成登录，登录成功后将自动识别并关闭窗口…");
+      setWebStatus(i18nT("login.webOpened"));
     } catch (err) {
-      setWebStatus(`打开窗口失败：${String(err)}`);
+      setWebStatus(i18nT("login.webOpenFailed", { error: String(err) }));
     }
   };
 
   const handleCookieLogin = async () => {
     const trimmed = cookieInput.trim();
     if (!trimmed) {
-      setCookieError("请粘贴包含 MUSIC_U 的 Cookie 字符串");
+      setCookieError(i18nT("login.cookieMissing"));
       return;
     }
     setCookieSubmitting(true);
@@ -181,7 +184,7 @@ export function LoginDialog() {
     try {
       const profile = await api.ncmLoginCookie(trimmed);
       await refreshAccountData();
-      showToast(`欢迎回来，${profile.nickname}`);
+      showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
       setCookieInput("");
       setOpen(false);
     } catch (err) {
@@ -202,12 +205,12 @@ export function LoginDialog() {
             id="login-dialog-title"
             className="text-[18px] font-bold tracking-[-0.02em]"
           >
-            登录网易云音乐
+            {t("login.title")}
           </h1>
           <button
             type="button"
             onClick={requestClose}
-            aria-label="关闭登录窗口"
+            aria-label={t("login.closeAria")}
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors duration-150 cursor-pointer"
             style={{
               backgroundColor: "var(--bg-card)",
@@ -226,9 +229,9 @@ export function LoginDialog() {
         >
           {(
             [
-              { id: "qr", label: "二维码扫码" },
-              { id: "web", label: "官方网页登录" },
-              { id: "cookie", label: "Cookie 导入" },
+              { id: "qr", label: t("login.tabQr") },
+              { id: "web", label: t("login.tabWeb") },
+              { id: "cookie", label: t("login.tabCookie") },
             ] as Array<{ id: LoginTab; label: string }>
           ).map((item) => (
             <button
@@ -260,7 +263,7 @@ export function LoginDialog() {
                 />
               ) : (
                 <div className="text-[13px] text-neutral-500 text-center px-4">
-                  未能加载二维码
+                  {t("login.qrLoadFailed")}
                 </div>
               )}
 
@@ -271,7 +274,7 @@ export function LoginDialog() {
                   className="absolute inset-0 bg-black/65 text-white flex flex-col items-center justify-center gap-2 text-[13px] font-medium"
                 >
                   <RefreshCw className="w-5 h-5" />
-                  <span>点击刷新二维码</span>
+                  <span>{t("login.qrClickRefresh")}</span>
                 </button>
               )}
             </div>
@@ -299,7 +302,7 @@ export function LoginDialog() {
                 className="font-medium hover:opacity-75 transition-opacity duration-150"
                 style={{ color: "var(--accent)" }}
               >
-                刷新二维码
+                {t("login.qrRefresh")}
               </button>
               <button
                 type="button"
@@ -307,7 +310,7 @@ export function LoginDialog() {
                 className="font-medium hover:text-[var(--text-primary)] transition-colors duration-150"
                 style={{ color: "var(--text-secondary)" }}
               >
-                扫码失败？改用官方网页登录
+                {t("login.qrSwitchWeb")}
               </button>
             </div>
           </div>
@@ -329,7 +332,7 @@ export function LoginDialog() {
             >
               <ExternalLink className="w-4 h-4" />
               <span>
-                {webListening ? "重新唤起网易云官网窗口" : "打开网易云音乐官方登录窗口"}
+                {webListening ? t("login.webReopenBtn") : t("login.webOpenBtn")}
               </span>
             </button>
             {webListening && (
@@ -338,7 +341,7 @@ export function LoginDialog() {
                 style={{ color: "var(--text-tertiary)" }}
               >
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>正在等待你在官方页面完成登录…</span>
+                <span>{t("login.webWaiting")}</span>
               </div>
             )}
           </div>
@@ -350,8 +353,9 @@ export function LoginDialog() {
               className="text-[13px] leading-relaxed"
               style={{ color: "var(--text-secondary)" }}
             >
-              粘贴浏览器中网易云音乐网页版的完整 Cookie（至少需包含{" "}
-              <code>MUSIC_U=...</code>），仅保存在本地应用数据目录。
+              {t("login.cookieHelpPrefix")}{" "}
+              <code>MUSIC_U=...</code>
+              {t("login.cookieHelpSuffix")}
             </p>
             <textarea
               rows={4}
@@ -376,7 +380,7 @@ export function LoginDialog() {
               className="am-pressable w-full py-2.5 rounded-full text-[14px] font-semibold text-white transition-opacity duration-150 disabled:opacity-50 cursor-pointer"
               style={{ backgroundColor: "var(--accent)" }}
             >
-              {cookieSubmitting ? "正在验证 Cookie…" : "验证并登录"}
+              {cookieSubmitting ? t("login.cookieSubmitting") : t("login.cookieSubmit")}
             </button>
           </div>
         )}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { formatPlayCount, resizeCover } from "../../lib/format";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { useUiStore } from "../../store/useUiStore";
@@ -12,6 +13,7 @@ interface SearchViewProps {
 }
 
 export function SearchView({ keyword }: SearchViewProps) {
+  const { t, locale } = useI18n();
   const [tab, setTab] = useState<"songs" | "artists" | "playlists">("songs");
   const [result, setResult] = useState<SearchResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -57,7 +59,7 @@ export function SearchView({ keyword }: SearchViewProps) {
       if (result.artists.length === 0) {
         return (
           <div className="py-16 text-center text-[14px] text-[var(--text-tertiary)]">
-            未找到相关歌手
+            {t("search.noArtists")}
           </div>
         );
       }
@@ -106,8 +108,14 @@ export function SearchView({ keyword }: SearchViewProps) {
                 className="text-[11.5px] mt-0.5 truncate max-w-full"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                {artist.albumSize.toLocaleString("zh-CN")} 张专辑 /{" "}
-                {artist.musicSize.toLocaleString("zh-CN")} 首单曲
+                {t("search.artistStats", {
+                  albums: artist.albumSize.toLocaleString(
+                    locale === "en" ? "en-US" : "zh-CN",
+                  ),
+                  songs: artist.musicSize.toLocaleString(
+                    locale === "en" ? "en-US" : "zh-CN",
+                  ),
+                })}
               </div>
             </button>
           ))}
@@ -118,7 +126,7 @@ export function SearchView({ keyword }: SearchViewProps) {
     if (result.playlists.length === 0) {
       return (
         <div className="py-16 text-center text-[14px] text-[var(--text-tertiary)]">
-          未找到相关歌单
+          {t("search.noPlaylists")}
         </div>
       );
     }
@@ -158,7 +166,9 @@ export function SearchView({ keyword }: SearchViewProps) {
               <span className="truncate">{pl.creatorName}</span>
               {pl.playCount > 0 && (
                 <span className="shrink-0 tabular-nums">
-                  {formatPlayCount(pl.playCount)} 播放
+                  {t("common.playCountShort", {
+                    count: formatPlayCount(pl.playCount),
+                  })}
                 </span>
               )}
             </div>
@@ -175,7 +185,7 @@ export function SearchView({ keyword }: SearchViewProps) {
         style={{ borderBottom: "1px solid var(--border-subtle)" }}
       >
         <h1 className="text-[30px] font-bold tracking-[-0.03em]">
-          搜索「{keyword}」
+          {t("search.heading", { keyword })}
         </h1>
 
         <div
@@ -194,7 +204,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                 : "text-[var(--text-secondary)]"
             }`}
           >
-            单曲
+            {t("search.tabSongs")}
           </button>
           <button
             type="button"
@@ -207,7 +217,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                 : "text-[var(--text-secondary)]"
             }`}
           >
-            歌手
+            {t("search.tabArtists")}
           </button>
           <button
             type="button"
@@ -220,7 +230,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                 : "text-[var(--text-secondary)]"
             }`}
           >
-            歌单
+            {t("search.tabPlaylists")}
           </button>
         </div>
       </div>
@@ -228,11 +238,11 @@ export function SearchView({ keyword }: SearchViewProps) {
       {loading ? (
         <div className="py-20 flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
           <Loader2 className="w-5 h-5 animate-spin" />
-          <span>正在搜索曲库…</span>
+          <span>{t("search.searching")}</span>
         </div>
       ) : error ? (
         <div className="py-16 text-center text-[14px] text-[var(--text-secondary)]">
-          搜索失败：{error}
+          {t("search.failed", { error })}
         </div>
       ) : (
         renderResults()

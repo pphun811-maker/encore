@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { ListMusic, X } from "lucide-react";
 import { useDialogTransition } from "../hooks/useDialogTransition";
+import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
 import { api } from "../lib/tauri";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
 
 export function AddToPlaylistDialog() {
+  const { t } = useI18n();
   const track = useUiStore((s) => s.addToPlaylistTrack);
   const setTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
@@ -30,10 +32,12 @@ export function AddToPlaylistDialog() {
     setSubmittingId(playlistId);
     try {
       await api.ncmPlaylistAddTrack(playlistId, track.id);
-      showToast(`已将《${track.name}》添加到「${playlistName}」`);
+      showToast(
+        t("addPl.addedToast", { track: track.name, playlist: playlistName }),
+      );
       setTrack(null);
     } catch (err) {
-      showToast(`收藏失败: ${String(err)}`);
+      showToast(t("addPl.failedToast", { error: String(err) }));
     } finally {
       setSubmittingId(null);
     }
@@ -48,7 +52,7 @@ export function AddToPlaylistDialog() {
         <div className="flex items-center justify-between mb-4">
           <div className="min-w-0 pr-4">
             <h1 id="add-pl-title" className="text-[17px] font-bold">
-              收藏到歌单
+              {t("addPl.title")}
             </h1>
             {track && (
               <p
@@ -62,7 +66,7 @@ export function AddToPlaylistDialog() {
           <button
             type="button"
             onClick={requestClose}
-            aria-label="关闭"
+            aria-label={t("common.close")}
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{
               backgroundColor: "var(--bg-card)",
@@ -79,7 +83,7 @@ export function AddToPlaylistDialog() {
               className="text-[13.5px]"
               style={{ color: "var(--text-secondary)" }}
             >
-              请先登录网易云账号后收藏歌曲
+              {t("addPl.signInPrompt")}
             </p>
             <button
               type="button"
@@ -90,7 +94,7 @@ export function AddToPlaylistDialog() {
               className="am-pressable px-5 py-2 rounded-full text-[13px] font-semibold text-white cursor-pointer"
               style={{ backgroundColor: "var(--accent)" }}
             >
-              前往登录
+              {t("common.goToSignIn")}
             </button>
           </div>
         ) : (
@@ -124,7 +128,7 @@ export function AddToPlaylistDialog() {
                     className="text-[12px] tabular-nums"
                     style={{ color: "var(--text-tertiary)" }}
                   >
-                    {pl.trackCount} 首歌曲
+                    {t("common.songsCount", { count: pl.trackCount })}
                   </div>
                 </div>
               </button>

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../i18n";
 import { parseLyrics } from "../lib/lyrics";
 import { setLocalMediaProxyPort } from "../lib/localMedia";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
@@ -236,9 +237,9 @@ function guardManualNextList(action: () => void): boolean {
     return false;
   }
   useUiStore.getState().requestConfirm({
-    title: "是否清除列表？",
-    confirmLabel: "确认",
-    cancelLabel: "取消",
+    title: t("playback.clearManualTitle"),
+    confirmLabel: t("common.confirm"),
+    cancelLabel: t("common.cancel"),
     onConfirm: () => {
       usePlayerStore.getState().clearInsertedNext();
       manualListGuardBypass = true;
@@ -443,7 +444,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       insertedNextIds: [...insertedNextIds, track.id],
       orderedQueue: nextOrdered,
     });
-    useUiStore.getState().showToast(`已将《${track.name}》加入下一首播放`);
+    useUiStore.getState().showToast(t("playback.addedNext", { name: track.name }));
     get().persistNow();
   },
 
@@ -511,7 +512,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       orderedQueue: nextOrdered,
       insertedNextIds: [...insertedNextIds, track.id],
     });
-    useUiStore.getState().showToast(`已将《${track.name}》加入列表末尾`);
+    useUiStore.getState().showToast(t("playback.addedLast", { name: track.name }));
     get().persistNow();
   },
 
@@ -874,7 +875,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     try {
       const batch = await api.ncmPersonalFm();
       if (batch.length === 0) {
-        useUiStore.getState().showToast("未获取到私人 FM 推荐歌曲");
+        useUiStore.getState().showToast(t("fm.noTracks"));
         set({ fmLoading: false });
         return;
       }
@@ -882,7 +883,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       get().playTrackList(batch, 0, true);
     } catch (err) {
       set({ fmLoading: false });
-      useUiStore.getState().showToast(`启动私人 FM 失败: ${String(err)}`);
+      useUiStore.getState().showToast(t("fm.startFailed", { error: String(err) }));
     }
   },
 
@@ -908,7 +909,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (!track) return;
     try {
       await api.ncmFmTrash(track.id);
-      useUiStore.getState().showToast("已跳过并减少此类推荐");
+      useUiStore.getState().showToast(t("fm.trashedToast"));
     } catch {
       // Proceed to next anyway
     }

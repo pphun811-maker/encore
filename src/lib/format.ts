@@ -1,3 +1,4 @@
+import { getLocale, t } from "../i18n";
 import type { AudioLevel, Track } from "../types/music";
 import { resolveLocalMediaUrl } from "./localMedia";
 
@@ -18,6 +19,18 @@ export function formatSeconds(sec: number): string {
 }
 
 export function formatPlayCount(count: number): string {
+  if (getLocale() === "en") {
+    if (count >= 1_000_000_000) {
+      return `${(count / 1_000_000_000).toFixed(1)}B`;
+    }
+    if (count >= 1_000_000) {
+      return `${(count / 1_000_000).toFixed(1)}M`;
+    }
+    if (count >= 10_000) {
+      return `${(count / 1_000).toFixed(1)}K`;
+    }
+    return count.toLocaleString("en-US");
+  }
   if (count >= 100_000_000) {
     return `${(count / 100_000_000).toFixed(1)} 亿`;
   }
@@ -36,15 +49,44 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatListenDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "0 分钟";
-  if (seconds < 60) return `${Math.round(seconds)} 秒`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟`;
+  const isEn = getLocale() === "en";
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return isEn ? "0 min" : "0 分钟";
+  }
+  if (seconds < 60) {
+    const s = Math.round(seconds);
+    return isEn ? `${s} sec` : `${s} 秒`;
+  }
+  if (seconds < 3600) {
+    const m = Math.round(seconds / 60);
+    return isEn ? `${m} min` : `${m} 分钟`;
+  }
   const hours = seconds / 3600;
-  return `${hours >= 100 ? Math.round(hours).toLocaleString("zh-CN") : hours.toFixed(1)} 小时`;
+  const formatted =
+    hours >= 100
+      ? Math.round(hours).toLocaleString(isEn ? "en-US" : "zh-CN")
+      : hours.toFixed(1);
+  return isEn ? `${formatted} hr` : `${formatted} 小时`;
+}
+
+export function formatHoursMinutes(totalMs: number): string {
+  const totalMins = Math.round(totalMs / 60000);
+  const isEn = getLocale() === "en";
+  if (totalMins >= 60) {
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    if (isEn) {
+      return mins > 0 ? `${hrs} hr ${mins} min` : `${hrs} hr`;
+    }
+    return mins > 0 ? `${hrs} 小时 ${mins} 分钟` : `${hrs} 小时`;
+  }
+  return isEn ? `${totalMins} min` : `${totalMins} 分钟`;
 }
 
 export function formatArtists(track: Track | null | undefined): string {
-  if (!track || !track.artists || track.artists.length === 0) return "未知艺人";
+  if (!track || !track.artists || track.artists.length === 0) {
+    return t("common.unknownArtist");
+  }
   return track.artists.map((a) => a.name).join(" / ");
 }
 
@@ -77,9 +119,33 @@ export function buildProxiedCoverUrl(
   return sized;
 }
 
-export const AUDIO_LEVEL_LABELS: Record<AudioLevel, { short: string; label: string; desc: string }> = {
-  standard: { short: "标准", label: "标准音质", desc: "128 kbps MP3，最省流量" },
-  exhigh: { short: "极高", label: "极高音质", desc: "320 kbps MP3，均衡清晰" },
-  lossless: { short: "无损", label: "无损 SQ", desc: "FLAC 无损音频（SVIP 推荐）" },
-  hires: { short: "Hi-Res", label: "Hi-Res", desc: "高解析度无损音频（SVIP）" },
-};
+export function getAudioLevelLabel(
+  level: AudioLevel,
+): { short: string; label: string; desc: string } {
+  switch (level) {
+    case "standard":
+      return {
+        short: t("quality.standard.short"),
+        label: t("quality.standard.label"),
+        desc: t("quality.standard.desc"),
+      };
+    case "exhigh":
+      return {
+        short: t("quality.exhigh.short"),
+        label: t("quality.exhigh.label"),
+        desc: t("quality.exhigh.desc"),
+      };
+    case "lossless":
+      return {
+        short: t("quality.lossless.short"),
+        label: t("quality.lossless.label"),
+        desc: t("quality.lossless.desc"),
+      };
+    case "hires":
+      return {
+        short: t("quality.hires.short"),
+        label: t("quality.hires.label"),
+        desc: t("quality.hires.desc"),
+      };
+  }
+}

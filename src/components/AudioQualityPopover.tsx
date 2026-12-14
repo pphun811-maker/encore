@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
-import { AUDIO_LEVEL_LABELS } from "../lib/format";
+import { useI18n } from "../i18n";
+import { getAudioLevelLabel } from "../lib/format";
 import { useUiStore } from "../store/useUiStore";
 import type { AudioLevel } from "../types/music";
 import { AmLosslessIcon } from "./AppleMusicIcons";
@@ -20,6 +21,7 @@ interface AudioQualityTriggerProps {
 export function AudioQualityTrigger({
   variant = "theme",
 }: AudioQualityTriggerProps) {
+  const { t } = useI18n();
   const audioLevel = useUiStore((s) => s.settings.audioLevel);
   const updateSettings = useUiStore((s) => s.updateSettings);
   const showToast = useUiStore((s) => s.showToast);
@@ -82,10 +84,13 @@ export function AudioQualityTrigger({
     setOpen(false);
     if (lvl === audioLevel) return;
     void updateSettings({ audioLevel: lvl });
-    showToast(`已切换至 ${AUDIO_LEVEL_LABELS[lvl].label}`);
+    showToast(
+      t("quality.switchedToast", { label: getAudioLevelLabel(lvl).label }),
+    );
   };
 
   const isOverlay = variant === "overlay";
+  const currentInfo = getAudioLevelLabel(audioLevel);
 
   return (
     <>
@@ -96,7 +101,7 @@ export function AudioQualityTrigger({
           onClick={() => setOpen((v) => !v)}
           aria-haspopup="menu"
           aria-expanded={open}
-          title={`当前音质：${AUDIO_LEVEL_LABELS[audioLevel].label}（点击切换）`}
+          title={t("quality.currentTitle", { label: currentInfo.label })}
           className={`am-pressable inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full transition-colors duration-150 cursor-pointer ${
             open
               ? "bg-white/24 text-white"
@@ -106,10 +111,8 @@ export function AudioQualityTrigger({
           {isLossless && <AmLosslessIcon className="w-4 h-2.5" />}
           <span className="text-[10.5px] font-semibold tracking-tight">
             {audioLevel === "hires"
-              ? "高解析度无损"
-              : audioLevel === "lossless"
-                ? "无损"
-                : AUDIO_LEVEL_LABELS[audioLevel].short}
+              ? t("quality.hires.overlay")
+              : currentInfo.short}
           </span>
         </button>
       ) : (
@@ -119,8 +122,8 @@ export function AudioQualityTrigger({
           onClick={() => setOpen((v) => !v)}
           aria-haspopup="menu"
           aria-expanded={open}
-          title={`当前音质：${AUDIO_LEVEL_LABELS[audioLevel].label}（点击切换）`}
-          aria-label={`当前音质 ${AUDIO_LEVEL_LABELS[audioLevel].label}`}
+          title={t("quality.currentTitle", { label: currentInfo.label })}
+          aria-label={t("quality.currentAria", { label: currentInfo.label })}
           className={`am-pressable h-6 px-1.5 rounded-full flex items-center gap-1 hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer ${
             open ? "bg-[var(--lg-inset-bg-hover)]" : ""
           }`}
@@ -139,7 +142,7 @@ export function AudioQualityTrigger({
             </>
           ) : (
             <span className="text-[10px] font-semibold">
-              {AUDIO_LEVEL_LABELS[audioLevel].short}
+              {currentInfo.short}
             </span>
           )}
         </button>
@@ -150,7 +153,7 @@ export function AudioQualityTrigger({
           <div
             ref={popRef}
             role="menu"
-            aria-label="切换播放音质"
+            aria-label={t("quality.switchAria")}
             className="am-menu-pop fixed z-[70] w-[228px] rounded-[20px] p-1.5 select-none"
             style={{
               left: `${pos.left}px`,
@@ -176,11 +179,11 @@ export function AudioQualityTrigger({
                   : "var(--text-tertiary)",
               }}
             >
-              播放音质
+              {t("quality.title")}
             </div>
             <div className="space-y-0.5">
               {AUDIO_LEVELS.map((lvl) => {
-                const info = AUDIO_LEVEL_LABELS[lvl];
+                const info = getAudioLevelLabel(lvl);
                 const active = audioLevel === lvl;
                 const showWave = lvl === "lossless" || lvl === "hires";
                 return (

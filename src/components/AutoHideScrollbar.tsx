@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from "react";
 import type { LyricPlayerRef } from "@applemusic-like-lyrics/react";
+import { useI18n } from "../i18n";
 
 type ScrollbarTone = "app" | "overlay";
 
@@ -158,8 +159,10 @@ export function NativeAutoHideScrollbar({
   scrollRef,
   className,
   tone = "app",
-  ariaLabel = "页面滚动条",
+  ariaLabel,
 }: NativeAutoHideScrollbarProps) {
+  const { t } = useI18n();
+  const resolvedAriaLabel = ariaLabel ?? t("common.pageScrollbar");
   const railRef = useRef<HTMLDivElement | null>(null);
   const geometryRef = useRef({
     range: 0,
@@ -335,7 +338,7 @@ export function NativeAutoHideScrollbar({
       railRef={railRef}
       className={className}
       tone={tone}
-      ariaLabel={ariaLabel}
+      ariaLabel={resolvedAriaLabel}
       visible={reveal.visible && thumb.height > 0}
       dragging={reveal.dragging}
       thumbTop={thumb.top}
@@ -372,8 +375,10 @@ interface LyricAutoHideScrollbarProps {
 export function LyricAutoHideScrollbar({
   lyricPlayerRef,
   className,
-  ariaLabel = "歌词滚动条",
+  ariaLabel,
 }: LyricAutoHideScrollbarProps) {
+  const { t } = useI18n();
+  const resolvedAriaLabel = ariaLabel ?? t("common.lyricScrollbar");
   const railRef = useRef<HTMLDivElement | null>(null);
   const geometryRef = useRef({
     min: 0,
@@ -554,7 +559,7 @@ export function LyricAutoHideScrollbar({
       railRef={railRef}
       className={className}
       tone="overlay"
-      ariaLabel={ariaLabel}
+      ariaLabel={resolvedAriaLabel}
       visible={reveal.visible && thumb.height > 0}
       dragging={reveal.dragging}
       thumbTop={thumb.top}

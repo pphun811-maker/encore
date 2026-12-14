@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Shuffle } from "lucide-react";
+import { useI18n } from "../../i18n";
 import {
   extractCoverPalette,
   type CoverPalette,
 } from "../../lib/coverPalette";
-import { resizeCover } from "../../lib/format";
+import { formatHoursMinutes, resizeCover } from "../../lib/format";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { usePlayerStore } from "../../store/usePlayerStore";
@@ -22,13 +23,7 @@ interface AlbumViewProps {
 
 function formatTotalRuntime(tracks: AlbumDetail["tracks"]): string {
   const totalMs = tracks.reduce((sum, t) => sum + Math.max(0, t.durationMs), 0);
-  const totalMins = Math.max(1, Math.round(totalMs / 60000));
-  if (totalMins >= 60) {
-    const hrs = Math.floor(totalMins / 60);
-    const mins = totalMins % 60;
-    return mins > 0 ? `${hrs} 小时 ${mins} 分钟` : `${hrs} 小时`;
-  }
-  return `${totalMins} 分钟`;
+  return formatHoursMinutes(Math.max(60000, totalMs));
 }
 
 function DetailSkeleton() {
@@ -56,6 +51,7 @@ function DetailSkeleton() {
 }
 
 export function AlbumView({ albumId }: AlbumViewProps) {
+  const { t } = useI18n();
   const [detail, setDetail] = useState<AlbumDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
@@ -136,7 +132,7 @@ export function AlbumView({ albumId }: AlbumViewProps) {
   if (error || !detail) {
     return (
       <div className="py-20 text-center text-[14px] text-[var(--text-secondary)]">
-        {error || "未能加载专辑信息"}
+        {error || t("album.loadFailed")}
       </div>
     );
   }
@@ -189,8 +185,10 @@ export function AlbumView({ albumId }: AlbumViewProps) {
               className="flex flex-wrap items-center gap-4 text-[13px] tabular-nums"
               style={{ color: "var(--text-secondary)" }}
             >
-              {publishDate && <span>发行于 {publishDate}</span>}
-              <span>{detail.tracks.length} 首歌曲</span>
+              {publishDate && (
+                <span>{t("album.releasedOn", { date: publishDate })}</span>
+              )}
+              <span>{t("common.songsCount", { count: detail.tracks.length })}</span>
               {detail.company && <span>{detail.company}</span>}
             </div>
 
@@ -218,7 +216,7 @@ export function AlbumView({ albumId }: AlbumViewProps) {
                 }}
               >
                 <AmPlayIcon className="w-4 h-4" />
-                <span>播放</span>
+                <span>{t("common.play")}</span>
               </button>
               <button
                 type="button"
@@ -231,7 +229,7 @@ export function AlbumView({ albumId }: AlbumViewProps) {
                 }}
               >
                 <Shuffle className="w-4 h-4" />
-                <span>随机播放</span>
+                <span>{t("common.shuffle")}</span>
               </button>
             </div>
           </div>
@@ -250,10 +248,16 @@ export function AlbumView({ albumId }: AlbumViewProps) {
               borderTop: "1px solid var(--border-subtle)",
             }}
           >
-            {publishDate && <div>发行日期：{publishDate}</div>}
+            {publishDate && (
+              <div>{t("album.releaseDate", { date: publishDate })}</div>
+            )}
             <div className="flex flex-wrap items-center gap-3">
-              <span>{detail.tracks.length} 首歌曲</span>
-              <span>总时长 {formatTotalRuntime(detail.tracks)}</span>
+              <span>{t("common.songsCount", { count: detail.tracks.length })}</span>
+              <span>
+                {t("album.totalDuration", {
+                  duration: formatTotalRuntime(detail.tracks),
+                })}
+              </span>
             </div>
             {(detail.company || publishYear) && (
               <div>

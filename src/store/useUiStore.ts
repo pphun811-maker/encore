@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../i18n";
 import type { Rgb } from "../lib/coverPalette";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type {
@@ -296,7 +297,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       try {
         await api.saveSettings(next);
       } catch (err) {
-        get().showToast(`保存设置失败: ${String(err)}`);
+        get().showToast(t("settings.saveFailed", { error: String(err) }));
       }
     }
   },

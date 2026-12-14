@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Loader2, ThumbsDown } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { resizeCover } from "../../lib/format";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
@@ -15,6 +16,7 @@ import {
 import { ArtistLinks } from "../ArtistLinks";
 
 export function PersonalFmView() {
+  const { t } = useI18n();
   const user = useAuthStore((s) => s.user);
   const likedIds = useAuthStore((s) => s.likedIds);
   const toggleLike = useAuthStore((s) => s.toggleLike);
@@ -43,7 +45,7 @@ export function PersonalFmView() {
     return (
       <div className="py-24 text-center space-y-4">
         <p className="text-[15px]" style={{ color: "var(--text-secondary)" }}>
-          登录网易云音乐账号以收听你的专属私人 FM
+          {t("fm.signInPrompt")}
         </p>
         <button
           type="button"
@@ -54,7 +56,7 @@ export function PersonalFmView() {
               "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
           }}
         >
-          立即登录
+          {t("common.signInNow")}
         </button>
       </div>
     );
@@ -67,7 +69,7 @@ export function PersonalFmView() {
     return (
       <div className="h-[60vh] flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
         <Loader2 className="w-5 h-5 animate-spin" />
-        <span>正在为你调频私人 FM…</span>
+        <span>{t("fm.tuning")}</span>
       </div>
     );
   }
@@ -79,7 +81,9 @@ export function PersonalFmView() {
           className="w-10 h-10 mx-auto"
           style={{ color: "var(--accent)" }}
         />
-        <h1 className="text-[26px] font-bold tracking-[-0.025em]">私人 FM</h1>
+        <h1 className="text-[26px] font-bold tracking-[-0.025em]">
+          {t("nav.fm")}
+        </h1>
         <button
           type="button"
           onClick={() => void startPersonalFm()}
@@ -89,7 +93,7 @@ export function PersonalFmView() {
               "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
           }}
         >
-          开始收听
+          {t("fm.startListening")}
         </button>
       </div>
     );
@@ -105,7 +109,7 @@ export function PersonalFmView() {
         <button
           type="button"
           onClick={() => setLyricsOpen(true)}
-          aria-label="展开全屏歌词"
+          aria-label={t("player.openFullscreenLyrics")}
           className="am-pressable shrink-0 group relative w-[308px] h-[308px] cursor-pointer"
         >
           {ambientThumb && (
@@ -143,7 +147,7 @@ export function PersonalFmView() {
             className="text-[13.5px]"
             style={{ color: "var(--text-tertiary)" }}
           >
-            专辑：
+            {t("fm.albumPrefix")}
             {track.album.id > 0 ? (
               <button
                 type="button"
@@ -174,13 +178,13 @@ export function PersonalFmView() {
               ) : (
                 <AmPlayIcon className="w-4 h-4" />
               )}
-              <span>{isPlaying ? "暂停" : "播放"}</span>
+              <span>{isPlaying ? t("common.pause") : t("common.play")}</span>
             </button>
 
             <button
               type="button"
               onClick={() => void toggleLike(track.id)}
-              aria-label={liked ? "取消喜欢" : "喜欢"}
+              aria-label={liked ? t("common.unlike") : t("common.like")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-card)",
@@ -193,8 +197,8 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={() => void trashCurrentFm()}
-              title="不喜欢并跳过"
-              aria-label="不喜欢并跳过"
+              title={t("player.dislikeSkip")}
+              aria-label={t("player.dislikeSkip")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-card)",
@@ -207,8 +211,8 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={() => void nextTrack(false)}
-              title="下一首"
-              aria-label="下一首"
+              title={t("common.next")}
+              aria-label={t("common.next")}
               className="am-pressable am-transport-btn w-[42px] h-[42px] rounded-full flex items-center justify-center cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-card)",
@@ -221,8 +225,8 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={() => setLyricsOpen(true)}
-              title="查看沉浸歌词"
-              aria-label="查看沉浸歌词"
+              title={t("fm.viewLyrics")}
+              aria-label={t("fm.viewLyrics")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-card)",

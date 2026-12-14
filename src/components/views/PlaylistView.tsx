@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Search, Shuffle, X } from "lucide-react";
+import { t as i18nT, useI18n } from "../../i18n";
 import {
   extractCoverPalette,
   type CoverPalette,
@@ -53,6 +54,7 @@ function PlaylistSkeleton() {
 }
 
 export function PlaylistView({ playlistId }: PlaylistViewProps) {
+  const { t } = useI18n();
   const [detail, setDetail] = useState<PlaylistDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
@@ -187,7 +189,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             ? { ...current, tracks: previousTracks }
             : current,
         );
-        showToast(`保存歌单顺序失败：${String(err)}`);
+        showToast(i18nT("playlist.reorderFailed", { error: String(err) }));
       } finally {
         setSavingAction(null);
       }
@@ -218,7 +220,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       setSavingAction("remove");
       try {
         await api.ncmPlaylistRemoveTrack(detail.id, track.id);
-        showToast(`已从歌单移除《${track.name}》`);
+        showToast(i18nT("playlist.removedToast", { name: track.name }));
       } catch (err) {
         setDetail((current) =>
           current && current.id === detail.id
@@ -229,7 +231,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
               }
             : current,
         );
-        showToast(`从歌单移除失败：${String(err)}`);
+        showToast(i18nT("playlist.removeFailed", { error: String(err) }));
       } finally {
         setSavingAction(null);
       }
@@ -244,7 +246,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   if (error || !detail) {
     return (
       <div className="py-20 text-center text-[14px] text-[var(--text-secondary)]">
-        {error || "未能加载歌单内容"}
+        {error || t("playlist.loadFailed")}
       </div>
     );
   }
@@ -267,7 +269,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         }}
       >
         <AmPlayIcon className="w-4 h-4" />
-        <span>播放</span>
+        <span>{t("common.play")}</span>
       </button>
       <button
         type="button"
@@ -280,7 +282,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         }}
       >
         <Shuffle className="w-4 h-4" />
-        <span>随机播放</span>
+        <span>{t("common.shuffle")}</span>
       </button>
     </div>
   );
@@ -347,10 +349,14 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                     {detail.creatorName}
                   </span>
                 </span>
-                <span className="tabular-nums">{detail.trackCount} 首歌曲</span>
+                <span className="tabular-nums">
+                  {t("common.songsCount", { count: detail.trackCount })}
+                </span>
                 {detail.playCount > 0 && (
                   <span className="tabular-nums">
-                    {formatPlayCount(detail.playCount)} 次播放
+                    {t("common.playCount", {
+                      count: formatPlayCount(detail.playCount),
+                    })}
                   </span>
                 )}
               </div>
@@ -410,10 +416,14 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                     {detail.creatorName}
                   </span>
                 </span>
-                <span className="tabular-nums">{detail.trackCount} 首歌曲</span>
+                <span className="tabular-nums">
+                  {t("common.songsCount", { count: detail.trackCount })}
+                </span>
                 {detail.playCount > 0 && (
                   <span className="tabular-nums">
-                    {formatPlayCount(detail.playCount)} 次播放
+                    {t("common.playCount", {
+                      count: formatPlayCount(detail.playCount),
+                    })}
                   </span>
                 )}
               </div>
@@ -453,8 +463,8 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                 onKeyDown={(event) => {
                   if (event.key === "Escape") setQuery("");
                 }}
-                placeholder="在歌单中搜索"
-                aria-label="在歌单中搜索歌曲、歌手或专辑"
+                placeholder={t("playlist.searchPlaceholder")}
+                aria-label={t("playlist.searchAria")}
                 className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
                 style={{ color: "var(--text-primary)" }}
               />
@@ -462,7 +472,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                 <button
                   type="button"
                   onClick={() => setQuery("")}
-                  aria-label="清空搜索"
+                  aria-label={t("nav.clearSearch")}
                   className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
                   style={{ color: "var(--text-tertiary)" }}
                 >
@@ -479,14 +489,14 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
               }}
             >
               {hasQuery
-                ? `${filteredTracks.length} 个结果`
+                ? t("common.resultsCount", { count: filteredTracks.length })
                 : savingAction === "reorder"
-                  ? "正在保存顺序…"
+                  ? t("playlist.savingOrder")
                   : savingAction === "remove"
-                    ? "正在移除歌曲…"
+                    ? t("playlist.removingTrack")
                     : canEditPlaylist
-                      ? "拖动歌曲可调整顺序"
-                      : "按歌单顺序排列"}
+                      ? t("playlist.dragToReorder")
+                      : t("playlist.orderedByPlaylist")}
             </span>
           </div>
         )}
@@ -495,7 +505,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             className="py-16 text-center text-[14px]"
             style={{ color: "var(--text-secondary)" }}
           >
-            没有找到包含「{query.trim()}」的歌曲
+            {t("playlist.noMatches", { query: query.trim() })}
           </div>
         ) : (
           <TrackList

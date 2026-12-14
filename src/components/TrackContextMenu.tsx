@@ -9,6 +9,7 @@ import {
   Trash2,
   UserRound,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import { formatArtists } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
@@ -17,6 +18,7 @@ import { useUiStore } from "../store/useUiStore";
 import { LiquidGlass } from "./LiquidGlass";
 
 export function TrackContextMenu() {
+  const { t } = useI18n();
   const menu = useUiStore((s) => s.contextMenu);
   const closeTrackMenu = useUiStore((s) => s.closeTrackMenu);
   const setRoute = useUiStore((s) => s.setRoute);
@@ -198,8 +200,8 @@ export function TrackContextMenu() {
     const text = `${track.name} - ${formatArtists(track)}`;
     void navigator.clipboard
       ?.writeText(text)
-      .then(() => showToast("已复制歌名与艺人"))
-      .catch(() => showToast("复制失败"));
+      .then(() => showToast(t("menu.copiedToast")))
+      .catch(() => showToast(t("menu.copyFailedToast")));
     closeTrackMenu();
   };
 
@@ -229,7 +231,7 @@ export function TrackContextMenu() {
         className={primaryItemClass}
       >
         <ListEnd className="w-4 h-4 shrink-0" />
-        <span>最后一首</span>
+        <span>{t("menu.playLast")}</span>
       </button>,
     );
   }
@@ -246,7 +248,7 @@ export function TrackContextMenu() {
       className={primaryItemClass}
     >
       <ListPlus className="w-4 h-4 shrink-0" />
-      <span>下一首播放</span>
+      <span>{t("menu.playNext")}</span>
     </button>,
   );
 
@@ -268,7 +270,7 @@ export function TrackContextMenu() {
           fill={liked ? "currentColor" : "none"}
           style={{ color: liked ? "var(--accent)" : undefined }}
         />
-        <span>{liked ? "取消喜欢" : "我喜欢"}</span>
+        <span>{liked ? t("menu.unlike") : t("menu.like")}</span>
       </button>,
     );
     rows.push(
@@ -283,7 +285,7 @@ export function TrackContextMenu() {
         className={itemClass}
       >
         <Plus className="w-4 h-4 shrink-0" />
-        <span>收藏到歌单</span>
+        <span>{t("menu.addToPlaylist")}</span>
       </button>,
     );
   }
@@ -305,8 +307,8 @@ export function TrackContextMenu() {
           <UserRound className="w-4 h-4 shrink-0" />
           <span className="truncate">
             {clickableArtists.length > 1
-              ? `艺人：${artist.name}`
-              : `查看艺人：${artist.name}`}
+              ? t("menu.artist", { name: artist.name })
+              : t("menu.viewArtist", { name: artist.name })}
           </span>
         </button>,
       );
@@ -324,7 +326,9 @@ export function TrackContextMenu() {
           className={itemClass}
         >
           <Disc3 className="w-4 h-4 shrink-0" />
-          <span className="truncate">查看专辑：{track.album.name}</span>
+          <span className="truncate">
+            {t("menu.viewAlbum", { name: track.album.name })}
+          </span>
         </button>,
       );
     }
@@ -340,7 +344,7 @@ export function TrackContextMenu() {
       className={itemClass}
     >
       <Copy className="w-4 h-4 shrink-0" />
-      <span>复制歌名与艺人</span>
+      <span>{t("menu.copyTrackInfo")}</span>
     </button>,
   );
 
@@ -359,7 +363,7 @@ export function TrackContextMenu() {
         style={{ color: "var(--accent)" }}
       >
         <Trash2 className="w-4 h-4 shrink-0" />
-        <span>从待播清单移除</span>
+        <span>{t("menu.removeFromQueue")}</span>
       </button>,
     );
   }
@@ -378,7 +382,7 @@ export function TrackContextMenu() {
         style={{ color: "var(--accent)" }}
       >
         <Trash2 className="w-4 h-4 shrink-0" />
-        <span>从歌单中移除</span>
+        <span>{t("menu.removeFromPlaylist")}</span>
       </button>,
     );
   }
@@ -389,7 +393,7 @@ export function TrackContextMenu() {
     <div
       ref={menuRef}
       role="menu"
-      aria-label="歌曲操作菜单"
+      aria-label={t("menu.aria")}
       onContextMenu={(e) => e.preventDefault()}
       className="fixed z-[70] min-w-[232px] max-w-[272px] select-none am-glass-menu-pop"
       style={{

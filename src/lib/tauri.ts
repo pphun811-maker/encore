@@ -35,6 +35,7 @@ export const api = {
     invoke<void>("save_playback_state", { playback }),
   setTaskbarPlaying: (playing: boolean) =>
     invoke<void>("set_taskbar_playing", { playing }),
+  setLocale: (locale: string) => invoke<void>("set_locale", { locale }),
   getCacheStats: () => invoke<CacheStats>("get_cache_stats"),
   clearAudioCache: () => invoke<CacheStats>("clear_audio_cache"),
   karaokeStatus: (quality?: string) =>

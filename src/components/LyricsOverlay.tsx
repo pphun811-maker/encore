@@ -17,6 +17,7 @@ import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import { useWindowActivity } from "../hooks/useWindowActivity";
+import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EASE, MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
@@ -65,6 +66,7 @@ const IMMERSIVE_WIDE_COLUMN_GAP = "clamp(24px, 3vw, 56px)";
 const QUEUE_DIVIDER_CLASS = "mx-2 my-1.5 h-px bg-white/12";
 
 export function LyricsOverlay() {
+  const { t } = useI18n();
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const setLyricsOpen = useUiStore((s) => s.setLyricsOpen);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
@@ -768,7 +770,7 @@ export function LyricsOverlay() {
         </div>
         {isCur && (
           <span className="text-[11px] font-semibold text-white/50 shrink-0">
-            正在播放
+            {t("immersive.nowPlaying")}
           </span>
         )}
       </button>
@@ -779,7 +781,7 @@ export function LyricsOverlay() {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="沉浸播放"
+      aria-label={t("immersive.aria")}
       className="absolute inset-0 z-50 overflow-hidden bg-[#101014] text-white select-none flex flex-col transition-[opacity,transform]"
       onPointerMove={handleImmersivePointerMove}
       style={{
@@ -821,8 +823,8 @@ export function LyricsOverlay() {
         <button
           type="button"
           onClick={() => setLyricsOpen(false)}
-          aria-label="收起沉浸播放"
-          title="收起播放页 (Esc)"
+          aria-label={t("immersive.closeAria")}
+          title={t("immersive.closeTitle")}
           className="group absolute left-1/2 -translate-x-1/2 top-2.5 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full focus-visible:outline-white"
         >
           <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-95 transition-[width,background-color,transform] duration-150" />
@@ -947,7 +949,7 @@ export function LyricsOverlay() {
                       setHeartPopKey((k) => k + 1);
                       void toggleLike(track.id);
                     }}
-                    aria-label={liked ? "取消喜欢" : "喜欢"}
+                    aria-label={liked ? t("common.unlike") : t("common.like")}
                     className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 cursor-pointer"
                     style={{
                       color: liked ? "#fa2d48" : "rgba(255,255,255,0.78)",
@@ -963,8 +965,8 @@ export function LyricsOverlay() {
                 <button
                   type="button"
                   onClick={handleOpenMore}
-                  aria-label="更多操作"
-                  title="更多操作"
+                  aria-label={t("common.moreActions")}
+                  title={t("common.moreActions")}
                   className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 text-white/78 cursor-pointer"
                 >
                   <AmMoreIcon className="w-5 h-5" />
@@ -978,7 +980,7 @@ export function LyricsOverlay() {
                 value={displayTime}
                 max={duration || 100}
                 step={0.25}
-                ariaLabel="播放进度"
+                ariaLabel={t("player.progress")}
                 variant="overlay"
                 commitOnRelease
                 resetKey={track.id}
@@ -1013,14 +1015,14 @@ export function LyricsOverlay() {
                     onClick={() => dismissConfirm(true)}
                     className="am-pressable h-10 px-4 rounded-full text-[13px] font-semibold text-white bg-white/12 hover:bg-white/22 cursor-pointer"
                   >
-                    {transportPrompt.confirmLabel ?? "确认"}
+                    {transportPrompt.confirmLabel ?? t("common.confirm")}
                   </button>
                   <button
                     type="button"
                     onClick={() => dismissConfirm(false)}
                     className="am-pressable h-10 px-4 rounded-full text-[13px] font-semibold text-white/72 bg-white/8 hover:bg-white/18 cursor-pointer"
                   >
-                    {transportPrompt.cancelLabel ?? "取消"}
+                    {transportPrompt.cancelLabel ?? t("common.cancel")}
                   </button>
                 </div>
                 <span className="min-w-0 text-[15px] font-semibold text-white/92 truncate">
@@ -1036,8 +1038,12 @@ export function LyricsOverlay() {
                 <button
                   type="button"
                   onClick={toggleShuffle}
-                  aria-label="随机播放"
-                  title={playMode === "shuffle" ? "关闭随机播放" : "随机播放"}
+                  aria-label={t("player.shuffleOff")}
+                  title={
+                    playMode === "shuffle"
+                      ? t("player.shuffleOn")
+                      : t("player.shuffleOff")
+                  }
                   className="am-pressable am-transport-btn w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                   style={{
                     color:
@@ -1058,7 +1064,7 @@ export function LyricsOverlay() {
                       setPrevAnimKey((k) => k + 1);
                       prevTrack();
                     }}
-                    aria-label="上一首"
+                    aria-label={t("common.previous")}
                     className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
                   >
                     <AmBackwardIcon animKey={prevAnimKey} className="w-9 h-7" />
@@ -1070,7 +1076,7 @@ export function LyricsOverlay() {
                       setPlayBounceKey((k) => k + 1);
                       togglePlay();
                     }}
-                    aria-label={isPlaying ? "暂停" : "播放"}
+                    aria-label={isPlaying ? t("common.pause") : t("common.play")}
                     className="am-pressable am-transport-btn w-14 h-14 rounded-full flex items-center justify-center text-white cursor-pointer"
                   >
                     <span
@@ -1093,7 +1099,7 @@ export function LyricsOverlay() {
                       setNextAnimKey((k) => k + 1);
                       void nextTrack(false);
                     }}
-                    aria-label="下一首"
+                    aria-label={t("common.next")}
                     className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
                   >
                     <AmForwardIcon animKey={nextAnimKey} className="w-9 h-7" />
@@ -1103,8 +1109,12 @@ export function LyricsOverlay() {
                 <button
                   type="button"
                   onClick={toggleLoopOne}
-                  aria-label="单曲循环"
-                  title={playMode === "loop-one" ? "单曲循环中" : "单曲循环"}
+                  aria-label={t("player.loopOneOff")}
+                  title={
+                    playMode === "loop-one"
+                      ? t("player.loopOneOn")
+                      : t("player.loopOneOff")
+                  }
                   className="am-pressable am-transport-btn w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
                   style={{
                     color:
@@ -1132,7 +1142,7 @@ export function LyricsOverlay() {
                   setVolMinBumpKey((k) => k + 1);
                   toggleMute();
                 }}
-                aria-label={muted ? "取消静音" : "静音"}
+                aria-label={muted ? t("player.unmute") : t("player.mute")}
                 className="text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
               >
                 <span
@@ -1149,7 +1159,7 @@ export function LyricsOverlay() {
                 value={muted ? 0 : volume}
                 max={1}
                 step={0.005}
-                ariaLabel="音量"
+                ariaLabel={t("player.volume")}
                 variant="overlay"
                 onChange={(val) => setVolume(val)}
                 onEdgeHit={(edge) => {
@@ -1164,7 +1174,7 @@ export function LyricsOverlay() {
                   setVolMaxBumpKey((k) => k + 1);
                   setVolume(1);
                 }}
-                aria-label="最大音量"
+                aria-label={t("player.maxVolume")}
                 className="text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
               >
                 <span
@@ -1209,11 +1219,11 @@ export function LyricsOverlay() {
                 {lyricsLoading ? (
                   <div className="h-full flex items-center justify-center text-white/65 gap-2">
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    <span className="text-[15px]">正在加载歌词…</span>
+                    <span className="text-[15px]">{t("lyrics.loading")}</span>
                   </div>
                 ) : displayLyrics.length === 0 ? (
                   <div className="h-full flex items-center text-[24px] font-bold text-white/45">
-                    纯音乐，或暂未收录同步歌词
+                    {t("lyrics.instrumental")}
                   </div>
                 ) : (
                   <LyricPlayer
@@ -1249,7 +1259,7 @@ export function LyricsOverlay() {
                 <LyricAutoHideScrollbar
                   lyricPlayerRef={lyricPlayerRef}
                   className="right-0 top-10 bottom-10 z-20"
-                  ariaLabel="歌词滚动条"
+                  ariaLabel={t("common.lyricScrollbar")}
                 />
               )}
             </div>
@@ -1270,16 +1280,16 @@ export function LyricsOverlay() {
               <div className="w-full h-[102.5%] max-h-[775px] flex flex-col">
             <div className="flex items-baseline justify-between px-3 pb-3 shrink-0">
               <h2 className="text-[19px] font-bold tracking-[-0.02em] text-white">
-                待播清单
+                {t("player.queue")}
               </h2>
               <div className="flex items-baseline gap-3 shrink-0">
                 {upcomingRows.length > 1 && (
                   <span className="text-[11.5px] text-white/42">
-                    长按拖动排序
+                    {t("queue.dragHint")}
                   </span>
                 )}
                 <span className="text-[12.5px] text-white/55 tabular-nums">
-                  剩 {remainingCount} 首
+                  {t("queue.remainingShort", { count: remainingCount })}
                 </span>
               </div>
             </div>
@@ -1360,8 +1370,8 @@ export function LyricsOverlay() {
         type="button"
         aria-hidden={dockVisible || undefined}
         tabIndex={dockVisible ? -1 : 0}
-        aria-label="显示播放控制栏"
-        title="显示播放控制栏"
+        aria-label={t("immersive.showDock")}
+        title={t("immersive.showDock")}
         onPointerEnter={handleDockGuidePointerEnter}
         onFocus={revealDock}
         className={`group absolute left-1/2 -translate-x-1/2 bottom-2.5 z-20 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full transition-opacity duration-[var(--dur-base)] ease-[var(--ease-standard)] focus-visible:outline-white ${
@@ -1396,8 +1406,8 @@ export function LyricsOverlay() {
           <button
             type="button"
             onClick={() => toggleStageMode("lyrics")}
-            title="歌词视图（再次点击收起）"
-            aria-label="歌词视图"
+            title={t("immersive.lyricsViewTitle")}
+            aria-label={t("immersive.lyricsView")}
             aria-pressed={stageMode === "lyrics"}
             className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
               stageMode === "lyrics"
@@ -1406,14 +1416,14 @@ export function LyricsOverlay() {
             }`}
           >
             <AmLyricsIcon filled={stageMode === "lyrics"} className="w-4 h-4" />
-            <span>歌词</span>
+            <span>{t("player.lyrics")}</span>
           </button>
 
           <button
             type="button"
             onClick={() => toggleStageMode("queue")}
-            title="待播清单（再次点击收起）"
-            aria-label="待播清单"
+            title={t("immersive.queueViewTitle")}
+            aria-label={t("player.queue")}
             aria-pressed={stageMode === "queue"}
             className={`am-pressable h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
               stageMode === "queue"
@@ -1422,7 +1432,7 @@ export function LyricsOverlay() {
             }`}
           >
             <AmQueueIcon className="w-4 h-4" />
-            <span>待播</span>
+            <span>{t("player.queueShort")}</span>
           </button>
 
           <div
@@ -1447,15 +1457,17 @@ export function LyricsOverlay() {
               title={
                 !karaokeEnabled
                   ? karaokeQuality === "high"
-                    ? "开启伴奏模式（高精度）"
-                    : "开启伴奏模式"
+                    ? t("karaoke.enableHigh")
+                    : t("karaoke.enable")
                   : karaokePhase === "active"
                     ? karaokeProvider
-                      ? `关闭伴奏模式（${karaokeQuality === "high" ? "高精度 " : ""}${karaokeProvider}）`
-                      : "关闭伴奏模式"
-                    : karaokeMessage || "正在处理伴奏，点击取消"
+                      ? t("karaoke.disableWithProvider", {
+                          detail: `${karaokeQuality === "high" ? t("karaoke.highPrefix") : ""}${karaokeProvider}`,
+                        })
+                      : t("karaoke.disable")
+                    : karaokeMessage || t("karaoke.processingCancel")
               }
-              aria-label="伴奏模式"
+              aria-label={t("karaoke.aria")}
               aria-pressed={karaokeEnabled}
               className={`am-pressable h-8 rounded-full inline-flex items-center justify-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
                 karaokeEnabled
@@ -1477,10 +1489,14 @@ export function LyricsOverlay() {
                 karaokePhase !== "error" && (
                   <span className="text-[11.5px] tabular-nums whitespace-nowrap pr-0.5">
                     {karaokePhase === "downloading"
-                      ? `下载 ${Math.round(karaokeProgress * 100)}%`
+                      ? t("karaoke.downloading", {
+                          percent: Math.round(karaokeProgress * 100),
+                        })
                       : karaokePhase === "separating"
-                        ? `分离 ${Math.round(karaokeProgress * 100)}%`
-                        : "准备中"}
+                        ? t("karaoke.separating", {
+                            percent: Math.round(karaokeProgress * 100),
+                          })
+                        : t("karaoke.preparing")}
                   </span>
                 )}
             </button>
@@ -1488,7 +1504,7 @@ export function LyricsOverlay() {
             {karaokeEnabled && karaokePhase === "active" && (
               <div className="flex items-center gap-1.5 pl-2 pr-2.5 h-8 rounded-full bg-white/[0.10]">
                 <span className="text-[11px] font-medium text-white/62 select-none whitespace-nowrap">
-                  人声
+                  {t("karaoke.vocals")}
                 </span>
                 <div
                   className="flex items-center"
@@ -1502,9 +1518,13 @@ export function LyricsOverlay() {
                     min={0}
                     max={1}
                     step={0.01}
-                    ariaLabel="人声音量"
+                    ariaLabel={t("karaoke.vocalLevelAria")}
                     variant="overlay"
-                    formatTooltip={(val) => `人声 ${Math.round(val * 100)}%`}
+                    formatTooltip={(val) =>
+                      t("karaoke.vocalTooltip", {
+                        percent: Math.round(val * 100),
+                      })
+                    }
                     onChange={(val) => setKaraokeVocalLevel(val)}
                     onCommit={() => {
                       karaokeSliderActiveRef.current = false;
@@ -1526,16 +1546,20 @@ export function LyricsOverlay() {
                   showLyricTranslation: !showLyricTranslation,
                 });
               }}
-              title={showLyricTranslation ? "隐藏歌词翻译" : "显示歌词翻译"}
-              aria-label="歌词翻译"
+              title={
+                showLyricTranslation
+                  ? t("lyrics.hideTranslation")
+                  : t("lyrics.showTranslation")
+              }
+              aria-label={t("lyrics.translation")}
               aria-pressed={showLyricTranslation}
-              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold cursor-pointer ${
+              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer ${
                 showLyricTranslation
                   ? "bg-white/24 text-white"
                   : "text-white/55 hover:bg-white/12 hover:text-white/90"
               } ${!hasTranslation ? "opacity-45" : ""}`}
             >
-              译
+              {t("lyrics.translationBadge")}
             </button>
           )}
 
@@ -1548,16 +1572,18 @@ export function LyricsOverlay() {
                   showLyricRomaji: !showLyricRomaji,
                 });
               }}
-              title={showLyricRomaji ? "隐藏罗马音" : "显示罗马音"}
-              aria-label="罗马音"
+              title={
+                showLyricRomaji ? t("lyrics.hideRomaji") : t("lyrics.showRomaji")
+              }
+              aria-label={t("lyrics.romaji")}
               aria-pressed={showLyricRomaji}
-              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold cursor-pointer ${
+              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer ${
                 showLyricRomaji
                   ? "bg-white/24 text-white"
                   : "text-white/55 hover:bg-white/12 hover:text-white/90"
               }`}
             >
-              音
+              {t("lyrics.romajiBadge")}
             </button>
           )}
         </div>

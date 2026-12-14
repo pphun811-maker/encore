@@ -5,6 +5,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
 import {
   createSpring,
@@ -96,6 +97,8 @@ export function CoverStage({
     dir: 1,
     seq: 0,
   }));
+
+  const { t } = useI18n();
 
   // The store records the direction of the last navigation, so the dock / media keys / tray
   // (not only these click zones) slide the artwork in from the right side.
@@ -509,22 +512,22 @@ export function CoverStage({
       {/* Three invisible accessible click zones: Previous / Toggle Play / Next */}
       <button
         type="button"
-        aria-label="上一首"
-        title="上一首"
+        aria-label={t("common.previous")}
+        title={t("common.previous")}
         onClick={() => onPrevious?.()}
         className="absolute top-0 bottom-0 left-0 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-w-resize focus-visible:outline-2 focus-visible:outline-white/80 rounded-l-[16px]"
       />
       <button
         type="button"
-        aria-label={isPlaying ? "暂停" : "播放"}
-        title={isPlaying ? "暂停" : "播放"}
+        aria-label={isPlaying ? t("common.pause") : t("common.play")}
+        title={isPlaying ? t("common.pause") : t("common.play")}
         onClick={() => onTogglePlay?.()}
         className="absolute top-0 bottom-0 left-1/3 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white/80"
       />
       <button
         type="button"
-        aria-label="下一首"
-        title="下一首"
+        aria-label={t("common.next")}
+        title={t("common.next")}
         onClick={() => onNext?.()}
         className="absolute top-0 bottom-0 right-0 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-e-resize focus-visible:outline-2 focus-visible:outline-white/80 rounded-r-[16px]"
       />

@@ -1,5 +1,6 @@
 import { Loader2, Shuffle } from "lucide-react";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
+import { useI18n } from "../../i18n";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -7,6 +8,7 @@ import { AmPlayIcon } from "../AppleMusicIcons";
 import { TrackList } from "../TrackList";
 
 export function DailySongsView() {
+  const { t, locale } = useI18n();
   const user = useAuthStore((s) => s.user);
   const dailySongs = useAuthStore((s) => s.dailySongs);
   const discoverLoading = useAuthStore((s) => s.discoverLoading);
@@ -22,7 +24,7 @@ export function DailySongsView() {
     return (
       <div className="py-24 text-center space-y-4">
         <p className="text-[15px]" style={{ color: "var(--text-secondary)" }}>
-          登录网易云音乐账号即可查看专属每日推荐
+          {t("daily.signInPrompt")}
         </p>
         <button
           type="button"
@@ -33,7 +35,7 @@ export function DailySongsView() {
               "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
           }}
         >
-          立即登录
+          {t("common.signInNow")}
         </button>
       </div>
     );
@@ -41,7 +43,10 @@ export function DailySongsView() {
 
   const today = new Date();
   const dayNum = today.getDate();
-  const monthLabel = `${today.getMonth() + 1} 月`;
+  const monthLabel =
+    locale === "en"
+      ? today.toLocaleString("en-US", { month: "short" }).toUpperCase()
+      : `${today.getMonth() + 1} 月`;
 
   return (
     <div className="pb-6">
@@ -77,15 +82,13 @@ export function DailySongsView() {
 
           <div className="min-w-0 flex-1 space-y-2.5 pb-1">
             <h1 className="text-[34px] font-bold tracking-[-0.032em] leading-tight">
-              每日歌曲推荐
+              {t("daily.title")}
             </h1>
             <p
               className="text-[14px] max-w-[560px]"
               style={{ color: "var(--text-secondary)" }}
             >
-              根据你的网易云听歌记录每日 06:00 更新，共{" "}
-              <span className="tabular-nums">{dailySongs.length}</span>{" "}
-              首精选曲目。
+              {t("daily.subtitle", { count: dailySongs.length })}
             </p>
 
             <div className="flex items-center gap-3 pt-2.5">
@@ -102,7 +105,7 @@ export function DailySongsView() {
                 }}
               >
                 <AmPlayIcon className="w-4 h-4" />
-                <span>播放全部</span>
+                <span>{t("common.playAll")}</span>
               </button>
               <button
                 type="button"
@@ -115,7 +118,7 @@ export function DailySongsView() {
                 }}
               >
                 <Shuffle className="w-4 h-4" />
-                <span>随机播放</span>
+                <span>{t("common.shuffle")}</span>
               </button>
             </div>
           </div>
@@ -126,7 +129,7 @@ export function DailySongsView() {
         {discoverLoading && dailySongs.length === 0 ? (
           <div className="py-16 flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
             <Loader2 className="w-5 h-5 animate-spin" />
-            <span>正在加载每日推荐…</span>
+            <span>{t("daily.loading")}</span>
           </div>
         ) : (
           <TrackList tracks={dailySongs} showReason />

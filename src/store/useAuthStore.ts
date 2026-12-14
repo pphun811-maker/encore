@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type { PlaylistSummary, Track, UserProfile } from "../types/music";
 import { useUiStore } from "./useUiStore";
@@ -80,7 +81,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       });
     } catch (err) {
       set({ discoverLoading: false });
-      useUiStore.getState().showToast(`加载账号数据失败: ${String(err)}`);
+      useUiStore.getState().showToast(t("auth.loadFailed", { error: String(err) }));
     }
   },
 
@@ -99,14 +100,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       dailySongs: [],
       recommendPlaylists: [],
     });
-    useUiStore.getState().showToast("已退出网易云账号");
+    useUiStore.getState().showToast(t("auth.signedOut"));
   },
 
   toggleLike: async (trackId) => {
     const { user, likedIds } = get();
     if (!user) {
       useUiStore.getState().setLoginOpen(true);
-      useUiStore.getState().showToast("请先登录网易云账号");
+      useUiStore.getState().showToast(t("auth.signInRequired"));
       return;
     }
     const currentlyLiked = likedIds.has(trackId);
@@ -125,11 +126,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await api.ncmLikeSong(trackId, nextLiked);
       useUiStore
         .getState()
-        .showToast(nextLiked ? "已添加到我喜欢的音乐" : "已取消喜欢");
+        .showToast(nextLiked ? t("auth.liked") : t("auth.unliked"));
     } catch (err) {
       // Revert on failure
       set({ likedIds });
-      useUiStore.getState().showToast(`操作失败: ${String(err)}`);
+      useUiStore.getState().showToast(t("auth.actionFailed", { error: String(err) }));
     }
   },
 

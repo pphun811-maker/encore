@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type { LocalLibrarySnapshot } from "../types/music";
 import { useUiStore } from "./useUiStore";
@@ -59,13 +60,13 @@ export const useLocalStore = create<LocalState>((set, get) => ({
         .getState()
         .showToast(
           snapshot.tracks.length > 0
-            ? `已导入 ${snapshot.tracks.length} 首本地歌曲`
-            : "未在所选文件夹中找到支持的音频文件",
+            ? t("local.importedToast", { count: snapshot.tracks.length })
+            : t("local.noAudioFound"),
         );
     } catch (err) {
       const message = String(err);
       set({ error: message });
-      useUiStore.getState().showToast(`扫描本地音乐失败: ${message}`);
+      useUiStore.getState().showToast(t("local.scanFailed", { error: message }));
     } finally {
       set({ scanning: false });
     }
@@ -84,11 +85,11 @@ export const useLocalStore = create<LocalState>((set, get) => ({
       set({ snapshot, loaded: true });
       useUiStore
         .getState()
-        .showToast(`本地音乐已刷新，共 ${snapshot.tracks.length} 首歌曲`);
+        .showToast(t("local.refreshedToast", { count: snapshot.tracks.length }));
     } catch (err) {
       const message = String(err);
       set({ error: message });
-      useUiStore.getState().showToast(`刷新本地音乐失败: ${message}`);
+      useUiStore.getState().showToast(t("local.refreshFailed", { error: message }));
     } finally {
       set({ scanning: false });
     }

@@ -1,6 +1,7 @@
 import { useState, type MouseEvent, type WheelEvent } from "react";
 import { Loader2, Maximize2, ThumbsDown } from "lucide-react";
 import { useWindowActivity } from "../hooks/useWindowActivity";
+import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
@@ -37,6 +38,7 @@ function PlayerScrubber({
   resetKey?: number;
   buffering?: boolean;
 }) {
+  const { t } = useI18n();
   const currentTime = usePlayerStore((s) => s.currentTime);
   const duration = usePlayerStore((s) => s.duration);
   const seekTo = usePlayerStore((s) => s.seekTo);
@@ -57,7 +59,7 @@ function PlayerScrubber({
         max={duration || 100}
         step={0.25}
         disabled={disabled}
-        ariaLabel="播放进度"
+        ariaLabel={t("player.progress")}
         variant="theme"
         tone="accent"
         commitOnRelease
@@ -89,6 +91,7 @@ function getVolumeLevel(
 }
 
 export function PlayerBar() {
+  const { t } = useI18n();
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
   const track = queue[currentIndex] ?? null;
@@ -173,8 +176,8 @@ export function PlayerBar() {
                 type="button"
                 onClick={() => void trashCurrentFm()}
                 disabled={!track}
-                title="不喜欢并跳过"
-                aria-label="不喜欢并跳过"
+                title={t("player.dislikeSkip")}
+                aria-label={t("player.dislikeSkip")}
                 className="am-pressable am-transport-btn w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}
               >
@@ -184,8 +187,12 @@ export function PlayerBar() {
               <button
                 type="button"
                 onClick={toggleShuffle}
-                title={playMode === "shuffle" ? "关闭随机播放" : "随机播放"}
-                aria-label="随机播放"
+                title={
+                  playMode === "shuffle"
+                    ? t("player.shuffleOn")
+                    : t("player.shuffleOff")
+                }
+                aria-label={t("player.shuffleOff")}
                 aria-pressed={playMode === "shuffle"}
                 className="am-pressable am-transport-btn w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
                 style={{
@@ -210,7 +217,7 @@ export function PlayerBar() {
                 prevTrack();
               }}
               disabled={!track}
-              aria-label="上一首"
+              aria-label={t("common.previous")}
               className="am-pressable am-transport-btn w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -224,7 +231,7 @@ export function PlayerBar() {
                 togglePlay();
               }}
               disabled={!track}
-              aria-label={isPlaying ? "暂停" : "播放"}
+              aria-label={isPlaying ? t("common.pause") : t("common.play")}
               className="am-pressable am-transport-btn w-9 h-9 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -253,7 +260,7 @@ export function PlayerBar() {
                 void nextTrack(false);
               }}
               disabled={!track}
-              aria-label="下一首"
+              aria-label={t("common.next")}
               className="am-pressable am-transport-btn w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -264,8 +271,12 @@ export function PlayerBar() {
               <button
                 type="button"
                 onClick={toggleLoopOne}
-                title={playMode === "loop-one" ? "单曲循环中" : "单曲循环"}
-                aria-label="单曲循环"
+                title={
+                  playMode === "loop-one"
+                    ? t("player.loopOneOn")
+                    : t("player.loopOneOff")
+                }
+                aria-label={t("player.loopOneOff")}
                 aria-pressed={playMode === "loop-one"}
                 className="am-pressable am-transport-btn w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
                 style={{
@@ -295,7 +306,7 @@ export function PlayerBar() {
                 <button
                   type="button"
                   onClick={toggleLyrics}
-                  aria-label="展开全屏歌词"
+                  aria-label={t("player.openFullscreenLyrics")}
                   className="am-pressable am-cover-hairline group relative w-[48px] h-[48px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                 >
                   <img
@@ -349,7 +360,7 @@ export function PlayerBar() {
                         <button
                           type="button"
                           onClick={handleToggleLike}
-                          aria-label={liked ? "取消喜欢" : "喜欢"}
+                          aria-label={liked ? t("common.unlike") : t("common.like")}
                           className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
                           style={{
                             color: liked
@@ -368,8 +379,8 @@ export function PlayerBar() {
                       <button
                         type="button"
                         onClick={handleOpenMore}
-                        aria-label="更多操作"
-                        title="更多操作"
+                        aria-label={t("common.moreActions")}
+                        title={t("common.moreActions")}
                         className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
                         style={{ color: "var(--text-secondary)" }}
                       >
@@ -401,7 +412,7 @@ export function PlayerBar() {
                   className="text-[12.5px] font-medium"
                   style={{ color: "var(--text-tertiary)" }}
                 >
-                  暂未播放歌曲
+                  {t("player.notPlaying")}
                 </span>
               </div>
             )}
@@ -411,7 +422,7 @@ export function PlayerBar() {
           <div className="flex items-center justify-end gap-1.5 shrink-0">
             <div
               onWheel={handleVolumeWheel}
-              title="滚动滚轮可微调音量"
+              title={t("player.volumeWheelHint")}
               className="flex items-center gap-1.5 w-[108px] mr-1"
             >
               <button
@@ -420,7 +431,7 @@ export function PlayerBar() {
                   setVolBumpKey((k) => k + 1);
                   toggleMute();
                 }}
-                aria-label={muted ? "取消静音" : "静音"}
+                aria-label={muted ? t("player.unmute") : t("player.mute")}
                 className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
                 style={{ color: "var(--text-secondary)" }}
               >
@@ -438,7 +449,7 @@ export function PlayerBar() {
                 value={muted ? 0 : volume}
                 max={1}
                 step={0.005}
-                ariaLabel="音量"
+                ariaLabel={t("player.volume")}
                 variant="theme"
                 tone="neutral"
                 onChange={(val) => setVolume(val)}
@@ -451,8 +462,8 @@ export function PlayerBar() {
               type="button"
               onClick={() => toggleQueuePanel("lyrics")}
               disabled={!track}
-              aria-label="歌词面板"
-              title="歌词"
+              aria-label={t("player.lyricsPanel")}
+              title={t("player.lyrics")}
               aria-pressed={queueOpen && queuePanelView === "lyrics"}
               className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer shrink-0"
               style={{
@@ -475,8 +486,8 @@ export function PlayerBar() {
             <button
               type="button"
               onClick={() => toggleQueuePanel("queue")}
-              aria-label="待播清单"
-              title="待播清单"
+              aria-label={t("player.queue")}
+              title={t("player.queue")}
               aria-pressed={queueOpen && queuePanelView === "queue"}
               className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
               style={{

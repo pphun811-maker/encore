@@ -1,4 +1,5 @@
 import { useDialogTransition } from "../hooks/useDialogTransition";
+import { useI18n } from "../i18n";
 
 interface DescriptionDialogProps {
   open: boolean;
@@ -14,11 +15,12 @@ interface DescriptionDialogProps {
  * clicking the scrim or pressing Esc dismisses it.
  */
 export function DescriptionDialog({ open, text, onClose }: DescriptionDialogProps) {
+  const { t } = useI18n();
   const { dialogProps } = useDialogTransition(open, onClose);
 
   return (
     <dialog
-      aria-label="完整简介"
+      aria-label={t("common.fullDescription")}
       {...dialogProps}
     >
       <div

@@ -8,9 +8,11 @@ import {
   Shuffle,
 } from "lucide-react";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
+import { useI18n } from "../../i18n";
 import {
   formatArtists,
   formatBytes,
+  formatHoursMinutes,
   resizeCover,
 } from "../../lib/format";
 import { useLocalStore } from "../../store/useLocalStore";
@@ -19,15 +21,8 @@ import { useUiStore } from "../../store/useUiStore";
 import { AmPlayIcon } from "../AppleMusicIcons";
 import { TrackList } from "../TrackList";
 
-function formatLibraryDuration(totalMs: number): string {
-  const totalMinutes = Math.max(1, Math.round(totalMs / 60000));
-  if (totalMinutes < 60) return `${totalMinutes} 分钟`;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return minutes > 0 ? `${hours} 小时 ${minutes} 分钟` : `${hours} 小时`;
-}
-
 export function LocalMusicView() {
+  const { t, locale } = useI18n();
   const snapshot = useLocalStore((s) => s.snapshot);
   const loading = useLocalStore((s) => s.loading);
   const scanning = useLocalStore((s) => s.scanning);
@@ -86,7 +81,7 @@ export function LocalMusicView() {
       return;
     }
     setPageHeader({
-      title: "本地音乐",
+      title: t("nav.local"),
       coverUrl: leadCover,
       onPlay:
         tracks.length > 0
@@ -94,7 +89,7 @@ export function LocalMusicView() {
           : undefined,
     });
     return () => setPageHeader(null);
-  }, [leadCover, playTrackList, setPageHeader, snapshot?.root, tracks]);
+  }, [leadCover, locale, playTrackList, setPageHeader, snapshot?.root, tracks]);
 
   if (loading && !snapshot) {
     return (
@@ -167,7 +162,7 @@ export function LocalMusicView() {
           <div className="min-w-0 flex-1 space-y-2.5 pb-1">
             <div className="flex items-center gap-2">
               <h1 className="text-[34px] font-bold tracking-[-0.032em] leading-tight">
-                本地音乐
+                {t("nav.local")}
               </h1>
               {scanning && (
                 <span
@@ -175,7 +170,7 @@ export function LocalMusicView() {
                   style={{ color: "var(--text-secondary)" }}
                 >
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  扫描中
+                  {t("local.scanning")}
                 </span>
               )}
             </div>
@@ -184,7 +179,7 @@ export function LocalMusicView() {
               type="button"
               onClick={() => void chooseFolder()}
               disabled={scanning}
-              title={snapshot?.root || "选择音乐文件夹"}
+              title={snapshot?.root || t("local.chooseFolder")}
               className="am-pressable inline-flex items-center gap-2 max-w-full px-3 h-8 rounded-full text-[12.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-card)",
@@ -194,7 +189,7 @@ export function LocalMusicView() {
             >
               <FolderOpen className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate max-w-[520px]">
-                {snapshot?.root || "选择音乐文件夹"}
+                {snapshot?.root || t("local.chooseFolder")}
               </span>
             </button>
 
@@ -202,15 +197,21 @@ export function LocalMusicView() {
               className="flex flex-wrap items-center gap-4 text-[13px] tabular-nums"
               style={{ color: "var(--text-secondary)" }}
             >
-              <span>{tracks.length} 首歌曲</span>
+              <span>{t("common.songsCount", { count: tracks.length })}</span>
               {tracks.length > 0 && (
-                <span>总时长 {formatLibraryDuration(totalDurationMs)}</span>
+                <span>
+                  {t("album.totalDuration", {
+                    duration: formatHoursMinutes(Math.max(60000, totalDurationMs)),
+                  })}
+                </span>
               )}
               {snapshot && snapshot.totalBytes > 0 && (
                 <span>{formatBytes(snapshot.totalBytes)}</span>
               )}
               {snapshot && snapshot.skippedFiles > 0 && (
-                <span>已跳过 {snapshot.skippedFiles} 个文件</span>
+                <span>
+                  {t("local.skippedFiles", { count: snapshot.skippedFiles })}
+                </span>
               )}
             </div>
 
@@ -218,8 +219,7 @@ export function LocalMusicView() {
               className="text-[13px] leading-relaxed max-w-[680px]"
               style={{ color: "var(--text-tertiary)" }}
             >
-              支持 m4a、flac、mp3、wav、aac、ogg 与 opus。Apple Music 的 ALAC
-              m4a 会在首次播放时无损解码，同名 lrc 歌词自动关联。
+              {t("local.formatsNote")}
             </p>
 
             {error && (
@@ -242,7 +242,7 @@ export function LocalMusicView() {
                 }}
               >
                 <AmPlayIcon className="w-4 h-4" />
-                <span>播放全部</span>
+                <span>{t("common.playAll")}</span>
               </button>
               <button
                 type="button"
@@ -255,14 +255,18 @@ export function LocalMusicView() {
                 }}
               >
                 <Shuffle className="w-4 h-4" />
-                <span>随机播放</span>
+                <span>{t("common.shuffle")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => void (hasLibrary ? refresh() : chooseFolder())}
                 disabled={scanning}
-                aria-label={hasLibrary ? "重新扫描" : "选择文件夹"}
-                title={hasLibrary ? "重新扫描" : "选择文件夹"}
+                aria-label={
+                  hasLibrary ? t("local.rescan") : t("local.selectFolderShort")
+                }
+                title={
+                  hasLibrary ? t("local.rescan") : t("local.selectFolderShort")
+                }
                 className="am-pressable w-[40px] h-[40px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-card)",
@@ -306,14 +310,13 @@ export function LocalMusicView() {
               )}
             </div>
             <h2 className="text-[18px] font-bold tracking-[-0.02em]">
-              {scanning ? "正在扫描音乐文件夹" : "选择你的本地音乐文件夹"}
+              {scanning ? t("local.scanningTitle") : t("local.emptyTitle")}
             </h2>
             <p
               className="text-[13px] mt-1.5 max-w-[440px]"
               style={{ color: "var(--text-secondary)" }}
             >
-              会递归扫描子文件夹，读取音频标签、内嵌封面和同名 lrc
-              歌词。文件夹路径会保存在本机。
+              {t("local.emptyDesc")}
             </p>
             <button
               type="button"
@@ -326,7 +329,7 @@ export function LocalMusicView() {
               }}
             >
               <FolderOpen className="w-4 h-4" />
-              <span>选择音乐文件夹</span>
+              <span>{t("local.chooseFolder")}</span>
             </button>
           </div>
         ) : (
@@ -347,8 +350,8 @@ export function LocalMusicView() {
                   type="text"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder="筛选本地歌曲"
-                  aria-label="筛选本地歌曲"
+                  placeholder={t("local.filterPlaceholder")}
+                  aria-label={t("local.filterPlaceholder")}
                   className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
                   style={{ color: "var(--text-primary)" }}
                 />
@@ -357,7 +360,9 @@ export function LocalMusicView() {
                 className="text-[12px] tabular-nums"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                {query ? `${filteredTracks.length} 个结果` : "按专辑与曲序排列"}
+                {query
+                  ? t("common.resultsCount", { count: filteredTracks.length })
+                  : t("local.sortedByAlbum")}
               </span>
             </div>
             <TrackList tracks={filteredTracks} mode="local" />

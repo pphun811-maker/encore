@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useI18n } from "../i18n";
 import { useUiStore } from "../store/useUiStore";
 import { LiquidGlass } from "./LiquidGlass";
 
@@ -11,6 +12,7 @@ import { LiquidGlass } from "./LiquidGlass";
  * instead, so this only renders while that view is closed.
  */
 export function ConfirmPrompt() {
+  const { t } = useI18n();
   const request = useUiStore((s) => s.confirm);
   const dismissConfirm = useUiStore((s) => s.dismissConfirm);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
@@ -66,7 +68,7 @@ export function ConfirmPrompt() {
                   color: "var(--accent)",
                 }}
               >
-                {request.confirmLabel ?? "确认"}
+                {request.confirmLabel ?? t("common.confirm")}
               </button>
               <button
                 type="button"
@@ -77,7 +79,7 @@ export function ConfirmPrompt() {
                   color: "var(--text-secondary)",
                 }}
               >
-                {request.cancelLabel ?? "取消"}
+                {request.cancelLabel ?? t("common.cancel")}
               </button>
             </span>
           </div>

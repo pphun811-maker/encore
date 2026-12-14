@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { useI18n } from "../i18n";
 
 interface ClampedTextProps {
   text: string;
@@ -28,12 +29,14 @@ interface ClampedTextProps {
 export function ClampedText({
   text,
   lines = 2,
-  moreLabel = "全部",
+  moreLabel,
   onMore,
   className = "",
   textClassName = "",
   color,
 }: ClampedTextProps) {
+  const { t } = useI18n();
+  const resolvedMoreLabel = moreLabel ?? t("common.all");
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const textRef = useRef<HTMLParagraphElement | null>(null);
   const lastWidthRef = useRef(-1);
@@ -84,7 +87,7 @@ export function ClampedText({
       wrap.appendChild(probe);
 
       const link = document.createElement("span");
-      link.textContent = moreLabel;
+      link.textContent = resolvedMoreLabel;
       link.style.fontWeight = "600";
       link.style.marginLeft = "2px";
       // Reserve a few extra pixels: an inline-block that misses the last line by
@@ -136,7 +139,7 @@ export function ClampedText({
       cancelled = true;
       observer.disconnect();
     };
-  }, [text, lines, moreLabel]);
+  }, [text, lines, resolvedMoreLabel]);
 
   const preview = cut === null ? text : text.slice(0, cut).trimEnd();
 
@@ -157,7 +160,7 @@ export function ClampedText({
               className="am-pressable ml-0.5 align-baseline leading-none font-semibold cursor-pointer hover:underline"
               style={{ color: "var(--accent)" }}
             >
-              {moreLabel}
+              {resolvedMoreLabel}
             </button>
           </>
         )}

@@ -1,6 +1,7 @@
 import { useEffect, useState, type WheelEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ChevronLeft, ChevronRight, Copy, Minus, Square, X } from "lucide-react";
+import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
 import { isTauriRuntime } from "../lib/tauri";
 import { useUiStore } from "../store/useUiStore";
@@ -20,6 +21,7 @@ export function TitleBar({
   heroScrolled = false,
   onHeaderWheel,
 }: TitleBarProps) {
+  const { t } = useI18n();
   const [maximized, setMaximized] = useState(false);
 
   const history = useUiStore((s) => s.history);
@@ -95,8 +97,8 @@ export function TitleBar({
               type="button"
               onClick={goBack}
               disabled={!canGoBack}
-              aria-label="后退"
-              title="后退 (Alt+←)"
+              aria-label={t("titlebar.back")}
+              title={t("titlebar.backTitle")}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-30 disabled:cursor-default cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -111,8 +113,8 @@ export function TitleBar({
               type="button"
               onClick={goForward}
               disabled={!canGoForward}
-              aria-label="前进"
-              title="前进 (Alt+→)"
+              aria-label={t("titlebar.forward")}
+              title={t("titlebar.forwardTitle")}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-30 disabled:cursor-default cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -172,8 +174,8 @@ export function TitleBar({
                     <button
                       type="button"
                       onClick={pageHeader.onPlay}
-                      aria-label={`播放 ${pillTitle}`}
-                      title="播放全部"
+                      aria-label={t("common.playTrack", { name: pillTitle })}
+                      title={t("common.playAll")}
                       className="am-pressable w-[24px] h-[24px] rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer"
                       style={{
                         background:
@@ -204,8 +206,8 @@ export function TitleBar({
             <button
               type="button"
               onClick={handleMinimize}
-              aria-label="最小化"
-              title="最小化"
+              aria-label={t("titlebar.minimize")}
+              title={t("titlebar.minimize")}
               className="am-pressable w-8 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -214,8 +216,8 @@ export function TitleBar({
             <button
               type="button"
               onClick={handleToggleMaximize}
-              aria-label={maximized ? "还原窗口" : "最大化"}
-              title={maximized ? "还原窗口" : "最大化"}
+              aria-label={maximized ? t("titlebar.restore") : t("titlebar.maximize")}
+              title={maximized ? t("titlebar.restore") : t("titlebar.maximize")}
               className="am-pressable w-8 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -228,8 +230,8 @@ export function TitleBar({
             <button
               type="button"
               onClick={handleClose}
-              aria-label="关闭到托盘"
-              title="关闭到托盘"
+              aria-label={t("titlebar.closeToTray")}
+              title={t("titlebar.closeToTray")}
               className="am-pressable w-8 h-7 rounded-full flex items-center justify-center hover:bg-[#e81123] hover:text-white cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >

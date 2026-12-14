@@ -12,6 +12,7 @@ import {
   MoreHorizontal,
   Plus,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import { formatDuration, resizeCover } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
@@ -53,6 +54,7 @@ export const TrackList = memo(function TrackList({
   onReorder,
   onRemoveFromPlaylist,
 }: TrackListProps) {
+  const { t } = useI18n();
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -91,7 +93,7 @@ export const TrackList = memo(function TrackList({
         className="py-16 text-center text-[14px]"
         style={{ color: "var(--text-tertiary)" }}
       >
-        暂无歌曲
+        {t("tracklist.empty")}
       </div>
     );
   }
@@ -171,9 +173,11 @@ export const TrackList = memo(function TrackList({
         }}
       >
         <div className="text-center" />
-        <div>歌曲</div>
-        {!effectiveHideAlbum && <div className="truncate">专辑</div>}
-        <div className="text-right pr-2">时长</div>
+        <div>{t("tracklist.colSong")}</div>
+        {!effectiveHideAlbum && (
+          <div className="truncate">{t("tracklist.colAlbum")}</div>
+        )}
+        <div className="text-right pr-2">{t("tracklist.colDuration")}</div>
       </div>
 
       {/* Apple Music Zebra Rows (no heavy dividers, artwork hover play mask) */}
@@ -293,8 +297,8 @@ export const TrackList = memo(function TrackList({
                       onClick={handlePlayClick}
                       aria-label={
                         isCurrent && isPlaying
-                          ? `暂停 ${track.name}`
-                          : `播放 ${track.name}`
+                          ? t("common.pauseTrack", { name: track.name })
+                          : t("common.playTrack", { name: track.name })
                       }
                       className="am-pressable absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 cursor-pointer"
                       style={{ color: "var(--accent)" }}
@@ -339,8 +343,10 @@ export const TrackList = memo(function TrackList({
                           dragArmedRef.current = null;
                         }}
                         onClick={(event) => event.preventDefault()}
-                        aria-label={`拖动调整 ${track.name} 的顺序`}
-                        title="拖动调整顺序"
+                        aria-label={t("tracklist.dragReorderAria", {
+                          name: track.name,
+                        })}
+                        title={t("tracklist.dragReorderTitle")}
                         className="absolute inset-0 flex items-center justify-center rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 cursor-grab active:cursor-grabbing transition-opacity duration-150"
                         style={{ color: "var(--text-tertiary)" }}
                       >
@@ -359,8 +365,8 @@ export const TrackList = memo(function TrackList({
                     onClick={handlePlayClick}
                     aria-label={
                       isCurrent && isPlaying
-                        ? `暂停 ${track.name}`
-                        : `播放 ${track.name}`
+                        ? t("common.pauseTrack", { name: track.name })
+                        : t("common.playTrack", { name: track.name })
                     }
                     className="am-pressable am-cover-hairline relative w-[42px] h-[42px] rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.22)] cursor-pointer"
                   >
@@ -462,7 +468,7 @@ export const TrackList = memo(function TrackList({
                   <button
                     type="button"
                     onClick={() => void toggleLike(track.id)}
-                    aria-label={liked ? "取消喜欢" : "喜欢"}
+                    aria-label={liked ? t("common.unlike") : t("common.like")}
                     className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer ${
                       liked
                         ? "opacity-100"
@@ -481,8 +487,8 @@ export const TrackList = memo(function TrackList({
                 <button
                   type="button"
                   onClick={() => playNextInQueue(track)}
-                  aria-label="下一首播放"
-                  title="下一首播放"
+                  aria-label={t("menu.playNext")}
+                  title={t("menu.playNext")}
                   className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ color: "var(--text-secondary)" }}
                 >
@@ -492,8 +498,8 @@ export const TrackList = memo(function TrackList({
                   <button
                     type="button"
                     onClick={() => setAddToPlaylistTrack(track)}
-                    aria-label="收藏到歌单"
-                    title="收藏到歌单"
+                    aria-label={t("menu.addToPlaylist")}
+                    title={t("menu.addToPlaylist")}
                     className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ color: "var(--text-secondary)" }}
                   >
@@ -517,8 +523,8 @@ export const TrackList = memo(function TrackList({
                         : undefined,
                     });
                   }}
-                  aria-label="更多操作"
-                  title="更多操作"
+                  aria-label={t("common.moreActions")}
+                  title={t("common.moreActions")}
                   className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ color: "var(--text-secondary)" }}
                 >

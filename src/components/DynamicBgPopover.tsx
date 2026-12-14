@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useI18n } from "../i18n";
 import { useUiStore } from "../store/useUiStore";
 import type { DynamicBgSpeed, DynamicBgStyle } from "../types/music";
 import { AmDynamicBgIcon } from "./AppleMusicIcons";
@@ -56,6 +57,7 @@ export function DynamicBgTrigger({
   isPlaying,
   onOpenChange,
 }: DynamicBgTriggerProps) {
+  const { t } = useI18n();
   const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
   const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
   const dynamicBgSpeed = useUiStore((s) => s.settings.dynamicBgSpeed);
@@ -128,12 +130,12 @@ export function DynamicBgTrigger({
   }, [open]);
 
   const bpmStatusText = !dynamicBackground
-    ? "已关闭"
+    ? t("dynbg.bpmOff")
     : detectedBpm !== null
       ? `${detectedBpm} BPM`
       : !isPlaying
-        ? "已暂停"
-        : "识别中";
+        ? t("dynbg.bpmPaused")
+        : t("dynbg.bpmDetecting");
 
   return (
     <>
@@ -143,10 +145,13 @@ export function DynamicBgTrigger({
         onClick={() => setOpen((v) => !v)}
         title={
           dynamicBgBpmSync
-            ? `动态背景（样式 ${dynamicBgStyle} · BPM 接管）`
-            : `动态背景（样式 ${dynamicBgStyle} · 速度 ${dynamicBgSpeed}）`
+            ? t("dynbg.tooltipBpm", { style: dynamicBgStyle })
+            : t("dynbg.tooltipSpeed", {
+                style: dynamicBgStyle,
+                speed: dynamicBgSpeed,
+              })
         }
-        aria-label="动态背景设置"
+        aria-label={t("dynbg.settingsAria")}
         aria-haspopup="dialog"
         aria-expanded={open}
         className={`am-pressable h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer ${
@@ -156,7 +161,7 @@ export function DynamicBgTrigger({
         }`}
       >
         <AmDynamicBgIcon className="w-4 h-4" />
-        <span>动态</span>
+        <span>{t("dynbg.short")}</span>
       </button>
 
       {open &&
@@ -164,7 +169,7 @@ export function DynamicBgTrigger({
           <div
             ref={popRef}
             role="dialog"
-            aria-label="动态背景设置"
+            aria-label={t("dynbg.settingsAria")}
             className="am-menu-pop fixed z-[70] w-[340px] rounded-[18px] p-3.5 space-y-3.5 select-none text-white"
             style={{
               left: `${pos.left}px`,
@@ -179,14 +184,14 @@ export function DynamicBgTrigger({
             {/* Master toggle */}
             <div className="flex items-center justify-between gap-3">
               <div className="text-[13px] font-semibold tracking-tight">
-                动态背景
+                {t("dynbg.title")}
               </div>
               <OverlaySwitch
                 checked={dynamicBackground}
                 onChange={(next) =>
                   void updateSettings({ dynamicBackground: next })
                 }
-                label="开启动态背景"
+                label={t("dynbg.enableAria")}
               />
             </div>
 
@@ -200,7 +205,7 @@ export function DynamicBgTrigger({
               {/* Style 1..5 */}
               <div className="space-y-1.5">
                 <div className="text-[11.5px] font-medium text-white/60">
-                  样式
+                  {t("dynbg.style")}
                 </div>
                 <div className="grid grid-cols-5 gap-1 p-0.5 rounded-[10px] bg-white/[0.08]">
                   {BG_STYLES.map((s) => {
@@ -219,7 +224,7 @@ export function DynamicBgTrigger({
                             : "text-white/62 hover:text-white hover:bg-white/[0.08]"
                         }`}
                       >
-                        样式 {s}
+                        {t("dynbg.styleItem", { n: s })}
                       </button>
                     );
                   })}
@@ -231,7 +236,7 @@ export function DynamicBgTrigger({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="text-[12.5px] font-medium">
-                      随 BPM 变化
+                      {t("dynbg.bpmSync")}
                     </span>
                     {dynamicBgBpmSync && (
                       <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums bg-white/[0.12] text-white/85">
@@ -240,7 +245,7 @@ export function DynamicBgTrigger({
                     )}
                   </div>
                   <div className="text-[11px] text-white/50 mt-0.5">
-                    开启后由歌曲节拍与强弱完全接管流速
+                    {t("dynbg.bpmSyncDesc")}
                   </div>
                 </div>
                 <OverlaySwitch
@@ -248,7 +253,7 @@ export function DynamicBgTrigger({
                   onChange={(next) =>
                     void updateSettings({ dynamicBgBpmSync: next })
                   }
-                  label="随歌曲 BPM 变化"
+                  label={t("dynbg.bpmSyncAria")}
                 />
               </div>
 
@@ -259,10 +264,10 @@ export function DynamicBgTrigger({
                 }`}
               >
                 <div className="flex items-center justify-between text-[11.5px] font-medium text-white/60">
-                  <span>速度</span>
+                  <span>{t("dynbg.speed")}</span>
                   {dynamicBgBpmSync && (
                     <span className="text-[10.5px] text-white/55">
-                      已由 BPM 接管
+                      {t("dynbg.bpmManaged")}
                     </span>
                   )}
                 </div>
@@ -286,7 +291,7 @@ export function DynamicBgTrigger({
                               : "text-white/62 hover:text-white hover:bg-white/[0.08] cursor-pointer"
                         }`}
                       >
-                        速度 {sp}
+                        {t("dynbg.speedItem", { n: sp })}
                       </button>
                     );
                   })}

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Check, LogOut, RefreshCw, Trash2, X } from "lucide-react";
 import { useDialogTransition } from "../hooks/useDialogTransition";
+import { SUPPORTED_LOCALES, useI18n } from "../i18n";
 import {
-  AUDIO_LEVEL_LABELS,
   formatBytes,
   formatListenDuration,
+  getAudioLevelLabel,
   resizeCover,
 } from "../lib/format";
 import { api, isTauriRuntime } from "../lib/tauri";
@@ -23,38 +24,11 @@ import type {
 } from "../types/music";
 import { AmLosslessIcon } from "./AppleMusicIcons";
 
-const CACHE_LIMIT_OPTIONS = [
-  { label: "关闭", mb: 0 },
-  { label: "512 MB", mb: 512 },
-  { label: "1 GB", mb: 1024 },
-  { label: "2 GB", mb: 2048 },
-  { label: "5 GB", mb: 5120 },
-];
+const CACHE_LIMIT_MBS = [0, 512, 1024, 2048, 5120] as const;
 
 const AUDIO_LEVELS: AudioLevel[] = ["standard", "exhigh", "lossless", "hires"];
 const BG_STYLES: DynamicBgStyle[] = [1, 2, 3, 4, 5];
 const BG_SPEEDS: DynamicBgSpeed[] = [1, 2, 3];
-const IMMERSIVE_MARGIN_MODES: Array<{
-  value: ImmersiveMarginMode;
-  label: string;
-}> = [
-  { value: "balanced", label: "等距边距" },
-  { value: "wide", label: "宽幅边距" },
-];
-const PLAYLIST_HERO_STYLES: Array<{
-  value: PlaylistHeroStyle;
-  label: string;
-}> = [
-  { value: "full", label: "全屏封面" },
-  { value: "classic", label: "普通封面" },
-];
-const KARAOKE_QUALITIES: Array<{
-  value: KaraokeQuality;
-  label: string;
-}> = [
-  { value: "standard", label: "标准" },
-  { value: "high", label: "高精度" },
-];
 
 function AmSwitch({
   checked,
@@ -94,6 +68,7 @@ function AmSwitch({
 }
 
 export function SettingsDialog() {
+  const { t, locale, setLocale } = useI18n();
   const open = useUiStore((s) => s.settingsOpen);
   const setOpen = useUiStore((s) => s.setSettingsOpen);
   const settings = useUiStore((s) => s.settings);
@@ -149,9 +124,9 @@ export function SettingsDialog() {
     try {
       const next = await api.clearAudioCache();
       setCacheStats(next);
-      showToast("本地音频缓存已清空");
+      showToast(t("settings.cacheClearedToast"));
     } catch (err) {
-      showToast(`清理失败: ${String(err)}`);
+      showToast(t("settings.cacheClearFailed", { error: String(err) }));
     } finally {
       setClearing(false);
     }
@@ -177,12 +152,12 @@ export function SettingsDialog() {
             id="settings-title"
             className="text-[17px] font-bold tracking-[-0.02em]"
           >
-            设置
+            {t("settings.title")}
           </h1>
           <button
             type="button"
             onClick={requestClose}
-            aria-label="关闭设置"
+            aria-label={t("settings.closeAria")}
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{
               backgroundColor: "var(--bg-card)",
@@ -201,7 +176,7 @@ export function SettingsDialog() {
               className="px-1 text-[12px] font-semibold tracking-tight"
               style={{ color: "var(--text-tertiary)" }}
             >
-              网易云账号
+              {t("settings.sectionAccount")}
             </h2>
             {user ? (
               <div
@@ -233,7 +208,7 @@ export function SettingsDialog() {
                   style={{ color: "var(--accent)" }}
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span>退出登录</span>
+                  <span>{t("settings.signOut")}</span>
                 </button>
               </div>
             ) : (
@@ -249,7 +224,7 @@ export function SettingsDialog() {
                     "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
                 }}
               >
-                登录网易云音乐账号
+                {t("settings.signInNcm")}
               </button>
             )}
           </section>
@@ -260,7 +235,7 @@ export function SettingsDialog() {
               className="px-1 text-[12px] font-semibold tracking-tight"
               style={{ color: "var(--text-tertiary)" }}
             >
-              网易云听歌足迹
+              {t("settings.sectionFootprint")}
             </h2>
             {user ? (
               <div
@@ -276,11 +251,11 @@ export function SettingsDialog() {
                       className="text-[11.5px]"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      累计听歌时长
+                      {t("settings.totalListenTime")}
                     </div>
                     <div className="mt-0.5 text-[17px] font-bold tracking-[-0.02em]">
                       {listenStatsLoading && !listenStats
-                        ? "读取中"
+                        ? t("settings.loadingShort")
                         : formatListenDuration(
                             listenStats?.totalDurationSeconds ?? 0,
                           )}
@@ -291,11 +266,11 @@ export function SettingsDialog() {
                       className="text-[11.5px]"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      本周听歌时长
+                      {t("settings.weekListenTime")}
                     </div>
                     <div className="mt-0.5 text-[17px] font-bold tracking-[-0.02em]">
                       {listenStatsLoading && !listenStats
-                        ? "读取中"
+                        ? t("settings.loadingShort")
                         : formatListenDuration(
                             listenStats?.weekDurationSeconds ?? 0,
                           )}
@@ -306,13 +281,17 @@ export function SettingsDialog() {
                       className="text-[11.5px]"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      累计听歌量
+                      {t("settings.totalSongs")}
                     </div>
                     <div className="mt-0.5 text-[17px] font-bold tracking-[-0.02em]">
                       {listenStats
-                        ? listenStats.listenSongs.toLocaleString("zh-CN")
+                        ? listenStats.listenSongs.toLocaleString(
+                            locale === "en" ? "en-US" : "zh-CN",
+                          )
                         : "—"}{" "}
-                      <span className="text-[11.5px] font-medium">首</span>
+                      <span className="text-[11.5px] font-medium">
+                        {t("settings.songsUnit")}
+                      </span>
                     </div>
                   </div>
                   <div>
@@ -320,11 +299,11 @@ export function SettingsDialog() {
                       className="text-[11.5px]"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      今日听歌时长
+                      {t("settings.todayListenTime")}
                     </div>
                     <div className="mt-0.5 text-[17px] font-bold tracking-[-0.02em]">
                       {listenStatsLoading && !listenStats
-                        ? "读取中"
+                        ? t("settings.loadingShort")
                         : formatListenDuration(
                             listenStats?.todayDurationSeconds ?? 0,
                           )}
@@ -340,7 +319,7 @@ export function SettingsDialog() {
                     className="text-[11.5px] leading-relaxed"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    播放达到有效时长后，切歌或播完会写入网易云听歌记录与听歌时长，数据可能有几分钟延迟。
+                    {t("settings.footprintNote")}
                   </div>
                   <button
                     type="button"
@@ -348,7 +327,7 @@ export function SettingsDialog() {
                     disabled={listenStatsLoading}
                     className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 disabled:opacity-50"
                     style={{ color: "var(--text-secondary)" }}
-                    aria-label="刷新网易云听歌数据"
+                    aria-label={t("settings.refreshStatsAria")}
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${
@@ -367,7 +346,7 @@ export function SettingsDialog() {
                   color: "var(--text-secondary)",
                 }}
               >
-                登录网易云账号后，可查看累计听歌时长与本周听歌时长。
+                {t("settings.footprintSignInHint")}
               </div>
             )}
           </section>
@@ -378,7 +357,7 @@ export function SettingsDialog() {
               className="px-1 text-[12px] font-semibold tracking-tight"
               style={{ color: "var(--text-tertiary)" }}
             >
-              外观与玻璃质感
+              {t("settings.sectionAppearance")}
             </h2>
             <div
               className="rounded-[18px] overflow-hidden"
@@ -388,16 +367,48 @@ export function SettingsDialog() {
               }}
             >
               <div className="px-4 py-3 flex items-center justify-between gap-4">
-                <span className="text-[13.5px] font-medium">外观主题</span>
+                <span className="text-[13.5px] font-medium">
+                  {t("settings.language")}
+                </span>
+                <div
+                  className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px]"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {SUPPORTED_LOCALES.map((opt) => (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      onClick={() => setLocale(opt.code)}
+                      className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                        locale === opt.code
+                          ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <span className="text-[13.5px] font-medium">
+                  {t("settings.theme")}
+                </span>
                 <div
                   className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[228px]"
                   style={{ backgroundColor: "var(--bg-input)" }}
                 >
                   {(
                     [
-                      { value: "system", label: "跟随系统" },
-                      { value: "light", label: "浅色" },
-                      { value: "dark", label: "深色" },
+                      { value: "system", label: t("settings.themeSystem") },
+                      { value: "light", label: t("settings.themeLight") },
+                      { value: "dark", label: t("settings.themeDark") },
                     ] as Array<{ value: ThemeMode; label: string }>
                   ).map((opt) => (
                     <button
@@ -424,19 +435,19 @@ export function SettingsDialog() {
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
-                    降低液态玻璃透明度
+                    {t("settings.reducedTransparency")}
                   </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    关闭边缘折射并提高面板不透明度，增强对比度
+                    {t("settings.reducedTransparencyDesc")}
                   </div>
                 </div>
                 <AmSwitch
                   checked={reducedTransparency}
                   onChange={setReducedTransparency}
-                  label="降低液态玻璃透明度"
+                  label={t("settings.reducedTransparency")}
                 />
               </div>
 
@@ -448,19 +459,19 @@ export function SettingsDialog() {
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
-                    高斯模糊玻璃
+                    {t("settings.gaussianGlass")}
                   </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    去掉液态玻璃的高光与边缘质感，只保留透明、折射与模糊
+                    {t("settings.gaussianGlassDesc")}
                   </div>
                 </div>
                 <AmSwitch
                   checked={gaussianGlass}
                   onChange={setGaussianGlass}
-                  label="高斯模糊玻璃"
+                  label={t("settings.gaussianGlass")}
                 />
               </div>
 
@@ -472,13 +483,13 @@ export function SettingsDialog() {
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
-                    播放页动态背景
+                    {t("settings.dynamicBg")}
                   </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    沉浸播放页展示动态专辑色背景，关闭后保持静止画面
+                    {t("settings.dynamicBgDesc")}
                   </div>
                 </div>
                 <AmSwitch
@@ -486,7 +497,7 @@ export function SettingsDialog() {
                   onChange={(next) =>
                     void updateSettings({ dynamicBackground: next })
                   }
-                  label="播放页动态背景"
+                  label={t("settings.dynamicBg")}
                 />
               </div>
 
@@ -498,7 +509,9 @@ export function SettingsDialog() {
                   />
 
                   <div className="px-4 py-3 space-y-2">
-                    <div className="text-[13px] font-medium">背景样式</div>
+                    <div className="text-[13px] font-medium">
+                      {t("settings.bgStyle")}
+                    </div>
                     <div
                       className="grid grid-cols-5 p-0.5 rounded-[14px]"
                       style={{ backgroundColor: "var(--bg-input)" }}
@@ -516,7 +529,7 @@ export function SettingsDialog() {
                               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
-                          样式 {s}
+                          {t("dynbg.styleItem", { n: s })}
                         </button>
                       ))}
                     </div>
@@ -530,13 +543,13 @@ export function SettingsDialog() {
                   <div className="px-4 py-3 flex items-center justify-between gap-4">
                     <div className="min-w-0">
                       <div className="text-[13px] font-medium">
-                        随歌曲 BPM 变化
+                        {t("settings.bpmSync")}
                       </div>
                       <div
                         className="text-[11.5px] mt-0.5"
                         style={{ color: "var(--text-secondary)" }}
                       >
-                        开启后由实时识别的歌曲节拍与强弱完全接管流速
+                        {t("settings.bpmSyncDesc")}
                       </div>
                     </div>
                     <AmSwitch
@@ -544,7 +557,7 @@ export function SettingsDialog() {
                       onChange={(next) =>
                         void updateSettings({ dynamicBgBpmSync: next })
                       }
-                      label="随歌曲 BPM 变化"
+                      label={t("settings.bpmSync")}
                     />
                   </div>
 
@@ -559,13 +572,15 @@ export function SettingsDialog() {
                     }`}
                   >
                     <div className="min-w-0">
-                      <span className="text-[13px] font-medium">运动速度</span>
+                      <span className="text-[13px] font-medium">
+                        {t("settings.motionSpeed")}
+                      </span>
                       {settings.dynamicBgBpmSync && (
                         <div
                           className="text-[11px] mt-0.5"
                           style={{ color: "var(--text-secondary)" }}
                         >
-                          已由 BPM 接管，关闭上方开关后可手动选择
+                          {t("settings.bpmManagedDesc")}
                         </div>
                       )}
                     </div>
@@ -589,7 +604,7 @@ export function SettingsDialog() {
                                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                           }`}
                         >
-                          速度 {sp}
+                          {t("dynbg.speedItem", { n: sp })}
                         </button>
                       ))}
                     </div>
@@ -605,7 +620,7 @@ export function SettingsDialog() {
               className="px-1 text-[12px] font-semibold tracking-tight"
               style={{ color: "var(--text-tertiary)" }}
             >
-              界面布局
+              {t("settings.sectionLayout")}
             </h2>
             <div
               className="rounded-[18px] overflow-hidden"
@@ -617,20 +632,25 @@ export function SettingsDialog() {
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
-                    沉浸播放页边距
+                    {t("settings.immersiveMargin")}
                   </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    等距边距让内容区距窗口上、下、左、右的留白保持一致
+                    {t("settings.immersiveMarginDesc")}
                   </div>
                 </div>
                 <div
                   className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
                   style={{ backgroundColor: "var(--bg-input)" }}
                 >
-                  {IMMERSIVE_MARGIN_MODES.map((opt) => (
+                  {(
+                    [
+                      { value: "balanced", label: t("settings.marginBalanced") },
+                      { value: "wide", label: t("settings.marginWide") },
+                    ] as Array<{ value: ImmersiveMarginMode; label: string }>
+                  ).map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
@@ -658,19 +678,26 @@ export function SettingsDialog() {
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
-                  <div className="text-[13.5px] font-medium">歌单封面</div>
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.playlistCover")}
+                  </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    全屏封面铺满歌单页顶部，普通封面使用独立方形封面
+                    {t("settings.playlistCoverDesc")}
                   </div>
                 </div>
                 <div
                   className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
                   style={{ backgroundColor: "var(--bg-input)" }}
                 >
-                  {PLAYLIST_HERO_STYLES.map((opt) => (
+                  {(
+                    [
+                      { value: "full", label: t("settings.heroFull") },
+                      { value: "classic", label: t("settings.heroClassic") },
+                    ] as Array<{ value: PlaylistHeroStyle; label: string }>
+                  ).map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
@@ -697,11 +724,11 @@ export function SettingsDialog() {
               className="px-1 text-[12px] font-semibold tracking-tight"
               style={{ color: "var(--text-tertiary)" }}
             >
-              播放与默认音质
+              {t("settings.sectionPlayback")}
             </h2>
             <div className="grid grid-cols-2 gap-2">
               {AUDIO_LEVELS.map((lvl) => {
-                const info = AUDIO_LEVEL_LABELS[lvl];
+                const info = getAudioLevelLabel(lvl);
                 const checked = settings.audioLevel === lvl;
                 const isLossless = lvl === "lossless" || lvl === "hires";
                 return (
@@ -767,19 +794,26 @@ export function SettingsDialog() {
             >
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
-                  <div className="text-[13.5px] font-medium">伴奏分离策略</div>
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.karaokeQuality")}
+                  </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    标准模式单模型轻量分离（约 64 MB），高精度采用双模型频域保护融合，大幅减少误杀合成器与乐器（额外下载约 56 MB）
+                    {t("settings.karaokeQualityDesc")}
                   </div>
                 </div>
                 <div
-                  className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[176px] shrink-0"
+                  className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[196px] shrink-0"
                   style={{ backgroundColor: "var(--bg-input)" }}
                 >
-                  {KARAOKE_QUALITIES.map((opt) => (
+                  {(
+                    [
+                      { value: "standard", label: t("settings.karaokeStandard") },
+                      { value: "high", label: t("settings.karaokeHigh") },
+                    ] as Array<{ value: KaraokeQuality; label: string }>
+                  ).map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
@@ -807,7 +841,7 @@ export function SettingsDialog() {
                 className="text-[12px] font-semibold tracking-tight"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                缓存与通用
+                {t("settings.sectionCacheGeneral")}
               </h2>
               <button
                 type="button"
@@ -817,7 +851,9 @@ export function SettingsDialog() {
                 style={{ color: "var(--accent)" }}
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>{clearing ? "清理中…" : "清空缓存"}</span>
+                <span>
+                  {clearing ? t("settings.clearingCache") : t("settings.clearCache")}
+                </span>
               </button>
             </div>
 
@@ -832,11 +868,14 @@ export function SettingsDialog() {
               <div className="px-4 py-3 space-y-2.5">
                 <div className="flex items-center justify-between text-[13px]">
                   <span style={{ color: "var(--text-secondary)" }}>
-                    本地音频缓存（LRU 自动淘汰）
+                    {t("settings.audioCacheLabel")}
                   </span>
                   <span className="font-semibold tabular-nums">
                     {cacheStats
-                      ? `${formatBytes(cacheStats.usedBytes)}（${cacheStats.fileCount} 首）`
+                      ? t("settings.cacheUsedFiles", {
+                          size: formatBytes(cacheStats.usedBytes),
+                          count: cacheStats.fileCount,
+                        })
                       : "0 MB"}
                   </span>
                 </div>
@@ -860,23 +899,27 @@ export function SettingsDialog() {
                   className="grid grid-cols-5 p-0.5 rounded-[14px]"
                   style={{ backgroundColor: "var(--bg-input)" }}
                 >
-                  {CACHE_LIMIT_OPTIONS.map((opt) => {
-                    const active = settings.maxCacheMb === opt.mb;
+                  {CACHE_LIMIT_MBS.map((mb) => {
+                    const active = settings.maxCacheMb === mb;
+                    const label =
+                      mb === 0
+                        ? t("common.off")
+                        : mb >= 1024
+                          ? `${mb / 1024} GB`
+                          : `${mb} MB`;
                     return (
                       <button
-                        key={opt.mb}
+                        key={mb}
                         type="button"
                         onClick={() => {
-                          void updateSettings({ maxCacheMb: opt.mb }).then(
-                            () => {
-                              if (isTauriRuntime()) {
-                                void api
-                                  .getCacheStats()
-                                  .then(setCacheStats)
-                                  .catch(() => {});
-                              }
-                            },
-                          );
+                          void updateSettings({ maxCacheMb: mb }).then(() => {
+                            if (isTauriRuntime()) {
+                              void api
+                                .getCacheStats()
+                                .then(setCacheStats)
+                                .catch(() => {});
+                            }
+                          });
                         }}
                         className={`py-1 text-[12px] font-medium rounded-[12px] tabular-nums transition-colors duration-150 cursor-pointer ${
                           active
@@ -884,7 +927,7 @@ export function SettingsDialog() {
                             : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                         }`}
                       >
-                        {opt.label}
+                        {label}
                       </button>
                     );
                   })}
@@ -898,12 +941,14 @@ export function SettingsDialog() {
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
-                  <div className="text-[13.5px] font-medium">显示歌词翻译</div>
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.showLyricTranslation")}
+                  </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    在沉浸歌词页同步显示外语歌词中文翻译
+                    {t("settings.showLyricTranslationDesc")}
                   </div>
                 </div>
                 <AmSwitch
@@ -911,7 +956,7 @@ export function SettingsDialog() {
                   onChange={(next) =>
                     void updateSettings({ showLyricTranslation: next })
                   }
-                  label="显示歌词翻译"
+                  label={t("settings.showLyricTranslation")}
                 />
               </div>
 
@@ -923,13 +968,13 @@ export function SettingsDialog() {
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
-                    关闭窗口时最小化到系统托盘
+                    {t("settings.closeToTray")}
                   </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    保持后台流畅播放，右键托盘图标可切歌或退出
+                    {t("settings.closeToTrayDesc")}
                   </div>
                 </div>
                 <AmSwitch
@@ -937,7 +982,7 @@ export function SettingsDialog() {
                   onChange={(next) =>
                     void updateSettings({ closeToTray: next })
                   }
-                  label="关闭窗口时最小化到系统托盘"
+                  label={t("settings.closeToTray")}
                 />
               </div>
             </div>

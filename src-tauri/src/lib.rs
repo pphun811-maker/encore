@@ -217,6 +217,13 @@ fn set_taskbar_playing(app: tauri::AppHandle, playing: bool) {
 }
 
 #[tauri::command]
+fn set_locale(app: tauri::AppHandle, locale: String) {
+    tray::set_locale(&app, &locale);
+    #[cfg(windows)]
+    taskbar::set_locale(&app, &locale);
+}
+
+#[tauri::command]
 fn get_cache_stats(state: State<'_, AppState>) -> CacheStats {
     state.cache.stats()
 }
@@ -754,6 +761,7 @@ pub fn run() {
             ncm_report_play,
             ncm_listen_stats,
             set_taskbar_playing,
+            set_locale,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Encore");

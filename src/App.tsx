@@ -30,6 +30,7 @@ import { SearchView } from "./components/views/SearchView";
 import { LocalMusicView } from "./components/views/LocalMusicView";
 import { useAudioEngine } from "./hooks/useAudioEngine";
 import { useWindowActivity } from "./hooks/useWindowActivity";
+import { getLocale, syncNativeLocale, useI18n } from "./i18n";
 import { resizeCover } from "./lib/format";
 import { requestGlassResync } from "./lib/glassResync";
 import { isTauriRuntime } from "./lib/tauri";
@@ -38,6 +39,7 @@ import { usePlayerStore } from "./store/usePlayerStore";
 import { useUiStore } from "./store/useUiStore";
 
 export function App() {
+  const { t } = useI18n();
   const route = useUiStore((s) => s.route);
   const loadSettings = useUiStore((s) => s.loadSettings);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
@@ -200,6 +202,7 @@ export function App() {
       void import("./lib/devPreview").then((m) => m.hydrateDevPreview());
       return;
     }
+    syncNativeLocale(getLocale());
     void Promise.all([loadSettings(), bootstrapAuth(), initPlayer()]);
   }, [loadSettings, bootstrapAuth, initPlayer]);
 
@@ -346,20 +349,20 @@ export function App() {
 
   const titleLabel =
     route.kind === "discover"
-      ? "现在就听"
+      ? t("nav.discover")
       : route.kind === "daily"
-        ? "每日推荐"
+        ? t("nav.daily")
         : route.kind === "fm"
-          ? "私人 FM"
+          ? t("nav.fm")
           : route.kind === "artist"
-            ? "艺人"
+            ? t("nav.artist")
             : route.kind === "album"
-              ? "专辑"
+              ? t("nav.album")
               : route.kind === "local"
-                ? "本地音乐"
+                ? t("nav.local")
                 : route.kind === "search"
-                  ? `搜索：${route.keyword}`
-                  : "歌单";
+                  ? t("nav.searchTitle", { keyword: route.keyword })
+                  : t("nav.playlist");
 
   const auraCover = !routeAmbient && currentTrack?.album.picUrl
     ? resizeCover(currentTrack.album.picUrl, 48)

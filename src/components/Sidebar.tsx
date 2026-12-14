@@ -8,6 +8,7 @@ import {
   Settings,
   X,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
@@ -26,6 +27,7 @@ import { LiquidGlass } from "./LiquidGlass";
 const SIDEBAR_MORPH_MS = 400;
 
 export function Sidebar() {
+  const { t } = useI18n();
   const user = useAuthStore((s) => s.user);
   const playlists = useAuthStore((s) => s.playlists);
 
@@ -159,7 +161,7 @@ export function Sidebar() {
 
   return (
     <aside
-      aria-label="侧边导航栏"
+      aria-label={t("nav.sidebarAria")}
       ref={asideRef}
       data-glass-morph={glassMorphing ? "true" : undefined}
       className="absolute z-30 select-none transition-[width,height,left,top]"
@@ -186,13 +188,13 @@ export function Sidebar() {
             <button
               type="button"
               onClick={() => setSidebarCollapsed(false)}
-              aria-label="向下展开导航栏"
-              title="展开导航栏 (Ctrl+B)"
+              aria-label={t("nav.expandSidebar")}
+              title={t("nav.expandSidebarTitle")}
               className="am-pressable flex-1 h-7 px-2 rounded-full flex items-center justify-center gap-1 text-[12.5px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
               <ChevronDown className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
-              <span>导航</span>
+              <span>{t("nav.menu")}</span>
             </button>
             <div
               aria-hidden="true"
@@ -208,8 +210,8 @@ export function Sidebar() {
                   searchInputRef.current?.select();
                 }, 140);
               }}
-              aria-label="搜索"
-              title="搜索"
+              aria-label={t("nav.search")}
+              title={t("nav.search")}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -240,8 +242,8 @@ export function Sidebar() {
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="搜索"
-                    aria-label="搜索歌曲、歌手或歌单"
+                    placeholder={t("nav.search")}
+                    aria-label={t("nav.searchAria")}
                     className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
                     style={{ color: "var(--text-primary)" }}
                   />
@@ -249,7 +251,7 @@ export function Sidebar() {
                     <button
                       type="button"
                       onClick={() => setSearchInput("")}
-                      aria-label="清空搜索"
+                      aria-label={t("nav.clearSearch")}
                       className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
                       style={{ color: "var(--text-tertiary)" }}
                     >
@@ -262,8 +264,8 @@ export function Sidebar() {
               <button
                 type="button"
                 onClick={toggleSidebarCollapsed}
-                aria-label="向上收起导航栏"
-                title="向上收起导航栏 (Ctrl+B)"
+                aria-label={t("nav.collapseSidebar")}
+                title={t("nav.collapseSidebarTitle")}
                 className="am-pressable w-[32px] h-[32px] rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
                 style={{
                   backgroundColor: "var(--lg-inset-bg)",
@@ -276,7 +278,7 @@ export function Sidebar() {
 
         {/* Scrollable Apple Music Source List (inset hover-reveal scrollbar, never touches rounded edges) */}
         <nav
-          aria-label="主导航"
+          aria-label={t("nav.mainNavAria")}
           className="flex-1 min-h-0 overflow-y-auto am-scroll am-scroll-compact pl-2.5 pr-1.5 mr-1 pb-3 space-y-4"
         >
           {/* Discover */}
@@ -285,7 +287,7 @@ export function Sidebar() {
               className="px-2.5 pb-1.5 text-[11.5px] font-semibold tracking-[-0.01em]"
               style={{ color: "var(--text-tertiary)" }}
             >
-              探索
+              {t("nav.browse")}
             </div>
             <div className="space-y-0.5">
               <button
@@ -298,7 +300,7 @@ export function Sidebar() {
                   className="w-[17px] h-[17px] shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
-                <span className="truncate">现在就听</span>
+                <span className="truncate">{t("nav.discover")}</span>
               </button>
               <button
                 type="button"
@@ -310,7 +312,7 @@ export function Sidebar() {
                   className="w-[17px] h-[17px] shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
-                <span className="truncate">每日推荐</span>
+                <span className="truncate">{t("nav.daily")}</span>
               </button>
               <button
                 type="button"
@@ -322,7 +324,7 @@ export function Sidebar() {
                   className="w-[17px] h-[17px] shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
-                <span className="truncate">私人 FM</span>
+                <span className="truncate">{t("nav.fm")}</span>
               </button>
             </div>
           </div>
@@ -333,7 +335,7 @@ export function Sidebar() {
               className="px-2.5 pb-1.5 text-[11.5px] font-semibold tracking-[-0.01em]"
               style={{ color: "var(--text-tertiary)" }}
             >
-              资料库
+              {t("nav.library")}
             </div>
             <button
               type="button"
@@ -345,10 +347,10 @@ export function Sidebar() {
                 className="w-[17px] h-[17px] shrink-0"
                 style={{ color: "var(--accent)" }}
               />
-              <span className="truncate flex-1">本地音乐</span>
+              <span className="truncate flex-1">{t("nav.local")}</span>
               {localPlaying && (
                 <span
-                  aria-label="正在播放本地音乐"
+                  aria-label={t("nav.playingLocal")}
                   className="flex items-end gap-[2px] h-3 shrink-0"
                 >
                   <span
@@ -393,10 +395,10 @@ export function Sidebar() {
                   className="w-[17px] h-[17px] shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
-                <span className="truncate flex-1">我喜欢的音乐</span>
+                <span className="truncate flex-1">{t("nav.likedSongs")}</span>
                 {isPlaying && sourcePlaylistId === likedPlaylist.id && (
                   <span
-                    aria-label="正在播放"
+                    aria-label={t("common.playing")}
                     className="flex items-end gap-[2px] h-3 shrink-0"
                   >
                     <span
@@ -427,7 +429,7 @@ export function Sidebar() {
                 className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                <span>创建的歌单</span>
+                <span>{t("nav.createdPlaylists")}</span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 transition-transform duration-200 ${
                     createdCollapsed ? "-rotate-90" : "rotate-0"
@@ -476,12 +478,12 @@ export function Sidebar() {
                             className="text-[11px] truncate tabular-nums mt-0.5"
                             style={{ color: "var(--text-tertiary)" }}
                           >
-                            {pl.trackCount} 首歌曲
+                            {t("common.songsCount", { count: pl.trackCount })}
                           </div>
                         </div>
                         {playingThis && (
                           <span
-                            aria-label="正在播放"
+                            aria-label={t("common.playing")}
                             className="flex items-end gap-[2px] h-3 shrink-0"
                           >
                             <span
@@ -516,7 +518,7 @@ export function Sidebar() {
                 className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                <span>收藏的歌单</span>
+                <span>{t("nav.subscribedPlaylists")}</span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 transition-transform duration-200 ${
                     subscribedCollapsed ? "-rotate-90" : "rotate-0"
@@ -565,12 +567,12 @@ export function Sidebar() {
                             className="text-[11px] truncate tabular-nums mt-0.5"
                             style={{ color: "var(--text-tertiary)" }}
                           >
-                            {pl.trackCount} 首歌曲
+                            {t("common.songsCount", { count: pl.trackCount })}
                           </div>
                         </div>
                         {playingThis && (
                           <span
-                            aria-label="正在播放"
+                            aria-label={t("common.playing")}
                             className="flex items-end gap-[2px] h-3 shrink-0"
                           >
                             <span
@@ -629,15 +631,15 @@ export function Sidebar() {
               }}
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span>登录网易云账号</span>
+              <span>{t("nav.signInAccount")}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            aria-label="设置"
-            title="设置"
+            aria-label={t("nav.settings")}
+            title={t("nav.settings")}
             className="am-pressable w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg)] cursor-pointer"
             style={{ color: "var(--text-secondary)" }}
           >

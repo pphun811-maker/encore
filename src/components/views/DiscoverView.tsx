@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { resizeCover } from "../../lib/format";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { useAuthStore } from "../../store/useAuthStore";
@@ -26,6 +27,7 @@ function HorizontalShelf({
   title: string;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
 
   const scrollByPage = (dir: -1 | 1) => {
@@ -45,7 +47,7 @@ function HorizontalShelf({
           <button
             type="button"
             onClick={() => scrollByPage(-1)}
-            aria-label={`向左滑动${title}`}
+            aria-label={t("discover.scrollLeft", { title })}
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{
               backgroundColor: "var(--bg-card)",
@@ -57,7 +59,7 @@ function HorizontalShelf({
           <button
             type="button"
             onClick={() => scrollByPage(1)}
-            aria-label={`向右滑动${title}`}
+            aria-label={t("discover.scrollRight", { title })}
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{
               backgroundColor: "var(--bg-card)",
@@ -92,6 +94,7 @@ function PlaylistShelfCard({
   onQuickPlay: () => void;
   quickPlaying: boolean;
 }) {
+  const { t } = useI18n();
   return (
     <div
       role="button"
@@ -120,8 +123,8 @@ function PlaylistShelfCard({
               e.stopPropagation();
               onQuickPlay();
             }}
-            aria-label={`播放歌单 ${playlist.name}`}
-            title="立即播放歌单"
+            aria-label={t("discover.playPlaylistAria", { name: playlist.name })}
+            title={t("discover.playPlaylistTitle")}
             className="am-pressable w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10"
             style={{
               transitionTimingFunction: "var(--ease-apple)",
@@ -149,6 +152,7 @@ function PlaylistShelfCard({
 }
 
 export function DiscoverView() {
+  const { t, locale } = useI18n();
   const user = useAuthStore((s) => s.user);
   const initializing = useAuthStore((s) => s.initializing);
   const discoverLoading = useAuthStore((s) => s.discoverLoading);
@@ -180,10 +184,10 @@ export function DiscoverView() {
       if (detail.tracks.length > 0) {
         playTrackList(detail.tracks, 0, false, playlistId);
       } else {
-        showToast("该歌单暂无可播放歌曲");
+        showToast(t("discover.playlistNoPlayable"));
       }
     } catch {
-      showToast("加载歌单歌曲失败");
+      showToast(t("discover.playlistLoadFailed"));
     } finally {
       setQuickPlayingId((cur) => (cur === playlistId ? null : cur));
     }
@@ -193,7 +197,7 @@ export function DiscoverView() {
     return (
       <div className="h-[60vh] flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
         <Loader2 className="w-5 h-5 animate-spin" />
-        <span>正在读取账号状态…</span>
+        <span>{t("discover.readingAccount")}</span>
       </div>
     );
   }
@@ -213,14 +217,13 @@ export function DiscoverView() {
           <Sparkles className="w-8 h-8 text-white" />
         </div>
         <h1 className="text-[34px] font-bold tracking-[-0.032em] leading-tight">
-          欢迎使用 Encore
+          {t("discover.welcomeTitle")}
         </h1>
         <p
           className="mt-3 text-[15px] leading-relaxed max-w-[440px] mx-auto"
           style={{ color: "var(--text-secondary)" }}
         >
-          登录你的网易云音乐账号，即可同步个人歌单、每日推荐、私人 FM 与 SVIP
-          无损音源。也可直接在左上角搜索全网曲库试听。
+          {t("discover.welcomeDesc")}
         </p>
         <div className="mt-8">
           <button
@@ -235,7 +238,7 @@ export function DiscoverView() {
             }}
           >
             <LogIn className="w-4 h-4" />
-            <span>扫码登录网易云音乐</span>
+            <span>{t("discover.scanSignIn")}</span>
           </button>
         </div>
       </div>
@@ -243,7 +246,10 @@ export function DiscoverView() {
   }
 
   const today = new Date();
-  const dateLabel = `${today.getMonth() + 1} 月 ${today.getDate()} 日`;
+  const dateLabel =
+    locale === "en"
+      ? today.toLocaleDateString("en-US", { month: "short", day: "numeric" })
+      : `${today.getMonth() + 1} 月 ${today.getDate()} 日`;
   const dailyCover = dailySongs[0]?.album.picUrl;
   const fmCover = dailySongs[1]?.album.picUrl ?? dailyCover;
 
@@ -255,7 +261,7 @@ export function DiscoverView() {
         style={{ borderBottom: "1px solid var(--border-subtle)" }}
       >
         <h1 className="text-[34px] font-bold tracking-[-0.035em] leading-none">
-          现在就听
+          {t("nav.discover")}
         </h1>
         <button
           type="button"
@@ -270,14 +276,14 @@ export function DiscoverView() {
           <RefreshCw
             className={`w-3.5 h-3.5 ${discoverLoading ? "animate-spin" : ""}`}
           />
-          <span>刷新推荐</span>
+          <span>{t("discover.refreshRecs")}</span>
         </button>
       </div>
 
       {/* Apple Music Editorial Featured Showcase */}
       <section className="space-y-3.5">
         <h2 className="text-[20px] font-bold tracking-[-0.025em] px-1">
-          为你精选
+          {t("discover.topPicks")}
         </h2>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Daily Recommendation Showcase Card */}
@@ -307,13 +313,13 @@ export function DiscoverView() {
             <div className="relative z-10 px-6 pb-5 pt-10 flex items-end justify-between gap-4 text-white">
               <div className="min-w-0">
                 <div className="text-[12.5px] font-medium text-white/80 mb-1">
-                  {dateLabel}每日更新
+                  {t("discover.dailyUpdated", { date: dateLabel })}
                 </div>
                 <h3 className="text-[26px] font-bold tracking-[-0.028em] leading-tight">
-                  每日歌曲推荐
+                  {t("discover.dailyTitle")}
                 </h3>
                 <p className="text-[13px] text-white/75 mt-1 tabular-nums">
-                  今日为你精选 {dailySongs.length} 首合拍好歌
+                  {t("discover.dailyDesc", { count: dailySongs.length })}
                 </p>
               </div>
               <button
@@ -324,7 +330,7 @@ export function DiscoverView() {
                     playTrackList(dailySongs, 0, false);
                   }
                 }}
-                aria-label="播放每日推荐"
+                aria-label={t("discover.playDailyAria")}
                 className="am-pressable w-11 h-11 rounded-full bg-white/92 text-[#fa233b] flex items-center justify-center shrink-0 shadow-[0_8px_22px_rgba(0,0,0,0.35)] hover:bg-white cursor-pointer"
               >
                 <AmPlayIcon className="w-5 h-5 ml-0.5" />
@@ -364,13 +370,13 @@ export function DiscoverView() {
             <div className="relative z-10 px-6 pb-5 pt-10 flex items-end justify-between gap-4 text-white">
               <div className="min-w-0">
                 <div className="text-[12.5px] font-medium text-white/75 mb-1">
-                  专属漫游电台
+                  {t("discover.fmTagline")}
                 </div>
                 <h3 className="text-[26px] font-bold tracking-[-0.028em] leading-tight">
-                  私人 FM
+                  {t("nav.fm")}
                 </h3>
                 <p className="text-[13px] text-white/75 mt-1">
-                  不间断发现与你听歌口味契合的新曲目
+                  {t("discover.fmDesc")}
                 </p>
               </div>
               <div
@@ -392,7 +398,7 @@ export function DiscoverView() {
         <section className="space-y-3.5">
           <div className="flex items-center justify-between px-1">
             <h2 className="text-[20px] font-bold tracking-[-0.025em]">
-              为你推荐的歌曲
+              {t("discover.recommendedSongs")}
             </h2>
             <button
               type="button"
@@ -400,7 +406,7 @@ export function DiscoverView() {
               className="inline-flex items-center gap-0.5 text-[13px] font-semibold cursor-pointer hover:opacity-75 transition-opacity duration-150"
               style={{ color: "var(--accent)" }}
             >
-              <span>查看全部</span>
+              <span>{t("common.viewAll")}</span>
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
@@ -447,8 +453,8 @@ export function DiscoverView() {
                     onClick={handlePlay}
                     aria-label={
                       isCurrent && isPlaying
-                        ? `暂停 ${track.name}`
-                        : `播放 ${track.name}`
+                        ? t("common.pauseTrack", { name: track.name })
+                        : t("common.playTrack", { name: track.name })
                     }
                     className="am-pressable am-cover-hairline relative w-[52px] h-[52px] rounded-[12px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                   >
@@ -518,7 +524,7 @@ export function DiscoverView() {
                     <button
                       type="button"
                       onClick={() => void toggleLike(track.id)}
-                      aria-label={liked ? "取消喜欢" : "喜欢"}
+                      aria-label={liked ? t("common.unlike") : t("common.like")}
                       className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition-opacity duration-150 ${
                         liked
                           ? "opacity-100"
@@ -546,8 +552,8 @@ export function DiscoverView() {
                           trackIndex: idx,
                         });
                       }}
-                      aria-label="更多操作"
-                      title="更多操作"
+                      aria-label={t("common.moreActions")}
+                      title={t("common.moreActions")}
                       className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[var(--bg-hover)] transition-opacity duration-150 cursor-pointer"
                       style={{ color: "var(--text-secondary)" }}
                     >
@@ -563,12 +569,12 @@ export function DiscoverView() {
 
       {/* User Playlists Horizontal Shelf */}
       {playlists.length > 0 && (
-        <HorizontalShelf title="我的歌单">
+        <HorizontalShelf title={t("discover.myPlaylists")}>
           {playlists.slice(0, 14).map((pl) => (
             <PlaylistShelfCard
               key={pl.id}
               playlist={pl}
-              subtitle={`${pl.trackCount} 首歌曲`}
+              subtitle={t("common.songsCount", { count: pl.trackCount })}
               onOpen={() => setRoute({ kind: "playlist", id: pl.id })}
               onQuickPlay={() => void handleQuickPlayPlaylist(pl.id)}
               quickPlaying={quickPlayingId === pl.id}

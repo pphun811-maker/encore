@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2, Shuffle } from "lucide-react";
+import { useI18n } from "../../i18n";
 import {
   extractCoverPalette,
   type CoverPalette,
@@ -20,6 +21,7 @@ interface ArtistViewProps {
 type ArtistTab = "songs" | "albums" | "about";
 
 export function ArtistView({ artistId }: ArtistViewProps) {
+  const { t } = useI18n();
   const [detail, setDetail] = useState<ArtistDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,10 +104,10 @@ export function ArtistView({ artistId }: ArtistViewProps) {
       if (album.tracks.length > 0) {
         playTrackList(album.tracks, 0, false);
       } else {
-        showToast("该专辑暂无可播放歌曲");
+        showToast(t("artist.albumNoPlayable"));
       }
     } catch {
-      showToast("加载专辑歌曲失败");
+      showToast(t("artist.albumLoadFailed"));
     } finally {
       setQuickPlayingAlbumId((cur) => (cur === albumId ? null : cur));
     }
@@ -137,7 +139,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
   if (error || !detail) {
     return (
       <div className="py-20 text-center text-[14px] text-[var(--text-secondary)]">
-        {error || "未能加载艺人信息"}
+        {error || t("artist.loadFailed")}
       </div>
     );
   }
@@ -196,7 +198,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   }}
                 >
                   <AmPlayIcon className="w-4 h-4" />
-                  <span>播放全部</span>
+                  <span>{t("common.playAll")}</span>
                 </button>
                 <button
                   type="button"
@@ -209,24 +211,24 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   }}
                 >
                   <Shuffle className="w-4 h-4" />
-                  <span>随机播放</span>
+                  <span>{t("common.shuffle")}</span>
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Horizontal Tabs: 歌曲 | 专辑 | 歌手详情 */}
+          {/* Horizontal Tabs */}
           <div
             role="tablist"
-            aria-label="艺人页面切换"
+            aria-label={t("artist.tabsAria")}
             className="flex items-center gap-7"
             style={{ borderBottom: "1px solid var(--border-subtle)" }}
           >
             {(
               [
-                { id: "songs", label: "歌曲" },
-                { id: "albums", label: "专辑", count: albumCount },
-                { id: "about", label: "歌手详情" },
+                { id: "songs", label: t("artist.tabSongs") },
+                { id: "albums", label: t("artist.tabAlbums"), count: albumCount },
+                { id: "about", label: t("artist.tabAbout") },
               ] as Array<{ id: ArtistTab; label: string; count?: number }>
             ).map((tab) => {
               const active = activeTab === tab.id;
@@ -272,7 +274,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
         {activeTab === "songs" && (
           <section className="px-6 space-y-3">
             <h2 className="px-2 text-[19px] font-bold tracking-[-0.025em]">
-              热门歌曲
+              {t("artist.topSongs")}
             </h2>
             <TrackList tracks={detail.hotSongs} />
           </section>
@@ -285,7 +287,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                 className="py-16 text-center text-[14px]"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                暂无专辑数据
+                {t("artist.noAlbums")}
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-6">
@@ -322,8 +324,8 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                               e.stopPropagation();
                               void handleQuickPlayAlbum(al.id);
                             }}
-                            aria-label={`播放专辑 ${al.name}`}
-                            title="立即播放专辑"
+                            aria-label={t("artist.playAlbumAria", { name: al.name })}
+                            title={t("artist.playAlbumTitle")}
                             className="am-pressable w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10"
                             style={{ transitionTimingFunction: "var(--ease-apple)" }}
                           >
@@ -343,7 +345,9 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                         style={{ color: "var(--text-secondary)" }}
                       >
                         {year && <span>{year}</span>}
-                        {al.size > 0 && <span>{al.size} 首</span>}
+                        {al.size > 0 && (
+                          <span>{t("common.songsShort", { count: al.size })}</span>
+                        )}
                       </div>
                     </div>
                   );
@@ -360,19 +364,21 @@ export function ArtistView({ artistId }: ArtistViewProps) {
               style={{ color: "var(--text-secondary)" }}
             >
               {detail.musicSize > 0 && (
-                <span>收录单曲：{detail.musicSize} 首</span>
+                <span>{t("artist.tracksCount", { count: detail.musicSize })}</span>
               )}
-              {albumCount > 0 && <span>发行专辑：{albumCount} 张</span>}
+              {albumCount > 0 && (
+                <span>{t("artist.albumsCount", { count: albumCount })}</span>
+              )}
             </div>
             <div className="space-y-2">
               <h2 className="text-[17px] font-bold tracking-[-0.02em]">
-                艺人简介
+                {t("artist.bioTitle")}
               </h2>
               <p
                 className="text-[14px] leading-7 whitespace-pre-line select-text cursor-text"
                 style={{ color: "var(--text-secondary)" }}
               >
-                {detail.briefDesc || "暂无艺人简介"}
+                {detail.briefDesc || t("artist.noBio")}
               </p>
             </div>
           </section>

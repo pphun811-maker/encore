@@ -2,17 +2,35 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, Emitter, Manager};
 
-pub fn setup_tray(app: &App) -> tauri::Result<()> {
-    let play_pause = MenuItemBuilder::with_id("play_pause", "播放 / 暂停").build(app)?;
-    let prev = MenuItemBuilder::with_id("prev", "上一首").build(app)?;
-    let next = MenuItemBuilder::with_id("next", "下一首").build(app)?;
-    let sep = PredefinedMenuItem::separator(app)?;
-    let show = MenuItemBuilder::with_id("show", "显示 Encore").build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "退出").build(app)?;
+fn build_tray_menu<R: tauri::Runtime, M: Manager<R>>(
+    manager: &M,
+    is_en: bool,
+) -> tauri::Result<tauri::menu::Menu<R>> {
+    let play_pause = MenuItemBuilder::with_id(
+        "play_pause",
+        if is_en { "Play / Pause" } else { "播放 / 暂停" },
+    )
+    .build(manager)?;
+    let prev = MenuItemBuilder::with_id("prev", if is_en { "Previous" } else { "上一首" })
+        .build(manager)?;
+    let next = MenuItemBuilder::with_id("next", if is_en { "Next" } else { "下一首" })
+        .build(manager)?;
+    let sep = PredefinedMenuItem::separator(manager)?;
+    let show = MenuItemBuilder::with_id(
+        "show",
+        if is_en { "Show Encore" } else { "显示 Encore" },
+    )
+    .build(manager)?;
+    let quit = MenuItemBuilder::with_id("quit", if is_en { "Quit" } else { "退出" })
+        .build(manager)?;
 
-    let menu = MenuBuilder::new(app)
+    MenuBuilder::new(manager)
         .items(&[&play_pause, &prev, &next, &sep, &show, &quit])
-        .build()?;
+        .build()
+}
+
+pub fn setup_tray(app: &App) -> tauri::Result<()> {
+    let menu = build_tray_menu(app, false)?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .tooltip("Encore")
@@ -53,6 +71,16 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
 
     builder.build(app)?;
     Ok(())
+}
+
+pub fn set_locale(app: &tauri::AppHandle, locale: &str) {
+    let is_en = locale.eq_ignore_ascii_case("en")
+        || locale.to_ascii_lowercase().starts_with("en-");
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let Ok(menu) = build_tray_menu(app, is_en) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
 }
 
 pub fn show_main_window(app: &tauri::AppHandle) {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { t } from "../i18n";
 import { listen } from "@tauri-apps/api/event";
 import { getCachedTrackBpm, setCachedTrackBpm } from "../lib/audioTempo";
 import { formatArtists, resizeCover } from "../lib/format";
@@ -114,7 +115,7 @@ export function useAudioEngine() {
           reportFailureNotified = true;
           useUiStore
             .getState()
-            .showToast("听歌记录同步失败，请检查网易云登录状态");
+            .showToast(t("playback.reportSyncFailed"));
         }
         console.warn(
           `[listen-report] rejected startplay=${result.startplayCode} play=${result.playCode}`,
@@ -127,7 +128,7 @@ export function useAudioEngine() {
         reportFailureNotified = true;
         useUiStore
           .getState()
-          .showToast("听歌记录同步失败，请检查网络或登录状态");
+          .showToast(t("playback.reportSyncNetworkFailed"));
       }
       console.warn("[listen-report] failed", err);
     }
@@ -398,7 +399,7 @@ export function useAudioEngine() {
     }
 
     if (!isTauriRuntime()) {
-      useUiStore.getState().showToast("伴奏模式仅支持桌面端使用");
+      useUiStore.getState().showToast(t("karaoke.desktopOnly"));
       store.setKaraokeEnabled(false);
       return;
     }
@@ -431,7 +432,7 @@ export function useAudioEngine() {
         curStore.setKaraokeStatus({
           phase: "decoding",
           progress: 0.98,
-          message: "准备混音…",
+          message: t("karaoke.preparingMix"),
           provider: provider ?? curStore.karaokeProvider,
         });
       }
@@ -505,7 +506,7 @@ export function useAudioEngine() {
         karaokeActiveRef.current = false;
         karaokeActiveGlobal = false;
         karaokeEngine.unload();
-        useUiStore.getState().showToast("双轨伴奏加载失败，已切回原声播放");
+        useUiStore.getState().showToast(t("karaoke.loadFailedFallback"));
         usePlayerStore.getState().setKaraokeEnabled(false);
       }
     };
@@ -542,7 +543,7 @@ export function useAudioEngine() {
           } else if (payload.phase === "error") {
             useUiStore
               .getState()
-              .showToast(payload.message || "伴奏分离失败，已保持原声播放");
+              .showToast(payload.message || t("karaoke.separateFailedFallback"));
             curStore.setKaraokeEnabled(false);
           } else {
             curStore.setKaraokeStatus({
@@ -577,13 +578,13 @@ export function useAudioEngine() {
           store.setKaraokeStatus({
             phase: "loading",
             progress: 0,
-            message: "正在准备伴奏…",
+            message: t("karaoke.preparingTrack"),
           });
         }
       } catch (err) {
         if (cancelled || gen !== karaokeGenRef.current) return;
         console.warn("[karaoke] start failed:", err);
-        useUiStore.getState().showToast("启动伴奏分离失败");
+        useUiStore.getState().showToast(t("karaoke.startFailed"));
         usePlayerStore.getState().setKaraokeEnabled(false);
       }
     };
@@ -789,8 +790,8 @@ export function useAudioEngine() {
       .getState()
       .showToast(
         isLocalTrack(track)
-          ? `《${track.name}》无法播放，文件可能已移动或受 DRM 保护`
-          : `《${track.name}》暂无可用音源，已自动跳过`,
+          ? t("playback.localUnplayable", { name: track.name })
+          : t("playback.ncmUnplayable", { name: track.name }),
       );
 
     // Prevent infinite skip loop if offline or all tracks unavailable
