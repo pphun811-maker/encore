@@ -242,8 +242,8 @@ export const TrackList = memo(function TrackList({
       `width:${rect.width}px`,
       `height:${rect.height}px`,
       "pointer-events:none",
-      // Below every panel that floats over the list, above the rows themselves.
-      "z-index:30",
+      // Below the floating dock and side panels, above the list and bottom veil.
+      "z-index:20",
       `border-radius:${radius}`,
       "background-color:var(--bg-window)",
       `background-image:linear-gradient(${tint},${tint})`,

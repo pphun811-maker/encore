@@ -751,6 +751,11 @@ export function LyricsOverlay() {
         data-flip-key={flipKey}
         data-reorder-key={reorderable ? flipKey : undefined}
         data-reordering={isReordering ? "true" : undefined}
+        onPointerDown={
+          reorderable
+            ? (event) => queueReorder.onPointerDown(flipKey, event)
+            : undefined
+        }
         className={`group/queue relative rounded-[14px] ${
           isReordering ? "am-queue-drag-placeholder" : ""
         }`}
@@ -759,11 +764,6 @@ export function LyricsOverlay() {
           type="button"
           ref={isCur ? activeQueueRowRef : undefined}
           aria-current={isCur ? "true" : undefined}
-          onPointerDown={
-            reorderable
-              ? (event) => queueReorder.onPointerDown(flipKey, event)
-              : undefined
-          }
           onClick={() => (isCur ? togglePlay() : selectQueueIndex(idx))}
           className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${
             isCur

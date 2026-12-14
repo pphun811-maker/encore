@@ -575,7 +575,9 @@ export function useLongPressReorder({
     const computed = window.getComputedStyle(row);
     // `aria-current` is set on the playing row by both queue surfaces. Read it from the source row
     // (the copy dropped its own above): that row's resting paint is not a hover paint.
-    const isCurrent = row.getAttribute("aria-current") === "true";
+    const isCurrent =
+      row.getAttribute("aria-current") === "true" ||
+      row.querySelector('[aria-current="true"]') !== null;
     // The copy is painted with the row's own *hover* plus a blur of what is behind it (see
     // `GHOST_FROST_TINT`): the old opaque near-black box in the immersive queue made the dragged row
     // look like a different object than the one the pointer was over, and both surfaces now lift the
@@ -598,6 +600,7 @@ export function useLongPressReorder({
       fontSize: computed.fontSize,
       lineHeight: computed.lineHeight,
       borderRadius: computed.borderRadius,
+      colorScheme: computed.colorScheme,
       backgroundColor: GHOST_FROST_TINT,
       border: isCurrent
         ? "1px solid var(--lg-sidebar-active-border)"
