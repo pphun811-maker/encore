@@ -22,11 +22,11 @@ interface UseLongPressReorderOptions {
   enabled: boolean;
   variant: "drawer" | "immersive";
   onReorder: (fromIndex: number, toIndex: number) => void;
-  longPressMs?: number;
 }
 
 interface PendingGesture {
   pointerId: number;
+  pointerType: string;
   key: string;
   startX: number;
   startY: number;
@@ -59,8 +59,9 @@ interface ActiveGesture {
   cancelled: boolean;
 }
 
-const DEFAULT_LONG_PRESS_MS = 320;
-const MOVE_CANCEL_DISTANCE = 7;
+const DRAG_START_DISTANCE = 4;
+const TOUCH_LONG_PRESS_MS = 320;
+const TOUCH_MOVE_CANCEL_DISTANCE = 7;
 const AUTO_SCROLL_EDGE = 48;
 const AUTO_SCROLL_MAX_PX = 12;
 const SETTLE_MS = MOTION_MS.quick;
@@ -94,7 +95,6 @@ export function useLongPressReorder({
   enabled,
   variant,
   onReorder,
-  longPressMs = DEFAULT_LONG_PRESS_MS,
 }: UseLongPressReorderOptions) {
   const [orderedKeys, setOrderedKeysState] = useState<string[]>(() =>
     items.map((item) => item.key),
@@ -111,8 +111,6 @@ export function useLongPressReorder({
   variantRef.current = variant;
   const onReorderRef = useRef(onReorder);
   onReorderRef.current = onReorder;
-  const longPressMsRef = useRef(longPressMs);
-  longPressMsRef.current = longPressMs;
 
   const phaseRef = useRef<"idle" | "pending" | "dragging" | "settling">(
     "idle",
@@ -235,6 +233,20 @@ export function useLongPressReorder({
     nextKeys.splice(targetPosition, 0, gesture.key);
     setOrderedKeys(nextKeys);
     setPreviewNonce((nonce) => nonce + 1);
+  };
+
+  const moveGestureTo = (
+    gesture: ActiveGesture,
+    clientX: number,
+    clientY: number,
+  ) => {
+    gesture.lastClientX = clientX;
+    gesture.lastClientY = clientY;
+    gesture.ghostEl.style.transition = "none";
+    gesture.ghostEl.style.transform = `translate3d(0, ${
+      clientY - gesture.startY
+    }px, 0) scale(1.018)`;
+    updateTarget(gesture);
   };
 
   const scheduleAutoScroll = () => {
@@ -416,27 +428,31 @@ export function useLongPressReorder({
       if (phase === "pending") {
         const pending = pendingRef.current;
         if (!pending || event.pointerId !== pending.pointerId) return;
-        if (
-          Math.hypot(
-            event.clientX - pending.startX,
-            event.clientY - pending.startY,
-          ) >= MOVE_CANCEL_DISTANCE
-        ) {
-          cancelPending();
+        const distance = Math.hypot(
+          event.clientX - pending.startX,
+          event.clientY - pending.startY,
+        );
+        if (pending.pointerType === "touch") {
+          if (distance >= TOUCH_MOVE_CANCEL_DISTANCE) {
+            cancelPending();
+          }
+          return;
         }
+        if (distance < DRAG_START_DISTANCE) return;
+        const gesture = activatePending(
+          pending.pointerId,
+          event.clientX,
+          event.clientY,
+        );
+        if (!gesture) return;
+        event.preventDefault();
         return;
       }
       if (phase !== "dragging") return;
       const gesture = gestureRef.current;
       if (!gesture || event.pointerId !== gesture.pointerId) return;
       event.preventDefault();
-      gesture.lastClientX = event.clientX;
-      gesture.lastClientY = event.clientY;
-      gesture.ghostEl.style.transition = "none";
-      gesture.ghostEl.style.transform = `translate3d(0, ${
-        event.clientY - gesture.startY
-      }px, 0) scale(1.018)`;
-      updateTarget(gesture);
+      moveGestureTo(gesture, event.clientX, event.clientY);
     };
     const onUp = (event: PointerEvent) => {
       const phase = phaseRef.current;
@@ -592,14 +608,18 @@ export function useLongPressReorder({
     return ghost;
   };
 
-  const activatePending = (pointerId: number) => {
+  const activatePending = (
+    pointerId: number,
+    clientX?: number,
+    clientY?: number,
+  ): ActiveGesture | null => {
     const pending = pendingRef.current;
     if (
       !pending ||
       pending.pointerId !== pointerId ||
       phaseRef.current !== "pending"
     ) {
-      return;
+      return null;
     }
     pending.timer = null;
     const container = containerRef.current;
@@ -612,7 +632,7 @@ export function useLongPressReorder({
       !itemsNow.some((item) => item.key === pending.key)
     ) {
       cancelPending();
-      return;
+      return null;
     }
 
     const rows = Array.from(
@@ -633,7 +653,7 @@ export function useLongPressReorder({
     const originKeys = itemsNow.map((item) => item.key);
     if (!centers.has(pending.key) || centers.size < 2) {
       cancelPending();
-      return;
+      return null;
     }
 
     const rowRect = pending.rowEl.getBoundingClientRect();
@@ -657,8 +677,8 @@ export function useLongPressReorder({
         rowRect.top - containerRect.top + scrollTop + rowRect.height / 2,
       startLeft: rowRect.left,
       startTop: rowRect.top,
-      lastClientX: pending.startX,
-      lastClientY: pending.startY,
+      lastClientX: clientX ?? pending.startX,
+      lastClientY: clientY ?? pending.startY,
       rowEl: pending.rowEl,
       ghostEl,
       ghostAnimation: null,
@@ -683,7 +703,11 @@ export function useLongPressReorder({
     document.body.classList.add("am-queue-dragging");
     setOrderedKeys(originKeys);
     setActiveKey(pending.key);
+    if (clientX !== undefined && clientY !== undefined) {
+      moveGestureTo(gesture, clientX, clientY);
+    }
     scheduleAutoScroll();
+    return gesture;
   };
 
   const onPointerDown = (
@@ -711,6 +735,7 @@ export function useLongPressReorder({
     phaseRef.current = "pending";
     pendingRef.current = {
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       key,
       startX: event.clientX,
       startY: event.clientY,
@@ -718,10 +743,12 @@ export function useLongPressReorder({
       timer: null,
     };
     attachWindowListeners();
-    const timer = window.setTimeout(() => {
-      activatePending(event.pointerId);
-    }, longPressMsRef.current);
-    if (pendingRef.current) pendingRef.current.timer = timer;
+    if (event.pointerType === "touch") {
+      const timer = window.setTimeout(() => {
+        activatePending(event.pointerId);
+      }, TOUCH_LONG_PRESS_MS);
+      if (pendingRef.current) pendingRef.current.timer = timer;
+    }
   };
 
   useEffect(() => {

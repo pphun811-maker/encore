@@ -928,7 +928,7 @@ body,
   transition: inline-size var(--dur-slow) var(--ease-emphasized);
 }
 
-/* Queue long-press reorder: the real row keeps its slot as a quiet placeholder
+/* Queue drag reorder: the real row keeps its slot as a quiet placeholder
    while a cloned, body-mounted copy follows the pointer above every panel. */
 .am-queue-drag-placeholder {
   background: color-mix(in oklab, currentColor 6%, transparent) !important;
