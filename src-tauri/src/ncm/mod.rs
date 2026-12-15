@@ -737,6 +737,32 @@ impl NcmClient {
         }
     }
 
+    /// 读取歌单的完整曲目 ID 列表（`trackIds` 始终完整，不受 `n` 限制）。
+    /// 供前端歌单成员缓存预热使用；单个歌单一次请求约 1–2 秒，因此前端会在登录后
+    /// 后台并发预热，打开添加弹窗时直接读缓存，不再等网络。
+    pub async fn playlist_track_ids(&self, playlist_id: u64) -> NcmResult<Vec<u64>> {
+        let data = self
+            .post_weapi(
+                "/weapi/v6/playlist/detail",
+                json!({ "id": playlist_id, "n": 1, "s": 8 }),
+            )
+            .await?;
+        check_code(&data)?;
+        let ids = data
+            .get("playlist")
+            .and_then(|pl| pl.get("trackIds"))
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| NcmError::Other("未找到歌单曲目列表".to_string()))?;
+        Ok(ids
+            .iter()
+            .filter_map(|item| {
+                item.get("id")
+                    .and_then(|v| v.as_u64())
+                    .or_else(|| item.as_u64())
+            })
+            .collect())
+    }
+
     pub async fn playlist_add_track(&self, playlist_id: u64, song_id: u64) -> NcmResult<()> {
         self.manipulate_playlist_tracks(
             json!({
@@ -787,6 +813,247 @@ impl NcmClient {
             "保存歌单顺序失败",
         )
         .await
+    }
+
+    pub async fn playlist_create(&self, name: &str) -> NcmResult<u64> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(NcmError::Other("歌单名称不能为空".to_string()));
+        }
+        let data = self
+            .post_weapi(
+                "/weapi/playlist/create",
+                json!({
+                    "name": name,
+                    "privacy": 0
+                }),
+            )
+            .await?;
+        check_code(&data)?;
+        data.get("id")
+            .and_then(|v| v.as_u64())
+            .or_else(|| {
+                data.get("playlist")
+                    .and_then(|p| p.get("id"))
+                    .and_then(|v| v.as_u64())
+            })
+            .ok_or_else(|| NcmError::Other("歌单创建成功但未返回歌单 ID".to_string()))
+    }
+
+    pub async fn playlist_update(
+        &self,
+        playlist_id: u64,
+        name: &str,
+        description: &str,
+    ) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(NcmError::Other("歌单名称不能为空".to_string()));
+        }
+        // 网易云新版没有 `/weapi/playlist/update`（会返回 404 接口未找到），
+        // 与官方网页端/NeteaseCloudMusicApi 一致改为 `/weapi/batch` 一次提交三个子接口；
+        // 每个子接口的 payload 是「JSON 字符串」而非对象。tags 是整包覆盖，先读一次
+        // 详情把已有标签原样带回去（读失败则退回空串）。
+        let tags = match self
+            .post_weapi(
+                "/weapi/v6/playlist/detail",
+                json!({ "id": playlist_id, "n": 0, "s": 0 }),
+            )
+            .await
+        {
+            Ok(detail) => detail
+                .get("playlist")
+                .and_then(|p| p.get("tags"))
+                .map(|v| match v {
+                    Value::Array(items) => items
+                        .iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    Value::String(s) => s.clone(),
+                    _ => String::new(),
+                })
+                .unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        let desc_payload =
+            serde_json::to_string(&json!({ "id": playlist_id, "desc": description.trim() }))?;
+        let tags_payload =
+            serde_json::to_string(&json!({ "id": playlist_id, "tags": tags }))?;
+        let name_payload =
+            serde_json::to_string(&json!({ "id": playlist_id, "name": name }))?;
+        let sub_keys = [
+            "/api/playlist/desc/update",
+            "/api/playlist/tags/update",
+            "/api/playlist/update/name",
+        ];
+        let data = self
+            .post_weapi(
+                "/weapi/batch",
+                json!({
+                    sub_keys[0]: desc_payload,
+                    sub_keys[1]: tags_payload,
+                    sub_keys[2]: name_payload,
+                }),
+            )
+            .await?;
+        check_code(&data)?;
+        for key in sub_keys {
+            if let Some(sub) = data.get(key) {
+                check_code(sub)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn playlist_delete(&self, playlist_id: u64) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let data = self
+            .post_weapi(
+                "/weapi/playlist/remove",
+                json!({ "ids": format!("[{playlist_id}]") }),
+            )
+            .await?;
+        check_code(&data)
+    }
+
+    pub async fn playlist_subscribe(&self, playlist_id: u64, subscribe: bool) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let t = if subscribe { 1 } else { 2 };
+        let data = self
+            .post_weapi(
+                "/weapi/playlist/subscribe",
+                json!({ "id": playlist_id, "t": t }),
+            )
+            .await?;
+        check_code(&data)
+    }
+
+    /// 上传/替换歌单封面。网易云没有「一次请求直接改封面」的公开接口，按官方网页端
+    /// 与 NeteaseCloudMusicApi 的流程走三步：
+    /// 1. `/weapi/nos/token/alloc` 申请 yyimgs 对象存储的上传 token / docId；
+    /// 2. 把原始图片字节 POST 到 NOS 上传地址，带上 `x-nos-token`；
+    /// 3. `/weapi/playlist/cover/update` 提交 `{ id, coverImgId: docId }` 绑定封面。
+    /// （旧版 multipart `/api/playlist/cover/update` 已不生效；`/upload/img/op` 也已废弃，
+    /// 直接使用 docId 作为 coverImgId。）
+    pub async fn playlist_set_cover(
+        &self,
+        playlist_id: u64,
+        image_bytes: &[u8],
+        file_name: &str,
+    ) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        if image_bytes.is_empty() {
+            return Err(NcmError::Other("封面图片为空".to_string()));
+        }
+        let ext = file_name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .filter(|e| {
+                matches!(
+                    e.as_str(),
+                    "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"
+                )
+            })
+            .unwrap_or_else(|| "jpg".to_string());
+        let mime = match ext.as_str() {
+            "png" => "image/png",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            _ => "image/jpeg",
+        };
+
+        // 1) 申请对象存储上传凭证
+        let alloc = self
+            .post_weapi(
+                "/weapi/nos/token/alloc",
+                json!({
+                    "bucket": "yyimgs",
+                    "ext": ext,
+                    "filename": file_name,
+                    "local": false,
+                    "nos_product": 0,
+                    "return_body": "{\"code\":200,\"size\":\"$(ObjectSize)\"}",
+                    "type": "other"
+                }),
+            )
+            .await?;
+        check_code(&alloc)?;
+        let result = alloc
+            .get("result")
+            .ok_or_else(|| NcmError::Other("封面上传凭证响应缺少 result".to_string()))?;
+        let object_key = result
+            .get("objectKey")
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| NcmError::Other("封面上传凭证缺少 objectKey".to_string()))?;
+        let token = result
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| NcmError::Other("封面上传凭证缺少 token".to_string()))?;
+        let doc_id_raw = result
+            .get("docId")
+            .cloned()
+            .ok_or_else(|| NcmError::Other("封面上传凭证缺少 docId".to_string()))?;
+        let cover_img_id = match &doc_id_raw {
+            Value::String(s) => s
+                .trim()
+                .parse::<i64>()
+                .map(Value::from)
+                .unwrap_or_else(|_| Value::String(s.clone())),
+            v if v.is_null() => {
+                return Err(NcmError::Other("封面上传凭证缺少 docId".to_string()))
+            }
+            v => v.clone(),
+        };
+
+        // 2) 上传图片原始字节到 NOS
+        let upload_url = format!(
+            "https://nosup-hz1.127.net/yyimgs/{object_key}?offset=0&complete=true&version=1.0"
+        );
+        let resp = self
+            .http
+            .post(&upload_url)
+            .header("x-nos-token", token)
+            .header(reqwest::header::CONTENT_TYPE, mime)
+            .header(USER_AGENT, DESKTOP_UA)
+            .body(image_bytes.to_vec())
+            .send()
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(NcmError::Other(format!(
+                "封面图片上传失败 (HTTP {status}): {}",
+                body.chars().take(120).collect::<String>()
+            )));
+        }
+
+        // 3) 把图片 id 绑定到歌单封面
+        let data = self
+            .post_weapi(
+                "/weapi/playlist/cover/update",
+                json!({
+                    "id": playlist_id,
+                    "coverImgId": cover_img_id
+                }),
+            )
+            .await?;
+        check_code(&data)
     }
 
     pub async fn search(&self, keyword: &str, limit: u32, offset: u32) -> NcmResult<SearchResult> {
@@ -1614,7 +1881,19 @@ fn parse_playlist_summary(item: &Value) -> Option<PlaylistSummary> {
             .get("specialType")
             .and_then(|v| v.as_i64())
             .unwrap_or(0),
+        create_time: json_timestamp(item.get("createTime")),
+        update_time: json_timestamp(item.get("updateTime"))
+            .max(json_timestamp(item.get("trackUpdateTime"))),
     })
+}
+
+/// 解析网易云返回的毫秒时间戳（可能是数字，也可能是字符串），缺失或非法时为 0。
+fn json_timestamp(value: Option<&Value>) -> i64 {
+    match value {
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
+        Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0),
+        _ => 0,
+    }
 }
 
 fn parse_album_summary(item: &Value) -> Option<AlbumSummary> {
@@ -1682,6 +1961,9 @@ fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {
             .and_then(|v| v.as_str())
             .map(str::to_string),
         special_type: 0,
+        create_time: json_timestamp(item.get("createTime")),
+        update_time: json_timestamp(item.get("updateTime"))
+            .max(json_timestamp(item.get("trackUpdateTime"))),
     })
 }
 

@@ -41,6 +41,20 @@ fn get_local_library(state: State<'_, AppState>) -> LocalLibrarySnapshot {
 }
 
 #[tauri::command]
+async fn pick_folder(title: Option<String>) -> Result<Option<String>, String> {
+    let title = title.unwrap_or_else(|| "选择文件夹".to_string());
+    let result = tokio::task::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .pick_folder()
+            .map(|path| path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|err| format!("打开文件夹选择器失败: {err}"))?;
+    Ok(result)
+}
+
+#[tauri::command]
 async fn pick_local_music_folder() -> Result<Option<String>, String> {
     tracing::info!("local folder picker requested");
     let result = tokio::task::spawn_blocking(|| {
@@ -194,8 +208,15 @@ async fn save_settings(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
+    let previous_model_dir = state.settings.read().await.karaoke_model_dir.clone();
     state.cache.set_max_mb(settings.max_cache_mb);
     state.storage.save_settings(&settings)?;
+    if previous_model_dir.trim() != settings.karaoke_model_dir.trim() {
+        let dir = state
+            .storage
+            .resolve_karaoke_runtime_dir(&settings.karaoke_model_dir);
+        state.karaoke.set_runtime_dir(dir);
+    }
     *state.settings.write().await = settings.clone();
     Ok(settings)
 }
@@ -594,6 +615,18 @@ async fn ncm_like_song(
 }
 
 #[tauri::command]
+async fn ncm_playlist_track_ids(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+) -> Result<Vec<u64>, String> {
+    state
+        .ncm
+        .playlist_track_ids(playlist_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_playlist_add_track(
     state: State<'_, AppState>,
     playlist_id: u64,
@@ -628,6 +661,74 @@ async fn ncm_playlist_reorder_tracks(
     state
         .ncm
         .playlist_reorder_tracks(playlist_id, &track_ids)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_create(state: State<'_, AppState>, name: String) -> Result<u64, String> {
+    state
+        .ncm
+        .playlist_create(&name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_delete(state: State<'_, AppState>, playlist_id: u64) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_delete(playlist_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_subscribe(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    subscribe: bool,
+) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_subscribe(playlist_id, subscribe)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_set_cover(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    image_base64: String,
+    file_name: String,
+) -> Result<(), String> {
+    use base64::Engine as _;
+    // 前端传 data URL 或纯 base64 都可以：只取逗号后的负载。
+    let payload = image_base64
+        .rsplit_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(&image_base64);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("封面图片解码失败: {e}"))?;
+    state
+        .ncm
+        .playlist_set_cover(playlist_id, &bytes, &file_name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_update(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    name: String,
+    description: String,
+) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_update(playlist_id, &name, &description)
         .await
         .map_err(|e| e.to_string())
 }
@@ -746,8 +847,11 @@ pub fn run() {
             let storage = Arc::new(Storage::new(data_dir));
             let cookies = storage.load_cookies();
             let settings = storage.load_settings();
-            let cache = Arc::new(AudioCache::new(
+            let karaoke_runtime_dir =
+                storage.resolve_karaoke_runtime_dir(&settings.karaoke_model_dir);
+            let cache = Arc::new(AudioCache::new_with_karaoke_dir(
                 storage.audio_cache_dir(),
+                crate::karaoke::runtime::karaoke_cache_dir(&karaoke_runtime_dir),
                 settings.max_cache_mb,
             ));
             let ncm = NcmClient::new(cookies);
@@ -756,7 +860,7 @@ pub fn run() {
                 storage.local_cover_dir(),
             ));
             let karaoke = Arc::new(KaraokeManager::new(
-                storage.karaoke_runtime_dir(),
+                karaoke_runtime_dir,
                 cache.clone(),
                 local_library.clone(),
                 ncm.clone(),
@@ -886,6 +990,7 @@ pub fn run() {
             karaoke_cancel,
             karaoke_release_session,
             get_local_library,
+            pick_folder,
             pick_local_music_folder,
             scan_local_music,
             local_lyric,
@@ -906,9 +1011,15 @@ pub fn run() {
             ncm_fm_trash,
             ncm_liked_ids,
             ncm_like_song,
+            ncm_playlist_track_ids,
             ncm_playlist_add_track,
             ncm_playlist_remove_track,
             ncm_playlist_reorder_tracks,
+            ncm_playlist_create,
+            ncm_playlist_update,
+            ncm_playlist_delete,
+            ncm_playlist_subscribe,
+            ncm_playlist_set_cover,
             ncm_search,
             ncm_lyric,
             ncm_song_url,

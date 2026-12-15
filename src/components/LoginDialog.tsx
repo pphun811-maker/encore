@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
+import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useDialogTransition } from "../hooks/useDialogTransition";
 import { t as i18nT, useI18n } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
+import { GlassCloseButton } from "./GlassCloseButton";
+import { LiquidGlass } from "./LiquidGlass";
 
 type LoginTab = "qr" | "web" | "cookie";
 
@@ -13,13 +15,13 @@ export function LoginDialog() {
   const open = useUiStore((s) => s.loginOpen);
   const setOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
+  const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const refreshAccountData = useAuthStore((s) => s.refreshAccountData);
 
   const qrSeqRef = useRef(0);
-  const { dialogProps, requestClose } = useDialogTransition(open, () => {
-    setWebListening(false);
-    setOpen(false);
-  });
+  const handleClose = useCallback(() => setOpen(false), [setOpen]);
+  const { dialogProps, requestClose } = useDialogTransition(open, handleClose);
 
   const [tab, setTab] = useState<LoginTab>("qr");
 
@@ -111,7 +113,7 @@ export function LoginDialog() {
           setQrStatus(i18nT("login.qrAuthorizing"));
           await refreshAccountData();
           showToast(i18nT("login.successToast"));
-          setOpen(false);
+          requestClose();
         } else {
           // Surface any unexpected / risk-control code clearly (e.g. 8821, -462)
           setQrError(
@@ -131,7 +133,15 @@ export function LoginDialog() {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [open, tab, qrKey, qrExpired, refreshAccountData, setOpen, showToast]);
+  }, [
+    open,
+    tab,
+    qrKey,
+    qrExpired,
+    refreshAccountData,
+    requestClose,
+    showToast,
+  ]);
 
   // Poll WebView2 official login window cookies every 1.5s
   useEffect(() => {
@@ -149,7 +159,7 @@ export function LoginDialog() {
           setWebStatus(i18nT("login.webSynced", { nickname: profile.nickname }));
           await refreshAccountData();
           showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
-          setOpen(false);
+          requestClose();
         }
       } catch {
         // Window may still be loading
@@ -160,7 +170,7 @@ export function LoginDialog() {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [open, webListening, refreshAccountData, setOpen, showToast]);
+  }, [open, webListening, refreshAccountData, requestClose, showToast]);
 
   const handleOpenWebLogin = async () => {
     if (!isTauriRuntime()) return;
@@ -186,7 +196,7 @@ export function LoginDialog() {
       await refreshAccountData();
       showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
       setCookieInput("");
-      setOpen(false);
+      requestClose();
     } catch (err) {
       setCookieError(String(err));
     } finally {
@@ -198,8 +208,16 @@ export function LoginDialog() {
     <dialog
       aria-labelledby="login-dialog-title"
       {...dialogProps}
+      className={`${dialogProps.className} am-dialog-glass`}
     >
-      <div className="p-6">
+      <LiquidGlass
+        variant="drawer"
+        radius={20}
+        reducedTransparency={reducedTransparency}
+        gaussianGlass={gaussianGlass}
+        className="w-full"
+      >
+        <div className="p-6">
         <div className="flex items-center justify-between mb-5">
           <h1
             id="login-dialog-title"
@@ -207,18 +225,10 @@ export function LoginDialog() {
           >
             {t("login.title")}
           </h1>
-          <button
-            type="button"
+          <GlassCloseButton
             onClick={requestClose}
-            aria-label={t("login.closeAria")}
-            className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors duration-150 cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-card)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+            ariaLabel={t("login.closeAria")}
+          />
         </div>
 
         {/* Apple-style segmented control */}
@@ -384,7 +394,8 @@ export function LoginDialog() {
             </button>
           </div>
         )}
-      </div>
+        </div>
+      </LiquidGlass>
     </dialog>
   );
 }

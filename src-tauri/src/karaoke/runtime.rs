@@ -147,6 +147,11 @@ pub fn model_path(runtime_dir: &Path, kind: ModelKind) -> PathBuf {
     runtime_dir.join(kind.file_name())
 }
 
+/// 伴奏双轨缓存目录：固定在模型目录内部，切换模型目录时缓存目录一起切换。
+pub fn karaoke_cache_dir(runtime_dir: &Path) -> PathBuf {
+    runtime_dir.join("karaoke-cache")
+}
+
 fn file_non_empty(path: &Path, min_bytes: u64) -> bool {
     fs::metadata(path)
         .map(|m| m.is_file() && m.len() >= min_bytes)

@@ -8,6 +8,11 @@ import {
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AddToPlaylistDialog } from "./components/AddToPlaylistDialog";
+import {
+  PlaylistCreateDialog,
+  PlaylistEditDialog,
+} from "./components/PlaylistInfoDialog";
+import { PlaylistContextMenu } from "./components/PlaylistContextMenu";
 import { NativeAutoHideScrollbar } from "./components/AutoHideScrollbar";
 import { ConfirmPrompt } from "./components/ConfirmPrompt";
 import { LoginDialog } from "./components/LoginDialog";
@@ -38,6 +43,56 @@ import { useAuthStore } from "./store/useAuthStore";
 import { usePlayerStore } from "./store/usePlayerStore";
 import { useUiStore } from "./store/useUiStore";
 
+// Keyboard mode: Tab focus traversal + Space/Enter activation of focused controls.
+// Text entry keeps normal Space/Enter behavior so search and dialog inputs stay usable.
+const KEYBOARD_INTERACTIVE_SELECTOR = [
+  "button",
+  "a[href]",
+  "area[href]",
+  "summary",
+  "input",
+  "textarea",
+  "select",
+  "[contenteditable='true']",
+  "[contenteditable='']",
+  "[role='button']",
+  "[role='link']",
+  "[role='switch']",
+  "[role='checkbox']",
+  "[role='radio']",
+  "[role='tab']",
+  "[role='menuitem']",
+  "[role='menuitemcheckbox']",
+  "[role='menuitemradio']",
+  "[role='option']",
+  "[tabindex]:not([tabindex='-1'])",
+].join(",");
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+function isTextEntryElement(target: Element | null): boolean {
+  if (!target) return false;
+  const entry = target.closest(
+    "input, textarea, [contenteditable='true'], [contenteditable='']",
+  );
+  if (!entry) return false;
+  if (entry.tagName === "INPUT") {
+    const type = (entry.getAttribute("type") || "text").toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  return true;
+}
+
 export function App() {
   const { t } = useI18n();
   const route = useUiStore((s) => s.route);
@@ -46,6 +101,7 @@ export function App() {
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const routeAmbient = useUiStore((s) => s.routeAmbient);
+  const keyboardMode = useUiStore((s) => s.settings.keyboardMode);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
 
@@ -113,6 +169,13 @@ export function App() {
       void unlistenPromise.then((u) => u());
     };
   }, []);
+
+  // 把窗口圆角同步给 CSS 变量，供顶层弹窗的 ::backdrop / 退出 scrim 复用，
+  // 避免全屏模糊层以直角盖住 App shell 的圆角。
+  useEffect(() => {
+    const radius = windowMaximized || windowFullscreen ? "0px" : "28px";
+    document.documentElement.style.setProperty("--app-window-radius", radius);
+  }, [windowMaximized, windowFullscreen]);
 
   const setImmersiveFullscreen = useCallback(async (enabled: boolean) => {
     if (!isTauriRuntime()) return;
@@ -266,6 +329,51 @@ export function App() {
     window.addEventListener("contextmenu", onContextMenu);
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
+
+  // Keyboard mode: when off, Tab cannot move focus and Space/Enter cannot activate
+  // focused controls (typing in text fields and global shortcuts keep working).
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.keyboardMode = keyboardMode ? "on" : "off";
+    if (keyboardMode) return;
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
+    ) {
+      document.activeElement.blur();
+    }
+    const blockKeyboardActivation = (e: KeyboardEvent) => {
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.key !== "Enter" && e.key !== " " && e.code !== "Space") return;
+      const eventTarget = e.target instanceof Element ? e.target : null;
+      const active =
+        document.activeElement instanceof Element
+          ? document.activeElement
+          : null;
+      const focusTarget =
+        eventTarget && eventTarget !== document.body
+          ? eventTarget
+          : active;
+      if (isTextEntryElement(focusTarget)) return;
+      const isInteractive =
+        Boolean(eventTarget?.closest(KEYBOARD_INTERACTIVE_SELECTOR)) ||
+        Boolean(active?.closest(KEYBOARD_INTERACTIVE_SELECTOR));
+      if (!isInteractive) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", blockKeyboardActivation, true);
+    window.addEventListener("keyup", blockKeyboardActivation, true);
+    return () => {
+      window.removeEventListener("keydown", blockKeyboardActivation, true);
+      window.removeEventListener("keyup", blockKeyboardActivation, true);
+    };
+  }, [keyboardMode]);
 
   // Global keyboard shortcuts: F11 immersive fullscreen, Space play/pause, Ctrl+K search, Alt+Arrow navigation
   useEffect(() => {
@@ -444,6 +552,23 @@ export function App() {
           </div>
         )}
 
+        {/* Bottom contrast veil continuation under the expanded sidebar. The workspace's own
+            `.am-bottom-veil` is clipped to the workspace box, so with artwork dimming behind the
+            sidebar the bottom-left strip stayed full-brightness and a sharp vertical seam ran up
+            from the dock to the sidebar's bottom edge. This sibling mirrors the same gradient on
+            the sidebar's footprint, under the glass (z-15 < sidebar z-30), and tracks the
+            workspace's margin-left animation so the two halves always meet at the same x. */}
+        <div
+          aria-hidden="true"
+          className={`am-bottom-veil pointer-events-none absolute left-0 bottom-0 h-[104px] z-[15] transition-[width] ${
+            sidebarCollapsed ? "w-0" : "w-[264px]"
+          }`}
+          style={{
+            transitionDuration: "var(--dur-slower)",
+            transitionTimingFunction: "var(--ease-standard)",
+          }}
+        />
+
         {/* Transparent Sticky TitleBar with floating glass nav/window pills.
             Lifted to the app-shell z-30 plane so all three pills share the
             sidebar's layer instead of being trapped under the z-15 header scrim.
@@ -474,7 +599,7 @@ export function App() {
           <main
             ref={mainScrollRef}
             onScroll={handleMainScroll}
-            className="h-full w-full overflow-y-auto am-main-scroll am-hide-native-scrollbar pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
+            className="h-full w-full overflow-y-auto am-hide-native-scrollbar pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
           >
             {routeContent}
           </main>
@@ -503,9 +628,12 @@ export function App() {
       <LyricsOverlay />
       <LoginDialog />
       <AddToPlaylistDialog />
+      <PlaylistCreateDialog />
+      <PlaylistEditDialog />
       <ConfirmPrompt />
       <SettingsDialog />
       <TrackContextMenu />
+      <PlaylistContextMenu />
       <Toast />
 
       {/* Top-most anti-aliased window edge stroke (never covered by RouteAmbient or LyricsOverlay) */}

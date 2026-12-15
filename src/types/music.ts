@@ -81,6 +81,8 @@ export interface PlaylistSummary {
   subscribed: boolean;
   description?: string | null;
   specialType: number;
+  createTime: number;
+  updateTime: number;
 }
 
 export interface PlaylistDetail {
@@ -166,6 +168,7 @@ export interface AppSettings {
   audioLevel: AudioLevel;
   maxCacheMb: number;
   closeToTray: boolean;
+  keyboardMode: boolean;
   showLyricTranslation: boolean;
   showLyricRomaji: boolean;
   dynamicBackground: boolean;
@@ -176,6 +179,7 @@ export interface AppSettings {
   immersiveDockMode: ImmersiveDockMode;
   playlistHeroStyle: PlaylistHeroStyle;
   karaokeQuality: KaraokeQuality;
+  karaokeModelDir: string;
 }
 
 export interface TrackContextMenuState {
@@ -211,6 +215,10 @@ export interface CacheStats {
   fileCount: number;
   maxBytes: number;
   cacheDir: string;
+  audioUsedBytes: number;
+  audioFileCount: number;
+  karaokeUsedBytes: number;
+  karaokeFileCount: number;
 }
 
 export interface LocalLibrarySnapshot {

@@ -18,6 +18,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
     #[serde(default = "default_true")]
+    pub keyboard_mode: bool,
+    #[serde(default = "default_true")]
     pub show_lyric_translation: bool,
     #[serde(default = "default_true")]
     pub show_lyric_romaji: bool,
@@ -37,6 +39,9 @@ pub struct AppSettings {
     pub playlist_hero_style: String,
     #[serde(default = "default_karaoke_quality")]
     pub karaoke_quality: String,
+    /// 自定义伴奏模型/运行时目录；空字符串表示使用默认的 app_data_dir/karaoke-runtime。
+    #[serde(default)]
+    pub karaoke_model_dir: String,
 }
 
 fn default_theme() -> String {
@@ -77,6 +82,7 @@ impl Default for AppSettings {
             audio_level: default_audio_level(),
             max_cache_mb: default_max_cache_mb(),
             close_to_tray: true,
+            keyboard_mode: true,
             show_lyric_translation: true,
             show_lyric_romaji: true,
             dynamic_background: true,
@@ -87,6 +93,7 @@ impl Default for AppSettings {
             immersive_dock_mode: default_immersive_dock_mode(),
             playlist_hero_style: default_playlist_hero_style(),
             karaoke_quality: default_karaoke_quality(),
+            karaoke_model_dir: String::new(),
         }
     }
 }
@@ -211,6 +218,16 @@ impl Storage {
 
     pub fn karaoke_runtime_dir(&self) -> PathBuf {
         self.base_dir.join("karaoke-runtime")
+    }
+
+    /// 解析实际使用的伴奏模型目录：自定义路径为空时回退默认目录。
+    pub fn resolve_karaoke_runtime_dir(&self, custom: &str) -> PathBuf {
+        let trimmed = custom.trim();
+        if trimmed.is_empty() {
+            self.karaoke_runtime_dir()
+        } else {
+            PathBuf::from(trimmed)
+        }
     }
 
     pub fn local_library_path(&self) -> PathBuf {

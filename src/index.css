@@ -43,6 +43,10 @@
   /* DPI-aware hairline stroke width (1px on 1x-1.75x avoids broken curved arcs, 0.5px on >=2x) */
   --am-hairline: 1px;
 
+  /* 应用窗口圆角（App shell 的 rounded-[28px]）；最大化/全屏时由 App.tsx 置为 0px。
+     顶层 <dialog> 的 ::backdrop 与退出用的 .am-dialog-scrim 也用它，避免模糊层露出直角。 */
+  --app-window-radius: 28px;
+
   /* Back-compat aliases for the public motion API above */
   --ease-apple: var(--ease-emphasized);
   --ease-apple-soft: var(--ease-standard);
@@ -68,6 +72,7 @@
   --bg-zebra-light: rgba(0, 0, 0, 0.022);
   --bg-active-light: rgba(250, 35, 59, 0.11);
   --bg-input-light: rgba(0, 0, 0, 0.055);
+  --bg-segment-active-light: rgba(255, 255, 255, 0.78);
   --border-subtle-light: rgba(0, 0, 0, 0.075);
   --window-edge-light: rgba(0, 0, 0, 0.14);
   --text-primary-light: #1d1d1f;
@@ -76,7 +81,6 @@
   --accent-light: #fa233b;
   --accent-hover-light: #e31b32;
   --scrollbar-thumb-light: rgba(0, 0, 0, 0.22);
-  --scrollbar-track-light: transparent;
 
   /*
    * Liquid Glass Sheer Tints (Light) — calibrated per liquidglass.dev:
@@ -141,6 +145,7 @@
   --bg-zebra-dark: rgba(255, 255, 255, 0.024);
   --bg-active-dark: rgba(250, 45, 72, 0.19);
   --bg-input-dark: rgba(255, 255, 255, 0.085);
+  --bg-segment-active-dark: rgba(255, 255, 255, 0.16);
   --border-subtle-dark: rgba(255, 255, 255, 0.085);
   --window-edge-dark: rgba(255, 255, 255, 0.14);
   --text-primary-dark: #f5f5f7;
@@ -149,7 +154,6 @@
   --accent-dark: #fa2d48;
   --accent-hover-dark: #ff4760;
   --scrollbar-thumb-dark: rgba(255, 255, 255, 0.24);
-  --scrollbar-track-dark: transparent;
 
   /* Liquid Glass Sheer Tints (Dark) — ~26%-44% so SVG rim light & refraction pop clearly */
   --lg-sidebar-tint-dark: rgba(26, 26, 32, 0.42);
@@ -202,6 +206,7 @@
   --bg-zebra: var(--bg-zebra-light);
   --bg-active: var(--bg-active-light);
   --bg-input: var(--bg-input-light);
+  --bg-segment-active: var(--bg-segment-active-light);
   --border-subtle: var(--border-subtle-light);
   --window-edge: var(--window-edge-light);
   --text-primary: var(--text-primary-light);
@@ -210,7 +215,6 @@
   --accent: var(--accent-light);
   --accent-hover: var(--accent-hover-light);
   --scrollbar-thumb: var(--scrollbar-thumb-light);
-  --scrollbar-track: var(--scrollbar-track-light);
 
   --lg-sidebar-tint: var(--lg-sidebar-tint-light);
   --lg-dock-tint: var(--lg-dock-tint-light);
@@ -246,6 +250,7 @@
     --bg-zebra: var(--bg-zebra-dark);
     --bg-active: var(--bg-active-dark);
     --bg-input: var(--bg-input-dark);
+    --bg-segment-active: var(--bg-segment-active-dark);
     --border-subtle: var(--border-subtle-dark);
     --window-edge: var(--window-edge-dark);
     --text-primary: var(--text-primary-dark);
@@ -254,7 +259,6 @@
     --accent: var(--accent-dark);
     --accent-hover: var(--accent-hover-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
-    --scrollbar-track: var(--scrollbar-track-dark);
 
     --lg-sidebar-tint: var(--lg-sidebar-tint-dark);
     --lg-dock-tint: var(--lg-dock-tint-dark);
@@ -291,6 +295,7 @@
     --bg-zebra: light-dark(var(--bg-zebra-light), var(--bg-zebra-dark));
     --bg-active: light-dark(var(--bg-active-light), var(--bg-active-dark));
     --bg-input: light-dark(var(--bg-input-light), var(--bg-input-dark));
+    --bg-segment-active: light-dark(var(--bg-segment-active-light), var(--bg-segment-active-dark));
     --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
     --window-edge: light-dark(var(--window-edge-light), var(--window-edge-dark));
     --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
@@ -299,7 +304,6 @@
     --accent: light-dark(var(--accent-light), var(--accent-dark));
     --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
-    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
 
     --lg-sidebar-tint: light-dark(var(--lg-sidebar-tint-light), var(--lg-sidebar-tint-dark));
     --lg-dock-tint: light-dark(var(--lg-dock-tint-light), var(--lg-dock-tint-dark));
@@ -383,46 +387,12 @@ body,
   box-shadow: none !important;
 }
 
-/* macOS-style inset hover-reveal scrollbar (zero Windows arrow buttons, transparent at rest) */
-.am-scroll::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+/* Keyboard mode off: no focus ring, since keyboard focus traversal is disabled. */
+html[data-keyboard-mode="off"] :focus-visible {
+  outline: none !important;
 }
 
-.am-scroll::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.am-scroll::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 6px 0;
-}
-
-.am-scroll::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-.am-scroll::-webkit-scrollbar-thumb {
-  background-color: transparent;
-  border: 3px solid transparent;
-  border-radius: 999px;
-  background-clip: padding-box;
-  transition: background-color 180ms ease;
-}
-
-.am-scroll:hover::-webkit-scrollbar-thumb,
-.am-scroll:focus-within::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
-}
-
-.am-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in oklab, var(--text-secondary) 55%, transparent);
-  border-width: 2px;
-}
-
-/* Native-style overlay scrollbar: hidden until wheel movement or pointer proximity */
+/* Hide the native gutter wherever the overlay AutoHideScrollbar rail is mounted. */
 .am-hide-native-scrollbar {
   scrollbar-width: none !important;
   -ms-overflow-style: none;
@@ -444,8 +414,8 @@ body,
   pointer-events: auto;
   touch-action: none;
   transition:
-    opacity 160ms var(--ease-apple),
-    width 140ms var(--ease-apple);
+    opacity 420ms var(--ease-apple),
+    width 180ms var(--ease-apple);
   --am-auto-scroll-thumb: var(--scrollbar-thumb);
   --am-auto-scroll-thumb-hover: color-mix(
     in oklab,
@@ -497,11 +467,6 @@ body,
   background: var(--am-auto-scroll-thumb-hover);
 }
 
-/* Main workspace scrollbar stays strictly between TitleBar (58px) and PlayerBar (104px) */
-.am-main-scroll::-webkit-scrollbar-track {
-  margin: 58px 0 104px;
-}
-
 /* Full-window detail ambient: sidebar, gutter, and canvas share one color field */
 .am-route-ambient {
   position: absolute;
@@ -533,19 +498,6 @@ body,
   to {
     opacity: 1;
   }
-}
-
-/* Compact inset scrollbar for floating sidebar & modal panels */
-.am-scroll-compact::-webkit-scrollbar {
-  width: 8px;
-}
-
-.am-scroll-compact::-webkit-scrollbar-track {
-  margin: 4px 0 8px;
-}
-
-.am-scroll-compact::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
 }
 
 .tabular-nums {
@@ -1015,6 +967,110 @@ body,
   white-space: nowrap;
 }
 
+/* Immersive karaoke capsule: one capsule for every stage — idle (icon only),
+   preparing (icon + download/separate/prepare text), active (icon + vocal
+   slider). Reuses the dock button's expand (dur-slow emphasized) and collapse
+   (460ms ease-fade) motion plus its label fade so the whole flow stays in the
+   same material and rhythm. */
+.am-karaoke-capsule {
+  position: relative;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  inline-size: 2rem;
+  overflow: hidden;
+  white-space: nowrap;
+  transition:
+    inline-size 460ms var(--ease-fade),
+    transform var(--dur-base) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-emphasized),
+    color var(--dur-quick) var(--ease-emphasized),
+    opacity var(--dur-quick) var(--ease-emphasized);
+}
+
+.am-karaoke-capsule[data-karaoke="preparing"] {
+  inline-size: max-content;
+}
+
+.am-karaoke-capsule[data-karaoke="active"] {
+  inline-size: 8rem;
+}
+
+.am-karaoke-capsule:is([data-karaoke="preparing"], [data-karaoke="active"]) {
+  transition:
+    inline-size var(--dur-slow) var(--ease-emphasized),
+    transform var(--dur-base) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-emphasized),
+    color var(--dur-quick) var(--ease-emphasized),
+    opacity var(--dur-quick) var(--ease-emphasized);
+}
+
+.am-karaoke-icon-btn {
+  position: relative;
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.am-karaoke-icon-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 200ms var(--ease-fade);
+}
+
+.am-karaoke-icon-loader {
+  opacity: 0;
+}
+
+.am-karaoke-capsule[data-karaoke="preparing"] .am-karaoke-icon-loader {
+  opacity: 1;
+}
+
+.am-karaoke-capsule[data-karaoke="preparing"] .am-karaoke-icon-sing {
+  opacity: 0;
+}
+
+.am-karaoke-status {
+  display: inline-block;
+  padding-left: 0.375rem;
+  padding-right: 0.875rem;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 220ms var(--ease-fade);
+}
+
+.am-karaoke-capsule[data-karaoke="preparing"] .am-karaoke-status {
+  opacity: 1;
+  transition: opacity 220ms var(--ease-fade) 40ms;
+}
+
+.am-karaoke-slider {
+  position: absolute;
+  top: 50%;
+  right: 0.875rem;
+  display: flex;
+  align-items: center;
+  width: 76px;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms var(--ease-fade);
+}
+
+.am-karaoke-capsule[data-karaoke="active"] .am-karaoke-slider {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 220ms var(--ease-fade) 40ms;
+}
+
 /* Zero-height counterweight mirroring the hovered button's width delta (16px + text)
    inside the centered flex row so the Dock's right edge stays mathematically anchored. */
 .am-dock-cw-slot {
@@ -1173,12 +1229,44 @@ dialog.am-dialog[open]::backdrop {
   animation: am-settings-fade-in var(--dur-base) var(--ease-standard) both;
 }
 
+/*
+ * Closing dialogs: `requestClose()` leaves the top layer at once (a modal dialog keeps the
+ * whole page inert until closed, which is why clicks behind used to be swallowed for the
+ * length of the fade). The sheet keeps animating as a plain fixed box, so it has to reproduce
+ * the modal placement and outrank the app's own layers. `::backdrop` only exists in the top
+ * layer, so `.am-dialog-scrim` — a sibling inserted by the hook — takes over its dim + blur
+ * and fades out with the sheet.
+ */
 dialog.am-dialog.is-closing {
+  /* A closed dialog is `display: none` by UA rule; keep painting the exit half. */
+  display: block;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 9999;
+  pointer-events: none;
   animation: am-dialog-fade-out var(--dur-quick) var(--ease-standard) both;
 }
 
-dialog.am-dialog.is-closing::backdrop {
-  animation: am-dialog-fade-out var(--dur-quick) var(--ease-standard) both;
+.am-dialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+  border-radius: var(--app-window-radius, 28px);
+  overflow: hidden;
+  animation: am-dialog-scrim-out var(--dur-quick) var(--ease-standard) both;
+}
+
+@keyframes am-dialog-scrim-out {
+  from {
+    opacity: var(--am-scrim-from, 1);
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 @keyframes am-menu-pop {
@@ -1284,8 +1372,90 @@ dialog.am-dialog:modal {
 dialog.am-dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(10px);
+  /* 顶层 backdrop 默认铺满整个视口且是直角，会盖住 App shell 的 28px 圆角；
+     跟随窗口圆角，最大化/全屏时变量为 0px。 */
+  border-radius: var(--app-window-radius, 28px);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+/*
+ * Glass sheets (all secondary dialogs: add to playlist, description, login, new/edit
+ * playlist, settings): the dialog body reuses the exact same
+ * `LiquidGlass variant="drawer"` surface as the home lyrics/queue panel (no separate
+ * glass recipe here), so only the native dialog box is made transparent and the
+ * scrim above keeps its blur. Enter/exit animates the dialog box with transform
+ * only — animating the dialog's own opacity would turn it into a Backdrop Root and
+ * kill the blur (guardrail 1). The fade lives on the glass layers themselves
+ * (`.lg-body-*` / `.lg-content`), same as `.am-glass-fade`: an element's own opacity
+ * is composited after its `backdrop-filter`, so the blur fades with the surface
+ * instead of snapping off when the dialog closes. The scrim fade comes from the `::backdrop`
+ * rules above while open and from `.am-dialog-scrim` during the exit half (the dialog already
+ * left the top layer by then).
+ */
+dialog.am-dialog.am-dialog-glass {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
+}
+
+dialog.am-dialog.am-dialog-glass[open] {
+  animation: am-glass-dialog-in var(--dur-base) var(--ease-standard) both;
+}
+
+dialog.am-dialog.am-dialog-glass.is-closing {
+  animation: am-glass-dialog-out var(--dur-quick) var(--ease-standard) both;
+}
+
+dialog.am-dialog.am-dialog-glass[open] .lg-body-shadow,
+dialog.am-dialog.am-dialog-glass[open] .lg-body-glass,
+dialog.am-dialog.am-dialog-glass[open] .lg-body-tint,
+dialog.am-dialog.am-dialog-glass[open] .lg-content {
+  animation: am-glass-dialog-fade-in var(--dur-base) var(--ease-standard) both;
+}
+
+dialog.am-dialog.am-dialog-glass.is-closing .lg-body-shadow,
+dialog.am-dialog.am-dialog-glass.is-closing .lg-body-glass,
+dialog.am-dialog.am-dialog-glass.is-closing .lg-body-tint,
+dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
+  animation: am-glass-dialog-fade-out var(--dur-quick) var(--ease-standard) both;
+}
+
+@keyframes am-glass-dialog-in {
+  from {
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes am-glass-dialog-out {
+  from {
+    transform: none;
+  }
+  to {
+    transform: scale(0.97) translateY(4px);
+  }
+}
+
+@keyframes am-glass-dialog-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes am-glass-dialog-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 .am-lyrics-mask {

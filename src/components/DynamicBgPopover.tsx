@@ -3,7 +3,10 @@ import { createPortal } from "react-dom";
 import { useI18n } from "../i18n";
 import { useUiStore } from "../store/useUiStore";
 import type { DynamicBgSpeed, DynamicBgStyle } from "../types/music";
+import { GLASS_FADE_MS } from "../lib/motion";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { AmDynamicBgIcon } from "./AppleMusicIcons";
+import { LiquidGlass } from "./LiquidGlass";
 
 const BG_STYLES: DynamicBgStyle[] = [1, 2, 3, 4, 5];
 const BG_SPEEDS: DynamicBgSpeed[] = [1, 2, 3];
@@ -32,7 +35,10 @@ function OverlaySwitch({
       onClick={() => onChange(!checked)}
       className="relative inline-flex items-center p-0 w-[38px] h-[22px] rounded-full shrink-0 transition-colors duration-200 cursor-pointer"
       style={{
-        backgroundColor: checked ? "var(--accent)" : "rgba(255, 255, 255, 0.16)",
+        backgroundColor: checked ? "var(--accent)" : "var(--lg-inset-bg-hover)",
+        boxShadow: checked
+          ? "inset 0 1px 1px rgba(0,0,0,0.12)"
+          : "inset 0 0 0 1px var(--border-subtle)",
       }}
     >
       <span
@@ -63,8 +69,13 @@ export function DynamicBgTrigger({
   const dynamicBgSpeed = useUiStore((s) => s.settings.dynamicBgSpeed);
   const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
   const updateSettings = useUiStore((s) => s.updateSettings);
+  const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
 
   const [open, setOpen] = useState(false);
+  // Same enter/exit as the home lyrics/queue glass panels: keep the portal mounted through
+  // the exit half of `.am-glass-fade` instead of letting the panel disappear instantly.
+  const presence = useAnimatedPresence(open, GLASS_FADE_MS);
   const [pos, setPos] = useState<{ left: number; bottom: number }>({
     left: 0,
     bottom: 0,
@@ -167,139 +178,185 @@ export function DynamicBgTrigger({
         </span>
       </button>
 
-      {open &&
+      {presence.mounted &&
         createPortal(
           <div
             ref={popRef}
-            role="dialog"
-            aria-label={t("dynbg.settingsAria")}
-            className="am-menu-pop fixed z-[70] w-[340px] rounded-[18px] p-3.5 space-y-3.5 select-none text-white"
+            className="fixed z-[70] w-[340px]"
             style={{
               left: `${pos.left}px`,
               bottom: `${pos.bottom}px`,
-              backgroundColor: "rgba(24, 24, 30, 0.94)",
-              backgroundClip: "padding-box",
-              border: "1px solid rgba(255, 255, 255, 0.14)",
-              boxShadow:
-                "0 22px 52px -12px rgba(0, 0, 0, 0.76), inset 0 0.5px 0 rgba(255, 255, 255, 0.16)",
+              pointerEvents: presence.visible ? "auto" : "none",
             }}
           >
-            {/* Master toggle */}
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-[13px] font-semibold tracking-tight">
-                {t("dynbg.title")}
-              </div>
-              <OverlaySwitch
-                checked={dynamicBackground}
-                onChange={(next) =>
-                  void updateSettings({ dynamicBackground: next })
-                }
-                label={t("dynbg.enableAria")}
-              />
-            </div>
-
-            <div className="h-px bg-white/[0.1]" />
-
             <div
-              className={`space-y-3.5 transition-opacity duration-150 ${
-                dynamicBackground ? "opacity-100" : "opacity-45 pointer-events-none"
+              className={`am-glass-fade am-glass-fade--from-below ${
+                presence.visible ? "is-shown" : ""
               }`}
             >
-              {/* Style 1..5 */}
-              <div className="space-y-1.5">
-                <div className="text-[11.5px] font-medium text-white/60">
-                  {t("dynbg.style")}
-                </div>
-                <div className="grid grid-cols-5 gap-1 p-0.5 rounded-[10px] bg-white/[0.08]">
-                  {BG_STYLES.map((s) => {
-                    const active = dynamicBgStyle === s;
-                    return (
-                      <button
-                        key={s}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          void updateSettings({ dynamicBgStyle: s })
-                        }
-                        className={`py-1.5 rounded-[8px] text-[11.5px] font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
-                          active
-                            ? "bg-white/24 text-white shadow-sm"
-                            : "text-white/62 hover:text-white hover:bg-white/[0.08]"
-                        }`}
-                      >
-                        {t("dynbg.styleItem", { n: s })}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* BPM Sync */}
-              <div className="flex items-center justify-between gap-3 pt-0.5">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[12.5px] font-medium">
-                      {t("dynbg.bpmSync")}
-                    </span>
-                    {dynamicBgBpmSync && (
-                      <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums bg-white/[0.12] text-white/85">
-                        {bpmStatusText}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-white/50 mt-0.5">
-                    {t("dynbg.bpmSyncDesc")}
-                  </div>
-                </div>
-                <OverlaySwitch
-                  checked={dynamicBgBpmSync}
-                  onChange={(next) =>
-                    void updateSettings({ dynamicBgBpmSync: next })
-                  }
-                  label={t("dynbg.bpmSyncAria")}
-                />
-              </div>
-
-              {/* Speed 1..3 (manual mode only; disabled when BPM takes over) */}
-              <div
-                className={`space-y-1.5 transition-opacity duration-150 ${
-                  dynamicBgBpmSync ? "opacity-40" : "opacity-100"
-                }`}
+              {/* Reuses the exact LiquidGlass variant/radius of the home lyrics/queue panel. */}
+              <LiquidGlass
+                variant="drawer"
+                radius={20}
+                reducedTransparency={reducedTransparency}
+                gaussianGlass={gaussianGlass}
+                className="w-full"
               >
-                <div className="flex items-center justify-between text-[11.5px] font-medium text-white/60">
-                  <span>{t("dynbg.speed")}</span>
-                  {dynamicBgBpmSync && (
-                    <span className="text-[10.5px] text-white/55">
-                      {t("dynbg.bpmManaged")}
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[10px] bg-white/[0.08]">
-                  {BG_SPEEDS.map((sp) => {
-                    const active = !dynamicBgBpmSync && dynamicBgSpeed === sp;
-                    return (
-                      <button
-                        key={sp}
-                        type="button"
-                        disabled={dynamicBgBpmSync}
-                        aria-pressed={active}
-                        onClick={() =>
-                          void updateSettings({ dynamicBgSpeed: sp })
-                        }
-                        className={`py-1.5 rounded-[8px] text-[12px] font-semibold transition-colors duration-150 ${
-                          dynamicBgBpmSync
-                            ? "cursor-not-allowed text-white/50"
-                            : active
-                              ? "bg-white/24 text-white shadow-sm cursor-pointer"
-                              : "text-white/62 hover:text-white hover:bg-white/[0.08] cursor-pointer"
-                        }`}
+                <div
+                  role="dialog"
+                  aria-label={t("dynbg.settingsAria")}
+                  className="rounded-[20px] p-3.5 space-y-3.5 select-none"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {/* Master toggle */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="text-[13px] font-semibold tracking-tight">
+                      {t("dynbg.title")}
+                    </div>
+                    <OverlaySwitch
+                      checked={dynamicBackground}
+                      onChange={(next) =>
+                        void updateSettings({ dynamicBackground: next })
+                      }
+                      label={t("dynbg.enableAria")}
+                    />
+                  </div>
+
+                  <div
+                    className="h-px"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                  />
+
+                  <div
+                    className={`space-y-3.5 transition-opacity duration-150 ${
+                      dynamicBackground
+                        ? "opacity-100"
+                        : "opacity-45 pointer-events-none"
+                    }`}
+                  >
+                    {/* Style 1..5 */}
+                    <div className="space-y-1.5">
+                      <div
+                        className="text-[11.5px] font-medium"
+                        style={{ color: "var(--text-secondary)" }}
                       >
-                        {t("dynbg.speedItem", { n: sp })}
-                      </button>
-                    );
-                  })}
+                        {t("dynbg.style")}
+                      </div>
+                      <div
+                        className="grid grid-cols-5 gap-1 p-0.5 rounded-[10px]"
+                        style={{ backgroundColor: "var(--bg-input)" }}
+                      >
+                        {BG_STYLES.map((s) => {
+                          const active = dynamicBgStyle === s;
+                          return (
+                            <button
+                              key={s}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() =>
+                                void updateSettings({ dynamicBgStyle: s })
+                              }
+                              className={`py-1.5 rounded-[8px] text-[11.5px] font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? "bg-[var(--lg-inset-bg-hover)] text-[var(--text-primary)] shadow-sm"
+                                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                              }`}
+                            >
+                              {t("dynbg.styleItem", { n: s })}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* BPM Sync */}
+                    <div className="flex items-center justify-between gap-3 pt-0.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[12.5px] font-medium">
+                            {t("dynbg.bpmSync")}
+                          </span>
+                          {dynamicBgBpmSync && (
+                            <span
+                              className="px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums"
+                              style={{
+                                backgroundColor: "var(--lg-inset-bg-hover)",
+                                color: "var(--text-primary)",
+                              }}
+                            >
+                              {bpmStatusText}
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className="text-[11px] mt-0.5"
+                          style={{ color: "var(--text-tertiary)" }}
+                        >
+                          {t("dynbg.bpmSyncDesc")}
+                        </div>
+                      </div>
+                      <OverlaySwitch
+                        checked={dynamicBgBpmSync}
+                        onChange={(next) =>
+                          void updateSettings({ dynamicBgBpmSync: next })
+                        }
+                        label={t("dynbg.bpmSyncAria")}
+                      />
+                    </div>
+
+                    {/* Speed 1..3 (manual mode only; disabled when BPM takes over) */}
+                    <div
+                      className={`space-y-1.5 transition-opacity duration-150 ${
+                        dynamicBgBpmSync ? "opacity-40" : "opacity-100"
+                      }`}
+                    >
+                      <div
+                        className="flex items-center justify-between text-[11.5px] font-medium"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <span>{t("dynbg.speed")}</span>
+                        {dynamicBgBpmSync && (
+                          <span
+                            className="text-[10.5px]"
+                            style={{ color: "var(--text-tertiary)" }}
+                          >
+                            {t("dynbg.bpmManaged")}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="grid grid-cols-3 gap-1 p-0.5 rounded-[10px]"
+                        style={{ backgroundColor: "var(--bg-input)" }}
+                      >
+                        {BG_SPEEDS.map((sp) => {
+                          const active =
+                            !dynamicBgBpmSync && dynamicBgSpeed === sp;
+                          return (
+                            <button
+                              key={sp}
+                              type="button"
+                              disabled={dynamicBgBpmSync}
+                              aria-pressed={active}
+                              onClick={() =>
+                                void updateSettings({ dynamicBgSpeed: sp })
+                              }
+                              className={`py-1.5 rounded-[8px] text-[12px] font-semibold transition-colors duration-150 ${
+                                dynamicBgBpmSync
+                                  ? "cursor-not-allowed text-[var(--text-tertiary)]"
+                                  : active
+                                    ? "bg-[var(--lg-inset-bg-hover)] text-[var(--text-primary)] shadow-sm cursor-pointer"
+                                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                              }`}
+                            >
+                              {t("dynbg.speedItem", { n: sp })}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </LiquidGlass>
             </div>
           </div>,
           document.body,

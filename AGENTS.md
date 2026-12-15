@@ -97,3 +97,13 @@ Body — drop any section you have nothing for:
 Never write: content-free summaries ("已优化代码" 这类空话)、原始日志、完整 diff、整个文件内容、一次性问答结论。
 
 **Length**: keep the file under ~300 lines. Move long material into `docs/` and link it from the handoff. A 50KB handoff is no longer read, it is skimmed — which defeats its purpose.
+
+## 5. UI 固定标准（用户指定，适用于所有新代码）
+
+- **二级弹窗关闭按钮**：右上角 X 一律只留图标、无纯色/胶囊背景，复用 `src/components/GlassCloseButton.tsx`（`w-7 h-7`、`X w-4 h-4`、`color: var(--text-secondary)`、`hover:bg-[var(--lg-inset-bg)]`），与主页歌词/待播面板的关闭按钮完全一致；不要再用 `backgroundColor: var(--bg-card)` 包一个圆形底。
+- **「顶部标题 + 下方内容」的上下渐变**：这类结构不要用 `border-bottom` 等分割线，改用与导航栏/歌词/待播/设置同一套的上下边缘渐隐——滚动容器加 `.am-queue-mask`，配合 `useScrollEdges` 输出 `data-at-top` / `data-at-bottom`。只要新建类似「顶部标题，下方滚动内容」的元素，都必须使用这套上下渐变而不是分割线。
+- **玻璃面板内的分组卡片**：不要用不透明纯色 `var(--bg-card)` 作卡片背景；统一使用与「新建歌单」输入框/封面预览相同的透明底色 `var(--bg-input)`（可保留 `1px solid var(--border-subtle)` 描边与圆角）。
+- **弹窗/面板内输入框与卡片同一套描边**：输入框、文本域、封面预览与设置分组卡片使用同一样式——`background: var(--bg-input)` + `border: 1px solid var(--border-subtle)` + 一致圆角。新建/编辑歌单弹窗不放外置字段标签与说明文字，只保留 placeholder（歌单名称 / 歌单描述）。
+- **分段选项激活态**：设置等面板内的分段滑块不要用 `var(--bg-window)` 当激活底色（深色下是近黑纯色、过深），统一使用 `var(--bg-segment-active)`（浅色为带一点透明的淡灰白、深色为低透明度白）。
+- **页面内的悬浮面板元素**：统一复用与主页歌词/待播面板相同的玻璃材质——`<LiquidGlass variant="drawer" radius={20} reducedTransparency={reducedTransparency} gaussianGlass={gaussianGlass}>`（配 `var(--text-primary)` 等主题 token，不要自己写纯色底/另配玻璃配方）；出现与关闭使用 `.am-glass-fade`（可加 `am-glass-fade--from-below`）+ `useAnimatedPresence(open, GLASS_FADE_MS)`，关闭必须渐出而不是直接卸载消失（参考 `DynamicBgPopover.tsx`）。
+- **纯色胶囊按钮材质（仅限主页层）**：只用于主页层（如歌单页「随机播放/收藏/编辑」），保持 `var(--bg-card)` 纯色底并复用 `src/lib/solidCapsuleGloss.ts` 的 `SOLID_CAPSULE_GLOSS`（顶部细反光渐变 + 1px 内高光，无底部彩色发光）。**主页层以上的悬浮层、弹窗、设置等一律不用这个材质**，其纯色胶囊按钮使用与设置卡片一致的 `var(--bg-input)` 平色底（如弹窗「上传封面/更换封面」）。

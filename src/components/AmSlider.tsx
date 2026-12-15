@@ -17,6 +17,8 @@ interface AmSliderProps {
   variant?: "theme" | "overlay";
   /** Use accent fill (progress bar in light/dark shell) vs neutral fill (volume bar) */
   tone?: "accent" | "neutral";
+  /** Multiplies the fill's resting opacity (e.g. 0.8 dims it by 20%) without changing its hue */
+  fillOpacityScale?: number;
   /** When true, drag updates preview smoothly and fires onChange only on pointer release */
   commitOnRelease?: boolean;
   /** Track change key: fades fill out for 120ms, resets invisibly, then fades back in */
@@ -52,6 +54,7 @@ export function AmSlider({
   ariaLabel,
   variant = "theme",
   tone = "accent",
+  fillOpacityScale = 1,
   commitOnRelease = false,
   resetKey,
   buffering = false,
@@ -413,7 +416,7 @@ export function AmSlider({
           style={{
             backgroundColor: fillBg,
             transform: `scaleX(${Math.max(0, Math.min(1, displayRatio))})`,
-            opacity: fillOpacity,
+            opacity: fillOpacity * fillOpacityScale,
             transition:
               fillOpacity === 0
                 ? "opacity 120ms ease-out, background-color 150ms ease"

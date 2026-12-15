@@ -18,8 +18,8 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::audio_proxy::cache::{sanitize_ext, AudioCache};
 use crate::karaoke::runtime::{
-    dml_dll_path, ensure_runtime_ready, inspect_runtime, model_path, ort_dll_path, KaraokeQuality,
-    KaraokeRuntimeStatus, ModelKind,
+    dml_dll_path, ensure_runtime_ready, inspect_runtime, karaoke_cache_dir, model_path,
+    ort_dll_path, KaraokeQuality, KaraokeRuntimeStatus, ModelKind,
 };
 use crate::local::LocalLibrary;
 use crate::ncm::NcmClient;
@@ -113,7 +113,8 @@ struct ActiveJob {
 }
 
 pub struct KaraokeManager {
-    runtime_dir: PathBuf,
+    /// 模型与运行时 DLL 目录，可在设置中动态修改（默认 app_data_dir/karaoke-runtime）。
+    runtime_dir: StdMutex<PathBuf>,
     cache: Arc<AudioCache>,
     local: Arc<LocalLibrary>,
     ncm: NcmClient,
@@ -133,8 +134,9 @@ impl KaraokeManager {
         local: Arc<LocalLibrary>,
         ncm: NcmClient,
     ) -> Self {
+        cache.set_karaoke_dir(karaoke_cache_dir(&runtime_dir));
         Self {
-            runtime_dir,
+            runtime_dir: StdMutex::new(runtime_dir),
             cache,
             local,
             ncm,
@@ -146,6 +148,26 @@ impl KaraokeManager {
             active_job: Arc::new(StdMutex::new(None)),
             next_job_id: AtomicU64::new(1),
         }
+    }
+
+    fn runtime_dir_snapshot(&self) -> PathBuf {
+        self.runtime_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 切换模型目录：取消当前任务、清空已加载会话，下次分离/下载使用新目录。
+    pub fn set_runtime_dir(&self, dir: PathBuf) {
+        self.cache.set_karaoke_dir(karaoke_cache_dir(&dir));
+        *self
+            .runtime_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = dir;
+        if let Ok(mut pool) = self.session_pool.lock() {
+            *pool = SessionPool::default();
+        }
+        self.cancel_current();
     }
 
     pub fn stem_key(track_id: u64, is_local: bool, quality: KaraokeQuality) -> String {
@@ -166,7 +188,7 @@ impl KaraokeManager {
             .lock()
             .ok()
             .and_then(|g| g.map(str::to_string));
-        inspect_runtime(&self.runtime_dir, quality, provider)
+        inspect_runtime(&self.runtime_dir_snapshot(), quality, provider)
     }
 
     pub fn cancel_current(&self) {
@@ -280,15 +302,16 @@ impl KaraokeManager {
         };
 
         // 1. Download runtime DLLs & selected ONNX model on demand if missing
+        let runtime_dir = self.runtime_dir_snapshot();
         {
             let _dl_guard = self.download_lock.lock().await;
             if cancel.load(Ordering::SeqCst) {
                 emit("cancelled", 0.0, String::new(), None);
                 return;
             }
-            if !inspect_runtime(&self.runtime_dir, quality, None).ready {
+            if !inspect_runtime(&runtime_dir, quality, None).ready {
                 emit("downloading", 0.0, "正在准备伴奏组件…".to_string(), None);
-                let dl_res = ensure_runtime_ready(&self.runtime_dir, quality, &cancel, |p| {
+                let dl_res = ensure_runtime_ready(&runtime_dir, quality, &cancel, |p| {
                     emit("downloading", p.progress, p.message, None);
                 })
                 .await;
@@ -594,8 +617,9 @@ impl KaraokeManager {
             return Ok(Arc::clone(env));
         }
 
-        let dml = dml_dll_path(&self.runtime_dir);
-        let ort_dll = ort_dll_path(&self.runtime_dir);
+        let runtime_dir = self.runtime_dir_snapshot();
+        let dml = dml_dll_path(&runtime_dir);
+        let ort_dll = ort_dll_path(&runtime_dir);
         if !ort_dll.is_file() {
             return Err("缺少 onnxruntime.dll，请重试下载".to_string());
         }
@@ -625,7 +649,7 @@ impl KaraokeManager {
         }
 
         let env = self.init_ort_env()?;
-        let model = model_path(&self.runtime_dir, kind);
+        let model = model_path(&self.runtime_dir_snapshot(), kind);
         if !model.is_file() {
             return Err(format!("缺少分离模型文件 {}", kind.file_name()));
         }

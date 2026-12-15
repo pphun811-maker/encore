@@ -1,15 +1,24 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent,
+} from "react";
 import {
   ChevronDown,
   ChevronUp,
   FolderOpen,
   LogIn,
+  Plus,
   Search,
   Settings,
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
+import { sortPlaylistsByRecency } from "../lib/playlistOrder";
 import { resizeCover } from "../lib/format";
+import type { PlaylistSummary } from "../types/music";
 import { isLocalTrack } from "../lib/track";
 import { useScrollEdges } from "../lib/useScrollEdges";
 import { useAuthStore } from "../store/useAuthStore";
@@ -39,6 +48,9 @@ export function Sidebar() {
   const submitSearch = useUiStore((s) => s.submitSearch);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const setPlaylistCreateOpen = useUiStore((s) => s.setPlaylistCreateOpen);
+  const openPlaylistMenu = useUiStore((s) => s.openPlaylistMenu);
+  const showToast = useUiStore((s) => s.showToast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
@@ -131,12 +143,16 @@ export function Sidebar() {
       )
     : undefined;
 
+  // 创建的歌单按最近更新时间倒序（网易云 updateTime / trackUpdateTime），
+  // 缺时间戳时退回创建时间，再缺则按 id 倒序兜底。
   const createdPlaylists = user
-    ? playlists.filter(
-        (p) =>
-          !p.subscribed &&
-          p.creatorId === user.userId &&
-          p.id !== likedPlaylist?.id,
+    ? sortPlaylistsByRecency(
+        playlists.filter(
+          (p) =>
+            !p.subscribed &&
+            p.creatorId === user.userId &&
+            p.id !== likedPlaylist?.id,
+        ),
       )
     : [];
 
@@ -159,6 +175,28 @@ export function Sidebar() {
   const handleSearch = (e: FormEvent) => {
     e.preventDefault();
     submitSearch(searchInput);
+  };
+
+  const handlePlaylistPointerDown = (
+    e: PointerEvent<HTMLButtonElement>,
+    pl: PlaylistSummary,
+    kind: "created" | "subscribed",
+  ) => {
+    // Same press-and-hold gesture as the track rows: open while the right
+    // button is still down so dragging onto an item and releasing activates it.
+    if (e.button !== 2) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openPlaylistMenu({
+      x: e.clientX,
+      y: e.clientY,
+      playlistId: pl.id,
+      playlistName: pl.name,
+      description: pl.description ?? "",
+      coverImgUrl: pl.coverImgUrl,
+      kind,
+      hold: true,
+    });
   };
 
   const navBtnClass = (active: boolean) =>
@@ -431,24 +469,54 @@ export function Sidebar() {
           )}
         </div>
 
-        {/* Created playlists (collapsible Apple Music sidebar group) */}
-        {createdPlaylists.length > 0 && (
+        {/* Created playlists (collapsible Apple Music sidebar group). Shown whenever the
+            account is signed in, even with zero playlists, so the + entry stays reachable. */}
+        {user && (
           <div>
-            <button
-              type="button"
-              onClick={() => setCreatedCollapsed((v) => !v)}
-              aria-expanded={!createdCollapsed}
-              className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
+            <div
+              className="w-full pl-2.5 pr-1 pb-1.5 flex items-center gap-0.5 text-[11.5px] font-semibold tracking-[-0.01em]"
               style={{ color: "var(--text-tertiary)" }}
             >
-              <span>{t("nav.createdPlaylists")}</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                  createdCollapsed ? "-rotate-90" : "rotate-0"
-                }`}
-              />
-            </button>
-            {!createdCollapsed && (
+              <button
+                type="button"
+                onClick={() => setCreatedCollapsed((v) => !v)}
+                aria-expanded={!createdCollapsed}
+                className="flex-1 min-w-0 text-left hover:opacity-90 cursor-pointer"
+              >
+                <span>{t("nav.createdPlaylists")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user) {
+                    setLoginOpen(true);
+                    showToast(t("auth.signInRequired"));
+                    return;
+                  }
+                  setCreatedCollapsed(false);
+                  setPlaylistCreateOpen(true);
+                }}
+                aria-label={t("playlist.createTitle")}
+                title={t("playlist.createTitle")}
+                className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatedCollapsed((v) => !v)}
+                aria-label={t("nav.createdPlaylists")}
+                aria-expanded={!createdCollapsed}
+                className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+              >
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    createdCollapsed ? "-rotate-90" : "rotate-0"
+                  }`}
+                />
+              </button>
+            </div>
+            {!createdCollapsed && createdPlaylists.length > 0 && (
               <div className="space-y-1">
                 {createdPlaylists.map((pl) => {
                   const active = route.kind === "playlist" && route.id === pl.id;
@@ -458,6 +526,10 @@ export function Sidebar() {
                       key={pl.id}
                       type="button"
                       onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+                      onPointerDown={(e) =>
+                        handlePlaylistPointerDown(e, pl, "created")
+                      }
+                      onContextMenu={(e) => e.preventDefault()}
                       className={playlistBtnClass(active)}
                       style={navBtnStyle(active)}
                     >
@@ -547,6 +619,10 @@ export function Sidebar() {
                       key={pl.id}
                       type="button"
                       onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+                      onPointerDown={(e) =>
+                        handlePlaylistPointerDown(e, pl, "subscribed")
+                      }
+                      onContextMenu={(e) => e.preventDefault()}
                       className={playlistBtnClass(active)}
                       style={navBtnStyle(active)}
                     >

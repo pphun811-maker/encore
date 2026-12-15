@@ -49,6 +49,34 @@ export interface ConfirmRequest {
   onCancel?: () => void;
 }
 
+export interface PlaylistEditTarget {
+  id: number;
+  name: string;
+  description: string;
+  coverImgUrl: string;
+}
+
+export interface PlaylistInfoPatch {
+  seq: number;
+  id: number;
+  name?: string;
+  description?: string;
+  coverImgUrl?: string;
+  coverChanged?: boolean;
+  subscribed?: boolean;
+}
+
+export interface PlaylistContextMenuState {
+  x: number;
+  y: number;
+  playlistId: number;
+  playlistName: string;
+  description: string;
+  coverImgUrl: string;
+  kind: "created" | "subscribed";
+  hold?: boolean;
+}
+
 const REDUCED_TRANSPARENCY_KEY = "encore:reduced-transparency";
 const LEGACY_REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
 const GAUSSIAN_GLASS_KEY = "encore:gaussian-glass";
@@ -104,6 +132,10 @@ interface UiState {
   lyricsOpen: boolean;
   loginOpen: boolean;
   settingsOpen: boolean;
+  playlistCreateOpen: boolean;
+  playlistEditTarget: PlaylistEditTarget | null;
+  playlistInfoPatch: PlaylistInfoPatch | null;
+  playlistMenu: PlaylistContextMenuState | null;
   addToPlaylistTrack: Track | null;
   contextMenu: TrackContextMenuState | null;
   toast: ToastMessage | null;
@@ -128,6 +160,13 @@ interface UiState {
   toggleLyrics: () => void;
   setLoginOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setPlaylistCreateOpen: (open: boolean) => void;
+  setPlaylistEditTarget: (target: PlaylistEditTarget | null) => void;
+  notifyPlaylistInfoUpdated: (
+    patch: Omit<PlaylistInfoPatch, "seq">,
+  ) => void;
+  openPlaylistMenu: (menu: PlaylistContextMenuState) => void;
+  closePlaylistMenu: () => void;
   setAddToPlaylistTrack: (track: Track | null) => void;
   openTrackMenu: (menu: TrackContextMenuState) => void;
   closeTrackMenu: () => void;
@@ -178,12 +217,16 @@ function normalizeSettings(raw: AppSettings): AppSettings {
       typeof raw.dynamicBgBpmSync === "boolean" ? raw.dynamicBgBpmSync : true,
     showLyricRomaji:
       typeof raw.showLyricRomaji === "boolean" ? raw.showLyricRomaji : true,
+    keyboardMode:
+      typeof raw.keyboardMode === "boolean" ? raw.keyboardMode : true,
     immersiveMarginMode: normalizeImmersiveMarginMode(
       raw.immersiveMarginMode,
     ),
     immersiveDockMode: normalizeImmersiveDockMode(raw.immersiveDockMode),
     playlistHeroStyle: normalizePlaylistHeroStyle(raw.playlistHeroStyle),
     karaokeQuality: normalizeKaraokeQuality(raw.karaokeQuality),
+    karaokeModelDir:
+      typeof raw.karaokeModelDir === "string" ? raw.karaokeModelDir : "",
   };
 }
 
@@ -207,6 +250,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     audioLevel: "lossless",
     maxCacheMb: 2048,
     closeToTray: true,
+    keyboardMode: true,
     showLyricTranslation: true,
     showLyricRomaji: true,
     dynamicBackground: true,
@@ -217,6 +261,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     immersiveDockMode: "dynamic",
     playlistHeroStyle: "full",
     karaokeQuality: "standard",
+    karaokeModelDir: "",
   },
   reducedTransparency: readReducedTransparency(),
   gaussianGlass: readGaussianGlass(),
@@ -226,6 +271,10 @@ export const useUiStore = create<UiState>((set, get) => ({
   lyricsOpen: false,
   loginOpen: false,
   settingsOpen: false,
+  playlistCreateOpen: false,
+  playlistEditTarget: null,
+  playlistInfoPatch: null,
+  playlistMenu: null,
   addToPlaylistTrack: null,
   contextMenu: null,
   toast: null,
@@ -236,7 +285,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   setRoute: (route) =>
     set((state) => {
       if (routesEqual(state.route, route)) {
-        return { lyricsOpen: false, contextMenu: null };
+        return { lyricsOpen: false, contextMenu: null, playlistMenu: null };
       }
       const truncated = state.history.slice(0, state.historyIndex + 1);
       const nextHistory = [...truncated, route].slice(-MAX_HISTORY);
@@ -246,6 +295,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         historyIndex: nextHistory.length - 1,
         lyricsOpen: false,
         contextMenu: null,
+        playlistMenu: null,
         pageHeader: null,
         routeAmbient: null,
       };
@@ -261,6 +311,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         historyIndex: nextIndex,
         lyricsOpen: false,
         contextMenu: null,
+        playlistMenu: null,
         pageHeader: null,
         routeAmbient: null,
       };
@@ -276,6 +327,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         historyIndex: nextIndex,
         lyricsOpen: false,
         contextMenu: null,
+        playlistMenu: null,
         pageHeader: null,
         routeAmbient: null,
       };
@@ -369,6 +421,18 @@ export const useUiStore = create<UiState>((set, get) => ({
     ),
   setLoginOpen: (loginOpen) => set({ loginOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setPlaylistCreateOpen: (playlistCreateOpen) =>
+    set({ playlistCreateOpen }),
+  setPlaylistEditTarget: (playlistEditTarget) => set({ playlistEditTarget }),
+  notifyPlaylistInfoUpdated: (patch) =>
+    set((state) => ({
+      playlistInfoPatch: {
+        ...patch,
+        seq: (state.playlistInfoPatch?.seq ?? 0) + 1,
+      },
+    })),
+  openPlaylistMenu: (playlistMenu) => set({ playlistMenu }),
+  closePlaylistMenu: () => set({ playlistMenu: null }),
   setAddToPlaylistTrack: (addToPlaylistTrack) => set({ addToPlaylistTrack }),
   openTrackMenu: (contextMenu) => set({ contextMenu }),
   closeTrackMenu: () => set({ contextMenu: null }),

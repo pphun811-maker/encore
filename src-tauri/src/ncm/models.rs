@@ -83,6 +83,12 @@ pub struct PlaylistSummary {
     pub subscribed: bool,
     pub description: Option<String>,
     pub special_type: i64,
+    /// 创建时间（毫秒时间戳），前端用于歌单排序的兜底。
+    #[serde(default)]
+    pub create_time: i64,
+    /// 最近更新时间（毫秒时间戳）：取 updateTime 与 trackUpdateTime 的较大值。
+    #[serde(default)]
+    pub update_time: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -19,6 +19,7 @@ import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
+import { PLAYED_ROW_MUTED_CLASS } from "../lib/trackRowStyle";
 import { useLyricAutoAlign } from "../lib/lyricAutoAlign";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EASE, MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
@@ -56,7 +57,27 @@ import { LocalFormatBadge } from "./LocalFormatBadge";
 
 type StageMode = "lyrics" | "queue" | "artwork";
 
-const DOCK_PILL_HOVER_PAD = 32;
+// The dock's hover zone is the dock capsule itself (a rounded-full pill), so
+// the gap under the capsule — and the window edge below it — stays inert.
+const isPointInCapsule = (
+  x: number,
+  y: number,
+  left: number,
+  right: number,
+  top: number,
+  bottom: number,
+) => {
+  if (x < left || x > right || y < top || y > bottom) return false;
+  const radius = Math.min((bottom - top) / 2, (right - left) / 2);
+  const cx = Math.min(Math.max(x, left + radius), right - radius);
+  const cy = (top + bottom) / 2;
+  const dx = x - cx;
+  const dy = y - cy;
+  return dx * dx + dy * dy <= radius * radius + 0.01;
+};
+const DOCK_FALLBACK_PILL_WIDTH = 190;
+const DOCK_FALLBACK_PILL_HEIGHT = 42;
+const DOCK_FALLBACK_BOTTOM_GAP = 13;
 const IMMERSIVE_PLAYER_WIDTH = "clamp(344px, 44vh, 404px)";
 const IMMERSIVE_EQUAL_MARGIN = "clamp(48px, 8.5vh, 76px)";
 const IMMERSIVE_WIDE_SIDE_MARGIN = "clamp(32px, 5vw, 96px)";
@@ -319,14 +340,34 @@ export function LyricsOverlay() {
   const handleImmersivePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (!mounted || !dockHoverArmedRef.current) return;
-      const pillRect = dockPillRef.current?.getBoundingClientRect();
-      const inDockArea = pillRect
-        ? event.clientX >= pillRect.left - DOCK_PILL_HOVER_PAD &&
-          event.clientX <= pillRect.right + DOCK_PILL_HOVER_PAD &&
-          event.clientY >= window.innerHeight - 62
-        : Math.abs(event.clientX - window.innerWidth / 2) <=
-            190 + DOCK_PILL_HOVER_PAD &&
-          event.clientY >= window.innerHeight - 62;
+      const pill = dockPillRef.current;
+      const row = pill?.offsetParent as HTMLElement | null;
+      const host = row?.offsetParent as HTMLElement | null;
+      let inDockArea: boolean;
+      if (pill && row && host) {
+        // Layout offsets ignore the slide transform, so the zone stays on the
+        // dock's resting capsule even while the dock is tucked away.
+        const hostRect = host.getBoundingClientRect();
+        const left = hostRect.left + row.offsetLeft + pill.offsetLeft;
+        const top = hostRect.top + row.offsetTop + pill.offsetTop;
+        inDockArea = isPointInCapsule(
+          event.clientX,
+          event.clientY,
+          left,
+          left + pill.offsetWidth,
+          top,
+          top + pill.offsetHeight,
+        );
+      } else {
+        inDockArea = isPointInCapsule(
+          event.clientX,
+          event.clientY,
+          window.innerWidth / 2 - DOCK_FALLBACK_PILL_WIDTH,
+          window.innerWidth / 2 + DOCK_FALLBACK_PILL_WIDTH,
+          window.innerHeight - DOCK_FALLBACK_BOTTOM_GAP - DOCK_FALLBACK_PILL_HEIGHT,
+          window.innerHeight - DOCK_FALLBACK_BOTTOM_GAP,
+        );
+      }
       dockHoveredRef.current = inDockArea;
       if (inDockArea) {
         revealDock();
@@ -338,6 +379,12 @@ export function LyricsOverlay() {
     },
     [mounted, revealDock, scheduleDockHide],
   );
+
+  const handleImmersivePointerLeave = useCallback(() => {
+    if (!dockHoverArmedRef.current) return;
+    dockHoveredRef.current = false;
+    scheduleDockHide(0);
+  }, [scheduleDockHide]);
 
   const handleDockGuidePointerEnter = useCallback(() => {
     if (!dockHoverArmedRef.current) return;
@@ -767,8 +814,8 @@ export function LyricsOverlay() {
           onClick={() => (isCur ? togglePlay() : selectQueueIndex(idx))}
           className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${
             isCur
-              ? "bg-white/[0.06] border border-white/10"
-              : "group-hover/queue:bg-white/10"
+              ? "bg-white/[0.06]"
+              : "group-hover/queue:bg-white/[0.04]"
           } ${reorderable ? "cursor-grab" : ""}`}
         >
           <div className="am-cover-hairline relative w-11 h-11 rounded-[8px] overflow-hidden shrink-0 bg-white/10">
@@ -814,6 +861,27 @@ export function LyricsOverlay() {
     );
   };
 
+  // 伴奏胶囊的三态：仅在真正分离完成时为 active（图标 + 人声控制条），
+  // 开启后尚未完成（含初始 idle 瞬间）一律视为 preparing（图标 + 进度/准备文字）。
+  const karaokePreparing =
+    karaokeEnabled && karaokePhase !== "active" && karaokePhase !== "error";
+  const karaokeActive = karaokeEnabled && karaokePhase === "active";
+  const karaokeView: "idle" | "preparing" | "active" = karaokePreparing
+    ? "preparing"
+    : karaokeActive
+      ? "active"
+      : "idle";
+  const karaokeStatusText =
+    karaokePhase === "downloading"
+      ? t("karaoke.downloading", {
+          percent: Math.round(karaokeProgress * 100),
+        })
+      : karaokePhase === "separating"
+        ? t("karaoke.separating", {
+            percent: Math.round(karaokeProgress * 100),
+          })
+        : t("karaoke.preparing");
+
   return (
     <div
       role="dialog"
@@ -821,6 +889,7 @@ export function LyricsOverlay() {
       aria-label={t("immersive.aria")}
       className="absolute inset-0 z-50 overflow-hidden bg-[#101014] text-white select-none flex flex-col transition-[opacity,transform]"
       onPointerMove={handleImmersivePointerMove}
+      onPointerLeave={handleImmersivePointerLeave}
       style={{
         colorScheme: "dark",
         opacity: visible ? 1 : 0,
@@ -1019,6 +1088,7 @@ export function LyricsOverlay() {
                 step={0.25}
                 ariaLabel={t("player.progress")}
                 variant="overlay"
+                fillOpacityScale={0.8}
                 commitOnRelease
                 resetKey={track.id}
                 buffering={isBuffering && isPlaying}
@@ -1180,7 +1250,7 @@ export function LyricsOverlay() {
                   toggleMute();
                 }}
                 aria-label={muted ? t("player.unmute") : t("player.mute")}
-                className="text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
+                className="h-6 inline-flex items-center justify-center text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
               >
                 <span
                   key={volMinBumpKey}
@@ -1198,6 +1268,7 @@ export function LyricsOverlay() {
                 step={0.005}
                 ariaLabel={t("player.volume")}
                 variant="overlay"
+                fillOpacityScale={0.8}
                 onChange={(val) => setVolume(val)}
                 onEdgeHit={(edge) => {
                   if (edge === "min") setVolMinBumpKey((k) => k + 1);
@@ -1212,7 +1283,7 @@ export function LyricsOverlay() {
                   setVolume(1);
                 }}
                 aria-label={t("player.maxVolume")}
-                className="text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
+                className="h-6 inline-flex items-center justify-center text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
               >
                 <span
                   key={volMaxBumpKey}
@@ -1331,7 +1402,7 @@ export function LyricsOverlay() {
               }}
               data-at-top={queueEdges.atTop ? "true" : "false"}
               data-at-bottom={queueEdges.atBottom ? "true" : "false"}
-              className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-scroll py-3 pr-2 space-y-1 ${
+              className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-hide-native-scrollbar py-3 pr-2 space-y-1 ${
                 queueReorder.activeKey ? "am-queue-drag-list" : ""
               }`}
             >
@@ -1343,7 +1414,7 @@ export function LyricsOverlay() {
                       data-flip-key={flipKey}
                       type="button"
                       onClick={() => playTrackNow(item)}
-                      className="am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-200 opacity-55 hover:opacity-100 hover:bg-white/10"
+                      className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-white/[0.04]`}
                     >
                       <div className="am-cover-hairline relative w-9 h-9 rounded-[7px] overflow-hidden shrink-0 bg-white/10">
                         <img
@@ -1405,7 +1476,7 @@ export function LyricsOverlay() {
         title={t("immersive.showDock")}
         onPointerEnter={handleDockGuidePointerEnter}
         onFocus={revealDock}
-        className={`group absolute left-1/2 -translate-x-1/2 bottom-2.5 z-20 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full transition-opacity duration-[var(--dur-base)] ease-[var(--ease-standard)] focus-visible:outline-white ${
+        className={`group absolute left-1/2 -translate-x-1/2 bottom-3.5 z-20 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full transition-opacity duration-[var(--dur-base)] ease-[var(--ease-standard)] focus-visible:outline-white ${
           dockVisible ? "opacity-0 pointer-events-none" : "opacity-100"
         }`}
       >
@@ -1487,128 +1558,126 @@ export function LyricsOverlay() {
             onOpenChange={handleDynamicBgOpenChange}
           />
 
-          <div className="inline-flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
+          <div className="inline-flex items-center shrink-0">
+            <div
+              data-dock-item="karaoke"
+              data-karaoke={karaokeView}
+              onClick={(e) => {
+                // Active view owns a slider; its icon button handles the
+                // toggle, so only idle / preparing expand the hit area to the
+                // whole capsule (clicking "下载中/准备中" cancels too).
+                if (karaokeView === "active") return;
+                if ((e.target as HTMLElement).closest(".am-karaoke-slider"))
+                  return;
                 karaokeSliderActiveRef.current = false;
                 revealDock();
                 toggleKaraoke();
               }}
-              title={
-                !karaokeEnabled
-                  ? karaokeQuality === "high"
-                    ? t("karaoke.enableHigh")
-                    : t("karaoke.enable")
-                  : karaokePhase === "active"
-                    ? karaokeProvider
-                      ? t("karaoke.disableWithProvider", {
-                          detail: `${karaokeQuality === "high" ? t("karaoke.highPrefix") : ""}${karaokeProvider}`,
-                        })
-                      : t("karaoke.disable")
-                    : karaokeMessage || t("karaoke.processingCancel")
-              }
-              aria-label={t("karaoke.aria")}
-              aria-pressed={karaokeEnabled}
-              className={`am-pressable h-8 rounded-full inline-flex items-center justify-center gap-1.5 text-[12.5px] font-semibold cursor-pointer shrink-0 ${
-                karaokeEnabled
-                  ? karaokePhase !== "active" &&
-                    karaokePhase !== "idle" &&
-                    karaokePhase !== "error"
-                    ? "px-2.5 bg-white/24 text-white"
-                    : "w-8 bg-white/24 text-white"
-                  : "w-8 text-white/55 hover:bg-white/12 hover:text-white/90"
+              className={`am-karaoke-capsule h-8 rounded-full inline-flex items-center text-[12.5px] font-semibold shrink-0 ${
+                karaokeView === "idle"
+                  ? "text-white/55 hover:bg-white/12 hover:text-white/90 cursor-pointer"
+                  : karaokeView === "preparing"
+                    ? "bg-white/24 text-white cursor-pointer"
+                    : "bg-white/24 text-white"
               }`}
             >
-              {karaokeEnabled &&
-              karaokePhase !== "active" &&
-              karaokePhase !== "idle" &&
-              karaokePhase !== "error" ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              ) : (
-                <AmSingIcon filled={karaokeEnabled} className="w-4 h-4 shrink-0" />
-              )}
-              {karaokeEnabled &&
-                karaokePhase !== "active" &&
-                karaokePhase !== "idle" &&
-                karaokePhase !== "error" && (
-                  <span className="text-[11.5px] tabular-nums whitespace-nowrap pr-0.5">
-                    {karaokePhase === "downloading"
-                      ? t("karaoke.downloading", {
-                          percent: Math.round(karaokeProgress * 100),
-                        })
-                      : karaokePhase === "separating"
-                        ? t("karaoke.separating", {
-                            percent: Math.round(karaokeProgress * 100),
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  karaokeSliderActiveRef.current = false;
+                  revealDock();
+                  toggleKaraoke();
+                }}
+                title={
+                  !karaokeEnabled
+                    ? karaokeQuality === "high"
+                      ? t("karaoke.enableHigh")
+                      : t("karaoke.enable")
+                    : karaokeActive
+                      ? karaokeProvider
+                        ? t("karaoke.disableWithProvider", {
+                            detail: `${karaokeQuality === "high" ? t("karaoke.highPrefix") : ""}${karaokeProvider}`,
                           })
-                        : t("karaoke.preparing")}
-                  </span>
-                )}
-            </button>
-
-            {karaokeEnabled && karaokePhase === "active" && (
-              <div className="flex items-center gap-1.5 pl-2 pr-2.5 h-8 rounded-full bg-white/[0.10]">
-                <span className="text-[11px] font-medium text-white/62 select-none whitespace-nowrap">
-                  {t("karaoke.vocals")}
+                        : t("karaoke.disable")
+                      : karaokeMessage || t("karaoke.processingCancel")
+                }
+                aria-label={t("karaoke.aria")}
+                aria-pressed={karaokeEnabled}
+                className="am-karaoke-icon-btn am-pressable rounded-full focus-visible:outline-white"
+              >
+                <span className="am-karaoke-icon-layer am-karaoke-icon-loader">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                 </span>
-                <div
-                  className="flex items-center"
-                  onPointerDown={() => {
-                    karaokeSliderActiveRef.current = true;
-                    revealDock();
-                  }}
-                >
-                  <AmSlider
-                    value={karaokeVocalLevel}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    ariaLabel={t("karaoke.vocalLevelAria")}
-                    variant="overlay"
-                    formatTooltip={(val) =>
-                      t("karaoke.vocalTooltip", {
-                        percent: Math.round(val * 100),
-                      })
-                    }
-                    onChange={(val) => setKaraokeVocalLevel(val)}
-                    onCommit={() => {
-                      karaokeSliderActiveRef.current = false;
-                      scheduleDockHide(800);
-                    }}
-                    className="w-[76px]"
+                <span className="am-karaoke-icon-layer am-karaoke-icon-sing">
+                  <AmSingIcon
+                    filled={karaokeEnabled}
+                    className="w-4 h-4 shrink-0"
                   />
-                </div>
+                </span>
+              </button>
+              <span
+                className="am-karaoke-status"
+                aria-hidden={karaokeView !== "preparing" || undefined}
+              >
+                {karaokeStatusText}
+              </span>
+              <div
+                className="am-karaoke-slider"
+                aria-hidden={karaokeView !== "active" || undefined}
+                onPointerDown={() => {
+                  karaokeSliderActiveRef.current = true;
+                  revealDock();
+                }}
+              >
+                <AmSlider
+                  value={karaokeVocalLevel}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  ariaLabel={t("karaoke.vocalLevelAria")}
+                  variant="overlay"
+                  formatTooltip={(val) =>
+                    t("karaoke.vocalTooltip", {
+                      percent: Math.round(val * 100),
+                    })
+                  }
+                  onChange={(val) => setKaraokeVocalLevel(val)}
+                  onCommit={() => {
+                    karaokeSliderActiveRef.current = false;
+                    scheduleDockHide(800);
+                  }}
+                  className="w-[76px]"
+                />
               </div>
-            )}
+            </div>
           </div>
 
-          {stageMode === "lyrics" && (
-            <button
-              type="button"
-              onClick={() => {
-                wakeLyrics(2000);
-                void updateSettings({
-                  showLyricTranslation: !showLyricTranslation,
-                });
-              }}
-              title={
-                showLyricTranslation
-                  ? t("lyrics.hideTranslation")
-                  : t("lyrics.showTranslation")
-              }
-              aria-label={t("lyrics.translation")}
-              aria-pressed={showLyricTranslation}
-              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer shrink-0 ${
-                showLyricTranslation
-                  ? "bg-white/24 text-white"
-                  : "text-white/55 hover:bg-white/12 hover:text-white/90"
-              } ${!hasTranslation ? "opacity-45" : ""}`}
-            >
-              {t("lyrics.translationBadge")}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              wakeLyrics(2000);
+              void updateSettings({
+                showLyricTranslation: !showLyricTranslation,
+              });
+            }}
+            title={
+              showLyricTranslation
+                ? t("lyrics.hideTranslation")
+                : t("lyrics.showTranslation")
+            }
+            aria-label={t("lyrics.translation")}
+            aria-pressed={showLyricTranslation}
+            className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer shrink-0 ${
+              showLyricTranslation
+                ? "bg-white/24 text-white"
+                : "text-white/55 hover:bg-white/12 hover:text-white/90"
+            } ${!hasTranslation ? "opacity-45" : ""}`}
+          >
+            {t("lyrics.translationBadge")}
+          </button>
 
-          {stageMode === "lyrics" && hasRomaji && (
+          {hasRomaji && (
             <button
               type="button"
               onClick={() => {

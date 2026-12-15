@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search, Shuffle, X } from "lucide-react";
+import { Heart, MoreVertical, Search, Shuffle, X } from "lucide-react";
 import { t as i18nT, useI18n } from "../../i18n";
 import {
   extractCoverPalette,
@@ -10,8 +10,10 @@ import {
   formatPlayCount,
   resizeCover,
 } from "../../lib/format";
+import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { api, isTauriRuntime } from "../../lib/tauri";
+import { noteTrackRemovedFromPlaylist } from "../../lib/playlistMembership";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -37,8 +39,11 @@ interface PlaylistViewProps {
  *
  * The left fade is a value pair rather than a mask switch so the two states can
  * interpolate: same stop count, every stop at 0% means "no fade at all". */
+/* Left fade: masks the cover near the sidebar so its right edge casts a soft shadow.
+ * Span trimmed from 3% to 2.5% of the hero width — the old fade read as too heavy
+ * because the perceptible ramp only arrived around the last half of the band. */
 const HERO_LEFT_FADE_MASK =
-  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.3%, rgba(0,0,0,0.104) 0.6%, rgba(0,0,0,0.216) 0.9%, rgba(0,0,0,0.352) 1.2%, rgba(0,0,0,0.5) 1.5%, rgba(0,0,0,0.648) 1.8%, rgba(0,0,0,0.784) 2.1%, rgba(0,0,0,0.896) 2.4%, rgba(0,0,0,0.972) 2.7%, black 3%)";
+  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.25%, rgba(0,0,0,0.104) 0.5%, rgba(0,0,0,0.216) 0.75%, rgba(0,0,0,0.352) 1%, rgba(0,0,0,0.5) 1.25%, rgba(0,0,0,0.648) 1.5%, rgba(0,0,0,0.784) 1.75%, rgba(0,0,0,0.896) 2%, rgba(0,0,0,0.972) 2.25%, black 2.5%)";
 const HERO_LEFT_FADE_NONE =
   "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0%, rgba(0,0,0,0.104) 0%, rgba(0,0,0,0.216) 0%, rgba(0,0,0,0.352) 0%, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.648) 0%, rgba(0,0,0,0.784) 0%, rgba(0,0,0,0.896) 0%, rgba(0,0,0,0.972) 0%, black 0%)";
 const HERO_BOTTOM_FADE_MASK =
@@ -46,7 +51,42 @@ const HERO_BOTTOM_FADE_MASK =
 const HERO_LEFT_FADE_TRANSITION =
   "mask-image var(--dur-base) var(--ease-standard)";
 
-function PlaylistSkeleton() {
+function PlaylistSkeleton({ fullBleed }: { fullBleed: boolean }) {
+  if (fullBleed) {
+    // Mirrors the full-bleed hero: a 570px edge-to-edge cover with the title,
+    // meta and actions anchored bottom-left, then the track rows below. The
+    // skeleton previously always drew the classic square-cover layout, which
+    // made the page jump when the full hero loaded.
+    return (
+      <div className="pb-10 animate-pulse">
+        <div className="relative overflow-hidden -mt-[58px] h-[570px]">
+          <div className="absolute inset-0 bg-[var(--bg-card)]/55" />
+          <div className="absolute inset-x-0 bottom-0 z-10 px-8 pb-8">
+            <div className="min-w-0 space-y-2.5">
+              <div className="h-8 w-2/5 max-w-[440px] rounded-lg bg-[var(--bg-card)]" />
+              <div className="h-5 w-1/3 max-w-[320px] rounded-md bg-[var(--bg-card)]" />
+              <div className="h-4 w-1/2 max-w-[520px] rounded-md bg-[var(--bg-card)]" />
+              <div className="flex gap-3 pt-2.5">
+                <div className="h-10 w-28 rounded-full bg-[var(--bg-card)]" />
+                <div className="h-10 w-32 rounded-full bg-[var(--bg-card)]" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="px-6 max-w-[1360px] mx-auto">
+          <div className="space-y-2 mt-4">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-14 rounded-[14px] bg-[var(--bg-card)]/65"
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="px-8 pt-3 pb-10 max-w-[1360px] mx-auto animate-pulse">
       <div className="flex flex-col sm:flex-row sm:items-end gap-8 pb-8">
@@ -80,6 +120,8 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const [savingAction, setSavingAction] = useState<
     "reorder" | "remove" | null
   >(null);
+  const [subscribing, setSubscribing] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
@@ -88,7 +130,15 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const playlistHeroStyle = useUiStore((s) => s.settings.playlistHeroStyle);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const showToast = useUiStore((s) => s.showToast);
+  const setLoginOpen = useUiStore((s) => s.setLoginOpen);
+  const setPlaylistEditTarget = useUiStore((s) => s.setPlaylistEditTarget);
+  const playlistInfoPatch = useUiStore((s) => s.playlistInfoPatch);
+  const notifyPlaylistInfoUpdated = useUiStore(
+    (s) => s.notifyPlaylistInfoUpdated,
+  );
   const user = useAuthStore((s) => s.user);
+  const refreshPlaylists = useAuthStore((s) => s.refreshPlaylists);
+  const patchPlaylist = useAuthStore((s) => s.patchPlaylist);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -117,7 +167,41 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [playlistId]);
+  }, [playlistId, reloadNonce]);
+
+  // 侧栏右键「编辑」/ 收藏状态变化时，由全局弹窗或菜单广播补丁，当前歌单页同步更新；
+  // 封面上传后若摘要里暂时拿不到新地址，则重新拉一次详情。
+  useEffect(() => {
+    const patch = playlistInfoPatch;
+    if (!patch) return;
+    setDetail((current) => {
+      if (!current || current.id !== patch.id) return current;
+      let next = current;
+      if (patch.name !== undefined || patch.description !== undefined) {
+        next = {
+          ...next,
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.description !== undefined
+            ? { description: patch.description }
+            : {}),
+        };
+      }
+      if (patch.subscribed !== undefined) {
+        next = { ...next, subscribed: patch.subscribed };
+      }
+      if (patch.coverImgUrl) {
+        next = { ...next, coverImgUrl: patch.coverImgUrl };
+      }
+      return next;
+    });
+    if (
+      patch.id === playlistId &&
+      patch.coverChanged &&
+      !patch.coverImgUrl
+    ) {
+      setReloadNonce((n) => n + 1);
+    }
+  }, [playlistInfoPatch, playlistId]);
 
   useEffect(() => {
     if (!detail?.coverImgUrl) return;
@@ -173,6 +257,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const canReorderPlaylist =
     isOwnPlaylist && (detail.specialType === 0 || detail.specialType === 5);
   const canRemoveFromPlaylist = isOwnPlaylist && detail.specialType === 0;
+  const canEditInfo = canRemoveFromPlaylist;
   const playlistSaving = savingAction !== null;
 
   const handleReorder = useCallback(
@@ -203,6 +288,10 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
           detail.id,
           nextTracks.map((track) => track.id),
         );
+        patchPlaylist(detail.id, {
+          updateTime: Date.now(),
+          trackCount: Math.max(0, (detail.trackCount ?? 0) - 1),
+        });
       } catch (err) {
         setDetail((current) =>
           current && current.id === detail.id
@@ -214,7 +303,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         setSavingAction(null);
       }
     },
-    [canReorderPlaylist, detail, hasQuery, savingAction, showToast],
+    [canReorderPlaylist, detail, hasQuery, patchPlaylist, savingAction, showToast],
   );
 
   const handleRemoveTrack = useCallback(
@@ -240,6 +329,8 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       setSavingAction("remove");
       try {
         await api.ncmPlaylistRemoveTrack(detail.id, track.id);
+        noteTrackRemovedFromPlaylist(detail.id, track.id);
+        patchPlaylist(detail.id, { updateTime: Date.now() });
         showToast(i18nT("playlist.removedToast", { name: track.name }));
       } catch (err) {
         setDetail((current) =>
@@ -256,11 +347,51 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         setSavingAction(null);
       }
     },
-    [canRemoveFromPlaylist, detail, savingAction, showToast],
+    [canRemoveFromPlaylist, detail, patchPlaylist, savingAction, showToast],
   );
 
+  const handleToggleSubscribe = useCallback(async () => {
+    if (!detail) return;
+    if (!user) {
+      setLoginOpen(true);
+      showToast(i18nT("auth.signInRequired"));
+      return;
+    }
+    const nextSubscribed = !detail.subscribed;
+    setSubscribing(true);
+    try {
+      await api.ncmPlaylistSubscribe(detail.id, nextSubscribed);
+      setDetail((current) =>
+        current && current.id === detail.id
+          ? { ...current, subscribed: nextSubscribed }
+          : current,
+      );
+      notifyPlaylistInfoUpdated({
+        id: detail.id,
+        subscribed: nextSubscribed,
+      });
+      await refreshPlaylists().catch(() => {});
+      showToast(
+        nextSubscribed
+          ? i18nT("playlist.subscribedToast", { name: detail.name })
+          : i18nT("playlist.unsubscribedToast", { name: detail.name }),
+      );
+    } catch (err) {
+      showToast(i18nT("playlist.subscribeFailed", { error: String(err) }));
+    } finally {
+      setSubscribing(false);
+    }
+  }, [
+    detail,
+    user,
+    setLoginOpen,
+    showToast,
+    refreshPlaylists,
+    notifyPlaylistInfoUpdated,
+  ]);
+
   if (loading) {
-    return <PlaylistSkeleton />;
+    return <PlaylistSkeleton fullBleed={playlistHeroStyle === "full"} />;
   }
 
   if (error || !detail) {
@@ -297,13 +428,57 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         onClick={() => playShuffled(detail.tracks, detail.id)}
         className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
         style={{
-          backgroundColor: "var(--bg-card)",
+          ...SOLID_CAPSULE_GLOSS,
           color: "var(--accent)",
         }}
       >
         <Shuffle className="w-4 h-4" />
         <span>{t("common.shuffle")}</span>
       </button>
+      {!isOwnPlaylist && (
+        <button
+          type="button"
+          disabled={subscribing}
+          onClick={() => void handleToggleSubscribe()}
+          className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+          style={{
+            ...SOLID_CAPSULE_GLOSS,
+            color: "var(--accent)",
+          }}
+        >
+          <Heart
+            className="w-4 h-4"
+            fill={detail.subscribed ? "currentColor" : "none"}
+          />
+          <span>
+            {detail.subscribed
+              ? t("playlist.subscribed")
+              : t("playlist.subscribe")}
+          </span>
+        </button>
+      )}
+      {canEditInfo && (
+        <button
+          type="button"
+          onClick={() =>
+            setPlaylistEditTarget({
+              id: detail.id,
+              name: detail.name,
+              description: detail.description,
+              coverImgUrl: detail.coverImgUrl,
+            })
+          }
+          aria-label={t("playlist.edit")}
+          title={t("playlist.edit")}
+          className="am-pressable inline-flex items-center justify-center w-[40px] h-[40px] rounded-full hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+          style={{
+            ...SOLID_CAPSULE_GLOSS,
+            color: "var(--text-primary)",
+          }}
+        >
+          <MoreVertical className="w-[18px] h-[18px]" />
+        </button>
+      )}
     </div>
   );
 
@@ -532,6 +707,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
           />
         )}
       </div>
+
     </div>
   );
 }

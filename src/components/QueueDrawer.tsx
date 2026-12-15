@@ -20,6 +20,7 @@ import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
+import { PLAYED_ROW_MUTED_CLASS } from "../lib/trackRowStyle";
 import { useLyricAutoAlign } from "../lib/lyricAutoAlign";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
@@ -31,6 +32,8 @@ import { useUiStore } from "../store/useUiStore";
 import type { Track } from "../types/music";
 import { AmPauseIcon, AmPlayIcon } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
+import { NativeAutoHideScrollbar } from "./AutoHideScrollbar";
+import { GlassCloseButton } from "./GlassCloseButton";
 import { LiquidGlass } from "./LiquidGlass";
 
 // Same hairline for both section breaks (history → up next, and the manual
@@ -811,18 +814,13 @@ export function QueueDrawer() {
                 }`}
               />
             </button>
-            <button
-              type="button"
+            <GlassCloseButton
               onClick={() => setQueueOpen(false)}
-              aria-label={
+              ariaLabel={
                 isLyricsView ? t("queue.closeLyrics") : t("queue.closeQueue")
               }
               title={t("common.close")}
-              className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <X className="w-4 h-4" />
-            </button>
+            />
           </div>
         </div>
 
@@ -841,17 +839,18 @@ export function QueueDrawer() {
               active={visible && !rolledUp}
             />
           ) : (
-            <div
-              ref={listRef}
-              onScroll={(e) => {
-                listScrollTopRef.current = e.currentTarget.scrollTop;
-              }}
-              data-at-top={listEdges.atTop ? "true" : "false"}
-              data-at-bottom={listEdges.atBottom ? "true" : "false"}
-              className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-scroll am-scroll-compact pl-2.5 pr-1.5 mr-1 py-2.5 space-y-4 ${
-                queueReorder.activeKey ? "am-queue-drag-list" : ""
-              }`}
-            >
+            <div className="relative flex-1 min-h-0 flex flex-col">
+              <div
+                ref={listRef}
+                onScroll={(e) => {
+                  listScrollTopRef.current = e.currentTarget.scrollTop;
+                }}
+                data-at-top={listEdges.atTop ? "true" : "false"}
+                data-at-bottom={listEdges.atBottom ? "true" : "false"}
+                className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-hide-native-scrollbar pl-2.5 pr-1.5 mr-1 py-2.5 space-y-4 ${
+                  queueReorder.activeKey ? "am-queue-drag-list" : ""
+                }`}
+              >
               {queue.length === 0 ? (
                 <div
                   className="py-16 text-center text-[13px]"
@@ -869,7 +868,7 @@ export function QueueDrawer() {
                           data-flip-key={flipKey}
                           type="button"
                           onClick={() => playTrackNow(track)}
-                          className="am-pressable-subtle group w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] text-left cursor-pointer opacity-55 hover:opacity-100 hover:bg-[var(--bg-hover)] transition-colors duration-200"
+                          className={`am-pressable-subtle group w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] text-left cursor-pointer ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-[var(--bg-hover)] transition-colors duration-200`}
                         >
                           <div className="am-cover-hairline relative w-8 h-8 rounded-[6px] overflow-hidden shrink-0 bg-[var(--bg-card)]">
                             <img
@@ -936,6 +935,11 @@ export function QueueDrawer() {
                   )}
                 </div>
               )}
+              </div>
+              <NativeAutoHideScrollbar
+                scrollRef={listRef}
+                className="right-0 top-0 bottom-0 z-20"
+              />
             </div>
           )}
 

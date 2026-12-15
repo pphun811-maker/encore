@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,12 @@ pub struct CacheStats {
     pub file_count: usize,
     pub max_bytes: u64,
     pub cache_dir: String,
+    /// 歌曲（音频）缓存占用与文件数
+    pub audio_used_bytes: u64,
+    pub audio_file_count: usize,
+    /// 伴奏（人声分离双轨）缓存占用与文件数
+    pub karaoke_used_bytes: u64,
+    pub karaoke_file_count: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -33,15 +39,77 @@ pub struct CachedFile {
 
 pub struct AudioCache {
     dir: PathBuf,
+    /// 伴奏双轨缓存目录（位于伴奏模型目录内部，随模型目录切换而切换）。
+    karaoke_dir: RwLock<PathBuf>,
     max_bytes: AtomicU64,
 }
 
 impl AudioCache {
     pub fn new(dir: PathBuf, max_mb: u64) -> Self {
+        let karaoke_dir = dir.clone();
+        Self::new_with_karaoke_dir(dir, karaoke_dir, max_mb)
+    }
+
+    pub fn new_with_karaoke_dir(
+        dir: PathBuf,
+        karaoke_dir: PathBuf,
+        max_mb: u64,
+    ) -> Self {
         let _ = fs::create_dir_all(&dir);
-        Self {
+        let _ = fs::create_dir_all(&karaoke_dir);
+        let cache = Self {
             dir,
+            karaoke_dir: RwLock::new(karaoke_dir),
             max_bytes: AtomicU64::new(max_mb.saturating_mul(1024 * 1024)),
+        };
+        cache.migrate_legacy_karaoke_stems();
+        cache
+    }
+
+    pub fn karaoke_dir(&self) -> PathBuf {
+        self.karaoke_dir
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 切换伴奏缓存目录（模型目录变更时调用），并迁移旧音频缓存目录里遗留的伴奏 WAV。
+    pub fn set_karaoke_dir(&self, dir: PathBuf) {
+        let _ = fs::create_dir_all(&dir);
+        {
+            let mut guard = self.karaoke_dir.write().unwrap_or_else(|e| e.into_inner());
+            if *guard == dir {
+                return;
+            }
+            *guard = dir;
+        }
+        self.migrate_legacy_karaoke_stems();
+    }
+
+    fn migrate_legacy_karaoke_stems(&self) {
+        let karaoke_dir = self.karaoke_dir();
+        if karaoke_dir == self.dir {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if !name_str.contains("_kara3_") || !name_str.ends_with(".wav") {
+                continue;
+            }
+            let dst = karaoke_dir.join(&name);
+            if dst.exists() {
+                continue;
+            }
+            let src = entry.path();
+            if fs::rename(&src, &dst).is_err() {
+                if fs::copy(&src, &dst).is_ok() {
+                    let _ = fs::remove_file(&src);
+                }
+            }
         }
     }
 
@@ -106,13 +174,14 @@ impl AudioCache {
     pub fn karaoke_stem_path(&self, stem_key: &str, stem: &str) -> PathBuf {
         let clean_key = sanitize_stem_key(stem_key);
         let clean_stem = sanitize_stem_name(stem);
-        self.dir.join(format!("{clean_key}_kara3_{clean_stem}.wav"))
+        self.karaoke_dir()
+            .join(format!("{clean_key}_kara3_{clean_stem}.wav"))
     }
 
     pub fn karaoke_temp_path(&self, stem_key: &str, stem: &str) -> PathBuf {
         let clean_key = sanitize_stem_key(stem_key);
         let clean_stem = sanitize_stem_name(stem);
-        self.dir
+        self.karaoke_dir()
             .join(format!(".tmp_{clean_key}_kara3_{clean_stem}.wav"))
     }
 
@@ -149,25 +218,33 @@ impl AudioCache {
         if max_bytes == 0 {
             return;
         }
-        let Ok(entries) = fs::read_dir(&self.dir) else {
-            return;
-        };
+
+        let karaoke_dir = self.karaoke_dir();
+        let mut dirs = vec![self.dir.clone()];
+        if karaoke_dir != self.dir {
+            dirs.push(karaoke_dir);
+        }
 
         let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
         let mut total: u64 = 0;
 
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            if name.to_string_lossy().starts_with(".tmp_") {
+        for dir in &dirs {
+            let Ok(entries) = fs::read_dir(dir) else {
                 continue;
-            }
-            if let Ok(meta) = entry.metadata() {
-                if meta.is_file() {
-                    let len = meta.len();
-                    let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                    total = total.saturating_add(len);
-                    files.push((path, len, mtime));
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                if name.to_string_lossy().starts_with(".tmp_") {
+                    continue;
+                }
+                if let Ok(meta) = entry.metadata() {
+                    if meta.is_file() {
+                        let len = meta.len();
+                        let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                        total = total.saturating_add(len);
+                        files.push((path, len, mtime));
+                    }
                 }
             }
         }
@@ -193,38 +270,73 @@ impl AudioCache {
     }
 
     pub fn stats(&self) -> CacheStats {
-        let mut used_bytes: u64 = 0;
-        let mut file_count: usize = 0;
+        let karaoke_dir = self.karaoke_dir();
 
-        if let Ok(entries) = fs::read_dir(&self.dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                if name.to_string_lossy().starts_with(".tmp_") {
-                    continue;
-                }
-                if let Ok(meta) = entry.metadata() {
-                    if meta.is_file() {
-                        used_bytes = used_bytes.saturating_add(meta.len());
-                        file_count += 1;
+        let scan = |dir: &Path, skip_karaoke_names: bool| -> (u64, usize) {
+            let mut bytes: u64 = 0;
+            let mut count: usize = 0;
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let name_str = name.to_string_lossy();
+                    if name_str.starts_with(".tmp_") {
+                        continue;
+                    }
+                    if skip_karaoke_names
+                        && karaoke_dir != self.dir
+                        && name_str.contains("_kara3_")
+                    {
+                        continue;
+                    }
+                    if let Ok(meta) = entry.metadata() {
+                        if meta.is_file() {
+                            bytes = bytes.saturating_add(meta.len());
+                            count += 1;
+                        }
                     }
                 }
             }
-        }
+            (bytes, count)
+        };
+
+        let counts = if karaoke_dir == self.dir {
+            let (bytes, count) = scan(&self.dir, false);
+            (bytes, count, 0, 0)
+        } else {
+            let (abyte, acount) = scan(&self.dir, true);
+            let (kbyte, kcount) = scan(&karaoke_dir, false);
+            (abyte, acount, kbyte, kcount)
+        };
+        let (audio_used_bytes, audio_file_count, karaoke_used_bytes, karaoke_file_count) = counts;
+
+        let used_bytes = audio_used_bytes.saturating_add(karaoke_used_bytes);
+        let file_count = audio_file_count + karaoke_file_count;
 
         CacheStats {
             used_bytes,
             file_count,
             max_bytes: self.max_bytes(),
             cache_dir: self.dir.to_string_lossy().to_string(),
+            audio_used_bytes,
+            audio_file_count,
+            karaoke_used_bytes,
+            karaoke_file_count,
         }
     }
 
     pub fn clear_all(&self) -> CacheStats {
-        if let Ok(entries) = fs::read_dir(&self.dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let _ = fs::remove_file(path);
+        let karaoke_dir = self.karaoke_dir();
+        let mut dirs = vec![self.dir.clone()];
+        if karaoke_dir != self.dir {
+            dirs.push(karaoke_dir);
+        }
+        for dir in dirs {
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        let _ = fs::remove_file(path);
+                    }
                 }
             }
         }

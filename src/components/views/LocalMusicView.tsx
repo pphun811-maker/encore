@@ -15,6 +15,7 @@ import {
   formatHoursMinutes,
   resizeCover,
 } from "../../lib/format";
+import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useLocalStore } from "../../store/useLocalStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -175,23 +176,23 @@ export function LocalMusicView() {
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => void chooseFolder()}
-              disabled={scanning}
-              title={snapshot?.root || t("local.chooseFolder")}
-              className="am-pressable inline-flex items-center gap-2 max-w-full px-3 h-8 rounded-full text-[12.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
-              style={{
-                backgroundColor: "var(--bg-card)",
-                color: "var(--text-secondary)",
-                border: "1px solid var(--border-subtle)",
-              }}
-            >
-              <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate max-w-[520px]">
-                {snapshot?.root || t("local.chooseFolder")}
-              </span>
-            </button>
+            {snapshot?.root && (
+              <button
+                type="button"
+                onClick={() => void chooseFolder()}
+                disabled={scanning}
+                title={snapshot.root}
+                className="am-pressable inline-flex items-center gap-2 max-w-full px-3 h-8 rounded-full text-[12.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  color: "var(--text-secondary)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate max-w-[520px]">{snapshot.root}</span>
+              </button>
+            )}
 
             <div
               className="flex flex-wrap items-center gap-4 text-[13px] tabular-nums"
@@ -250,7 +251,7 @@ export function LocalMusicView() {
                 onClick={() => playShuffled(tracks, null)}
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
-                  backgroundColor: "var(--bg-card)",
+                  ...SOLID_CAPSULE_GLOSS,
                   color: "var(--accent)",
                 }}
               >
@@ -269,7 +270,7 @@ export function LocalMusicView() {
                 }
                 className="am-pressable w-[40px] h-[40px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
-                  backgroundColor: "var(--bg-card)",
+                  ...SOLID_CAPSULE_GLOSS,
                   color: "var(--text-secondary)",
                 }}
               >
@@ -291,7 +292,7 @@ export function LocalMusicView() {
           <div
             className="mt-1 px-8 py-16 rounded-[20px] flex flex-col items-center justify-center text-center"
             style={{
-              backgroundColor: "var(--bg-card)",
+              backgroundColor: "var(--bg-input)",
               border: "1px solid var(--border-subtle)",
             }}
           >

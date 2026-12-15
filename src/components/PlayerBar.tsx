@@ -47,9 +47,14 @@ function PlayerScrubber({
   const remaining = Math.max(0, (duration || 0) - displayTime);
 
   return (
-    <div className="w-full flex items-center gap-2 mt-1">
+    <div className="w-full flex items-center gap-3 mt-1">
+      {/* Optical alignment: times have no fixed width so the 12px gap (≈ two digit
+          widths at 10px) stays identical on both sides of the track; the elapsed time
+          starts flush with the title's left edge, and the remaining time ends flush
+          with the "..." dots' right edge via a 7px outer margin (24px button insets
+          the 14px glyph by ~7px) instead of inner padding. */}
       <span
-        className="text-[10px] font-medium tabular-nums w-8 text-right shrink-0 opacity-80 leading-none"
+        className="text-[10px] font-medium tabular-nums shrink-0 opacity-80 leading-none"
         style={{ color: "var(--text-tertiary)" }}
       >
         {formatSeconds(displayTime)}
@@ -62,6 +67,7 @@ function PlayerScrubber({
         ariaLabel={t("player.progress")}
         variant="theme"
         tone="accent"
+        fillOpacityScale={0.8}
         commitOnRelease
         resetKey={resetKey}
         buffering={buffering}
@@ -71,7 +77,7 @@ function PlayerScrubber({
         className="flex-1 !h-3.5"
       />
       <span
-        className="text-[10px] font-medium tabular-nums w-9 shrink-0 opacity-80 leading-none"
+        className="text-[10px] font-medium tabular-nums text-right mr-[7px] shrink-0 opacity-80 leading-none"
         style={{ color: "var(--text-tertiary)" }}
       >
         -{formatSeconds(remaining)}
@@ -328,11 +334,13 @@ export function PlayerBar() {
                 <div className="flex-1 min-w-0 flex flex-col justify-center pr-0.5">
                   {/* Top Info Row: title and artist sit side by side on one line and the
                       audio-quality badge lands directly to the right of the artist.
-                      The pair is a two-track grid, not a 50/50 split: the artist takes
-                      exactly the width of its own name (capped at half the text area) and
-                      the title fills everything left over, so a short name leaves no gap
-                      between the title's right edge and the artist's left edge. Both are
-                      marquees, so an over-long artist scrolls exactly like a long title.
+                      The artist block is right-anchored against that badge (`ml-auto`) and
+                      grows leftward by its own name width, capped at half of the text area
+                      (title + artist); past that cap it becomes a scrolling marquee. The
+                      title only takes the width of its own text and shrinks when both names
+                      are long, so the empty gap between a short title and the artist stays
+                      non-interactive instead of stretching the title's hover/click hitbox.
+                      Both are marquees, so an over-long title scrolls exactly like a long artist.
                       The 1px lift is optical, not layout: `items-center` aligns line
                       boxes, and a 13px face in a 17px box puts its visual reference (the
                       x-height band) ~1px below the centreline of the 14px icons in the
@@ -343,7 +351,7 @@ export function PlayerBar() {
                       <button
                         type="button"
                         onClick={toggleLyrics}
-                        className="min-w-0 flex-1 text-left cursor-pointer hover:text-[var(--accent)] transition-colors duration-150"
+                        className="min-w-0 flex-initial text-left cursor-pointer hover:text-[var(--accent)] transition-colors duration-150"
                       >
                         <AmMarquee
                           text={track.name}
@@ -358,7 +366,7 @@ export function PlayerBar() {
                       </button>
 
                       <div
-                        className="min-w-0 max-w-[50%] flex-none"
+                        className="min-w-0 max-w-[50%] flex-none ml-auto"
                         style={{ color: "var(--text-secondary)" }}
                       >
                         <AmMarquee
@@ -479,6 +487,7 @@ export function PlayerBar() {
                 ariaLabel={t("player.volume")}
                 variant="theme"
                 tone="neutral"
+                fillOpacityScale={0.8}
                 onChange={(val) => setVolume(val)}
                 onEdgeHit={() => setVolBumpKey((k) => k + 1)}
                 className="flex-1"

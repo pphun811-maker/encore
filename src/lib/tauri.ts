@@ -128,6 +128,8 @@ export const api = {
   karaokeCancel: () => invoke<void>("karaoke_cancel"),
   karaokeReleaseSession: () => invoke<void>("karaoke_release_session"),
   getLocalLibrary: () => invoke<LocalLibrarySnapshot>("get_local_library"),
+  pickFolder: (title?: string) =>
+    invoke<string | null>("pick_folder", { title: title ?? null }),
   pickLocalMusicFolder: () =>
     invoke<string | null>("pick_local_music_folder"),
   scanLocalMusic: (folder?: string) =>
@@ -162,12 +164,40 @@ export const api = {
   ncmLikedIds: (uid: number) => invoke<number[]>("ncm_liked_ids", { uid }),
   ncmLikeSong: (songId: number, like: boolean) =>
     invoke<void>("ncm_like_song", { songId, like }),
+  ncmPlaylistTrackIds: (playlistId: number) =>
+    invoke<number[]>("ncm_playlist_track_ids", { playlistId }),
   ncmPlaylistAddTrack: (playlistId: number, songId: number) =>
     invoke<void>("ncm_playlist_add_track", { playlistId, songId }),
   ncmPlaylistRemoveTrack: (playlistId: number, songId: number) =>
     invoke<void>("ncm_playlist_remove_track", { playlistId, songId }),
   ncmPlaylistReorderTracks: (playlistId: number, trackIds: number[]) =>
     invoke<void>("ncm_playlist_reorder_tracks", { playlistId, trackIds }),
+  ncmPlaylistCreate: (name: string) =>
+    invoke<number>("ncm_playlist_create", { name }),
+  ncmPlaylistUpdate: (
+    playlistId: number,
+    name: string,
+    description: string,
+  ) =>
+    invoke<void>("ncm_playlist_update", {
+      playlistId,
+      name,
+      description,
+    }),
+  ncmPlaylistDelete: (playlistId: number) =>
+    invoke<void>("ncm_playlist_delete", { playlistId }),
+  ncmPlaylistSubscribe: (playlistId: number, subscribe: boolean) =>
+    invoke<void>("ncm_playlist_subscribe", { playlistId, subscribe }),
+  ncmPlaylistSetCover: (
+    playlistId: number,
+    imageBase64: string,
+    fileName: string,
+  ) =>
+    invoke<void>("ncm_playlist_set_cover", {
+      playlistId,
+      imageBase64,
+      fileName,
+    }),
   ncmSearch: (keyword: string, limit = 40, offset = 0) =>
     invoke<SearchResult>("ncm_search", { keyword, limit, offset }),
   ncmLyric: (songId: number) => invoke<LyricData>("ncm_lyric", { songId }),

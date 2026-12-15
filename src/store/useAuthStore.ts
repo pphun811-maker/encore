@@ -1,6 +1,10 @@
 import { create } from "zustand";
 import { t } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
+import {
+  setPlaylistMembershipOwner,
+  syncPlaylistMemberships,
+} from "../lib/playlistMembership";
 import type { PlaylistSummary, Track, UserProfile } from "../types/music";
 import { useUiStore } from "./useUiStore";
 
@@ -15,8 +19,16 @@ interface AuthState {
 
   bootstrap: () => Promise<void>;
   refreshAccountData: () => Promise<void>;
+  refreshPlaylists: () => Promise<void>;
+  patchPlaylist: (
+    id: number,
+    patch: Partial<
+      Pick<PlaylistSummary, "name" | "description" | "updateTime" | "trackCount">
+    >,
+  ) => void;
   logout: () => Promise<void>;
   toggleLike: (trackId: number) => Promise<void>;
+  markLiked: (trackId: number) => Promise<void>;
   isLiked: (trackId: number) => boolean;
 }
 
@@ -52,6 +64,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const profile = await api.ncmAccountInfo();
       if (!profile) {
+        setPlaylistMembershipOwner(null);
         set({
           user: null,
           playlists: [],
@@ -79,10 +92,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         recommendPlaylists,
         discoverLoading: false,
       });
+      // 登录/刷新账号数据后，后台预热各歌单的曲目成员缓存，供添加弹窗即时判定。
+      syncPlaylistMemberships(playlists, profile.userId);
     } catch (err) {
       set({ discoverLoading: false });
       useUiStore.getState().showToast(t("auth.loadFailed", { error: String(err) }));
     }
+  },
+
+  refreshPlaylists: async () => {
+    const { user } = get();
+    if (!user || !isTauriRuntime()) return;
+    const playlists = await api.ncmUserPlaylists(user.userId);
+    // 用户可能在请求期间退出登录：只在该账号仍处于登录态时写回。
+    if (get().user?.userId === user.userId) {
+      set({ playlists });
+      syncPlaylistMemberships(playlists, user.userId);
+    }
+  },
+
+  patchPlaylist: (id, patch) => {
+    set((state) => ({
+      playlists: state.playlists.map((p) =>
+        p.id === id ? { ...p, ...patch } : p,
+      ),
+    }));
   },
 
   logout: async () => {
@@ -93,6 +127,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // Ignore
       }
     }
+    setPlaylistMembershipOwner(null);
     set({
       user: null,
       playlists: [],
@@ -131,6 +166,27 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Revert on failure
       set({ likedIds });
       useUiStore.getState().showToast(t("auth.actionFailed", { error: String(err) }));
+    }
+  },
+
+  // 确保歌曲处于红心状态（用于「添加到我喜欢的音乐」：加入红心歌单即点亮红心），
+  // 不做取消喜欢，已喜欢时直接返回。
+  markLiked: async (trackId) => {
+    const { user, likedIds } = get();
+    if (!user) {
+      useUiStore.getState().setLoginOpen(true);
+      useUiStore.getState().showToast(t("auth.signInRequired"));
+      throw new Error("Not signed in");
+    }
+    if (likedIds.has(trackId)) return;
+    const updated = new Set(likedIds);
+    updated.add(trackId);
+    set({ likedIds: updated });
+    try {
+      await api.ncmLikeSong(trackId, true);
+    } catch (err) {
+      set({ likedIds });
+      throw err;
     }
   },
 
