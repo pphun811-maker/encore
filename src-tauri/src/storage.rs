@@ -37,8 +37,12 @@ pub struct AppSettings {
     pub immersive_dock_mode: String,
     #[serde(default = "default_playlist_hero_style")]
     pub playlist_hero_style: String,
+    #[serde(default = "default_playlist_sort_mode")]
+    pub playlist_sort_mode: String,
     #[serde(default = "default_karaoke_quality")]
     pub karaoke_quality: String,
+    #[serde(default)]
+    pub karaoke_pre_render_next: bool,
     /// 自定义伴奏模型/运行时目录；空字符串表示使用默认的 app_data_dir/karaoke-runtime。
     #[serde(default)]
     pub karaoke_model_dir: String,
@@ -71,6 +75,9 @@ fn default_immersive_dock_mode() -> String {
 fn default_playlist_hero_style() -> String {
     "full".to_string()
 }
+fn default_playlist_sort_mode() -> String {
+    "netease".to_string()
+}
 fn default_karaoke_quality() -> String {
     "standard".to_string()
 }
@@ -92,7 +99,9 @@ impl Default for AppSettings {
             immersive_margin_mode: default_immersive_margin_mode(),
             immersive_dock_mode: default_immersive_dock_mode(),
             playlist_hero_style: default_playlist_hero_style(),
+            playlist_sort_mode: default_playlist_sort_mode(),
             karaoke_quality: default_karaoke_quality(),
+            karaoke_pre_render_next: false,
             karaoke_model_dir: String::new(),
         }
     }
@@ -352,5 +361,7 @@ mod tests {
         assert_eq!(parsed.immersive_margin_mode, "balanced");
         assert_eq!(parsed.immersive_dock_mode, "dynamic");
         assert_eq!(parsed.playlist_hero_style, "full");
+        assert_eq!(parsed.playlist_sort_mode, "netease");
+        assert!(!parsed.karaoke_pre_render_next);
     }
 }

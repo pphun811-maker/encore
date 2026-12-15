@@ -1,8 +1,8 @@
 # HANDOFF-3
 Phase: 3
 Status: in-progress
-Updated: 2026-12-15 16:53 +11:00
-Updated-by: WorkBuddy (DeepSeek-V4.1-Flash)
+Updated: 2026-12-15 17:44 +08:00
+Updated-by: Codex (GPT-5.4-Codex)
 
 ## 项目一句话
 **Encore**（原 Music Lite）是面向 Windows 个人日常使用的轻量桌面音乐播放器：Tauri 2 + React 19 + TypeScript + Tailwind 4 + Rust，支持本地无损音乐库与网易云在线播放，视觉走 Apple Music 液态玻璃风格，并要求低资源占用（待机 GPU/CPU 归零、千首歌单滚动不掉帧）。
@@ -94,6 +94,10 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - 滚动时降级/关闭 Dock 折射；给 `.lg-body-glass` 加 `will-change`。
 
 ## 本轮完成（Phase 3 起点，最新在前）
+- **四项功能完成 Release 独立构建并提交 `autumnlake`（2026-12-15，未 push）**：执行 `pnpm tauri build --no-bundle` 成功，生成 `src-tauri/target/release/encore.exe`，体积 `9,107,968` 字节，SHA256 `1241DBDED76A7BEF0FA1365F2043CF5EF3F47D90B6F85AAC102D607932F5CE08`；未生成 NSIS/MSI，未创建 GitHub Release，未 push。
+- **音质玻璃同步 + 伴奏缓存迁至安装目录 + 提前渲染开关 + 歌单排序设置（2026-12-15）**：① `AudioQualityPopover.tsx` 的共享弹层改为直接复用 `<LiquidGlass variant="drawer" radius={20}>` + `reducedTransparency/gaussianGlass` + `.am-glass-fade`/`useAnimatedPresence`，同时覆盖主页底栏与沉浸播放页入口，移除原纯色菜单与 `am-menu-pop`。② 伴奏缓存默认路径改为 `<可执行文件目录>/karaoke-cache`（`karaoke::runtime::current_karaoke_cache_dir`），从模型目录与 `%APPDATA%\com.encore.app\audio-cache` 解耦；启动时迁移歌曲缓存及旧默认/自定义模型目录 `karaoke-cache` 中遗留的 `_kara3_*.wav`（跳过 `.tmp_`），设置页修改模型目录不再搬动缓存。③ 新增持久化设置 `karaokePreRenderNext`（Rust/TS 默认 `false`，设置页「伴奏分离策略」卡片新增开关）：开启并进入伴奏后，当前曲分离就绪时静默调用现有 `karaoke_start` 预渲染下一首；单曲循环、无下一首或关闭开关时不触发，关闭时取消正在进行的预渲染。④ 新增持久化设置 `playlistSortMode`（默认 `netease`，可选 `create-time` / `update-time`）：默认保留网易云接口原顺序；按创建时间或更新时间时均从新到旧、同时间保持原序且红心歌单置顶；导航栏、添加弹窗与发现页歌单货架统一复用 `sortPlaylists`，不再强制按更新时间排序。已验证 `pnpm exec tsc --noEmit`、`pnpm build`、`cargo check --lib`、`cargo test --lib`（42 passed / 6 ignored）、排序函数实测与 `git diff --check` 全部通过。
+- **同步 `f9a556b` 后完成 Release 独立构建（2026-12-15）**：关闭占用中的旧 `encore.exe` 后执行 `pnpm tauri build --no-bundle` 成功；生成 `src-tauri/target/release/encore.exe`，体积 `9,098,240` 字节，SHA256 `68EB8CDA4D7F9F09EE2A3A321CA03FE584FFEC009E90FC04C543713A0B929583`；未生成 NSIS/MSI，未创建 GitHub Release。
+- **本地 `main` 覆盖式同步远端（2026-12-15）**：先确认工作区干净，再执行 `git fetch origin --prune` 与 `git reset --hard origin/main`，将本地 `main` 从 `810f46a` 覆盖到远端最新 `f9a556b`（`vERY bIG uPDATE`）；同步后 `main` 与 `origin/main` 一致，工作区无残留改动。
 - **沉浸页伴奏胶囊统一形态 + 翻译/罗马音常驻（2026-12-15，未构建）**：`LyricsOverlay.tsx` 伴奏按钮改为单个 `.am-karaoke-capsule` 三态（`data-karaoke=idle|preparing|active`）：开启后含初始 idle 瞬间均视为 preparing，按 `dur-slow/ease-emphasized` 展开显示「下载 x%/分离 x%/准备中」，复用 Dock 悬停展开节奏；active 后用固定宽 `8rem` 再变长，图标右侧内嵌人声滑条（去掉独立胶囊与「人声」文字），关闭时按 `460ms ease-fade` 收起，状态切换时文字/滑条/图标（Loader2 ↔ AmSingIcon）以 opacity 交叉淡化，滑条常挂载仅 active 可交互；`index.css` 新增 `.am-karaoke-capsule` 等样式。翻译与罗马音按钮去掉 `stageMode === "lyrics"` 限制，切到待播页也常驻（罗马音仍按 `hasRomaji` 决定是否显示）。headless Chrome 实测展开 32→108px、激活 108→128px、收起 128→32px 宽度曲线与透明度交叉淡化正常，待播页翻译按钮仍在；`tsc --noEmit`、`git diff --check` 通过。
 - **伴奏缓存迁入模型目录 + 缓存统计分色（2026-12-15，未构建，需重启 Tauri）**：查明伴奏双轨 WAV（`*_kara3_*.wav`）此前与歌曲混在 `%APPDATA%\com.encore.app\audio-cache`；`AudioCache` 新增动态 `karaoke_dir`（`RwLock<PathBuf>`）与 `new_with_karaoke_dir` / `set_karaoke_dir`，伴奏缓存固定在 `<模型目录>/karaoke-cache`（`karaoke::runtime::karaoke_cache_dir`），`KaraokeManager::new` / `set_runtime_dir` 同步切换，构造/切换时自动把旧 `audio-cache` 中遗留 `_kara3_*.wav` 迁入；LRU 淘汰与 `clear_all` 同时覆盖歌曲目录和伴奏目录。`CacheStats` 新增 `audioUsedBytes/audioFileCount/karaokeUsedBytes/karaokeFileCount`（`usedBytes` 仍为总计）；设置「缓存与通用」：`audioCacheLabel` 去掉 LRU 字样，右侧加红点「歌曲」/黄点「伴奏」图例，进度条改为红色歌曲 + 黄色伴奏分段，下方显示歌曲缓存与伴奏缓存各自大小/数量；删除「显示歌词翻译」设置行（沉浸页仍可切换）及模型目录描述中的「留空使用默认目录」。`cargo check`、`tsc --noEmit`、`git diff --check` 通过。
 - **伴奏模型目录可自定义（2026-12-15，未构建，需重启 Tauri）**：确认默认模型在 `%APPDATA%\com.encore.app\karaoke-runtime`（`Kim_Vocal_2.onnx`/`UVR-MDX-NET-Inst_HQ_4.onnx`/`onnxruntime.dll`/`DirectML.dll`）。`AppSettings` 新增 `karaokeModelDir`（Rust `storage.rs` + TS `types/music.ts` + `useUiStore` 默认/归一化）；`Storage::resolve_karaoke_runtime_dir` 空值回退默认目录，启动时与 `save_settings` 修改目录时调用 `KaraokeManager::set_runtime_dir`（运行时目录改 `Mutex<PathBuf>`，切换时取消当前任务并清空会话池，后续分离自动在新目录检查/下载）；新增通用 `pick_folder(title)` 命令与 `api.pickFolder`；设置「缓存与通用」卡片新增「伴奏模型存储目录」行（显示当前生效路径 + 选择文件夹 / 恢复默认，中英文 i18n）。`cargo check`、`tsc --noEmit`、`git diff --check` 通过。
@@ -208,6 +212,7 @@ Phase 3 以「收尾 + 守护栏」为主：完成高斯模糊玻璃模式的实
 - **听歌上报**：真实账号今日时长增长、最近播放新增两条 `osx` 记录，确认 weblog 被网易云接受。
 
 ## 未验证 / 待确认
+- **本轮四项改动未实机验收**：音质玻璃弹层尚未在浏览器/真机检查视觉与 `[LiquidGlass Guard]`；提前渲染仅完成静态接通，尚未在 Tauri 实测预渲染进度隔离、切歌取消与耗时；缓存新路径需重启 Tauri 验证迁移；歌单创建时间/更新时间排序当前均为「从新到旧」，如用户需要升序需调整。
 - **歌单删除 / 收藏 & 取消收藏 / 封面上传真实接口未联调**：`/weapi/playlist/remove`、`/weapi/playlist/subscribe`、`/api/playlist/cover/update`（multipart）未在真实登录态调用过（未构建 exe）；需确认删除/订阅返回 code、`remove` 的 `ids` 字符串格式、封面上传接口字段/`imgSize` 与返回码、上传后 `ncmUserPlaylists` 是否立即返回新的 `coverImgUrl`，以及全局 `PlaylistEditDialog` 在侧栏右键编辑后与当前歌单页的同步。
 - **新建/编辑歌单真实接口未联调**：`/weapi/playlist/create` 与 `/weapi/playlist/update` 未在真实登录态下调用过（未构建 exe）；需确认创建返回体（`id` / `playlist.id`）、改名后 `ncmUserPlaylists` 刷新结果、`tags` 回传格式是否被服务端接受，以及编辑弹窗在真机 WebView2 下的聚焦/输入法表现。
 - **D2 原生频谱实机端到端未验证**：当前原生音频引擎尚未切入前端主播放链路，真实 Tauri 窗口中 `audio:spectrum` 30Hz 事件、DSP 启停归零与动态背景响应的整链路仍需在 Phase D 联调后验收；本轮仅覆盖编译、构建与纯监视器逻辑。

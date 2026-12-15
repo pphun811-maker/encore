@@ -2,10 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
 import { useI18n } from "../i18n";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getAudioLevelLabel } from "../lib/format";
+import { GLASS_FADE_MS } from "../lib/motion";
 import { useUiStore } from "../store/useUiStore";
 import type { AudioLevel } from "../types/music";
 import { AmLosslessIcon } from "./AppleMusicIcons";
+import { LiquidGlass } from "./LiquidGlass";
 
 const AUDIO_LEVELS: AudioLevel[] = ["hires", "lossless", "exhigh", "standard"];
 
@@ -25,8 +28,11 @@ export function AudioQualityTrigger({
   const audioLevel = useUiStore((s) => s.settings.audioLevel);
   const updateSettings = useUiStore((s) => s.updateSettings);
   const showToast = useUiStore((s) => s.showToast);
+  const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
 
   const [open, setOpen] = useState(false);
+  const presence = useAnimatedPresence(open, GLASS_FADE_MS);
   const [pos, setPos] = useState<{ left: number; bottom: number }>({
     left: 0,
     bottom: 0,
@@ -148,100 +154,98 @@ export function AudioQualityTrigger({
         </button>
       )}
 
-      {open &&
+      {presence.mounted &&
         createPortal(
           <div
             ref={popRef}
-            role="menu"
-            aria-label={t("quality.switchAria")}
-            className="am-menu-pop fixed z-[70] w-[228px] rounded-[20px] p-1.5 select-none"
+            className="fixed z-[70] w-[228px]"
             style={{
               left: `${pos.left}px`,
               bottom: `${pos.bottom}px`,
-              backgroundColor: isOverlay
-                ? "rgba(26, 26, 32, 0.94)"
-                : "var(--bg-window)",
-              backgroundClip: "padding-box",
-              color: isOverlay ? "#ffffff" : "var(--text-primary)",
-              border: isOverlay
-                ? "1px solid rgba(255, 255, 255, 0.14)"
-                : "1px solid var(--border-subtle)",
-              boxShadow: isOverlay
-                ? "0 20px 48px -12px rgba(0, 0, 0, 0.72), inset 0 0.5px 0 rgba(255,255,255,0.14)"
-                : "0 18px 44px -12px rgba(0, 0, 0, 0.36), 0 0 0 0.5px var(--lg-inner-rim) inset",
+              pointerEvents: presence.visible ? "auto" : "none",
             }}
           >
             <div
-              className="px-2.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-tight"
-              style={{
-                color: isOverlay
-                  ? "rgba(255, 255, 255, 0.52)"
-                  : "var(--text-tertiary)",
-              }}
+              className={`am-glass-fade am-glass-fade--from-below ${
+                presence.visible ? "is-shown" : ""
+              }`}
             >
-              {t("quality.title")}
-            </div>
-            <div className="space-y-0.5">
-              {AUDIO_LEVELS.map((lvl) => {
-                const info = getAudioLevelLabel(lvl);
-                const active = audioLevel === lvl;
-                const showWave = lvl === "lossless" || lvl === "hires";
-                return (
-                  <button
-                    key={lvl}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    onClick={() => handleSelect(lvl)}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-150 ${
-                      isOverlay
-                        ? active
-                          ? "bg-white/14"
-                          : "hover:bg-white/10"
-                        : active
-                          ? "bg-[var(--bg-active)]"
-                          : "hover:bg-[var(--bg-hover)]"
-                    }`}
+              <LiquidGlass
+                variant="drawer"
+                radius={20}
+                reducedTransparency={reducedTransparency}
+                gaussianGlass={gaussianGlass}
+                className="w-full"
+              >
+                <div
+                  role="menu"
+                  aria-label={t("quality.switchAria")}
+                  className="p-1.5 select-none"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <div
+                    className="px-2.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-tight"
+                    style={{ color: "var(--text-tertiary)" }}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-[13px] font-semibold leading-tight">
-                        <span>{info.label}</span>
-                        {showWave && (
-                          <AmLosslessIcon
-                            className="w-3.5 h-2.5 shrink-0 opacity-75"
+                    {t("quality.title")}
+                  </div>
+                  <div className="space-y-0.5">
+                    {AUDIO_LEVELS.map((lvl) => {
+                      const info = getAudioLevelLabel(lvl);
+                      const active = audioLevel === lvl;
+                      const showWave = lvl === "lossless" || lvl === "hires";
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          onClick={() => handleSelect(lvl)}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-150 ${
+                            active
+                              ? "bg-[var(--bg-active)]"
+                              : "hover:bg-[var(--bg-hover)]"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[13px] font-semibold leading-tight">
+                              <span>{info.label}</span>
+                              {showWave && (
+                                <AmLosslessIcon
+                                  className="w-3.5 h-2.5 shrink-0 opacity-75"
+                                  style={{
+                                    color: active
+                                      ? "var(--accent)"
+                                      : undefined,
+                                  }}
+                                />
+                              )}
+                            </div>
+                            <div
+                              className="text-[11px] truncate mt-0.5"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              {info.desc}
+                            </div>
+                          </div>
+                          <span
+                            className="w-4 h-4 flex items-center justify-center shrink-0"
                             style={{
-                              color: active
-                                ? isOverlay
-                                  ? "#ff546b"
-                                  : "var(--accent)"
-                                : undefined,
+                              color: "var(--accent)",
+                              opacity: active ? 1 : 0,
                             }}
-                          />
-                        )}
-                      </div>
-                      <div
-                        className="text-[11px] truncate mt-0.5"
-                        style={{
-                          color: isOverlay
-                            ? "rgba(255, 255, 255, 0.56)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        {info.desc}
-                      </div>
-                    </div>
-                    <span
-                      className="w-4 h-4 flex items-center justify-center shrink-0"
-                      style={{
-                        color: isOverlay ? "#ff546b" : "var(--accent)",
-                        opacity: active ? 1 : 0,
-                      }}
-                    >
-                      <Check className="w-4 h-4" strokeWidth={2.5} />
-                    </span>
-                  </button>
-                );
-              })}
+                          >
+                            <Check
+                              className="w-4 h-4"
+                              strokeWidth={2.5}
+                            />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </LiquidGlass>
             </div>
           </div>,
           document.body,

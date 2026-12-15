@@ -209,6 +209,8 @@ export function useAudioEngine() {
   const karaokeGenRef = useRef(0);
   const karaokeJobIdRef = useRef<number | null>(null);
   const karaokeAbortRef = useRef<AbortController | null>(null);
+  const karaokeActiveKeyRef = useRef<string | null>(null);
+  const karaokePreRenderKeyRef = useRef<string | null>(null);
   const handleEndedRef = useRef<() => void>(() => {});
 
   const ensurePlaySession = useCallback(
@@ -344,6 +346,9 @@ export function useAudioEngine() {
   const karaokePhase = usePlayerStore((s) => s.karaokePhase);
   const audioLevel = useUiStore((s) => s.settings.audioLevel);
   const karaokeQuality = useUiStore((s) => s.settings.karaokeQuality);
+  const karaokePreRenderNext = useUiStore(
+    (s) => s.settings.karaokePreRenderNext,
+  );
   const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
 
   const currentTrack = queue[currentIndex] ?? null;
@@ -781,6 +786,9 @@ export function useAudioEngine() {
   useEffect(() => {
     if (!nativeMode || !hydrated) return;
     const store = usePlayerStore.getState();
+    const karaokeKey = `${trackNonce}:${trackId ?? 0}:${karaokeQuality}`;
+    karaokeActiveKeyRef.current = null;
+    karaokePreRenderKeyRef.current = null;
 
     if (!karaokeEnabled) {
       karaokeGenRef.current += 1;
@@ -826,6 +834,7 @@ export function useAudioEngine() {
         await api.audioSetKaraoke(stemKey, latest.karaokeVocalLevel);
         if (cancelled || gen !== karaokeGenRef.current) return;
         nativeKaraokeActiveRef.current = true;
+        karaokeActiveKeyRef.current = karaokeKey;
         latest.setKaraokeStatus({
           phase: "active",
           progress: 1,
@@ -836,6 +845,7 @@ export function useAudioEngine() {
         if (cancelled || gen !== karaokeGenRef.current) return;
         console.warn("[karaoke] native stem attach failed:", err);
         nativeKaraokeActiveRef.current = false;
+        karaokeActiveKeyRef.current = null;
         useUiStore.getState().showToast(t("karaoke.loadFailedFallback"));
         usePlayerStore.getState().setKaraokeEnabled(false);
       }
@@ -912,6 +922,8 @@ export function useAudioEngine() {
 
     return () => {
       cancelled = true;
+      karaokeActiveKeyRef.current = null;
+      karaokePreRenderKeyRef.current = null;
       if (unlisten) {
         unlisten();
         unlisten = null;
@@ -926,6 +938,79 @@ export function useAudioEngine() {
     trackId,
     trackNonce,
     isLocal,
+    audioLevel,
+  ]);
+
+  // 8b. Optional next-track karaoke pre-rendering. Only runs after the current track's
+  // accompaniment is active, reusing the same cache-only separation pipeline as karaoke_start.
+  useEffect(() => {
+    if (!nativeMode || !hydrated) return;
+    const activeKey = `${trackNonce}:${trackId ?? 0}:${karaokeQuality}`;
+
+    const clearScheduledPrefetch = () => {
+      if (karaokePreRenderKeyRef.current === null) return;
+      karaokePreRenderKeyRef.current = null;
+      if (karaokeActiveKeyRef.current === activeKey) {
+        void api.karaokeCancel().catch(() => {});
+      }
+    };
+
+    if (!karaokeEnabled || !karaokePreRenderNext || !trackId) {
+      clearScheduledPrefetch();
+      return;
+    }
+
+    if (
+      karaokeActiveKeyRef.current !== activeKey ||
+      karaokePhase !== "active"
+    ) {
+      if (karaokeActiveKeyRef.current !== activeKey) {
+        karaokePreRenderKeyRef.current = null;
+      }
+      return;
+    }
+
+    const resolved = resolveNextTrackSpec(
+      { queue, currentIndex, trackNonce, playMode, fmMode },
+      audioLevel,
+    );
+    if (!resolved || resolved.isLoopOne || resolved.track.id === trackId) {
+      clearScheduledPrefetch();
+      return;
+    }
+
+    const nextIsLocal = isLocalTrack(resolved.track);
+    const preRenderKey = `${activeKey}:${resolved.nextIndex}:${resolved.spec.trackNonce}:${resolved.track.id}:${
+      nextIsLocal ? 1 : 0
+    }:${audioLevel}`;
+    if (karaokePreRenderKeyRef.current === preRenderKey) return;
+
+    karaokePreRenderKeyRef.current = preRenderKey;
+    void api
+      .karaokeStart(
+        resolved.track.id,
+        nextIsLocal,
+        audioLevel,
+        karaokeQuality,
+      )
+      .catch(() => {
+        if (karaokePreRenderKeyRef.current === preRenderKey) {
+          karaokePreRenderKeyRef.current = null;
+        }
+      });
+  }, [
+    nativeMode,
+    hydrated,
+    karaokeEnabled,
+    karaokePreRenderNext,
+    karaokePhase,
+    trackId,
+    trackNonce,
+    karaokeQuality,
+    queue,
+    currentIndex,
+    playMode,
+    fmMode,
     audioLevel,
   ]);
 

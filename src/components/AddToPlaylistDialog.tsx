@@ -11,7 +11,7 @@ import {
   revalidatePlaylistMembership,
   subscribePlaylistMembership,
 } from "../lib/playlistMembership";
-import { sortPlaylistsByRecency } from "../lib/playlistOrder";
+import { sortPlaylists } from "../lib/playlistOrder";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { PLAYED_ROW_MUTED_CLASS } from "../lib/trackRowStyle";
 import { useScrollEdges } from "../lib/useScrollEdges";
@@ -29,6 +29,7 @@ export function AddToPlaylistDialog() {
   const showToast = useUiStore((s) => s.showToast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
+  const playlistSortMode = useUiStore((s) => s.settings.playlistSortMode);
 
   const user = useAuthStore((s) => s.user);
   const playlists = useAuthStore((s) => s.playlists);
@@ -44,19 +45,14 @@ export function AddToPlaylistDialog() {
     () => setTrack(null),
   );
 
-  // 与导航栏同一套顺序：「我喜欢的音乐」置顶，其余自建歌单按最近更新时间倒序。
+  // 与导航栏同一套顺序：「我喜欢的音乐」置顶，其余自建歌单遵循歌单排序设置。
   const ownedPlaylists = user
-    ? (() => {
-        const owned = playlists.filter(
+    ? sortPlaylists(
+        playlists.filter(
           (p) => !p.subscribed && p.creatorId === user.userId,
-        );
-        return [
-          ...owned.filter((p) => p.specialType === 5),
-          ...sortPlaylistsByRecency(
-            owned.filter((p) => p.specialType !== 5),
-          ),
-        ];
-      })()
+        ),
+        playlistSortMode,
+      )
     : [];
   const ownedPlaylistKey = ownedPlaylists.map((p) => p.id).join(",");
   const trackId = track?.id ?? null;
@@ -128,7 +124,7 @@ export function AddToPlaylistDialog() {
           noteTrackAddedToPlaylist(playlistId, track.id);
         }
       }
-      // 本地同步更新导航栏里的歌单曲目数与排序时间，无需重启或重新拉取。
+      // 本地同步更新导航栏里的歌单曲目数，无需重启或重新拉取。
       patchPlaylist(playlistId, {
         updateTime: Date.now(),
         ...(pl ? { trackCount: pl.trackCount + 1 } : {}),

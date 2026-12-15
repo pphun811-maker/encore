@@ -849,11 +849,18 @@ pub fn run() {
             let settings = storage.load_settings();
             let karaoke_runtime_dir =
                 storage.resolve_karaoke_runtime_dir(&settings.karaoke_model_dir);
+            let karaoke_cache_dir = crate::karaoke::runtime::current_karaoke_cache_dir();
+            tracing::info!(
+                path = %karaoke_cache_dir.display(),
+                "karaoke accompaniment cache directory"
+            );
             let cache = Arc::new(AudioCache::new_with_karaoke_dir(
                 storage.audio_cache_dir(),
-                crate::karaoke::runtime::karaoke_cache_dir(&karaoke_runtime_dir),
+                karaoke_cache_dir,
                 settings.max_cache_mb,
             ));
+            cache.migrate_karaoke_stems_from(&storage.karaoke_runtime_dir().join("karaoke-cache"));
+            cache.migrate_karaoke_stems_from(&karaoke_runtime_dir.join("karaoke-cache"));
             let ncm = NcmClient::new(cookies);
             let local_library = Arc::new(LocalLibrary::new(
                 storage.local_library_path(),

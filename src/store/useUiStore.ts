@@ -11,6 +11,7 @@ import type {
   ImmersiveMarginMode,
   KaraokeQuality,
   PlaylistHeroStyle,
+  PlaylistSortMode,
   ThemeMode,
   Track,
   TrackContextMenuState,
@@ -204,6 +205,11 @@ function normalizePlaylistHeroStyle(value: unknown): PlaylistHeroStyle {
   return value === "classic" ? "classic" : "full";
 }
 
+function normalizePlaylistSortMode(value: unknown): PlaylistSortMode {
+  if (value === "create-time" || value === "update-time") return value;
+  return "netease";
+}
+
 function normalizeKaraokeQuality(value: unknown): KaraokeQuality {
   return value === "high" ? "high" : "standard";
 }
@@ -224,7 +230,12 @@ function normalizeSettings(raw: AppSettings): AppSettings {
     ),
     immersiveDockMode: normalizeImmersiveDockMode(raw.immersiveDockMode),
     playlistHeroStyle: normalizePlaylistHeroStyle(raw.playlistHeroStyle),
+    playlistSortMode: normalizePlaylistSortMode(raw.playlistSortMode),
     karaokeQuality: normalizeKaraokeQuality(raw.karaokeQuality),
+    karaokePreRenderNext:
+      typeof raw.karaokePreRenderNext === "boolean"
+        ? raw.karaokePreRenderNext
+        : false,
     karaokeModelDir:
       typeof raw.karaokeModelDir === "string" ? raw.karaokeModelDir : "",
   };
@@ -260,7 +271,9 @@ export const useUiStore = create<UiState>((set, get) => ({
     immersiveMarginMode: "balanced",
     immersiveDockMode: "dynamic",
     playlistHeroStyle: "full",
+    playlistSortMode: "netease",
     karaokeQuality: "standard",
+    karaokePreRenderNext: false,
     karaokeModelDir: "",
   },
   reducedTransparency: readReducedTransparency(),

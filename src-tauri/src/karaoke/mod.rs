@@ -18,8 +18,8 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::audio_proxy::cache::{sanitize_ext, AudioCache};
 use crate::karaoke::runtime::{
-    dml_dll_path, ensure_runtime_ready, inspect_runtime, karaoke_cache_dir, model_path,
-    ort_dll_path, KaraokeQuality, KaraokeRuntimeStatus, ModelKind,
+    dml_dll_path, ensure_runtime_ready, inspect_runtime, model_path, ort_dll_path,
+    KaraokeQuality, KaraokeRuntimeStatus, ModelKind,
 };
 use crate::local::LocalLibrary;
 use crate::ncm::NcmClient;
@@ -134,7 +134,6 @@ impl KaraokeManager {
         local: Arc<LocalLibrary>,
         ncm: NcmClient,
     ) -> Self {
-        cache.set_karaoke_dir(karaoke_cache_dir(&runtime_dir));
         Self {
             runtime_dir: StdMutex::new(runtime_dir),
             cache,
@@ -158,8 +157,8 @@ impl KaraokeManager {
     }
 
     /// 切换模型目录：取消当前任务、清空已加载会话，下次分离/下载使用新目录。
+    /// 伴奏缓存目录独立于模型目录，不随之迁移。
     pub fn set_runtime_dir(&self, dir: PathBuf) {
-        self.cache.set_karaoke_dir(karaoke_cache_dir(&dir));
         *self
             .runtime_dir
             .lock()

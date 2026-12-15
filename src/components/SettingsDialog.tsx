@@ -20,6 +20,7 @@ import type {
   KaraokeQuality,
   ListenStats,
   PlaylistHeroStyle,
+  PlaylistSortMode,
   ThemeMode,
 } from "../types/music";
 import { AmLosslessIcon } from "./AppleMusicIcons";
@@ -694,6 +695,69 @@ export function SettingsDialog() {
                   ))}
                 </div>
               </div>
+
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div
+                    id="settings-playlist-sort-mode"
+                    className="text-[13.5px] font-medium"
+                  >
+                    {t("settings.playlistSortMode")}
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {t("settings.playlistSortModeDesc")}
+                  </div>
+                </div>
+                <div
+                  role="group"
+                  aria-labelledby="settings-playlist-sort-mode"
+                  className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[300px] shrink-0"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {(
+                    [
+                      {
+                        value: "netease",
+                        label: t("settings.playlistSortNetease"),
+                      },
+                      {
+                        value: "create-time",
+                        label: t("settings.playlistSortCreateTime"),
+                      },
+                      {
+                        value: "update-time",
+                        label: t("settings.playlistSortUpdateTime"),
+                      },
+                    ] as Array<{ value: PlaylistSortMode; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={settings.playlistSortMode === opt.value}
+                      onClick={() =>
+                        void updateSettings({
+                          playlistSortMode: opt.value,
+                        })
+                      }
+                      className={`py-1 text-[12.5px] font-medium whitespace-nowrap rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                        settings.playlistSortMode === opt.value
+                          ? "bg-[var(--bg-segment-active)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </section>
 
@@ -809,6 +873,32 @@ export function SettingsDialog() {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.karaokePreRenderNext")}
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {t("settings.karaokePreRenderNextDesc")}
+                  </div>
+                </div>
+                <AmSwitch
+                  checked={settings.karaokePreRenderNext}
+                  onChange={(next) =>
+                    void updateSettings({ karaokePreRenderNext: next })
+                  }
+                  label={t("settings.karaokePreRenderNext")}
+                />
               </div>
             </div>
           </section>

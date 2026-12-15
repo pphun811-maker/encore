@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import { sortPlaylistsByRecency } from "../lib/playlistOrder";
+import { sortPlaylists } from "../lib/playlistOrder";
 import { resizeCover } from "../lib/format";
 import type { PlaylistSummary } from "../types/music";
 import { isLocalTrack } from "../lib/track";
@@ -53,6 +53,7 @@ export function Sidebar() {
   const showToast = useUiStore((s) => s.showToast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
+  const playlistSortMode = useUiStore((s) => s.settings.playlistSortMode);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useUiStore((s) => s.setSidebarCollapsed);
   const toggleSidebarCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
@@ -143,21 +144,26 @@ export function Sidebar() {
       )
     : undefined;
 
-  // 创建的歌单按最近更新时间倒序（网易云 updateTime / trackUpdateTime），
-  // 缺时间戳时退回创建时间，再缺则按 id 倒序兜底。
+  // 歌单列表统一遵循设置：保留网易云默认顺序，或按创建时间从新到旧排列。
   const createdPlaylists = user
-    ? sortPlaylistsByRecency(
+    ? sortPlaylists(
         playlists.filter(
           (p) =>
             !p.subscribed &&
             p.creatorId === user.userId &&
             p.id !== likedPlaylist?.id,
         ),
+        playlistSortMode,
       )
     : [];
 
   const subscribedPlaylists = user
-    ? playlists.filter((p) => p.subscribed || p.creatorId !== user.userId)
+    ? sortPlaylists(
+        playlists.filter(
+          (p) => p.subscribed || p.creatorId !== user.userId,
+        ),
+        playlistSortMode,
+      )
     : [];
 
   // Same edge-driven fade as the queue drawer (`.am-queue-mask`), not a second

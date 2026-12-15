@@ -147,9 +147,38 @@ pub fn model_path(runtime_dir: &Path, kind: ModelKind) -> PathBuf {
     runtime_dir.join(kind.file_name())
 }
 
-/// 伴奏双轨缓存目录：固定在模型目录内部，切换模型目录时缓存目录一起切换。
-pub fn karaoke_cache_dir(runtime_dir: &Path) -> PathBuf {
-    runtime_dir.join("karaoke-cache")
+/// 默认伴奏双轨缓存目录：固定放在应用可执行文件（安装目录）旁的 `karaoke-cache`。
+/// 与模型目录、歌曲缓存相互独立，避免默认落到 C 盘 AppData。
+pub fn karaoke_cache_dir(install_dir: &Path) -> PathBuf {
+    install_dir.join("karaoke-cache")
+}
+
+/// 解析当前应用所在安装目录；优先使用可执行文件父目录，失败时回退到当前工作目录。
+pub fn current_install_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// 当前应用默认伴奏缓存目录。
+pub fn current_karaoke_cache_dir() -> PathBuf {
+    karaoke_cache_dir(&current_install_dir())
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn karaoke_cache_lives_next_to_install_executable() {
+        let install_dir = Path::new(r"E:\Encore Portable");
+        assert_eq!(
+            karaoke_cache_dir(install_dir),
+            PathBuf::from(r"E:\Encore Portable\karaoke-cache")
+        );
+    }
 }
 
 fn file_non_empty(path: &Path, min_bytes: u64) -> bool {

@@ -315,12 +315,21 @@ export const en: Record<MessageKey, string> = {
     "Full Bleed fills the top of the playlist view; Classic uses a square cover",
   "settings.heroFull": "Full Bleed",
   "settings.heroClassic": "Classic",
+  "settings.playlistSortMode": "Playlist Sorting",
+  "settings.playlistSortModeDesc":
+    "Keep NetEase's default order, or sort newest first by creation or update time",
+  "settings.playlistSortNetease": "NetEase Default",
+  "settings.playlistSortCreateTime": "Creation Time",
+  "settings.playlistSortUpdateTime": "Update Time",
   "settings.sectionPlayback": "Playback & Audio Quality",
   "settings.karaokeQuality": "Vocal Separation Quality",
   "settings.karaokeQualityDesc":
     "Standard uses a fast single model (~64 MB). High Precision fuses two models in frequency domain to preserve synths and instruments (+~56 MB download).",
   "settings.karaokeStandard": "Standard",
   "settings.karaokeHigh": "High Precision",
+  "settings.karaokePreRenderNext": "Pre-render Accompaniments",
+  "settings.karaokePreRenderNextDesc":
+    "Pre-render the next track in the background after the current track is ready in karaoke mode",
   "settings.sectionCacheGeneral": "Cache & General",
   "settings.clearingCache": "Clearing…",
   "settings.clearCache": "Clear Cache",

@@ -308,12 +308,21 @@ export const zhCN = {
     "全屏封面铺满歌单页顶部，普通封面使用独立方形封面",
   "settings.heroFull": "全屏封面",
   "settings.heroClassic": "普通封面",
+  "settings.playlistSortMode": "歌单排序",
+  "settings.playlistSortModeDesc":
+    "保留网易云默认顺序，或按创建时间、更新时间从新到旧排列",
+  "settings.playlistSortNetease": "网易云默认顺序",
+  "settings.playlistSortCreateTime": "按创建时间",
+  "settings.playlistSortUpdateTime": "按更新时间",
   "settings.sectionPlayback": "播放与默认音质",
   "settings.karaokeQuality": "伴奏分离策略",
   "settings.karaokeQualityDesc":
     "标准模式单模型轻量分离（约 64 MB），高精度采用双模型频域保护融合，大幅减少误杀合成器与乐器（额外下载约 56 MB）",
   "settings.karaokeStandard": "标准",
   "settings.karaokeHigh": "高精度",
+  "settings.karaokePreRenderNext": "提前渲染伴奏",
+  "settings.karaokePreRenderNextDesc":
+    "开启伴奏模式后，当前歌曲就绪时在后台预渲染下一首歌曲",
   "settings.sectionCacheGeneral": "缓存与通用",
   "settings.clearingCache": "清理中…",
   "settings.clearCache": "清空缓存",

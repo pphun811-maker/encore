@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { resizeCover } from "../../lib/format";
+import { sortPlaylists } from "../../lib/playlistOrder";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
@@ -173,6 +174,7 @@ export function DiscoverView() {
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
   const showToast = useUiStore((s) => s.showToast);
+  const playlistSortMode = useUiStore((s) => s.settings.playlistSortMode);
   const [quickPlayingId, setQuickPlayingId] = useState<number | null>(null);
   const activeTrackId = queue[currentIndex]?.id ?? null;
 
@@ -252,6 +254,7 @@ export function DiscoverView() {
       : `${today.getMonth() + 1} 月 ${today.getDate()} 日`;
   const dailyCover = dailySongs[0]?.album.picUrl;
   const fmCover = dailySongs[1]?.album.picUrl ?? dailyCover;
+  const orderedPlaylists = sortPlaylists(playlists, playlistSortMode);
 
   return (
     <div className="px-8 pt-2 pb-6 max-w-[1360px] mx-auto space-y-10">
@@ -568,9 +571,9 @@ export function DiscoverView() {
       )}
 
       {/* User Playlists Horizontal Shelf */}
-      {playlists.length > 0 && (
+      {orderedPlaylists.length > 0 && (
         <HorizontalShelf title={t("discover.myPlaylists")}>
-          {playlists.slice(0, 14).map((pl) => (
+          {orderedPlaylists.slice(0, 14).map((pl) => (
             <PlaylistShelfCard
               key={pl.id}
               playlist={pl}

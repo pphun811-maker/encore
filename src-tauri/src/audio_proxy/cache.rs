@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -39,8 +39,8 @@ pub struct CachedFile {
 
 pub struct AudioCache {
     dir: PathBuf,
-    /// 伴奏双轨缓存目录（位于伴奏模型目录内部，随模型目录切换而切换）。
-    karaoke_dir: RwLock<PathBuf>,
+    /// 伴奏双轨缓存目录（默认位于可执行文件旁，与歌曲缓存完全分离）。
+    karaoke_dir: PathBuf,
     max_bytes: AtomicU64,
 }
 
@@ -55,49 +55,45 @@ impl AudioCache {
         karaoke_dir: PathBuf,
         max_mb: u64,
     ) -> Self {
-        let _ = fs::create_dir_all(&dir);
-        let _ = fs::create_dir_all(&karaoke_dir);
+        if let Err(err) = fs::create_dir_all(&dir) {
+            tracing::warn!(%err, path = %dir.display(), "failed to create audio cache dir");
+        }
+        if let Err(err) = fs::create_dir_all(&karaoke_dir) {
+            tracing::warn!(
+                %err,
+                path = %karaoke_dir.display(),
+                "failed to create karaoke cache dir"
+            );
+        }
         let cache = Self {
             dir,
-            karaoke_dir: RwLock::new(karaoke_dir),
+            karaoke_dir,
             max_bytes: AtomicU64::new(max_mb.saturating_mul(1024 * 1024)),
         };
-        cache.migrate_legacy_karaoke_stems();
+        cache.migrate_karaoke_stems_from(&cache.dir);
         cache
     }
 
     pub fn karaoke_dir(&self) -> PathBuf {
-        self.karaoke_dir
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.karaoke_dir.clone()
     }
 
-    /// 切换伴奏缓存目录（模型目录变更时调用），并迁移旧音频缓存目录里遗留的伴奏 WAV。
-    pub fn set_karaoke_dir(&self, dir: PathBuf) {
-        let _ = fs::create_dir_all(&dir);
-        {
-            let mut guard = self.karaoke_dir.write().unwrap_or_else(|e| e.into_inner());
-            if *guard == dir {
-                return;
-            }
-            *guard = dir;
-        }
-        self.migrate_legacy_karaoke_stems();
-    }
-
-    fn migrate_legacy_karaoke_stems(&self) {
+    /// 将旧缓存目录中遗留的伴奏双轨 WAV 迁移到当前伴奏缓存目录。
+    pub fn migrate_karaoke_stems_from(&self, source_dir: &Path) {
         let karaoke_dir = self.karaoke_dir();
-        if karaoke_dir == self.dir {
+        if karaoke_dir.as_path() == source_dir {
             return;
         }
-        let Ok(entries) = fs::read_dir(&self.dir) else {
+        let Ok(entries) = fs::read_dir(source_dir) else {
             return;
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
-            if !name_str.contains("_kara3_") || !name_str.ends_with(".wav") {
+            if name_str.starts_with(".tmp_")
+                || !name_str.contains("_kara3_")
+                || !name_str.ends_with(".wav")
+            {
                 continue;
             }
             let dst = karaoke_dir.join(&name);
@@ -106,8 +102,13 @@ impl AudioCache {
             }
             let src = entry.path();
             if fs::rename(&src, &dst).is_err() {
-                if fs::copy(&src, &dst).is_ok() {
+                let expected_len = fs::metadata(&src).map(|m| m.len()).ok();
+                if fs::copy(&src, &dst).is_ok()
+                    && fs::metadata(&dst).map(|m| m.len()).ok() == expected_len
+                {
                     let _ = fs::remove_file(&src);
+                } else {
+                    let _ = fs::remove_file(&dst);
                 }
             }
         }
@@ -400,5 +401,66 @@ fn sanitize_stem_name(stem: &str) -> &'static str {
 fn touch_file(path: &Path) {
     if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
         let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_test_dir(label: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "encore-cache-{label}-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn separate_karaoke_cache_migrates_and_clears_independently() {
+        let root = unique_test_dir("separate");
+        let song_dir = root.join("audio-cache");
+        let karaoke_dir = root.join("karaoke-cache");
+        fs::create_dir_all(&song_dir).unwrap();
+
+        let song_file = song_dir.join("42_lossless.flac");
+        fs::write(&song_file, b"song").unwrap();
+        let legacy_inst = song_dir.join("ncm_42_kara3_inst.wav");
+        fs::write(&legacy_inst, b"inst-wav").unwrap();
+        let tmp_file = song_dir.join(".tmp_ncm_42_kara3_vocal.wav");
+        fs::write(&tmp_file, b"partial").unwrap();
+
+        let cache = AudioCache::new_with_karaoke_dir(song_dir.clone(), karaoke_dir.clone(), 8);
+        assert!(karaoke_dir.join("ncm_42_kara3_inst.wav").is_file());
+        assert!(!legacy_inst.exists());
+        assert!(tmp_file.is_file(), "temporary karaoke files must not be migrated");
+
+        let stats = cache.stats();
+        assert_eq!(stats.audio_file_count, 1);
+        assert_eq!(stats.karaoke_file_count, 1);
+        assert_eq!(stats.audio_used_bytes, 4);
+        assert_eq!(stats.karaoke_used_bytes, b"inst-wav".len() as u64);
+        assert_eq!(stats.cache_dir, song_dir.to_string_lossy());
+
+        let legacy_dir = root.join("legacy-runtime").join("karaoke-cache");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        fs::write(legacy_dir.join("ncm_43_kara3_vocal.wav"), b"vocal").unwrap();
+        cache.migrate_karaoke_stems_from(&legacy_dir);
+        assert!(karaoke_dir.join("ncm_43_kara3_vocal.wav").is_file());
+        assert!(!legacy_dir.join("ncm_43_kara3_vocal.wav").exists());
+
+        let cleared = cache.clear_all();
+        assert_eq!(cleared.file_count, 0);
+        assert_eq!(cleared.used_bytes, 0);
+        assert!(!song_file.exists());
+        assert!(!karaoke_dir.join("ncm_42_kara3_inst.wav").exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
