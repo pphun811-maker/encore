@@ -104,6 +104,11 @@ function getSnapshot(): WindowActivity {
   return state;
 }
 
+export function getWindowActivity(): WindowActivity {
+  ensureInitialized();
+  return state;
+}
+
 export function useWindowActivity(): WindowActivity {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

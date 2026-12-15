@@ -1028,6 +1028,14 @@ html[data-keyboard-mode="off"] :focus-visible {
   opacity: 0;
 }
 
+/* Stop the hidden karaoke spinner animation outside the preparing phase so an
+   invisible infinite @keyframes never locks Chromium's compositor at 165 Hz. */
+.am-karaoke-capsule:not([data-karaoke="preparing"])
+  .am-karaoke-icon-loader
+  .animate-spin {
+  animation: none !important;
+}
+
 .am-karaoke-capsule[data-karaoke="preparing"] .am-karaoke-icon-loader {
   opacity: 1;
 }
@@ -1256,6 +1264,7 @@ dialog.am-dialog.is-closing {
   background: rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(10px);
   border-radius: var(--app-window-radius, 28px);
+  corner-shape: superellipse(1.25);
   overflow: hidden;
   animation: am-dialog-scrim-out var(--dur-quick) var(--ease-standard) both;
 }
@@ -1375,6 +1384,7 @@ dialog.am-dialog::backdrop {
   /* 顶层 backdrop 默认铺满整个视口且是直角，会盖住 App shell 的 28px 圆角；
      跟随窗口圆角，最大化/全屏时变量为 0px。 */
   border-radius: var(--app-window-radius, 28px);
+  corner-shape: superellipse(1.25);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -1628,6 +1638,15 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
  */
 .am-squircle {
   corner-shape: squircle;
+}
+
+/*
+ * 窗口外壳沿用 28px 半径，用轻量超椭圆让长边到圆角的曲率连续过渡。
+ * squircle（superellipse(2)）在同半径下视觉收缩明显，会破坏外壳与 8px
+ * 内缩侧栏的同心关系；1.25 只柔化连接处，不改变既有圆角尺度。
+ */
+.am-window-corner {
+  corner-shape: superellipse(1.25);
 }
 
 /* Apple Music physical album cover 1px specular hairline border */
@@ -2052,11 +2071,21 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   letter-spacing: -0.02em;
 }
 
+/* `.am-lyrics-mask` applies `mask-image` (and `isolation: isolate`), which
+   isolates its descendants from the backdrop behind it. Keeping AMLL's outer
+   `mix-blend-mode: plus-lighter` blends only against transparent black (a
+   mathematical no-op) while forcing a full-height offscreen blend RenderPass
+   every frame. Keep per-line bright/dim cross-fade blending intact inside. */
+.am-lyrics-mask .am-amll-lyrics .amll-lyric-player {
+  mix-blend-mode: normal;
+}
+
 /* Pause infinite decorative animations when window is hidden, unfocused, or covered by LyricsOverlay */
 [data-animations-paused="true"] .am-eq-bar,
 [data-animations-paused="true"] .am-marquee-run,
 [data-animations-paused="true"] .am-marquee-fade-run,
-[data-animations-paused="true"] .am-buffering-sheen {
+[data-animations-paused="true"] .am-buffering-sheen,
+[data-animations-paused="true"] .animate-spin {
   animation-play-state: paused !important;
 }
 

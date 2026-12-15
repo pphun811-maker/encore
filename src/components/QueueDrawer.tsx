@@ -14,14 +14,13 @@ import {
   type LyricPlayerRef,
 } from "@applemusic-like-lyrics/react";
 import { ChevronUp, Loader2, Trash2, X } from "lucide-react";
+import { useAmllLyricDriver } from "../hooks/useAmllLyricDriver";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
-import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
 import { PLAYED_ROW_MUTED_CLASS } from "../lib/trackRowStyle";
-import { useLyricAutoAlign } from "../lib/lyricAutoAlign";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
@@ -60,6 +59,13 @@ const DRAWER_MIN_HEIGHT = 235;
 const LYRIC_ANCHOR_RATIO = 0.2;
 const LYRIC_ANCHOR_MIN_PX = 44;
 
+const DRAWER_LYRIC_PLAYER_STYLE = {
+  "--amll-lp-color": "var(--text-primary)",
+  "--amll-lp-font-size": "19px",
+  "--amll-lp-hover-bg-color": "var(--lg-inset-bg-hover)",
+  "--amll-lp-line-padding-x": "0.35em",
+} as CSSProperties;
+
 
 function DrawerLyrics({
   track,
@@ -72,7 +78,7 @@ function DrawerLyrics({
   const lyrics = usePlayerStore((s) => s.lyrics);
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const currentTime = usePlayerStore((s) => s.currentTime);
+  const trackNonce = usePlayerStore((s) => s.trackNonce);
   const seekNonce = usePlayerStore((s) => s.seekNonce);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const setIsPlaying = usePlayerStore((s) => s.setIsPlaying);
@@ -81,14 +87,10 @@ function DrawerLyrics({
   );
   const showLyricRomaji = useUiStore((s) => s.settings.showLyricRomaji);
   const updateSettings = useUiStore((s) => s.updateSettings);
-  const { visible: windowVisible } = useWindowActivity();
+  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const maintainAutoAlign = useLyricAutoAlign(lyricPlayerRef, viewportRef);
-  const positionedTrackRef = useRef<number | null>(null);
-  const lastSeekRef = useRef(seekNonce);
-  const lastPausedTimeRef = useRef(currentTime);
 
   // The panel's height is written straight to the DOM while dragging (no state
   // change to react to), so the lyric viewport's own ResizeObserver is what
@@ -134,67 +136,17 @@ function DrawerLyrics({
     [lyrics],
   );
 
-  useEffect(() => {
-    if (!active || !track) return;
-    const player = lyricPlayerRef.current?.lyricPlayer;
-    if (!player || positionedTrackRef.current === track.id) return;
-    player.setCurrentTime(
-      Math.max(0, Math.round(getLiveAudioTime() * 1000)),
-      true,
-    );
-    positionedTrackRef.current = track.id;
-  }, [active, track]);
-
-  useEffect(() => {
-    if (!active || !track || lastSeekRef.current === seekNonce) return;
-    lastSeekRef.current = seekNonce;
-    lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
-      Math.max(0, Math.round(getLiveAudioTime() * 1000)),
-      true,
-    );
-  }, [active, seekNonce, track]);
-
-  useEffect(() => {
-    if (!active || !track || isPlaying) return;
-    if (lastPausedTimeRef.current === currentTime) return;
-    lastPausedTimeRef.current = currentTime;
-    lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
-      Math.max(0, Math.round(currentTime * 1000)),
-      false,
-    );
-  }, [active, currentTime, isPlaying, track]);
-
-  useEffect(() => {
-    if (
-      !active ||
-      !track ||
-      !isPlaying ||
-      !windowVisible ||
-      displayLyrics.length === 0
-    ) {
-      return;
-    }
-    let rafId = 0;
-    const tick = () => {
-      lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
-        Math.max(0, Math.round(getLiveAudioTime() * 1000)),
-        false,
-      );
-      maintainAutoAlign();
-      rafId = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-    };
-  }, [
-    active,
-    displayLyrics,
-    isPlaying,
-    maintainAutoAlign,
-    track,
+  const { playing: lyricPlaying, wakeLyrics } = useAmllLyricDriver({
+    playerRef: lyricPlayerRef,
+    viewportRef,
+    active: active && Boolean(track),
     windowVisible,
-  ]);
+    windowFocused,
+    isPlaying,
+    hasLyrics: displayLyrics.length > 0,
+    trackId: track ? trackNonce : null,
+    seekNonce,
+  });
 
   const handleLineClick = useCallback(
     (event: LyricLineMouseEvent) => {
@@ -206,10 +158,9 @@ function DrawerLyrics({
       ) {
         return;
       }
-      lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
-        Math.round(targetMs),
-        true,
-      );
+      const player = lyricPlayerRef.current?.lyricPlayer;
+      player?.setCurrentTime(Math.round(targetMs), true);
+      player?.update(0);
       seekTo(targetMs / 1000);
       if (!usePlayerStore.getState().isPlaying) setIsPlaying(true);
     },
@@ -223,6 +174,15 @@ function DrawerLyrics({
         className="relative flex-1 min-h-0 am-lyrics-mask"
         data-show-translation={showLyricTranslation ? "true" : "false"}
         data-show-romaji={showLyricRomaji ? "true" : "false"}
+        onWheel={() => {
+          if (!isPlaying) wakeLyrics(2500);
+        }}
+        onPointerDown={() => {
+          if (!isPlaying) wakeLyrics(2500);
+        }}
+        onTouchStart={() => {
+          if (!isPlaying) wakeLyrics(2500);
+        }}
       >
         {lyricsLoading ? (
           <div
@@ -243,18 +203,10 @@ function DrawerLyrics({
           <LyricPlayer
             ref={lyricPlayerRef}
             className="w-full h-full am-amll-lyrics"
-            style={
-              {
-                "--amll-lp-color": "var(--text-primary)",
-                "--amll-lp-font-size": "19px",
-                "--amll-lp-hover-bg-color":
-                  "var(--lg-inset-bg-hover)",
-                "--amll-lp-line-padding-x": "0.35em",
-              } as CSSProperties
-            }
+            style={DRAWER_LYRIC_PLAYER_STYLE}
             lyricLines={displayLyrics}
-            playing={isPlaying}
-            disabled={!active || !windowVisible}
+            playing={lyricPlaying}
+            disabled
             // 20% from the top at full height; rises with the shrinking panel
             // but stops ~44px from the top edge so the previous line stays
             // partly visible at the minimum height.
@@ -284,11 +236,12 @@ function DrawerLyrics({
           <div className="relative flex items-center gap-0.5">
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                wakeLyrics(2000);
                 void updateSettings({
                   showLyricTranslation: !showLyricTranslation,
-                })
-              }
+                });
+              }}
               aria-label={t("lyrics.translation")}
               aria-pressed={showLyricTranslation}
               title={
@@ -310,11 +263,12 @@ function DrawerLyrics({
             {hasRomaji && (
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  wakeLyrics(2000);
                   void updateSettings({
                     showLyricRomaji: !showLyricRomaji,
-                  })
-                }
+                  });
+                }}
                 aria-label={t("lyrics.romaji")}
                 aria-pressed={showLyricRomaji}
                 title={
@@ -339,7 +293,7 @@ function DrawerLyrics({
   );
 }
 
-export function QueueDrawer() {
+export function QueueDrawer({ covered = false }: { covered?: boolean }) {
   const { t } = useI18n();
   const queueOpen = useUiStore((s) => s.queueOpen);
   const queuePanelView = useUiStore((s) => s.queuePanelView);
@@ -836,7 +790,7 @@ export function QueueDrawer() {
           {isLyricsView ? (
             <DrawerLyrics
               track={currentTrack}
-              active={visible && !rolledUp}
+              active={visible && !rolledUp && !covered}
             />
           ) : (
             <div className="relative flex-1 min-h-0 flex flex-col">

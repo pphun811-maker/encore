@@ -165,9 +165,24 @@ export function FluidMeshBackdrop({
 
   const [webglReady, setWebglReady] = useState(true);
   const [albumReady, setAlbumReady] = useState(false);
+  const showFallback = !(webglReady && albumReady);
+  const [fallbackMounted, setFallbackMounted] = useState(showFallback);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(
     () => reducedMotion.matches,
   );
+
+  // Unmount the full-screen blur(42px) fallback layer after its 500ms fade-out
+  // completes so it does not keep a large blurred GPU texture resident.
+  useEffect(() => {
+    if (showFallback) {
+      setFallbackMounted(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setFallbackMounted(false);
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, [showFallback]);
 
   const styleConfig = STYLE_CONFIG[style] ?? STYLE_CONFIG[1];
   const speedMult = SPEED_MULTIPLIER[speed] ?? 1.0;
@@ -672,12 +687,12 @@ export function FluidMeshBackdrop({
       style={{ contain: "strict" }}
     >
       {/* Static blurred cover base visible before WebGL first frame or when WebGL is unavailable */}
-      {fallbackCover && (
+      {fallbackCover && fallbackMounted && (
         <div
           className="absolute -inset-12 bg-cover bg-center transition-opacity duration-500"
           style={{
             backgroundImage: `url(${fallbackCover})`,
-            opacity: webglReady && albumReady ? 0 : 0.72,
+            opacity: showFallback ? 0.72 : 0,
             filter: "blur(42px) saturate(185%) brightness(0.66)",
             transform: "translateZ(0) scale(1.16)",
           }}

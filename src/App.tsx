@@ -483,7 +483,7 @@ export function App() {
       data-animations-paused={pauseAmbientAnimations ? "true" : undefined}
       data-lg-root="true"
       className={`relative h-screen w-screen overflow-hidden bg-[var(--bg-window)] isolate ${
-        windowMaximized || windowFullscreen ? "rounded-none" : "rounded-[28px]"
+        windowMaximized || windowFullscreen ? "rounded-none" : "rounded-[28px] am-window-corner"
       }`}
       style={
         windowMaximized || windowFullscreen
@@ -617,11 +617,11 @@ export function App() {
           />
 
           {/* Bottom Floating Liquid Glass Player Dock (centered in right main area) */}
-          <PlayerBar />
+          <PlayerBar covered={lyricsCovering} />
         </div>
 
         {/* Queue Drawer sits under LyricsOverlay */}
-        <QueueDrawer />
+        <QueueDrawer covered={lyricsCovering} />
       </div>
 
       {/* Overlays & Native Dialogs */}
@@ -640,7 +640,7 @@ export function App() {
       {!windowMaximized && !windowFullscreen && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-[100] rounded-[inherit]"
+          className="am-window-corner pointer-events-none absolute inset-0 z-[100] rounded-[inherit]"
           style={{
             boxShadow: "inset 0 0 0 1px var(--window-edge)",
           }}

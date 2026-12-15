@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "../i18n";
+import { getWindowActivity, useWindowActivity } from "./useWindowActivity";
 import { getCachedTrackBpm, setCachedTrackBpm } from "../lib/audioTempo";
 import { formatArtists, resizeCover } from "../lib/format";
 import { KaraokeMixerEngine } from "../lib/karaokeEngine";
@@ -30,13 +31,14 @@ let reportFailureNotified = false;
 
 const MIN_REPORT_SECONDS = 10;
 const PAUSE_REPORT_DELAY_MS = 60_000;
-const CLOCK_SOFT_DRIFT_SEC = 0.015;
+const CLOCK_HARD_RESYNC_SEC = 0.25;
 
 interface NativeClockAnchor {
   trackNonce: number;
   anchorPosSec: number;
   anchorPerfMs: number;
   durationSec: number;
+  rate: number;
   playing: boolean;
   valid: boolean;
 }
@@ -46,6 +48,7 @@ const nativeClock: NativeClockAnchor = {
   anchorPosSec: 0,
   anchorPerfMs: 0,
   durationSec: 0,
+  rate: 1,
   playing: false,
   valid: false,
 };
@@ -69,6 +72,7 @@ function snapNativeClock(
   nativeClock.anchorPosSec = clampTime(positionSec, safeDur);
   nativeClock.anchorPerfMs = performance.now();
   nativeClock.durationSec = safeDur;
+  nativeClock.rate = 1;
   nativeClock.playing = playing;
   nativeClock.valid = true;
 }
@@ -78,6 +82,7 @@ function resetNativeClock() {
   nativeClock.anchorPosSec = 0;
   nativeClock.anchorPerfMs = 0;
   nativeClock.durationSec = 0;
+  nativeClock.rate = 1;
   nativeClock.playing = false;
   nativeClock.valid = false;
 }
@@ -102,24 +107,29 @@ function syncNativeClockFromEvent(snapshot: AudioClockEvent) {
     nativeClock.anchorPosSec = targetPos;
     nativeClock.anchorPerfMs = now;
     nativeClock.durationSec = safeDur;
+    nativeClock.rate = 1;
     nativeClock.playing = snapshot.isPlaying;
     nativeClock.valid = true;
     return;
   }
 
-  const elapsed = Math.max(0, (now - nativeClock.anchorPerfMs) / 1000);
+  const elapsed = Math.max(0, (now - nativeClock.anchorPerfMs) / 1000) * nativeClock.rate;
   const predicted = clampTime(nativeClock.anchorPosSec + elapsed, safeDur);
   const errSec = targetPos - predicted;
 
-  if (Math.abs(errSec) < CLOCK_SOFT_DRIFT_SEC) {
-    // Gentle drift correction avoids 1–2ms backward lyric hops while staying locked to hardware DAC
-    const blended = predicted + errSec * 0.35;
-    nativeClock.anchorPosSec = clampTime(
-      errSec < 0 ? Math.max(blended, predicted - 0.002) : blended,
-      safeDur,
-    );
-  } else {
+  if (Math.abs(errSec) >= CLOCK_HARD_RESYNC_SEC) {
+    // Large discontinuity (real seek / buffer recovery): snap immediately.
     nativeClock.anchorPosSec = targetPos;
+    nativeClock.rate = 1;
+  } else if (errSec >= 0) {
+    // Hardware DAC is slightly ahead: blend forward monotonically.
+    nativeClock.anchorPosSec = clampTime(predicted + errSec * 0.35, safeDur);
+    nativeClock.rate = Math.min(1.03, 1 + errSec * 0.4);
+  } else {
+    // Hardware DAC is slightly behind: never step backwards (AMLL treats even -1ms
+    // as a full Seek and rebuilds springs/animations); gently slow down to converge.
+    nativeClock.anchorPosSec = predicted;
+    nativeClock.rate = Math.max(0.95, 1 + errSec * 0.6);
   }
   nativeClock.anchorPerfMs = now;
   nativeClock.durationSec = safeDur;
@@ -161,12 +171,18 @@ function isDeviceInvalidatedMessage(message: string): boolean {
  * - Browser preview: reads directly from the fallback `<audio>` element / Web Audio mixer.
  */
 export function getLiveAudioTime(): number {
+  const pendingSeek = usePlayerStore.getState().pendingSeekTime;
+  if (pendingSeek !== null && Number.isFinite(pendingSeek)) {
+    return Math.max(0, pendingSeek);
+  }
   if (isTauriRuntime()) {
     if (nativeClock.valid) {
       if (!nativeClock.playing) {
         return nativeClock.anchorPosSec;
       }
-      const elapsed = Math.max(0, (performance.now() - nativeClock.anchorPerfMs) / 1000);
+      const elapsed =
+        Math.max(0, (performance.now() - nativeClock.anchorPerfMs) / 1000) *
+        nativeClock.rate;
       return clampTime(nativeClock.anchorPosSec + elapsed, nativeClock.durationSec);
     }
     return usePlayerStore.getState().currentTime;
@@ -187,6 +203,7 @@ export function getActiveAudioElement(): HTMLAudioElement | null {
 
 export function useAudioEngine() {
   const nativeMode = isTauriRuntime();
+  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   /** Browser-fallback binding state. */
   const boundRef = useRef<{ nonce: number; src: string } | null>(null);
@@ -409,6 +426,15 @@ export function useAudioEngine() {
     };
   }, [isPlaying, trackId, flushPlaySession]);
 
+  // Immediately refresh store playback time when returning focus so scrubbers
+  // jump straight to the live position without having re-rendered while blurred.
+  useEffect(() => {
+    if (!nativeMode || !windowVisible || !windowFocused || !nativeClock.valid) return;
+    usePlayerStore
+      .getState()
+      .setTime(getLiveAudioTime(), nativeClock.durationSec || undefined);
+  }, [nativeMode, windowVisible, windowFocused]);
+
   // =========================================================================
   // TAURI NATIVE RUST AUDIO ENGINE PATH
   // =========================================================================
@@ -432,7 +458,10 @@ export function useAudioEngine() {
 
         syncNativeClockFromEvent(payload);
         enginePlayingRef.current = payload.isPlaying;
-        store.setTime(payload.positionSec, payload.durationSec);
+        const winActivity = getWindowActivity();
+        if ((winActivity.visible && winActivity.focused) || !payload.isPlaying) {
+          store.setTime(payload.positionSec, payload.durationSec);
+        }
 
         const track = store.currentTrack();
         if (track && payload.isPlaying && Number.isFinite(payload.positionSec)) {
@@ -726,10 +755,12 @@ export function useAudioEngine() {
     if (nativeClock.valid) {
       if (isPlaying) {
         nativeClock.anchorPerfMs = performance.now();
+        nativeClock.rate = 1;
         nativeClock.playing = true;
       } else {
         nativeClock.anchorPosSec = getLiveAudioTime();
         nativeClock.anchorPerfMs = performance.now();
+        nativeClock.rate = 1;
         nativeClock.playing = false;
       }
     }

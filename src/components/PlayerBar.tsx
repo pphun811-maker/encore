@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type WheelEvent } from "react";
+import { useRef, useState, type MouseEvent, type WheelEvent } from "react";
 import { Loader2, Maximize2, ThumbsDown } from "lucide-react";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
@@ -33,13 +33,20 @@ function PlayerScrubber({
   disabled,
   resetKey,
   buffering,
+  covered = false,
 }: {
   disabled: boolean;
   resetKey?: number;
   buffering?: boolean;
+  covered?: boolean;
 }) {
   const { t } = useI18n();
-  const currentTime = usePlayerStore((s) => s.currentTime);
+  const frozenTimeRef = useRef(0);
+  const currentTime = usePlayerStore((s) => {
+    if (covered) return frozenTimeRef.current;
+    frozenTimeRef.current = s.currentTime;
+    return s.currentTime;
+  });
   const duration = usePlayerStore((s) => s.duration);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
@@ -96,7 +103,7 @@ function getVolumeLevel(
   return "high";
 }
 
-export function PlayerBar() {
+export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const { t } = useI18n();
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -429,6 +436,7 @@ export function PlayerBar() {
                     disabled={false}
                     resetKey={track.id}
                     buffering={isBuffering && isPlaying}
+                    covered={covered}
                   />
                 </div>
               </>

@@ -13,14 +13,13 @@ import {
 import type { LyricLineMouseEvent } from "@applemusic-like-lyrics/core";
 import { LyricPlayer, type LyricPlayerRef } from "@applemusic-like-lyrics/react";
 import { Loader2, X } from "lucide-react";
+import { useAmllLyricDriver } from "../hooks/useAmllLyricDriver";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
-import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
 import { PLAYED_ROW_MUTED_CLASS } from "../lib/trackRowStyle";
-import { useLyricAutoAlign } from "../lib/lyricAutoAlign";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EASE, MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
@@ -31,6 +30,7 @@ import { reducedMotion } from "../lib/liquid-glass.js";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
+import type { Track } from "../types/music";
 import { AmMarquee } from "./AmMarquee";
 import { AmSlider } from "./AmSlider";
 import {
@@ -86,6 +86,70 @@ const IMMERSIVE_WIDE_COLUMN_GAP = "clamp(24px, 3vw, 56px)";
 // (history → queue, manual 下一首 block → rest), so the two never drift apart.
 const QUEUE_DIVIDER_CLASS = "mx-2 my-1.5 h-px bg-white/12";
 
+const IMMERSIVE_LYRIC_PLAYER_STYLE = {
+  "--amll-lp-color": "#ffffff",
+  "--amll-lp-font-size": "30px",
+  "--amll-lp-hover-bg-color": "rgba(255, 255, 255, 0.08)",
+  "--amll-lp-line-padding-x": "0.65em",
+} as CSSProperties;
+
+function ImmersiveScrubber({
+  track,
+  localTrack,
+  buffering,
+  isArtworkOnly,
+  onScrubPreviewChange,
+}: {
+  track: Track;
+  localTrack: boolean;
+  buffering: boolean;
+  isArtworkOnly: boolean;
+  onScrubPreviewChange: (value: number | null) => void;
+}) {
+  const { t } = useI18n();
+  const currentTime = usePlayerStore((s) => s.currentTime);
+  const duration = usePlayerStore((s) => s.duration);
+  const seekTo = usePlayerStore((s) => s.seekTo);
+  const [scrubPreview, setScrubPreview] = useState<number | null>(null);
+  const displayTime = scrubPreview ?? currentTime;
+
+  const handlePreviewChange = useCallback(
+    (value: number | null) => {
+      setScrubPreview(value);
+      onScrubPreviewChange(value);
+    },
+    [onScrubPreviewChange],
+  );
+
+  return (
+    <div className={isArtworkOnly ? "mb-7" : "mb-4"}>
+      <AmSlider
+        value={displayTime}
+        max={duration || 100}
+        step={0.25}
+        ariaLabel={t("player.progress")}
+        variant="overlay"
+        fillOpacityScale={0.8}
+        commitOnRelease
+        resetKey={track.id}
+        buffering={buffering}
+        formatTooltip={formatSeconds}
+        onPreviewChange={handlePreviewChange}
+        onChange={(val) => seekTo(val)}
+      />
+      <div className="flex items-center justify-between text-[11.5px] text-white/58 tabular-nums mt-1">
+        <span>{formatSeconds(displayTime)}</span>
+        {localTrack ? (
+          <LocalFormatBadge track={track} variant="overlay" />
+        ) : (
+          <AudioQualityTrigger variant="overlay" />
+        )}
+        <span>-{formatSeconds(Math.max(0, duration - displayTime))}</span>
+      </div>
+    </div>
+  );
+}
+
 export function LyricsOverlay() {
   const { t } = useI18n();
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
@@ -115,10 +179,9 @@ export function LyricsOverlay() {
   const insertedNextIds = usePlayerStore((s) => s.insertedNextIds);
   const queueOrderNonce = usePlayerStore((s) => s.queueOrderNonce);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const trackNonce = usePlayerStore((s) => s.trackNonce);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isBuffering = usePlayerStore((s) => s.isBuffering);
-  const currentTime = usePlayerStore((s) => s.currentTime);
-  const duration = usePlayerStore((s) => s.duration);
   const volume = usePlayerStore((s) => s.volume);
   const muted = usePlayerStore((s) => s.muted);
   const playMode = usePlayerStore((s) => s.playMode);
@@ -162,7 +225,6 @@ export function LyricsOverlay() {
   );
   const [stageMode, setStageMode] = useState<StageMode>("lyrics");
   const [detectedBpm, setDetectedBpm] = useState<number | null>(null);
-  const [lyricWake, setLyricWake] = useState(false);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   const [heartPopKey, setHeartPopKey] = useState(0);
   const [prevAnimKey, setPrevAnimKey] = useState(0);
@@ -174,27 +236,12 @@ export function LyricsOverlay() {
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const lyricViewportRef = useRef<HTMLDivElement | null>(null);
-  const maintainAutoAlign = useLyricAutoAlign(
-    lyricPlayerRef,
-    lyricViewportRef,
-  );
   const activeQueueRowRef = useRef<HTMLButtonElement | null>(null);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
   const queueScrollTopRef = useRef<number | null>(null);
   const queuePositionedForRef = useRef<number | null>(null);
   const queueLastNonceRef = useRef(queueOrderNonce);
   const queueDragCancelRef = useRef<(() => boolean) | null>(null);
-  const lyricsSeekedForRef = useRef<number | null>(null);
-  // Guard the two time-sync effects below so merely toggling lyrics/queue does
-  // not look like a seek. The one-time entry seek is handled by the rAF clock.
-  const lastExplicitSeekRef = useRef({ nonce: seekNonce, preview: scrubPreview });
-  const lastPausedTimeRef = useRef(currentTime);
-  const seekNonceRef = useRef(seekNonce);
-  const scrubPreviewRef = useRef(scrubPreview);
-  const pausedTimeRef = useRef(currentTime);
-  seekNonceRef.current = seekNonce;
-  scrubPreviewRef.current = scrubPreview;
-  pausedTimeRef.current = currentTime;
   const dockPillRef = useRef<HTMLDivElement | null>(null);
   const coverFlipRef = useRef<HTMLDivElement | null>(null);
   const detailsFlipRef = useRef<HTMLDivElement | null>(null);
@@ -204,7 +251,6 @@ export function LyricsOverlay() {
   // Live WAAPI animations, so a rapid mode switch cancels the in-flight glide before measuring
   // the "First" rect again (otherwise the new one starts from a half-animated position).
   const stageFlipAnimsRef = useRef<Map<HTMLElement, Animation>>(new Map());
-  const lyricWakeTimerRef = useRef<number | null>(null);
   const dockHideTimerRef = useRef<number | null>(null);
   const dockHoveredRef = useRef(false);
   // Hover is ignored for a short window after entering so the click position
@@ -213,16 +259,34 @@ export function LyricsOverlay() {
   const dynamicMenuOpenRef = useRef(false);
   const karaokeSliderActiveRef = useRef(false);
 
-  const wakeLyrics = useCallback((durationMs = 2000) => {
-    if (lyricWakeTimerRef.current !== null) {
-      window.clearTimeout(lyricWakeTimerRef.current);
-    }
-    setLyricWake(true);
-    lyricWakeTimerRef.current = window.setTimeout(() => {
-      lyricWakeTimerRef.current = null;
-      setLyricWake(false);
-    }, durationMs);
-  }, []);
+  const hasTranslation = useMemo(
+    () => lyrics.some((l) => Boolean(l.translatedLyric)),
+    [lyrics],
+  );
+
+  const hasRomaji = useMemo(
+    () => lyrics.some((l) => Boolean(l.romanLyric)),
+    [lyrics],
+  );
+
+  // Keep the array reference stable so translation visibility is a pure CSS
+  // change and AMLL never rebuilds/repositions its whole lyric layout.
+  const displayLyrics = useMemo(() => {
+    return structuredClone(lyrics);
+  }, [lyrics]);
+
+  const { playing: lyricPlaying, wakeLyrics } = useAmllLyricDriver({
+    playerRef: lyricPlayerRef,
+    viewportRef: lyricViewportRef,
+    active: mounted && visible && stageMode === "lyrics" && Boolean(track),
+    windowVisible,
+    windowFocused,
+    isPlaying,
+    hasLyrics: displayLyrics.length > 0,
+    trackId: track ? trackNonce : null,
+    seekNonce,
+    scrubPreview,
+  });
 
   // Pressing the active lyrics/queue button again closes it back to the pure
   // artwork stage. The cover and details blocks' rects are captured before
@@ -416,9 +480,6 @@ export function LyricsOverlay() {
 
   useEffect(() => {
     return () => {
-      if (lyricWakeTimerRef.current !== null) {
-        window.clearTimeout(lyricWakeTimerRef.current);
-      }
       clearDockHideTimer();
     };
   }, [clearDockHideTimer]);
@@ -433,38 +494,16 @@ export function LyricsOverlay() {
   useEffect(() => {
     if (!lyricsOpen || !track) return;
     // Fresh immersive entry (or track change): allow the one-time anchor
-    // positioning for both panels again.
+    // positioning for the queue panel again.
     queuePositionedForRef.current = null;
     queueScrollTopRef.current = null;
-    lyricsSeekedForRef.current = null;
     dockHoveredRef.current = false;
     dockHoverArmedRef.current = false;
-    lastExplicitSeekRef.current = {
-      nonce: seekNonceRef.current,
-      preview: scrubPreviewRef.current,
-    };
-    lastPausedTimeRef.current = pausedTimeRef.current;
     const armTimer = window.setTimeout(() => {
       dockHoverArmedRef.current = true;
     }, MOTION_MS.slow);
     return () => window.clearTimeout(armTimer);
   }, [lyricsOpen, track]);
-
-  const hasTranslation = useMemo(
-    () => lyrics.some((l) => Boolean(l.translatedLyric)),
-    [lyrics],
-  );
-
-  const hasRomaji = useMemo(
-    () => lyrics.some((l) => Boolean(l.romanLyric)),
-    [lyrics],
-  );
-
-  // Keep the array reference stable so translation visibility is a pure CSS
-  // change and AMLL never rebuilds/repositions its whole lyric layout.
-  const displayLyrics = useMemo(() => {
-    return structuredClone(lyrics);
-  }, [lyrics]);
 
   // Escape to close — but a pending transport decision swallows the first Esc
   // so cancelling the prompt never kicks the user out of the immersive stage.
@@ -527,124 +566,6 @@ export function LyricsOverlay() {
     return () => cancelAnimationFrame(raf);
   }, [currentIndex, mounted, queue.length, queueOrderNonce, visible, stageMode]);
 
-  // Allow AMLL LyricPlayer springs to settle briefly when paused/seeking/resizing, then halt its rAF loop
-  useEffect(() => {
-    if (!mounted || !visible || !windowVisible || stageMode !== "lyrics") return;
-    if (isPlaying) {
-      if (lyricWakeTimerRef.current !== null) {
-        window.clearTimeout(lyricWakeTimerRef.current);
-        lyricWakeTimerRef.current = null;
-      }
-      setLyricWake(false);
-      return;
-    }
-    wakeLyrics(1800);
-  }, [
-    mounted,
-    visible,
-    windowVisible,
-    stageMode,
-    isPlaying,
-    track?.id,
-    displayLyrics,
-    seekNonce,
-    scrubPreview,
-    wakeLyrics,
-  ]);
-
-  useEffect(() => {
-    if (!mounted || !visible || !windowVisible || stageMode !== "lyrics" || isPlaying) {
-      return;
-    }
-    const onResize = () => wakeLyrics(1500);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [mounted, visible, windowVisible, stageMode, isPlaying, wakeLyrics]);
-
-  // High-precision 60fps integer-millisecond clock feed directly to AMLL (zero React re-renders)
-  useEffect(() => {
-    if (
-      !mounted ||
-      !visible ||
-      !windowVisible ||
-      stageMode !== "lyrics" ||
-      displayLyrics.length === 0
-    ) {
-      return;
-    }
-
-    const pushTime = (isSeek = false) => {
-      const player = lyricPlayerRef.current?.lyricPlayer;
-      if (!player) return;
-      const ms = Math.max(0, Math.round(getLiveAudioTime() * 1000));
-      player.setCurrentTime(ms, isSeek);
-    };
-
-    // Snap once per track / immersive entry. Switching back from the queue
-    // panel feeds time without a seek so AMLL keeps its cached scroll offset,
-    // avoiding the slide from the top of the lyrics.
-    if (lyricsSeekedForRef.current !== track?.id) {
-      pushTime(true);
-      lyricsSeekedForRef.current = track?.id ?? null;
-    } else {
-      pushTime(false);
-    }
-
-    if (!isPlaying) return;
-
-    let rafId = 0;
-    const tick = () => {
-      pushTime(false);
-      maintainAutoAlign();
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-    };
-  }, [
-    mounted,
-    visible,
-    windowVisible,
-    stageMode,
-    isPlaying,
-    displayLyrics,
-    track?.id,
-    maintainAutoAlign,
-  ]);
-
-  // Reflect explicit seeks (slider scrub, SMTC seek, or keyboard seek) immediately.
-  // Toggling stageMode alone must not be treated as a seek, otherwise AMLL resets
-  // its scroll to the top every time the lyrics panel is reopened.
-  useEffect(() => {
-    if (!mounted || !visible || stageMode !== "lyrics") return;
-    const player = lyricPlayerRef.current?.lyricPlayer;
-    if (!player) return;
-    if (
-      lastExplicitSeekRef.current.nonce === seekNonce &&
-      lastExplicitSeekRef.current.preview === scrubPreview
-    ) {
-      return;
-    }
-    lastExplicitSeekRef.current = { nonce: seekNonce, preview: scrubPreview };
-    const targetSec = scrubPreview ?? getLiveAudioTime();
-    player.setCurrentTime(Math.max(0, Math.round(targetSec * 1000)), true);
-    lyricsSeekedForRef.current = track?.id ?? null;
-  }, [seekNonce, scrubPreview, mounted, visible, stageMode, track?.id]);
-
-  // Keep paused lyric position synced if currentTime updates while paused.
-  // Use a non-seek push: real seeks are already handled above, and forcing a
-  // seek here was another source of the repeated slide-from-top animation.
-  useEffect(() => {
-    if (!mounted || !visible || stageMode !== "lyrics" || isPlaying) return;
-    if (lastPausedTimeRef.current === currentTime) return;
-    const player = lyricPlayerRef.current?.lyricPlayer;
-    if (!player) return;
-    lastPausedTimeRef.current = currentTime;
-    player.setCurrentTime(Math.max(0, Math.round(currentTime * 1000)), false);
-    lyricsSeekedForRef.current = track?.id ?? null;
-  }, [isPlaying, currentTime, mounted, visible, stageMode, track?.id]);
-
   const handleLyricLineClick = useCallback(
     (e: LyricLineMouseEvent) => {
       const targetMs = e.line.getLine()?.startTime;
@@ -656,7 +577,9 @@ export function LyricsOverlay() {
         return;
       }
       // SPlayer pattern: notify AMLL with isSeek=true first so spring layout & interlude reset cleanly
-      lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(Math.round(targetMs), true);
+      const player = lyricPlayerRef.current?.lyricPlayer;
+      player?.setCurrentTime(Math.round(targetMs), true);
+      player?.update(0);
       seekTo(targetMs / 1000);
       if (!usePlayerStore.getState().isPlaying) {
         setIsPlaying(true);
@@ -729,7 +652,6 @@ export function LyricsOverlay() {
       : null;
   const nextQueueTrack =
     queue.length > 1 ? queue[(currentIndex + 1) % queue.length] : null;
-  const displayTime = scrubPreview ?? currentTime;
   const isArtworkOnly = stageMode === "artwork";
   const isBalancedMargin = immersiveMarginMode === "balanced";
   const stageSideMargin = isBalancedMargin
@@ -1081,31 +1003,13 @@ export function LyricsOverlay() {
             </div>
 
             {/* Apple Music Capsule Scrubber + Center Lossless Badge */}
-            <div className={isArtworkOnly ? "mb-7" : "mb-4"}>
-              <AmSlider
-                value={displayTime}
-                max={duration || 100}
-                step={0.25}
-                ariaLabel={t("player.progress")}
-                variant="overlay"
-                fillOpacityScale={0.8}
-                commitOnRelease
-                resetKey={track.id}
-                buffering={isBuffering && isPlaying}
-                formatTooltip={formatSeconds}
-                onPreviewChange={setScrubPreview}
-                onChange={(val) => seekTo(val)}
-              />
-              <div className="flex items-center justify-between text-[11.5px] text-white/58 tabular-nums mt-1">
-                <span>{formatSeconds(displayTime)}</span>
-                {localTrack ? (
-                  <LocalFormatBadge track={track} variant="overlay" />
-                ) : (
-                  <AudioQualityTrigger variant="overlay" />
-                )}
-                <span>-{formatSeconds(Math.max(0, duration - displayTime))}</span>
-              </div>
-            </div>
+            <ImmersiveScrubber
+              track={track}
+              localTrack={localTrack}
+              buffering={isBuffering && isPlaying}
+              isArtworkOnly={isArtworkOnly}
+              onScrubPreviewChange={setScrubPreview}
+            />
 
             {/* Native Apple Music SF Symbols Transport — a pending decision
                 (e.g. clearing the manual "下一首播放" queue before switching
@@ -1343,22 +1247,10 @@ export function LyricsOverlay() {
                   <LyricPlayer
                     ref={lyricPlayerRef}
                     className="w-full h-full am-amll-lyrics"
-                    style={
-                      {
-                        "--amll-lp-color": "#ffffff",
-                        "--amll-lp-font-size": "30px",
-                        "--amll-lp-hover-bg-color": "rgba(255, 255, 255, 0.08)",
-                        "--amll-lp-line-padding-x": "0.65em",
-                      } as CSSProperties
-                    }
+                    style={IMMERSIVE_LYRIC_PLAYER_STYLE}
                     lyricLines={displayLyrics}
-                    playing={isPlaying}
-                    disabled={
-                      !visible ||
-                      !windowVisible ||
-                      stageMode !== "lyrics" ||
-                      (!isPlaying && !lyricWake)
-                    }
+                    playing={lyricPlaying}
+                    disabled
                     alignPosition={0.35}
                     alignAnchor="center"
                     wordFadeWidth={0.5}
