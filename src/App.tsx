@@ -10,6 +10,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AddToPlaylistDialog } from "./components/AddToPlaylistDialog";
 import { AlbumContextMenu } from "./components/AlbumContextMenu";
 import { ManageNcmAlbumsDialog } from "./components/ManageNcmAlbumsDialog";
+import { RenameAlbumDialog } from "./components/RenameAlbumDialog";
 import {
   PlaylistCreateDialog,
   PlaylistEditDialog,
@@ -687,6 +688,7 @@ export function App() {
       <PlaylistContextMenu />
       <AlbumContextMenu />
       <ManageNcmAlbumsDialog />
+      <RenameAlbumDialog />
       <Toast />
 
       {/* Top-most anti-aliased window edge stroke (never covered by RouteAmbient or LyricsOverlay) */}

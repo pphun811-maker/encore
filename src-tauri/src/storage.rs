@@ -185,8 +185,12 @@ pub struct AlbumColorCacheEntry {
     pub saturation: f32,
 }
 
+fn default_wall_schema_version() -> u8 {
+    1
+}
+
 fn default_wall_density() -> u8 {
-    2
+    8
 }
 
 fn default_wall_sort_by() -> String {
@@ -200,8 +204,16 @@ fn default_wall_sort_dir() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumWallState {
-    #[serde(default = "default_true")]
+    #[serde(default = "default_wall_schema_version")]
+    pub schema_version: u8,
+    #[serde(default)]
     pub show_ncm_subscribed: bool,
+    #[serde(default)]
+    pub show_local_albums: bool,
+    #[serde(default)]
+    pub picked_local_keys: Vec<String>,
+    #[serde(default)]
+    pub custom_titles: HashMap<String, String>,
     #[serde(default)]
     pub manual_albums: Vec<ManualWallAlbum>,
     #[serde(default)]
@@ -223,6 +235,8 @@ pub struct AlbumWallState {
     #[serde(default)]
     pub pinned_keys: Vec<String>,
     #[serde(default)]
+    pub custom_order: Vec<String>,
+    #[serde(default)]
     pub meta_cache: HashMap<String, AlbumMetaCacheEntry>,
     #[serde(default)]
     pub color_cache: HashMap<String, AlbumColorCacheEntry>,
@@ -241,7 +255,11 @@ pub struct AlbumWallState {
 impl Default for AlbumWallState {
     fn default() -> Self {
         Self {
-            show_ncm_subscribed: true,
+            schema_version: 3,
+            show_ncm_subscribed: false,
+            show_local_albums: false,
+            picked_local_keys: Vec::new(),
+            custom_titles: HashMap::new(),
             manual_albums: Vec::new(),
             ncm_synced_albums: Vec::new(),
             ncm_synced_user_id: None,
@@ -252,6 +270,7 @@ impl Default for AlbumWallState {
             ncm_synced_at: 0,
             hidden_keys: Vec::new(),
             pinned_keys: Vec::new(),
+            custom_order: Vec::new(),
             meta_cache: HashMap::new(),
             color_cache: HashMap::new(),
             density: default_wall_density(),

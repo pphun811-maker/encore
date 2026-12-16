@@ -5,6 +5,7 @@ import {
   FolderOpen,
   ListEnd,
   ListPlus,
+  Pencil,
   Pin,
   PinOff,
   Plus,
@@ -64,18 +65,19 @@ export function AlbumContextMenu() {
   const isNcmAlbumOnWall = useAlbumWallStore((s) => s.isNcmAlbumOnWall);
   const toggleNcmAlbumOnWall = useAlbumWallStore((s) => s.toggleNcmAlbumOnWall);
   const removeOrHideNcmAlbum = useAlbumWallStore((s) => s.removeOrHideNcmAlbum);
-  const setAlbumHidden = useAlbumWallStore((s) => s.setAlbumHidden);
+  const removeOrHideLocalAlbum = useAlbumWallStore((s) => s.removeOrHideLocalAlbum);
+  const setRenameTarget = useAlbumWallStore((s) => s.setRenameTarget);
   const togglePin = useAlbumWallStore((s) => s.togglePin);
 
   if (!menu) return null;
 
   const isLocal = menu.source === "local";
   const isPinned = wall.pinnedKeys.includes(menu.key);
-  const isManualOnly =
-    !isLocal &&
-    menu.ncmId !== undefined &&
-    wall.manualAlbums.some((a) => a.id === menu.ncmId) &&
-    !(wall.showNcmSubscribed && wall.ncmSyncedAlbums.some((a) => a.id === menu.ncmId));
+  const isManualOnly = isLocal
+    ? !wall.showLocalAlbums
+    : menu.ncmId !== undefined &&
+      wall.manualAlbums.some((a) => a.id === menu.ncmId) &&
+      !(wall.showNcmSubscribed && wall.ncmSyncedAlbums.some((a) => a.id === menu.ncmId));
   const onWallNow =
     !isLocal && menu.ncmId !== undefined ? isNcmAlbumOnWall(menu.ncmId) : false;
   const clickableArtists = isLocal
@@ -213,13 +215,37 @@ export function AlbumContextMenu() {
 
     rows.push(
       <button
+        key="rename"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          const artistText =
+            menu.artists.map((a) => a.name).filter(Boolean).join(" / ") ||
+            t("common.unknownArtist");
+          setRenameTarget({
+            key: menu.key,
+            originalName: menu.originalName ?? menu.name,
+            currentName: menu.name,
+            artistText,
+            picUrl: menu.picUrl,
+          });
+          closeMenu();
+        }}
+        className={itemClass}
+      >
+        <Pencil className="w-4 h-4 shrink-0" />
+        <span>{t("albumWall.renameDisplayTitle")}</span>
+      </button>,
+    );
+
+    rows.push(
+      <button
         key="remove-or-hide"
         type="button"
         role="menuitem"
         onClick={() => {
-          if (isLocal) {
-            setAlbumHidden(menu.key, true);
-            showToast(t("albumWall.hiddenToast", { name: menu.name }));
+          if (isLocal && menu.localKey) {
+            removeOrHideLocalAlbum(menu.localKey, menu.name);
           } else if (menu.ncmId !== undefined) {
             removeOrHideNcmAlbum(menu.ncmId, menu.name);
           }

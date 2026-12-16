@@ -294,6 +294,7 @@ export interface AlbumColorCacheEntry {
 }
 
 export type AlbumWallSortBy =
+  | "custom"
   | "added"
   | "title"
   | "artist"
@@ -306,7 +307,11 @@ export type AlbumWallSortDir = "asc" | "desc";
 export type AlbumWallSourceFilter = "all" | "ncm" | "local";
 
 export interface AlbumWallState {
+  schemaVersion?: number;
   showNcmSubscribed: boolean;
+  showLocalAlbums: boolean;
+  pickedLocalKeys: string[];
+  customTitles: Record<string, string>;
   manualAlbums: ManualWallAlbum[];
   ncmSyncedAlbums: NcmSubAlbum[];
   ncmSyncedUserId?: number | null;
@@ -317,6 +322,7 @@ export interface AlbumWallState {
   ncmSyncedAt: number;
   hiddenKeys: string[];
   pinnedKeys: string[];
+  customOrder: string[];
   metaCache: Record<string, AlbumMetaCacheEntry>;
   colorCache: Record<string, AlbumColorCacheEntry>;
   density: number;
@@ -333,6 +339,7 @@ export interface WallAlbumItem {
   ncmId?: number;
   localKey?: string;
   name: string;
+  originalName: string;
   artists: ArtistBrief[];
   artistText: string;
   picUrl: string;
@@ -357,6 +364,7 @@ export interface AlbumContextMenuState {
   ncmId?: number;
   localKey?: string;
   name: string;
+  originalName?: string;
   artists: ArtistBrief[];
   picUrl: string;
   size: number;

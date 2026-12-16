@@ -71,7 +71,9 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
   const wall = useAlbumWallStore((s) => s.wall);
   const bootstrapWall = useAlbumWallStore((s) => s.bootstrap);
   const isNcmAlbumOnWall = useAlbumWallStore((s) => s.isNcmAlbumOnWall);
+  const isLocalAlbumOnWall = useAlbumWallStore((s) => s.isLocalAlbumOnWall);
   const toggleNcmAlbumOnWall = useAlbumWallStore((s) => s.toggleNcmAlbumOnWall);
+  const toggleLocalAlbumOnWall = useAlbumWallStore((s) => s.toggleLocalAlbumOnWall);
   const recordAlbumMeta = useAlbumWallStore((s) => s.recordAlbumMeta);
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
@@ -150,6 +152,13 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
 
   const detail = isLocalMode ? (localResolved?.detail ?? null) : ncmDetail;
   const localSummary = localResolved?.summary ?? null;
+  const wallKey = isLocalMode
+    ? (localAlbumKey ?? "")
+    : detail && detail.id > 0
+      ? `ncm:${detail.id}`
+      : "";
+  const displayAlbumName =
+    (wallKey && wall.customTitles?.[wallKey]?.trim()) || detail?.name || "";
 
   useEffect(() => {
     if (!detail?.picUrl) return;
@@ -173,7 +182,7 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
       return;
     }
     setPageHeader({
-      title: detail.name,
+      title: displayAlbumName || detail.name,
       coverUrl: detail.picUrl,
       onPlay:
         detail.tracks.length > 0
@@ -181,7 +190,7 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
           : undefined,
     });
     return () => setPageHeader(null);
-  }, [detail, playTrackList, setPageHeader]);
+  }, [detail, displayAlbumName, playTrackList, setPageHeader]);
 
   useRouteAmbient(detail?.picUrl, palette?.fromImage ? palette.deep : null);
 
@@ -197,10 +206,9 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
     );
   }
 
-  const onAlbumWall =
-    !isLocalMode && detail.id > 0 && wall
-      ? isNcmAlbumOnWall(detail.id)
-      : false;
+  const onAlbumWall = isLocalMode
+    ? Boolean(localAlbumKey && wall && isLocalAlbumOnWall(localAlbumKey))
+    : Boolean(detail.id > 0 && wall && isNcmAlbumOnWall(detail.id));
 
   const cover = resizeCover(detail.picUrl, 500);
   const ambientThumb = resizeCover(detail.picUrl, 64);
@@ -239,7 +247,7 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
 
           <div className="min-w-0 flex-1 space-y-2.5 pb-1">
             <h1 className="text-[32px] font-bold tracking-[-0.03em] leading-tight line-clamp-2 select-text cursor-text">
-              {detail.name}
+              {displayAlbumName}
             </h1>
 
             <div
@@ -302,20 +310,24 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
                 <Shuffle className="w-4 h-4" />
                 <span>{t("common.shuffle")}</span>
               </button>
-              {!isLocalMode && detail.id > 0 && (
+              {((!isLocalMode && detail.id > 0) || (isLocalMode && localAlbumKey)) && (
                 <button
                   type="button"
-                  onClick={() =>
-                    toggleNcmAlbumOnWall({
-                      id: detail.id,
-                      name: detail.name,
-                      picUrl: detail.picUrl,
-                      artists: detail.artists,
-                      size: detail.tracks.length,
-                      publishTime:
-                        detail.publishTime > 0 ? detail.publishTime : null,
-                    })
-                  }
+                  onClick={() => {
+                    if (isLocalMode && localAlbumKey) {
+                      toggleLocalAlbumOnWall(localAlbumKey, displayAlbumName);
+                    } else if (detail.id > 0) {
+                      toggleNcmAlbumOnWall({
+                        id: detail.id,
+                        name: detail.name,
+                        picUrl: detail.picUrl,
+                        artists: detail.artists,
+                        size: detail.tracks.length,
+                        publishTime:
+                          detail.publishTime > 0 ? detail.publishTime : null,
+                      });
+                    }
+                  }}
                   className="am-pressable inline-flex items-center gap-2 px-5 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={
                     onAlbumWall

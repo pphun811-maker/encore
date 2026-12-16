@@ -10,88 +10,267 @@ import type {
   WallAlbumItem,
 } from "../types/music";
 
+export type AlbumWallControlMode = "mini" | "compact" | "normal";
+
 export interface AlbumWallDensityPreset {
   level: number;
   /** Minimum card width (px) used to compute dynamic column count */
   minWidth: number;
-  /** Column gap (px) */
+  /** Column gap (px) when showing metadata below covers */
   colGap: number;
   /** Row gap (px) when showing metadata below covers */
   rowGap: number;
-  /** Row gap (px) when in cover-only mode */
+  /** Uniform gap (px) when metadata is hidden (cover-only or zoomed-out auto-hide) */
   coverOnlyGap: number;
   /** Corner radius (px) scaled proportionally to cover size */
   radius: number;
   /** Cover thumbnail request size for NetEase CDN `?param=` */
-  thumbSize: 300 | 400;
-  /** Whether to use slightly compact hover buttons on dense levels */
-  compactControls: boolean;
+  thumbSize: 160 | 200 | 240 | 300 | 400;
+  /** Automatically hide title & artist text below readable threshold */
+  autoHideMeta: boolean;
+  /** Sub-linearly scaled album title font size (px) */
+  titleSize: number;
+  /** Album title line-height (px) */
+  titleLineHeight: number;
+  /** Sub-linearly scaled artist font size (px) */
+  artistSize: number;
+  /** Artist line-height (px) */
+  artistLineHeight: number;
+  /** Gap between cover bottom and title (px) */
+  metaTopGap: number;
+  /** Gap between title and artist (px) */
+  artistTopGap: number;
+  /** Exact metadata block height (px) used for virtualized row geometry */
+  metaHeight: number;
+  /** Hover overlay button sizing/layout */
+  controlMode: AlbumWallControlMode;
 }
 
 /**
- * 6 density levels (0 = ultra-dense mosaic, 5 = large showcase).
- * Default level is 2 (~178px cards, 5–6 cols on standard desktop, 7–9 on wide monitors).
+ * 12 fine-grained density levels (0 = 38px ultra-dense mosaic, 11 = 290px large showcase).
+ * Levels 0–4 automatically hide album title & artist for a clean mosaic cover wall.
+ * Levels 5–11 scale typography sub-linearly so titles stay crisp and legible.
+ * Default level is 8 (~176px cards).
  */
+export const CURRENT_WALL_SCHEMA_VERSION = 3;
+export const DEFAULT_DENSITY_LEVEL = 8;
+
 export const ALBUM_WALL_DENSITIES: readonly AlbumWallDensityPreset[] = [
   {
     level: 0,
-    minWidth: 112,
-    colGap: 12,
-    rowGap: 18,
-    coverOnlyGap: 10,
-    radius: 10,
-    thumbSize: 300,
-    compactControls: true,
+    minWidth: 38,
+    colGap: 4,
+    rowGap: 4,
+    coverOnlyGap: 4,
+    radius: 4,
+    thumbSize: 160,
+    autoHideMeta: true,
+    titleSize: 11,
+    titleLineHeight: 15,
+    artistSize: 10,
+    artistLineHeight: 14,
+    metaTopGap: 0,
+    artistTopGap: 0,
+    metaHeight: 0,
+    controlMode: "mini",
   },
   {
     level: 1,
-    minWidth: 142,
-    colGap: 16,
-    rowGap: 22,
-    coverOnlyGap: 12,
-    radius: 12,
-    thumbSize: 300,
-    compactControls: true,
+    minWidth: 48,
+    colGap: 5,
+    rowGap: 5,
+    coverOnlyGap: 5,
+    radius: 5,
+    thumbSize: 160,
+    autoHideMeta: true,
+    titleSize: 11,
+    titleLineHeight: 15,
+    artistSize: 10,
+    artistLineHeight: 14,
+    metaTopGap: 0,
+    artistTopGap: 0,
+    metaHeight: 0,
+    controlMode: "mini",
   },
   {
     level: 2,
+    minWidth: 60,
+    colGap: 6,
+    rowGap: 6,
+    coverOnlyGap: 6,
+    radius: 6,
+    thumbSize: 160,
+    autoHideMeta: true,
+    titleSize: 11,
+    titleLineHeight: 15,
+    artistSize: 10,
+    artistLineHeight: 14,
+    metaTopGap: 0,
+    artistTopGap: 0,
+    metaHeight: 0,
+    controlMode: "mini",
+  },
+  {
+    level: 3,
+    minWidth: 74,
+    colGap: 8,
+    rowGap: 8,
+    coverOnlyGap: 7,
+    radius: 7,
+    thumbSize: 200,
+    autoHideMeta: true,
+    titleSize: 11,
+    titleLineHeight: 15,
+    artistSize: 10,
+    artistLineHeight: 14,
+    metaTopGap: 0,
+    artistTopGap: 0,
+    metaHeight: 0,
+    controlMode: "mini",
+  },
+  {
+    level: 4,
+    minWidth: 90,
+    colGap: 10,
+    rowGap: 10,
+    coverOnlyGap: 8,
+    radius: 8,
+    thumbSize: 240,
+    autoHideMeta: true,
+    titleSize: 11,
+    titleLineHeight: 15,
+    artistSize: 10,
+    artistLineHeight: 14,
+    metaTopGap: 0,
+    artistTopGap: 0,
+    metaHeight: 0,
+    controlMode: "compact",
+  },
+  {
+    level: 5,
+    minWidth: 108,
+    colGap: 12,
+    rowGap: 16,
+    coverOnlyGap: 10,
+    radius: 10,
+    thumbSize: 300,
+    autoHideMeta: false,
+    titleSize: 11.5,
+    titleLineHeight: 16,
+    artistSize: 10.5,
+    artistLineHeight: 14,
+    metaTopGap: 5,
+    artistTopGap: 1,
+    metaHeight: 36,
+    controlMode: "compact",
+  },
+  {
+    level: 6,
+    minWidth: 128,
+    colGap: 14,
+    rowGap: 19,
+    coverOnlyGap: 11,
+    radius: 11,
+    thumbSize: 300,
+    autoHideMeta: false,
+    titleSize: 12,
+    titleLineHeight: 17,
+    artistSize: 11,
+    artistLineHeight: 15,
+    metaTopGap: 6,
+    artistTopGap: 1,
+    metaHeight: 39,
+    controlMode: "compact",
+  },
+  {
+    level: 7,
+    minWidth: 150,
+    colGap: 17,
+    rowGap: 22,
+    coverOnlyGap: 13,
+    radius: 12,
+    thumbSize: 300,
+    autoHideMeta: false,
+    titleSize: 12.5,
+    titleLineHeight: 18,
+    artistSize: 11.5,
+    artistLineHeight: 16,
+    metaTopGap: 7,
+    artistTopGap: 2,
+    metaHeight: 43,
+    controlMode: "normal",
+  },
+  {
+    level: 8,
     minWidth: 176,
     colGap: 20,
     rowGap: 26,
     coverOnlyGap: 14,
     radius: 14,
     thumbSize: 400,
-    compactControls: false,
+    autoHideMeta: false,
+    titleSize: 13,
+    titleLineHeight: 20,
+    artistSize: 12,
+    artistLineHeight: 18,
+    metaTopGap: 8,
+    artistTopGap: 2,
+    metaHeight: 48,
+    controlMode: "normal",
   },
   {
-    level: 3,
-    minWidth: 210,
+    level: 9,
+    minWidth: 208,
     colGap: 22,
     rowGap: 28,
     coverOnlyGap: 16,
     radius: 15,
     thumbSize: 400,
-    compactControls: false,
+    autoHideMeta: false,
+    titleSize: 13.5,
+    titleLineHeight: 20,
+    artistSize: 12.5,
+    artistLineHeight: 18,
+    metaTopGap: 8,
+    artistTopGap: 2,
+    metaHeight: 48,
+    controlMode: "normal",
   },
   {
-    level: 4,
-    minWidth: 248,
+    level: 10,
+    minWidth: 246,
     colGap: 24,
     rowGap: 30,
     coverOnlyGap: 18,
     radius: 16,
     thumbSize: 400,
-    compactControls: false,
+    autoHideMeta: false,
+    titleSize: 14,
+    titleLineHeight: 21,
+    artistSize: 13,
+    artistLineHeight: 19,
+    metaTopGap: 9,
+    artistTopGap: 2,
+    metaHeight: 51,
+    controlMode: "normal",
   },
   {
-    level: 5,
-    minWidth: 292,
+    level: 11,
+    minWidth: 290,
     colGap: 26,
     rowGap: 32,
     coverOnlyGap: 20,
     radius: 18,
     thumbSize: 400,
-    compactControls: false,
+    autoHideMeta: false,
+    titleSize: 14.5,
+    titleLineHeight: 22,
+    artistSize: 13,
+    artistLineHeight: 19,
+    metaTopGap: 9,
+    artistTopGap: 2,
+    metaHeight: 52,
+    controlMode: "normal",
   },
 ];
 
@@ -179,24 +358,36 @@ export function buildWallAlbums(
   options: BuildWallOptions,
 ): BuildWallResult {
   const hiddenSet = new Set(wall.hiddenKeys);
+  const pickedLocalSet = new Set(wall.pickedLocalKeys);
+  const customTitles = wall.customTitles ?? {};
   const pinnedOrder = new Map<string, number>();
   wall.pinnedKeys.forEach((key, idx) => {
     if (!pinnedOrder.has(key)) pinnedOrder.set(key, idx);
   });
+  const customOrderMap = new Map<string, number>();
+  (wall.customOrder ?? []).forEach((key, idx) => {
+    if (!customOrderMap.has(key)) customOrderMap.set(key, idx);
+  });
 
-  // 1. Local lossless albums
+  // 1. Local lossless albums (opt-in by default unless showLocalAlbums is enabled)
   const localItems: WallAlbumItem[] = [];
   const localDedupKeys = new Set<string>();
   for (const al of localSnapshot?.albums ?? []) {
     if (hiddenSet.has(al.key)) continue;
+    if (!wall.showLocalAlbums && !pickedLocalSet.has(al.key)) continue;
     const artistText = al.albumArtist || formatArtistNames(al.artists);
-    const dedup = normalizeAlbumDedupKey(al.name, artistText);
-    if (dedup) localDedupKeys.add(dedup);
+    const customName = customTitles[al.key]?.trim();
+    const displayName = customName || al.name;
+    const origDedup = normalizeAlbumDedupKey(al.name, artistText);
+    if (origDedup) localDedupKeys.add(origDedup);
+    const dispDedup = normalizeAlbumDedupKey(displayName, artistText);
+    if (dispDedup) localDedupKeys.add(dispDedup);
     localItems.push({
       key: al.key,
       source: "local",
       localKey: al.key,
-      name: al.name,
+      name: displayName,
+      originalName: al.name,
       artists: al.artists.length > 0 ? al.artists : [{ id: 0, name: artistText }],
       artistText,
       picUrl: al.picUrl,
@@ -206,7 +397,7 @@ export function buildWallAlbums(
       publishTime: al.year ? Date.UTC(al.year, 0, 1) : null,
       aliases: [],
       pinned: pinnedOrder.has(al.key),
-      isManual: false,
+      isManual: pickedLocalSet.has(al.key),
       isNcmSubscribed: false,
       isPurchased: false,
       folderPath: al.folderPath ?? null,
@@ -230,11 +421,13 @@ export function buildWallAlbums(
       const trackCount =
         sub.size > 0 ? sub.size : (cachedMeta?.size ?? 0);
       const artistText = formatArtistNames(sub.artists);
+      const customName = customTitles[key]?.trim();
       ncmMap.set(sub.id, {
         key,
         source: "ncm",
         ncmId: sub.id,
-        name: sub.name,
+        name: customName || sub.name,
+        originalName: sub.name,
         artists: sub.artists,
         artistText,
         picUrl: sub.picUrl,
@@ -273,11 +466,13 @@ export function buildWallAlbums(
       }
     } else {
       const artistText = formatArtistNames(manual.artists);
+      const customName = customTitles[key]?.trim();
       ncmMap.set(manual.id, {
         key,
         source: "ncm",
         ncmId: manual.id,
-        name: manual.name,
+        name: customName || manual.name,
+        originalName: manual.name,
         artists: manual.artists,
         artistText,
         picUrl: manual.picUrl,
@@ -300,8 +495,12 @@ export function buildWallAlbums(
   const allItems: WallAlbumItem[] = [
     ...localItems,
     ...ncmItems.filter((item) => {
-      const dedup = normalizeAlbumDedupKey(item.name, item.artistText);
-      return !dedup || !localDedupKeys.has(dedup);
+      const origDedup = normalizeAlbumDedupKey(item.originalName, item.artistText);
+      const dispDedup = normalizeAlbumDedupKey(item.name, item.artistText);
+      return (
+        (!origDedup || !localDedupKeys.has(origDedup)) &&
+        (!dispDedup || !localDedupKeys.has(dispDedup))
+      );
     }),
   ];
 
@@ -328,6 +527,7 @@ export function buildWallAlbums(
   if (q) {
     list = list.filter((item) => {
       if (item.name.toLowerCase().includes(q)) return true;
+      if (item.originalName.toLowerCase().includes(q)) return true;
       if (item.artistText.toLowerCase().includes(q)) return true;
       if (item.aliases.some((a) => a.toLowerCase().includes(q))) return true;
       return false;
@@ -344,6 +544,18 @@ export function buildWallAlbums(
     if (bPin !== undefined) return 1;
 
     switch (options.sortBy) {
+      case "custom": {
+        const aOrd = customOrderMap.get(a.key);
+        const bOrd = customOrderMap.get(b.key);
+        if (aOrd !== undefined && bOrd !== undefined) {
+          return (aOrd - bOrd) * dir;
+        }
+        // Keep newly added albums (not yet placed in customOrder) at the front
+        if (aOrd === undefined && bOrd !== undefined) return -1;
+        if (aOrd !== undefined && bOrd === undefined) return 1;
+        const addedCmp = b.addedAt - a.addedAt;
+        return addedCmp !== 0 ? addedCmp : a.name.localeCompare(b.name, "zh-CN");
+      }
       case "added": {
         const cmp = (a.addedAt - b.addedAt) * dir;
         return cmp !== 0 ? cmp : a.name.localeCompare(b.name, "zh-CN");
