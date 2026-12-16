@@ -1,7 +1,7 @@
 pub mod crypto;
 pub mod models;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,6 +26,7 @@ const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 const MAC_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const ARTIST_ALBUMS_PAGE_SIZE: u64 = 100;
 const SONG_DETAILS_CHUNK_SIZE: usize = 400;
 const SONG_DETAILS_CONCURRENCY: usize = 3;
 
@@ -1003,7 +1004,11 @@ impl NcmClient {
             self.post_weapi(&artist_path, json!({})),
             self.post_weapi(
                 &albums_path,
-                json!({ "limit": 60, "offset": 0, "total": true })
+                json!({
+                    "limit": ARTIST_ALBUMS_PAGE_SIZE,
+                    "offset": 0,
+                    "total": true
+                })
             )
         );
 
@@ -1020,14 +1025,36 @@ impl NcmClient {
             .map(|arr| arr.iter().filter_map(|t| parse_track(t, None)).collect())
             .unwrap_or_default();
 
-        let albums = match albums_res {
-            Ok(al_json) if al_json.get("code").and_then(|v| v.as_i64()) == Some(200) => al_json
-                .get("hotAlbums")
-                .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().filter_map(parse_album_summary).collect())
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
+        let mut albums = Vec::new();
+        let mut seen_album_ids = HashSet::new();
+        let mut albums_res = albums_res;
+        let mut offset = 0u64;
+        loop {
+            let page_json = albums_res?;
+            check_code(&page_json)?;
+            let page = parse_artist_albums_page(&page_json)
+                .ok_or_else(|| NcmError::Other("网易云歌手专辑响应格式异常".to_string()))?;
+            let raw_count = page.raw_count;
+            let has_more = page.has_more;
+            append_unique_albums(&mut albums, &mut seen_album_ids, page.albums);
+            let Some(next_offset) =
+                next_artist_albums_offset(offset, raw_count, has_more)
+            else {
+                break;
+            };
+
+            offset = next_offset;
+            albums_res = self
+                .post_weapi(
+                    &albums_path,
+                    json!({
+                        "limit": ARTIST_ALBUMS_PAGE_SIZE,
+                        "offset": offset,
+                        "total": true
+                    }),
+                )
+                .await;
+        }
 
         let aliases: Vec<String> = artist
             .get("alias")
@@ -1359,6 +1386,87 @@ fn build_weblog_logs(
 }
 
 #[cfg(test)]
+mod artist_album_tests {
+    use super::*;
+
+    #[test]
+    fn album_page_uses_raw_count_for_pagination_and_skips_invalid_items() {
+        let page = parse_artist_albums_page(&json!({
+            "code": 200,
+            "more": true,
+            "hotAlbums": [
+                { "id": 1, "name": "First" },
+                { "name": "Missing id" },
+                { "id": 2, "name": "Second" }
+            ]
+        }))
+        .expect("valid album page");
+
+        assert_eq!(page.raw_count, 3);
+        assert!(page.has_more);
+        assert_eq!(
+            page.albums.iter().map(|album| album.id).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(
+            next_artist_albums_offset(0, page.raw_count, page.has_more),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn album_pages_dedupe_by_id_and_preserve_api_order() {
+        let first = parse_artist_albums_page(&json!({
+            "code": 200,
+            "more": true,
+            "hotAlbums": [
+                { "id": 10, "name": "Ten" },
+                { "id": 20, "name": "Twenty" }
+            ]
+        }))
+        .expect("first page");
+        let second = parse_artist_albums_page(&json!({
+            "code": 200,
+            "more": false,
+            "hotAlbums": [
+                { "id": 20, "name": "Twenty again" },
+                { "id": 30, "name": "Thirty" }
+            ]
+        }))
+        .expect("second page");
+
+        let mut albums = Vec::new();
+        let mut seen_ids = HashSet::new();
+        append_unique_albums(&mut albums, &mut seen_ids, first.albums);
+        assert_eq!(albums.len(), 2);
+        append_unique_albums(&mut albums, &mut seen_ids, second.albums);
+        assert_eq!(albums.len(), 3);
+        assert_eq!(
+            albums
+                .iter()
+                .map(|album| (album.id, album.name.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(10, "Ten"), (20, "Twenty"), (30, "Thirty")]
+        );
+    }
+
+    #[test]
+    fn album_page_rejects_missing_list_and_defaults_missing_more_to_false() {
+        assert!(parse_artist_albums_page(&json!({ "code": 200 })).is_none());
+        assert_eq!(next_artist_albums_offset(100, 0, true), None);
+        assert_eq!(next_artist_albums_offset(u64::MAX, 1, true), None);
+
+        let page = parse_artist_albums_page(&json!({
+            "code": 200,
+            "hotAlbums": []
+        }))
+        .expect("empty final page");
+        assert_eq!(page.raw_count, 0);
+        assert!(!page.has_more);
+    }
+}
+
+#[cfg(test)]
 mod report_tests {
     use super::*;
 
@@ -1643,6 +1751,43 @@ fn parse_album_summary(item: &Value) -> Option<AlbumSummary> {
             .unwrap_or("")
             .to_string(),
     })
+}
+
+struct ArtistAlbumsPage {
+    albums: Vec<AlbumSummary>,
+    raw_count: usize,
+    has_more: bool,
+}
+
+fn parse_artist_albums_page(data: &Value) -> Option<ArtistAlbumsPage> {
+    if response_code(data) != 200 {
+        return None;
+    }
+    let items = data.get("hotAlbums").and_then(Value::as_array)?;
+    Some(ArtistAlbumsPage {
+        albums: items.iter().filter_map(parse_album_summary).collect(),
+        raw_count: items.len(),
+        has_more: data.get("more").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
+fn next_artist_albums_offset(offset: u64, raw_count: usize, has_more: bool) -> Option<u64> {
+    if !has_more || raw_count == 0 {
+        return None;
+    }
+    offset.checked_add(raw_count as u64)
+}
+
+fn append_unique_albums(
+    albums: &mut Vec<AlbumSummary>,
+    seen_album_ids: &mut HashSet<u64>,
+    page_albums: Vec<AlbumSummary>,
+) {
+    for album in page_albums {
+        if seen_album_ids.insert(album.id) {
+            albums.push(album);
+        }
+    }
 }
 
 fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {
