@@ -22,3 +22,8 @@ Thumbs.db
 .zcode/
 .WorkBuddy/
 .workbuddy/
+
+# Internal collaboration documents (stored in the private encore-docs repository)
+AGENTS.md
+HANDOFF*.md
+/docs/
