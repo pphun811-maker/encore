@@ -23,3 +23,8 @@ Thumbs.db
 .WorkBuddy/
 .workbuddy/
 karaoke_cache/
+
+# Internal collaboration documents (stored in the private encore-docs repository)
+AGENTS.md
+HANDOFF*.md
+/docs/
