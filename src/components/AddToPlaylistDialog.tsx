@@ -24,7 +24,9 @@ import { LiquidGlass } from "./LiquidGlass";
 export function AddToPlaylistDialog() {
   const { t } = useI18n();
   const track = useUiStore((s) => s.addToPlaylistTrack);
+  const batch = useUiStore((s) => s.addToPlaylistBatch);
   const setTrack = useUiStore((s) => s.setAddToPlaylistTrack);
+  const setBatch = useUiStore((s) => s.setAddToPlaylistBatch);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
@@ -39,11 +41,14 @@ export function AddToPlaylistDialog() {
 
   // 每个歌单独立记录「添加并等待服务端确认」的中间态，允许连续点选多个歌单。
   const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
+  const [batchDoneIds, setBatchDoneIds] = useState<Set<number>>(() => new Set());
   const listRef = useRef<HTMLDivElement | null>(null);
-  const { dialogProps, requestClose } = useDialogTransition(
-    Boolean(track),
-    () => setTrack(null),
-  );
+  const isOpen = Boolean(track || batch);
+  const { dialogProps, requestClose } = useDialogTransition(isOpen, () => {
+    setTrack(null);
+    setBatch(null);
+    setBatchDoneIds(new Set());
+  });
 
   // 与导航栏同一套顺序：「我喜欢的音乐」置顶，其余自建歌单遵循歌单排序设置。
   const ownedPlaylists = user
@@ -56,6 +61,7 @@ export function AddToPlaylistDialog() {
     : [];
   const ownedPlaylistKey = ownedPlaylists.map((p) => p.id).join(",");
   const trackId = track?.id ?? null;
+  const batchKey = batch ? `${batch.title}:${batch.tracks.length}` : "";
   const userId = user?.userId ?? null;
 
   // 歌单成员状态来自后台预热的缓存（见 lib/playlistMembership.ts）：通常直接命中
@@ -67,17 +73,18 @@ export function AddToPlaylistDialog() {
   );
 
   useEffect(() => {
-    if (!trackId || userId === null || !isTauriRuntime()) return;
+    setBatchDoneIds(new Set());
+    if ((!trackId && !batchKey) || userId === null || !isTauriRuntime()) return;
     if (listRef.current) listRef.current.scrollTop = 0;
     for (const pl of ownedPlaylists) {
       if (pl.specialType === 5 || pl.trackCount === 0) continue;
       void refreshPlaylistMembership(pl.id);
     }
-  }, [trackId, userId, ownedPlaylistKey]);
+  }, [trackId, batchKey, userId, ownedPlaylistKey]);
 
   const listEdges = useScrollEdges(
     listRef,
-    `${trackId ?? 0}-${userId ?? 0}-${ownedPlaylistKey}`,
+    `${trackId ?? 0}-${batchKey}-${userId ?? 0}-${ownedPlaylistKey}`,
   );
 
   const markPending = (playlistId: number, pending: boolean) => {
@@ -103,8 +110,44 @@ export function AddToPlaylistDialog() {
   };
 
   const handleSelect = async (playlistId: number) => {
-    if (!track) return;
     const pl = ownedPlaylists.find((p) => p.id === playlistId);
+    if (batch) {
+      if (batchDoneIds.has(playlistId) || pendingIds.has(playlistId)) return;
+      const songIds = batch.tracks.map((item) => item.id);
+      if (songIds.length === 0) return;
+      markPending(playlistId, true);
+      try {
+        if (pl?.specialType === 5) {
+          for (const id of songIds) {
+            await markLiked(id);
+          }
+        } else {
+          await api.ncmPlaylistAddTracks(playlistId, songIds);
+          for (const id of songIds) {
+            noteTrackAddedToPlaylist(playlistId, id);
+          }
+          void revalidatePlaylistMembership(playlistId);
+        }
+        patchPlaylist(playlistId, {
+          updateTime: Date.now(),
+          ...(pl ? { trackCount: pl.trackCount + songIds.length } : {}),
+        });
+        setBatchDoneIds((prev) => new Set(prev).add(playlistId));
+        showToast(
+          t("albumWall.addBatchSuccess", {
+            name: batch.title,
+            playlist: pl?.name ?? "",
+          }),
+        );
+      } catch (err) {
+        showToast(t("addPl.failedToast", { error: String(err) }));
+      } finally {
+        markPending(playlistId, false);
+      }
+      return;
+    }
+
+    if (!track) return;
     const alreadyAdded =
       pl?.specialType === 5
         ? likedIds.has(track.id)
@@ -155,12 +198,12 @@ export function AddToPlaylistDialog() {
               <h1 id="add-pl-title" className="text-[17px] font-bold">
                 {t("addPl.title")}
               </h1>
-              {track && (
+              {(track || batch) && (
                 <p
                   className="text-[12.5px] truncate mt-0.5"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  {track.name}
+                  {track ? track.name : batch?.title}
                 </p>
               )}
             </div>
@@ -200,11 +243,13 @@ export function AddToPlaylistDialog() {
               >
               {ownedPlaylists.map((pl) => {
                 const pending = pendingIds.has(pl.id);
-                const alreadyAdded = track
-                  ? pl.specialType === 5
-                    ? likedIds.has(track.id)
-                    : Boolean(getPlaylistMembership(pl.id)?.has(track.id))
-                  : false;
+                const alreadyAdded = batch
+                  ? batchDoneIds.has(pl.id)
+                  : track
+                    ? pl.specialType === 5
+                      ? likedIds.has(track.id)
+                      : Boolean(getPlaylistMembership(pl.id)?.has(track.id))
+                    : false;
                 return (
                   <button
                     key={pl.id}

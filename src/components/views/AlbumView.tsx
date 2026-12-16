@@ -1,16 +1,19 @@
-import { useEffect, useState } from "react";
-import { Shuffle } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, FolderOpen, Plus, Shuffle } from "lucide-react";
 import { useI18n } from "../../i18n";
 import {
   extractCoverPalette,
   type CoverPalette,
 } from "../../lib/coverPalette";
 import { formatHoursMinutes, resizeCover } from "../../lib/format";
+import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { api, isTauriRuntime } from "../../lib/tauri";
+import { useAlbumWallStore } from "../../store/useAlbumWallStore";
+import { useLocalStore } from "../../store/useLocalStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
-import type { AlbumDetail } from "../../types/music";
+import type { AlbumDetail, Track } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
 import { ArtistLinks } from "../ArtistLinks";
 import { ClampedText } from "../ClampedText";
@@ -18,7 +21,8 @@ import { DescriptionDialog } from "../DescriptionDialog";
 import { TrackList } from "../TrackList";
 
 interface AlbumViewProps {
-  albumId: number;
+  albumId?: number;
+  localAlbumKey?: string;
 }
 
 function formatTotalRuntime(tracks: AlbumDetail["tracks"]): string {
@@ -50,21 +54,70 @@ function DetailSkeleton() {
   );
 }
 
-export function AlbumView({ albumId }: AlbumViewProps) {
+export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
   const { t } = useI18n();
-  const [detail, setDetail] = useState<AlbumDetail | null>(null);
+  const isLocalMode = Boolean(localAlbumKey);
+  const [ncmDetail, setNcmDetail] = useState<AlbumDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [descOpen, setDescOpen] = useState(false);
 
+  const localSnapshot = useLocalStore((s) => s.snapshot);
+  const localLoaded = useLocalStore((s) => s.loaded);
+  const bootstrapLocal = useLocalStore((s) => s.bootstrap);
+
+  // Subscribe to wall store so the "Add to Wall / On Album Wall" button updates reactively
+  const wall = useAlbumWallStore((s) => s.wall);
+  const bootstrapWall = useAlbumWallStore((s) => s.bootstrap);
+  const isNcmAlbumOnWall = useAlbumWallStore((s) => s.isNcmAlbumOnWall);
+  const toggleNcmAlbumOnWall = useAlbumWallStore((s) => s.toggleNcmAlbumOnWall);
+  const recordAlbumMeta = useAlbumWallStore((s) => s.recordAlbumMeta);
+
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
+  const showToast = useUiStore((s) => s.showToast);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    void bootstrapWall();
+  }, [bootstrapWall]);
+
+  useEffect(() => {
+    if (!isLocalMode) return;
+    void bootstrapLocal();
+  }, [isLocalMode, bootstrapLocal]);
+
+  const localResolved = useMemo(() => {
+    if (!isLocalMode || !localAlbumKey || !localSnapshot) return null;
+    const summary = localSnapshot.albums?.find((a) => a.key === localAlbumKey);
+    if (!summary) return null;
+    const byId = new Map(localSnapshot.tracks.map((tr) => [tr.id, tr]));
+    const tracks = summary.trackIds
+      .map((id) => byId.get(id))
+      .filter((tr): tr is Track => Boolean(tr));
+    const detail: AlbumDetail = {
+      id: 0,
+      name: summary.name,
+      picUrl: summary.picUrl,
+      artists: summary.artists,
+      publishTime: summary.year ? Date.UTC(summary.year, 0, 1) : 0,
+      company: summary.fileFormat || t("album.localBadge"),
+      description: "",
+      tracks,
+    };
+    return { detail, summary };
+  }, [isLocalMode, localAlbumKey, localSnapshot, t]);
+
+  useEffect(() => {
+    if (isLocalMode) {
+      setLoading(!localLoaded);
+      setError("");
+      setPalette(null);
+      return;
+    }
+    if (!albumId || !isTauriRuntime()) {
       setLoading(false);
       return;
     }
@@ -76,8 +129,12 @@ export function AlbumView({ albumId }: AlbumViewProps) {
       .ncmAlbumDetail(albumId)
       .then((res) => {
         if (!cancelled) {
-          setDetail(res);
+          setNcmDetail(res);
           setLoading(false);
+          recordAlbumMeta(res.id, {
+            publishTime: res.publishTime > 0 ? res.publishTime : -1,
+            size: res.tracks.length > 0 ? res.tracks.length : null,
+          });
         }
       })
       .catch((err) => {
@@ -89,7 +146,10 @@ export function AlbumView({ albumId }: AlbumViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [albumId]);
+  }, [albumId, isLocalMode, localLoaded, recordAlbumMeta]);
+
+  const detail = isLocalMode ? (localResolved?.detail ?? null) : ncmDetail;
+  const localSummary = localResolved?.summary ?? null;
 
   useEffect(() => {
     if (!detail?.picUrl) return;
@@ -105,7 +165,7 @@ export function AlbumView({ albumId }: AlbumViewProps) {
   // Never leave the reader open across an album change.
   useEffect(() => {
     setDescOpen(false);
-  }, [detail?.id]);
+  }, [detail?.id, localAlbumKey]);
 
   useEffect(() => {
     if (!detail) {
@@ -132,19 +192,27 @@ export function AlbumView({ albumId }: AlbumViewProps) {
   if (error || !detail) {
     return (
       <div className="py-20 text-center text-[14px] text-[var(--text-secondary)]">
-        {error || t("album.loadFailed")}
+        {error || (isLocalMode ? t("album.localNotFound") : t("album.loadFailed"))}
       </div>
     );
   }
 
+  const onAlbumWall =
+    !isLocalMode && detail.id > 0 && wall
+      ? isNcmAlbumOnWall(detail.id)
+      : false;
+
   const cover = resizeCover(detail.picUrl, 500);
   const ambientThumb = resizeCover(detail.picUrl, 64);
   const publishDate =
-    detail.publishTime > 0
+    !isLocalMode && detail.publishTime > 0
       ? new Date(detail.publishTime).toISOString().slice(0, 10)
       : "";
-  const publishYear =
-    detail.publishTime > 0 ? new Date(detail.publishTime).getFullYear() : null;
+  const publishYear = isLocalMode
+    ? (localSummary?.year ?? null)
+    : detail.publishTime > 0
+      ? new Date(detail.publishTime).getFullYear()
+      : null;
 
   return (
     <div className="pb-6">
@@ -185,9 +253,11 @@ export function AlbumView({ albumId }: AlbumViewProps) {
               className="flex flex-wrap items-center gap-4 text-[13px] tabular-nums"
               style={{ color: "var(--text-secondary)" }}
             >
-              {publishDate && (
+              {publishDate ? (
                 <span>{t("album.releasedOn", { date: publishDate })}</span>
-              )}
+              ) : publishYear ? (
+                <span>{publishYear}</span>
+              ) : null}
               <span>{t("common.songsCount", { count: detail.tracks.length })}</span>
               {detail.company && <span>{detail.company}</span>}
             </div>
@@ -202,7 +272,7 @@ export function AlbumView({ albumId }: AlbumViewProps) {
               />
             )}
 
-            <div className="flex items-center gap-3 pt-2.5">
+            <div className="flex flex-wrap items-center gap-3 pt-2.5">
               <button
                 type="button"
                 disabled={detail.tracks.length === 0}
@@ -224,6 +294,7 @@ export function AlbumView({ albumId }: AlbumViewProps) {
                 onClick={() => playShuffled(detail.tracks)}
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
+                  ...SOLID_CAPSULE_GLOSS,
                   backgroundColor: "var(--bg-card)",
                   color: "var(--accent)",
                 }}
@@ -231,6 +302,73 @@ export function AlbumView({ albumId }: AlbumViewProps) {
                 <Shuffle className="w-4 h-4" />
                 <span>{t("common.shuffle")}</span>
               </button>
+              {!isLocalMode && detail.id > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    toggleNcmAlbumOnWall({
+                      id: detail.id,
+                      name: detail.name,
+                      picUrl: detail.picUrl,
+                      artists: detail.artists,
+                      size: detail.tracks.length,
+                      publishTime:
+                        detail.publishTime > 0 ? detail.publishTime : null,
+                    })
+                  }
+                  className="am-pressable inline-flex items-center gap-2 px-5 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={
+                    onAlbumWall
+                      ? {
+                          ...SOLID_CAPSULE_GLOSS,
+                          backgroundColor: "var(--bg-card)",
+                          color: "var(--text-primary)",
+                        }
+                      : {
+                          ...SOLID_CAPSULE_GLOSS,
+                          backgroundColor: "var(--bg-card)",
+                          color: "var(--accent)",
+                        }
+                  }
+                >
+                  {onAlbumWall ? (
+                    <Check
+                      className="w-4 h-4"
+                      style={{ color: "var(--accent)" }}
+                    />
+                  ) : (
+                    <Plus className="w-4 h-4" />
+                  )}
+                  <span>
+                    {onAlbumWall ? t("album.inWall") : t("album.addToWall")}
+                  </span>
+                </button>
+              )}
+              {isLocalMode && localSummary?.folderPath && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void api
+                      .revealInExplorer(localSummary.folderPath!)
+                      .catch((err) =>
+                        showToast(
+                          t("albumWall.openFolderFailed", {
+                            error: String(err),
+                          }),
+                        ),
+                      )
+                  }
+                  className="am-pressable inline-flex items-center gap-2 px-5 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={{
+                    ...SOLID_CAPSULE_GLOSS,
+                    backgroundColor: "var(--bg-card)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <FolderOpen className="w-4 h-4" />
+                  <span>{t("albumWall.openFolder")}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

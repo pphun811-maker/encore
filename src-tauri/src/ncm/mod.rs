@@ -16,8 +16,8 @@ use tokio::sync::RwLock;
 use crate::ncm::crypto::{encrypt_eapi, encrypt_weapi};
 use crate::ncm::models::{
     AlbumBrief, AlbumDetail, AlbumSummary, ArtistBrief, ArtistDetail, ArtistSummary, ListenStats,
-    LyricData, PlayReportResult, PlaylistDetail, PlaylistSummary, QrCheckResponse, QrKeyResponse,
-    SearchResult, SongUrlData, Track, UserProfile,
+    LyricData, NcmSubAlbum, NcmSubAlbumSyncResult, PlayReportResult, PlaylistDetail,
+    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
 };
 
 use rand::Rng;
@@ -764,11 +764,18 @@ impl NcmClient {
     }
 
     pub async fn playlist_add_track(&self, playlist_id: u64, song_id: u64) -> NcmResult<()> {
+        self.playlist_add_tracks(playlist_id, &[song_id]).await
+    }
+
+    pub async fn playlist_add_tracks(&self, playlist_id: u64, song_ids: &[u64]) -> NcmResult<()> {
+        if song_ids.is_empty() {
+            return Ok(());
+        }
         self.manipulate_playlist_tracks(
             json!({
                 "op": "add",
                 "pid": playlist_id,
-                "trackIds": serde_json::to_string(&[song_id])?,
+                "trackIds": serde_json::to_string(song_ids)?,
                 "imme": "true"
             }),
             // 502 = song already in playlist
@@ -1424,6 +1431,181 @@ impl NcmClient {
         })
     }
 
+    async fn post_weapi_with_eapi_fallback(
+        &self,
+        weapi_path: &str,
+        eapi_path: &str,
+        payload: Value,
+    ) -> NcmResult<Value> {
+        let data = self.post_weapi(weapi_path, payload.clone()).await?;
+        let code = response_code(&data);
+        if code == -460 || code == -462 {
+            let fallback = self.post_eapi(eapi_path, payload).await?;
+            check_code(&fallback)?;
+            return Ok(fallback);
+        }
+        check_code(&data)?;
+        Ok(data)
+    }
+
+    pub async fn album_sublist_page(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> NcmResult<(Vec<NcmSubAlbum>, u64, u64, bool)> {
+        let payload = json!({
+            "limit": limit,
+            "offset": offset,
+            "total": true,
+        });
+        let data = self
+            .post_weapi_with_eapi_fallback("/weapi/album/sublist", "/api/album/sublist", payload)
+            .await?;
+        let count = data.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+        let paid_count = data.get("paidCount").and_then(|v| v.as_u64()).unwrap_or(0);
+        let has_more = data
+            .get("hasMore")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let albums = data
+            .get("data")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(parse_sub_album).collect())
+            .unwrap_or_default();
+        Ok((albums, count, paid_count, has_more))
+    }
+
+    pub async fn digital_albums_purchased(&self) -> NcmResult<Vec<NcmSubAlbum>> {
+        let mut all = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let limit = 50u32;
+        let mut offset = 0u32;
+
+        for page in 0..20u32 {
+            if page > 0 {
+                tokio::time::sleep(Duration::from_millis(140)).await;
+            }
+            let payload = json!({
+                "limit": limit,
+                "offset": offset,
+                "total": true,
+            });
+            let data = self
+                .post_weapi_with_eapi_fallback(
+                    "/weapi/digitalAlbum/purchased",
+                    "/api/digitalAlbum/purchased",
+                    payload,
+                )
+                .await?;
+            let items = data
+                .get("paidAlbums")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let raw_len = items.len();
+            for item in &items {
+                if let Some(album) = parse_purchased_digital_album(item) {
+                    if seen.insert(album.id) {
+                        all.push(album);
+                    }
+                }
+            }
+            let has_more = data
+                .get("hasMore")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !has_more || raw_len == 0 {
+                break;
+            }
+            offset = offset.saturating_add(raw_len as u32);
+        }
+
+        Ok(all)
+    }
+
+    pub async fn sync_subscribed_albums(
+        &self,
+        cached_count: Option<u64>,
+        cached_paid_count: Option<u64>,
+        cached_head_id: Option<u64>,
+        cached_head_sub_time: Option<i64>,
+        force: bool,
+    ) -> NcmResult<NcmSubAlbumSyncResult> {
+        let (head_items, count, paid_count, _) = self.album_sublist_page(1, 0).await?;
+        let head_id = head_items.first().map(|a| a.id).unwrap_or(0);
+        let head_sub_time = head_items.first().map(|a| a.sub_time).unwrap_or(0);
+
+        if !force
+            && cached_count == Some(count)
+            && cached_paid_count == Some(paid_count)
+            && cached_head_id == Some(head_id)
+            && cached_head_sub_time == Some(head_sub_time)
+        {
+            return Ok(NcmSubAlbumSyncResult {
+                albums: Vec::new(),
+                count,
+                paid_count,
+                head_id,
+                head_sub_time,
+                unchanged: true,
+            });
+        }
+
+        let mut merged: HashMap<u64, NcmSubAlbum> = HashMap::new();
+        let page_size = 50u32;
+        let mut offset = 0u32;
+
+        for page in 0..60u32 {
+            if page > 0 {
+                tokio::time::sleep(Duration::from_millis(140)).await;
+            }
+            let (items, _, _, has_more) = self.album_sublist_page(page_size, offset).await?;
+            let raw_len = items.len();
+            for item in items {
+                merged.entry(item.id).or_insert(item);
+            }
+            if !has_more || raw_len == 0 {
+                break;
+            }
+            offset = offset.saturating_add(raw_len as u32);
+        }
+
+        match self.digital_albums_purchased().await {
+            Ok(purchased) => {
+                for paid in purchased {
+                    if let Some(existing) = merged.get_mut(&paid.id) {
+                        existing.is_purchased = true;
+                        if existing.sub_time == 0 && paid.sub_time > 0 {
+                            existing.sub_time = paid.sub_time;
+                        }
+                    } else {
+                        merged.insert(paid.id, paid);
+                    }
+                }
+            }
+            Err(NcmError::Unauthorized) => return Err(NcmError::Unauthorized),
+            Err(err) => {
+                tracing::warn!("digital_albums_purchased skipped: {err}");
+            }
+        }
+
+        let mut albums: Vec<NcmSubAlbum> = merged.into_values().collect();
+        albums.sort_by(|a, b| {
+            b.sub_time
+                .cmp(&a.sub_time)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+
+        Ok(NcmSubAlbumSyncResult {
+            albums,
+            count,
+            paid_count,
+            head_id,
+            head_sub_time,
+            unchanged: false,
+        })
+    }
+
     pub async fn report_play(
         &self,
         track: &Track,
@@ -1896,6 +2078,185 @@ fn json_timestamp(value: Option<&Value>) -> i64 {
     }
 }
 
+fn parse_sub_album(item: &Value) -> Option<NcmSubAlbum> {
+    let id = item.get("id").and_then(|v| v.as_u64())?;
+    let name = item
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("未知专辑")
+        .to_string();
+    let pic_url = item
+        .get("picUrl")
+        .or_else(|| item.get("cover"))
+        .and_then(|v| v.as_str())
+        .map(https_url)
+        .unwrap_or_default();
+    let mut artists: Vec<ArtistBrief> = item
+        .get("artists")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| {
+                    let aname = a
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?;
+                    Some(ArtistBrief {
+                        id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                        name: aname.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if artists.is_empty() {
+        if let Some(a) = item.get("artist") {
+            if let Some(aname) = a.get("name").and_then(|v| v.as_str()) {
+                if !aname.trim().is_empty() {
+                    artists.push(ArtistBrief {
+                        id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                        name: aname.trim().to_string(),
+                    });
+                }
+            }
+        }
+    }
+    let mut aliases = Vec::new();
+    for key in ["alias", "transNames"] {
+        if let Some(arr) = item.get(key).and_then(|v| v.as_array()) {
+            for entry in arr {
+                if let Some(s) = entry.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !aliases.iter().any(|existing: &String| existing == s) {
+                        aliases.push(s.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let publish_time = json_timestamp(item.get("publishTime"));
+    let album_type = item
+        .get("type")
+        .or_else(|| item.get("subType"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    Some(NcmSubAlbum {
+        id,
+        name,
+        pic_url,
+        artists,
+        size: item.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+        sub_time: json_timestamp(item.get("subTime")),
+        aliases,
+        publish_time: if publish_time > 0 {
+            Some(publish_time)
+        } else {
+            None
+        },
+        album_type,
+        is_purchased: false,
+        is_subscribed: true,
+    })
+}
+
+fn parse_purchased_digital_album(item: &Value) -> Option<NcmSubAlbum> {
+    let id = item
+        .get("albumId")
+        .or_else(|| item.get("id"))
+        .and_then(|v| v.as_u64())?;
+    let name = item
+        .get("albumName")
+        .or_else(|| item.get("name"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("未知专辑")
+        .to_string();
+    let pic_url = item
+        .get("cover")
+        .or_else(|| item.get("picUrl"))
+        .and_then(|v| v.as_str())
+        .map(https_url)
+        .unwrap_or_default();
+
+    let mut artists: Vec<ArtistBrief> = item
+        .get("artists")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| {
+                    let aname = a
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?;
+                    Some(ArtistBrief {
+                        id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                        name: aname.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if artists.is_empty() {
+        if let Some(a) = item.get("artist") {
+            if let Some(aname) = a
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                artists.push(ArtistBrief {
+                    id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                    name: aname.to_string(),
+                });
+            } else if let Some(artist_str) = a.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                for n in artist_str.split('/').map(str::trim).filter(|s| !s.is_empty()) {
+                    artists.push(ArtistBrief {
+                        id: 0,
+                        name: n.to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    let mut aliases = Vec::new();
+    for key in ["aliasName", "transName"] {
+        if let Some(s) = item
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !aliases.iter().any(|existing: &String| existing == s) {
+                aliases.push(s.to_string());
+            }
+        }
+    }
+
+    let sub_time = json_timestamp(item.get("paidTime").or_else(|| item.get("buyTime")));
+
+    Some(NcmSubAlbum {
+        id,
+        name,
+        pic_url,
+        artists,
+        size: item.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+        sub_time,
+        aliases,
+        publish_time: None,
+        album_type: None,
+        is_purchased: true,
+        is_subscribed: false,
+    })
+}
+
 fn parse_album_summary(item: &Value) -> Option<AlbumSummary> {
     let id = item.get("id").and_then(|v| v.as_u64())?;
     Some(AlbumSummary {
@@ -2004,5 +2365,61 @@ mod live_tests {
             .expect("album_detail should succeed");
         assert!(!album.name.is_empty());
         assert!(!album.tracks.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "live check using local Encore cookies against music.163.com"]
+    async fn live_album_sublist_and_purchased() {
+        let appdata = std::env::var("APPDATA").expect("APPDATA env should exist");
+        let cookie_path = std::path::PathBuf::from(appdata)
+            .join("com.encore.app")
+            .join("cookies.json");
+        let raw = std::fs::read_to_string(&cookie_path)
+            .expect("cookies.json must exist in %APPDATA%\\com.encore.app");
+        let cookies: HashMap<String, String> =
+            serde_json::from_str(&raw).expect("valid cookies.json");
+        let client = NcmClient::new(cookies);
+        assert!(client.has_session().await, "session cookie MUSIC_U missing");
+
+        let (page, count, paid_count, has_more) = client
+            .album_sublist_page(5, 0)
+            .await
+            .expect("album_sublist_page should succeed");
+        println!(
+            "sublist page0: len={}, count={}, paid_count={}, has_more={}",
+            page.len(),
+            count,
+            paid_count,
+            has_more
+        );
+        for item in page.iter().take(3) {
+            println!(
+                "  sub: id={} name={:?} artists={:?} size={} sub_time={} publish_time={:?} type={:?}",
+                item.id,
+                item.name,
+                item.artists.iter().map(|a| &a.name).collect::<Vec<_>>(),
+                item.size,
+                item.sub_time,
+                item.publish_time,
+                item.album_type
+            );
+        }
+
+        let paid = client
+            .digital_albums_purchased()
+            .await
+            .expect("digital_albums_purchased should succeed");
+        println!("purchased digital albums: len={}", paid.len());
+        for item in paid.iter().take(3) {
+            assert!(!item.artists.is_empty(), "paid album should parse artists");
+            assert!(item.sub_time > 0, "paid album should parse paidTime");
+            println!(
+                "  paid: id={} name={:?} artists={:?} paid_time={}",
+                item.id,
+                item.name,
+                item.artists.iter().map(|a| (&a.name, a.id)).collect::<Vec<_>>(),
+                item.sub_time
+            );
+        }
     }
 }

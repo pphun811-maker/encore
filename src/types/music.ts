@@ -224,12 +224,147 @@ export interface CacheStats {
   karaokeFileCount: number;
 }
 
+export interface LocalAlbumSummary {
+  key: string;
+  name: string;
+  albumArtist: string;
+  artists: ArtistBrief[];
+  picUrl: string;
+  year?: number | null;
+  addedAt: number;
+  trackCount: number;
+  totalDurationMs: number;
+  trackIds: number[];
+  folderPath?: string | null;
+  fileFormat: string;
+}
+
 export interface LocalLibrarySnapshot {
   root: string | null;
   scannedAt: number;
   tracks: Track[];
+  albums?: LocalAlbumSummary[];
   totalBytes: number;
   skippedFiles: number;
+}
+
+export interface NcmSubAlbum {
+  id: number;
+  name: string;
+  picUrl: string;
+  artists: ArtistBrief[];
+  size: number;
+  subTime: number;
+  aliases: string[];
+  publishTime?: number | null;
+  albumType?: string | null;
+  isPurchased: boolean;
+  isSubscribed: boolean;
+}
+
+export interface NcmSubAlbumSyncResult {
+  albums: NcmSubAlbum[];
+  count: number;
+  paidCount: number;
+  headId: number;
+  headSubTime: number;
+  unchanged: boolean;
+}
+
+export interface ManualWallAlbum {
+  id: number;
+  name: string;
+  picUrl: string;
+  artists: ArtistBrief[];
+  size: number;
+  addedAt: number;
+  publishTime?: number | null;
+}
+
+export interface AlbumMetaCacheEntry {
+  publishTime?: number | null;
+  albumType?: string | null;
+  size?: number | null;
+}
+
+export interface AlbumColorCacheEntry {
+  hue?: number | null;
+  lightness: number;
+  saturation: number;
+}
+
+export type AlbumWallSortBy =
+  | "added"
+  | "title"
+  | "artist"
+  | "year"
+  | "tracks"
+  | "color";
+
+export type AlbumWallSortDir = "asc" | "desc";
+
+export type AlbumWallSourceFilter = "all" | "ncm" | "local";
+
+export interface AlbumWallState {
+  showNcmSubscribed: boolean;
+  manualAlbums: ManualWallAlbum[];
+  ncmSyncedAlbums: NcmSubAlbum[];
+  ncmSyncedUserId?: number | null;
+  ncmSyncCount?: number | null;
+  ncmSyncPaidCount?: number | null;
+  ncmSyncHeadId?: number | null;
+  ncmSyncHeadSubTime?: number | null;
+  ncmSyncedAt: number;
+  hiddenKeys: string[];
+  pinnedKeys: string[];
+  metaCache: Record<string, AlbumMetaCacheEntry>;
+  colorCache: Record<string, AlbumColorCacheEntry>;
+  density: number;
+  coverOnly: boolean;
+  sortBy: AlbumWallSortBy;
+  sortDir: AlbumWallSortDir;
+  hideSingles: boolean;
+}
+
+export interface WallAlbumItem {
+  /** Stable unique key: "ncm:<id>" or "local:<hash>" */
+  key: string;
+  source: "ncm" | "local";
+  ncmId?: number;
+  localKey?: string;
+  name: string;
+  artists: ArtistBrief[];
+  artistText: string;
+  picUrl: string;
+  trackCount: number;
+  addedAt: number;
+  year: number | null;
+  publishTime: number | null;
+  aliases: string[];
+  pinned: boolean;
+  isManual: boolean;
+  isNcmSubscribed: boolean;
+  isPurchased: boolean;
+  folderPath?: string | null;
+  fileFormat?: string;
+}
+
+export interface AlbumContextMenuState {
+  x: number;
+  y: number;
+  key: string;
+  source: "ncm" | "local";
+  ncmId?: number;
+  localKey?: string;
+  name: string;
+  artists: ArtistBrief[];
+  picUrl: string;
+  size: number;
+  publishTime?: number | null;
+  folderPath?: string | null;
+  /** Where the menu was triggered: on the wall vs outside (e.g. ArtistView) */
+  surface: "wall" | "catalog";
+  hold?: boolean;
 }
 
 export interface ListenStats {
@@ -287,8 +422,10 @@ export type ActiveRoute =
   | { kind: "discover" }
   | { kind: "daily" }
   | { kind: "fm" }
+  | { kind: "albums" }
   | { kind: "local" }
   | { kind: "playlist"; id: number }
   | { kind: "artist"; id: number }
   | { kind: "album"; id: number }
+  | { kind: "local-album"; key: string }
   | { kind: "search"; keyword: string };

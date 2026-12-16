@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AlbumDetail,
+  AlbumWallState,
   AppSettings,
   ArtistDetail,
   AudioLevel,
@@ -10,6 +11,7 @@ import type {
   ListenStats,
   LocalLibrarySnapshot,
   LyricData,
+  NcmSubAlbumSyncResult,
   PersistedPlaybackState,
   PlayReportResult,
   PlaylistDetail,
@@ -168,6 +170,8 @@ export const api = {
     invoke<number[]>("ncm_playlist_track_ids", { playlistId }),
   ncmPlaylistAddTrack: (playlistId: number, songId: number) =>
     invoke<void>("ncm_playlist_add_track", { playlistId, songId }),
+  ncmPlaylistAddTracks: (playlistId: number, songIds: number[]) =>
+    invoke<void>("ncm_playlist_add_tracks", { playlistId, songIds }),
   ncmPlaylistRemoveTrack: (playlistId: number, songId: number) =>
     invoke<void>("ncm_playlist_remove_track", { playlistId, songId }),
   ncmPlaylistReorderTracks: (playlistId: number, trackIds: number[]) =>
@@ -205,6 +209,25 @@ export const api = {
     invoke<SongUrlData>("ncm_song_url", { songId, level }),
   ncmArtistDetail: (id: number) => invoke<ArtistDetail>("ncm_artist_detail", { id }),
   ncmAlbumDetail: (id: number) => invoke<AlbumDetail>("ncm_album_detail", { id }),
+  ncmSyncSubAlbums: (params: {
+    cachedCount?: number | null;
+    cachedPaidCount?: number | null;
+    cachedHeadId?: number | null;
+    cachedHeadSubTime?: number | null;
+    force?: boolean;
+  }) =>
+    invoke<NcmSubAlbumSyncResult>("ncm_sync_sub_albums", {
+      cachedCount: params.cachedCount ?? null,
+      cachedPaidCount: params.cachedPaidCount ?? null,
+      cachedHeadId: params.cachedHeadId ?? null,
+      cachedHeadSubTime: params.cachedHeadSubTime ?? null,
+      force: params.force ?? false,
+    }),
+  getAlbumWallState: () => invoke<AlbumWallState>("get_album_wall_state"),
+  saveAlbumWallState: (wall: AlbumWallState) =>
+    invoke<void>("save_album_wall_state", { wall }),
+  revealInExplorer: (path: string) =>
+    invoke<void>("reveal_in_explorer", { path }),
   ncmReportPlay: (payload: {
     track: Track;
     playedSeconds: number;

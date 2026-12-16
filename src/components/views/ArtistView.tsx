@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Loader2, Shuffle } from "lucide-react";
+import { Loader2, MoreHorizontal, Shuffle } from "lucide-react";
 import { useI18n } from "../../i18n";
+import { ncmAlbumWallKey } from "../../lib/albumWall";
 import {
   extractCoverPalette,
   type CoverPalette,
@@ -35,6 +36,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setRoute = useUiStore((s) => s.setRoute);
+  const openAlbumMenu = useUiStore((s) => s.openAlbumMenu);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
   const showToast = useUiStore((s) => s.showToast);
 
@@ -303,6 +305,31 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                     <div
                       key={al.id}
                       onClick={() => setRoute({ kind: "album", id: al.id })}
+                      onPointerDown={(e) => {
+                        if (e.button !== 2) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openAlbumMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          key: ncmAlbumWallKey(al.id),
+                          source: "ncm",
+                          ncmId: al.id,
+                          name: al.name,
+                          artists: [
+                            {
+                              id: detail.id,
+                              name: al.artistName || detail.name,
+                            },
+                          ],
+                          picUrl: al.picUrl,
+                          size: al.size,
+                          publishTime: al.publishTime > 0 ? al.publishTime : null,
+                          surface: "catalog",
+                          hold: true,
+                        });
+                      }}
+                      onContextMenu={(e) => e.preventDefault()}
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
@@ -320,13 +347,14 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                           loading="lazy"
                           className="w-full h-full object-cover group-hover:scale-[1.035] transition-transform duration-300"
                         />
-                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-start p-2.5">
+                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-between p-2.5">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               void handleQuickPlayAlbum(al.id);
                             }}
+                            onPointerDown={(e) => e.stopPropagation()}
                             aria-label={t("artist.playAlbumAria", { name: al.name })}
                             title={t("artist.playAlbumTitle")}
                             className="am-pressable w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10"
@@ -337,6 +365,40 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                             ) : (
                               <AmPlayIcon className="w-4 h-4 ml-0.5" />
                             )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              openAlbumMenu({
+                                x: rect.right,
+                                y: rect.bottom + 4,
+                                key: ncmAlbumWallKey(al.id),
+                                source: "ncm",
+                                ncmId: al.id,
+                                name: al.name,
+                                artists: [
+                                  {
+                                    id: detail.id,
+                                    name: al.artistName || detail.name,
+                                  },
+                                ],
+                                picUrl: al.picUrl,
+                                size: al.size,
+                                publishTime:
+                                  al.publishTime > 0 ? al.publishTime : null,
+                                surface: "catalog",
+                                hold: false,
+                              });
+                            }}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            aria-label={t("common.moreActions")}
+                            title={t("common.moreActions")}
+                            className="am-pressable w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10"
+                            style={{ transitionTimingFunction: "var(--ease-apple)" }}
+                          >
+                            <MoreHorizontal className="w-4 h-4" />
                           </button>
                         </div>
                       </div>

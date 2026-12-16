@@ -213,3 +213,35 @@ pub struct ListenStats {
     pub listen_songs: u64,
     pub fetched_at: i64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NcmSubAlbum {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub artists: Vec<ArtistBrief>,
+    pub size: u64,
+    pub sub_time: i64,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub publish_time: Option<i64>,
+    #[serde(default)]
+    pub album_type: Option<String>,
+    #[serde(default)]
+    pub is_purchased: bool,
+    #[serde(default)]
+    pub is_subscribed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NcmSubAlbumSyncResult {
+    pub albums: Vec<NcmSubAlbum>,
+    pub count: u64,
+    pub paid_count: u64,
+    pub head_id: u64,
+    pub head_sub_time: i64,
+    pub unchanged: bool,
+}

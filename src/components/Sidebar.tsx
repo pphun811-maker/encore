@@ -8,6 +8,7 @@ import {
 import {
   ChevronDown,
   ChevronUp,
+  Disc3,
   FolderOpen,
   LogIn,
   Plus,
@@ -393,6 +394,18 @@ export function Sidebar() {
           >
             {t("nav.library")}
           </div>
+          <button
+            type="button"
+            onClick={() => setRoute({ kind: "albums" })}
+            className={navBtnClass(route.kind === "albums")}
+            style={navBtnStyle(route.kind === "albums")}
+          >
+            <Disc3
+              className="w-[17px] h-[17px] shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+            <span className="truncate flex-1">{t("nav.albums")}</span>
+          </button>
           <button
             type="button"
             onClick={() => setRoute({ kind: "local" })}

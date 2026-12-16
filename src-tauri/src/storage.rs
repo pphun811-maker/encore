@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ncm::models::Track;
+use crate::ncm::models::{ArtistBrief, NcmSubAlbum, Track};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,6 +150,119 @@ impl Default for PersistedPlaybackState {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualWallAlbum {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub artists: Vec<ArtistBrief>,
+    pub size: u64,
+    pub added_at: i64,
+    #[serde(default)]
+    pub publish_time: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumMetaCacheEntry {
+    #[serde(default)]
+    pub publish_time: Option<i64>,
+    #[serde(default)]
+    pub album_type: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumColorCacheEntry {
+    #[serde(default)]
+    pub hue: Option<f32>,
+    #[serde(default)]
+    pub lightness: f32,
+    #[serde(default)]
+    pub saturation: f32,
+}
+
+fn default_wall_density() -> u8 {
+    2
+}
+
+fn default_wall_sort_by() -> String {
+    "added".to_string()
+}
+
+fn default_wall_sort_dir() -> String {
+    "desc".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumWallState {
+    #[serde(default = "default_true")]
+    pub show_ncm_subscribed: bool,
+    #[serde(default)]
+    pub manual_albums: Vec<ManualWallAlbum>,
+    #[serde(default)]
+    pub ncm_synced_albums: Vec<NcmSubAlbum>,
+    #[serde(default)]
+    pub ncm_synced_user_id: Option<u64>,
+    #[serde(default)]
+    pub ncm_sync_count: Option<u64>,
+    #[serde(default)]
+    pub ncm_sync_paid_count: Option<u64>,
+    #[serde(default)]
+    pub ncm_sync_head_id: Option<u64>,
+    #[serde(default)]
+    pub ncm_sync_head_sub_time: Option<i64>,
+    #[serde(default)]
+    pub ncm_synced_at: i64,
+    #[serde(default)]
+    pub hidden_keys: Vec<String>,
+    #[serde(default)]
+    pub pinned_keys: Vec<String>,
+    #[serde(default)]
+    pub meta_cache: HashMap<String, AlbumMetaCacheEntry>,
+    #[serde(default)]
+    pub color_cache: HashMap<String, AlbumColorCacheEntry>,
+    #[serde(default = "default_wall_density")]
+    pub density: u8,
+    #[serde(default)]
+    pub cover_only: bool,
+    #[serde(default = "default_wall_sort_by")]
+    pub sort_by: String,
+    #[serde(default = "default_wall_sort_dir")]
+    pub sort_dir: String,
+    #[serde(default)]
+    pub hide_singles: bool,
+}
+
+impl Default for AlbumWallState {
+    fn default() -> Self {
+        Self {
+            show_ncm_subscribed: true,
+            manual_albums: Vec::new(),
+            ncm_synced_albums: Vec::new(),
+            ncm_synced_user_id: None,
+            ncm_sync_count: None,
+            ncm_sync_paid_count: None,
+            ncm_sync_head_id: None,
+            ncm_sync_head_sub_time: None,
+            ncm_synced_at: 0,
+            hidden_keys: Vec::new(),
+            pinned_keys: Vec::new(),
+            meta_cache: HashMap::new(),
+            color_cache: HashMap::new(),
+            density: default_wall_density(),
+            cover_only: false,
+            sort_by: default_wall_sort_by(),
+            sort_dir: default_wall_sort_dir(),
+            hide_singles: false,
+        }
+    }
+}
+
 const LEGACY_APP_DIR_NAME: &str = "com.musiclite.app";
 
 pub struct Storage {
@@ -263,6 +376,10 @@ impl Storage {
         self.base_dir.join("bpm-cache.json")
     }
 
+    fn album_wall_path(&self) -> PathBuf {
+        self.base_dir.join("album-wall.json")
+    }
+
     pub fn load_cookies(&self) -> HashMap<String, String> {
         fs::read_to_string(self.cookies_path())
             .ok()
@@ -309,6 +426,24 @@ impl Storage {
     pub fn save_bpm_cache(&self, map: &HashMap<u64, u16>) -> Result<(), String> {
         let json = serde_json::to_string(map).map_err(|e| e.to_string())?;
         fs::write(self.bpm_cache_path(), json).map_err(|e| e.to_string())
+    }
+
+    pub fn load_album_wall(&self) -> AlbumWallState {
+        fs::read_to_string(self.album_wall_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_album_wall(&self, state: &AlbumWallState) -> Result<(), String> {
+        let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
+        let path = self.album_wall_path();
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &path).or_else(|_| {
+            let _ = fs::remove_file(&path);
+            fs::rename(&tmp, &path)
+        }).map_err(|e| e.to_string())
     }
 }
 

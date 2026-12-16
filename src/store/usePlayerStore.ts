@@ -82,6 +82,8 @@ interface PlayerState {
   playShuffled: (tracks: Track[], sourcePlaylistId?: number | null) => void;
   playNextInQueue: (track: Track) => void;
   appendToInsertedNext: (track: Track) => void;
+  playTracksNextInQueue: (tracks: Track[], label?: string) => void;
+  appendTracksToQueue: (tracks: Track[], label?: string) => void;
   clearInsertedNext: () => void;
   playTrackAfterCurrent: (track: Track) => void;
   removeFromQueue: (index: number) => void;
@@ -630,6 +632,61 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       insertedNextIds: [...insertedNextIds, track.id],
     });
     useUiStore.getState().showToast(t("playback.addedLast", { name: track.name }));
+    get().persistNow();
+  },
+
+  playTracksNextInQueue: (tracks, label) => {
+    if (tracks.length === 0) return;
+    const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
+    if (queue.length === 0) {
+      get().playTrackList(tracks, 0, false);
+      return;
+    }
+    const insertAt = Math.min(currentIndex + 1, queue.length);
+    const nextQueue = [...queue];
+    nextQueue.splice(insertAt, 0, ...tracks);
+
+    let nextOrdered: Track[] | null = null;
+    if (orderedQueue) {
+      const current = queue[currentIndex] ?? null;
+      nextOrdered = [...orderedQueue];
+      const anchorIdx = current
+        ? nextOrdered.findIndex((item) => item.id === current.id)
+        : -1;
+      nextOrdered.splice(anchorIdx >= 0 ? anchorIdx + 1 : 0, 0, ...tracks);
+    }
+
+    set({
+      queue: nextQueue,
+      orderedQueue: nextOrdered,
+      insertedNextIds: [...tracks.map((item) => item.id), ...insertedNextIds],
+    });
+    useUiStore
+      .getState()
+      .showToast(
+        t("playback.addedNext", { name: label || tracks[0].album.name || tracks[0].name }),
+      );
+    get().persistNow();
+  },
+
+  appendTracksToQueue: (tracks, label) => {
+    if (tracks.length === 0) return;
+    const { queue, orderedQueue } = get();
+    if (queue.length === 0) {
+      get().playTrackList(tracks, 0, false);
+      return;
+    }
+    const nextQueue = [...queue, ...tracks];
+    const nextOrdered = orderedQueue ? [...orderedQueue, ...tracks] : null;
+    set({
+      queue: nextQueue,
+      orderedQueue: nextOrdered,
+    });
+    useUiStore
+      .getState()
+      .showToast(
+        t("playback.addedLast", { name: label || tracks[0].album.name || tracks[0].name }),
+      );
     get().persistNow();
   },
 

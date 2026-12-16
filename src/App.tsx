@@ -8,6 +8,8 @@ import {
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AddToPlaylistDialog } from "./components/AddToPlaylistDialog";
+import { AlbumContextMenu } from "./components/AlbumContextMenu";
+import { ManageNcmAlbumsDialog } from "./components/ManageNcmAlbumsDialog";
 import {
   PlaylistCreateDialog,
   PlaylistEditDialog,
@@ -26,6 +28,7 @@ import { TitleBar } from "./components/TitleBar";
 import { Toast } from "./components/Toast";
 import { TrackContextMenu } from "./components/TrackContextMenu";
 import { AlbumView } from "./components/views/AlbumView";
+import { AlbumWallView } from "./components/views/AlbumWallView";
 import { ArtistView } from "./components/views/ArtistView";
 import { DailySongsView } from "./components/views/DailySongsView";
 import { DiscoverView } from "./components/views/DiscoverView";
@@ -39,6 +42,7 @@ import { getLocale, syncNativeLocale, useI18n } from "./i18n";
 import { resizeCover } from "./lib/format";
 import { requestGlassResync } from "./lib/glassResync";
 import { isTauriRuntime } from "./lib/tauri";
+import { useAlbumWallStore } from "./store/useAlbumWallStore";
 import { useAuthStore } from "./store/useAuthStore";
 import { usePlayerStore } from "./store/usePlayerStore";
 import { useUiStore } from "./store/useUiStore";
@@ -103,6 +107,9 @@ export function App() {
   const routeAmbient = useUiStore((s) => s.routeAmbient);
   const keyboardMode = useUiStore((s) => s.settings.keyboardMode);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
+  const authUserId = useAuthStore((s) => s.user?.userId ?? null);
+  const bootstrapAlbumWall = useAlbumWallStore((s) => s.bootstrap);
+  const syncAlbumWallNcm = useAlbumWallStore((s) => s.syncNcm);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
 
   const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
@@ -266,10 +273,21 @@ export function App() {
       return;
     }
     syncNativeLocale(getLocale());
-    void Promise.all([loadSettings(), bootstrapAuth(), initPlayer()]);
-  }, [loadSettings, bootstrapAuth, initPlayer]);
+    void Promise.all([
+      loadSettings(),
+      bootstrapAuth(),
+      initPlayer(),
+      bootstrapAlbumWall(),
+    ]);
+  }, [loadSettings, bootstrapAuth, initPlayer, bootstrapAlbumWall]);
 
-  // Reset scroll to top on route navigation
+  // Silently fingerprint-check & sync NetEase subscribed albums after login
+  useEffect(() => {
+    if (!authUserId) return;
+    void syncAlbumWallNcm(authUserId, false);
+  }, [authUserId, syncAlbumWallNcm]);
+
+  // Reset scroll to top on route navigation (AlbumWallView restores its own scrollTop on return)
   const routeKey =
     route.kind === "playlist"
       ? `playlist-${route.id}`
@@ -277,17 +295,28 @@ export function App() {
         ? `artist-${route.id}`
         : route.kind === "album"
           ? `album-${route.id}`
-          : route.kind === "search"
-            ? `search-${route.keyword}`
-            : route.kind;
+          : route.kind === "local-album"
+            ? `local-album-${route.key}`
+            : route.kind === "search"
+              ? `search-${route.keyword}`
+              : route.kind;
 
   useEffect(() => {
+    if (route.kind === "albums") {
+      const saved = useAlbumWallStore.getState().savedScrollTop;
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = saved;
+      }
+      setMainScrolled(saved > 20);
+      setHeroScrolled(saved > 210);
+      return;
+    }
     if (mainScrollRef.current) {
       mainScrollRef.current.scrollTop = 0;
     }
     setMainScrolled(false);
     setHeroScrolled(false);
-  }, [routeKey]);
+  }, [routeKey, route.kind]);
 
   // Memoised so collapsing/expanding the sidebar (which re-renders App to change
   // the workspace margin) does not re-render the active route's whole view tree.
@@ -298,9 +327,11 @@ export function App() {
         {route.kind === "discover" && <DiscoverView />}
         {route.kind === "daily" && <DailySongsView />}
         {route.kind === "fm" && <PersonalFmView />}
+        {route.kind === "albums" && <AlbumWallView />}
         {route.kind === "playlist" && <PlaylistView playlistId={route.id} />}
         {route.kind === "artist" && <ArtistView artistId={route.id} />}
         {route.kind === "album" && <AlbumView albumId={route.id} />}
+        {route.kind === "local-album" && <AlbumView localAlbumKey={route.key} />}
         {route.kind === "local" && <LocalMusicView />}
         {route.kind === "search" && <SearchView keyword={route.keyword} />}
       </div>
@@ -385,6 +416,11 @@ export function App() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_" || e.key === "0")) {
+        e.preventDefault();
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         window.dispatchEvent(new Event("am:focus-search"));
@@ -425,6 +461,18 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleImmersiveFullscreen]);
 
+  // Prevent Chromium WebView2 native Ctrl+wheel browser zoom across the desktop shell
+  // (AlbumWallView handles Ctrl+wheel in capture phase for its own grid density zoom).
+  useEffect(() => {
+    const blockBrowserZoom = (e: globalThis.WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("wheel", blockBrowserZoom, { passive: false });
+    return () => window.removeEventListener("wheel", blockBrowserZoom);
+  }, []);
+
   // Mouse side buttons (back / forward)
   useEffect(() => {
     const onMouseUp = (e: MouseEvent) => {
@@ -450,6 +498,7 @@ export function App() {
 
   // Forward wheel events from transparent top drag bar to the main scroll container
   const handleHeaderWheel = useCallback((e: WheelEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.metaKey) return;
     const el = mainScrollRef.current;
     if (!el || Math.abs(e.deltaY) < 0.5) return;
     el.scrollTop += e.deltaY;
@@ -462,15 +511,17 @@ export function App() {
         ? t("nav.daily")
         : route.kind === "fm"
           ? t("nav.fm")
-          : route.kind === "artist"
-            ? t("nav.artist")
-            : route.kind === "album"
-              ? t("nav.album")
-              : route.kind === "local"
-                ? t("nav.local")
-                : route.kind === "search"
-                  ? t("nav.searchTitle", { keyword: route.keyword })
-                  : t("nav.playlist");
+          : route.kind === "albums"
+            ? t("nav.albums")
+            : route.kind === "artist"
+              ? t("nav.artist")
+              : route.kind === "album" || route.kind === "local-album"
+                ? t("nav.album")
+                : route.kind === "local"
+                  ? t("nav.local")
+                  : route.kind === "search"
+                    ? t("nav.searchTitle", { keyword: route.keyword })
+                    : t("nav.playlist");
 
   const auraCover = !routeAmbient && currentTrack?.album.picUrl
     ? resizeCover(currentTrack.album.picUrl, 48)
@@ -634,6 +685,8 @@ export function App() {
       <SettingsDialog />
       <TrackContextMenu />
       <PlaylistContextMenu />
+      <AlbumContextMenu />
+      <ManageNcmAlbumsDialog />
       <Toast />
 
       {/* Top-most anti-aliased window edge stroke (never covered by RouteAmbient or LyricsOverlay) */}

@@ -4,6 +4,7 @@ import type { Rgb } from "../lib/coverPalette";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type {
   ActiveRoute,
+  AlbumContextMenuState,
   AppSettings,
   DynamicBgSpeed,
   DynamicBgStyle,
@@ -111,6 +112,7 @@ function routesEqual(a: ActiveRoute, b: ActiveRoute): boolean {
   if (a.kind === "playlist" && b.kind === "playlist") return a.id === b.id;
   if (a.kind === "artist" && b.kind === "artist") return a.id === b.id;
   if (a.kind === "album" && b.kind === "album") return a.id === b.id;
+  if (a.kind === "local-album" && b.kind === "local-album") return a.key === b.key;
   if (a.kind === "search" && b.kind === "search") return a.keyword === b.keyword;
   return true;
 }
@@ -137,7 +139,9 @@ interface UiState {
   playlistEditTarget: PlaylistEditTarget | null;
   playlistInfoPatch: PlaylistInfoPatch | null;
   playlistMenu: PlaylistContextMenuState | null;
+  albumMenu: AlbumContextMenuState | null;
   addToPlaylistTrack: Track | null;
+  addToPlaylistBatch: { title: string; tracks: Track[] } | null;
   contextMenu: TrackContextMenuState | null;
   toast: ToastMessage | null;
   confirm: ConfirmRequest | null;
@@ -168,7 +172,10 @@ interface UiState {
   ) => void;
   openPlaylistMenu: (menu: PlaylistContextMenuState) => void;
   closePlaylistMenu: () => void;
+  openAlbumMenu: (menu: AlbumContextMenuState) => void;
+  closeAlbumMenu: () => void;
   setAddToPlaylistTrack: (track: Track | null) => void;
+  setAddToPlaylistBatch: (batch: { title: string; tracks: Track[] } | null) => void;
   openTrackMenu: (menu: TrackContextMenuState) => void;
   closeTrackMenu: () => void;
   showToast: (text: string) => void;
@@ -288,7 +295,9 @@ export const useUiStore = create<UiState>((set, get) => ({
   playlistEditTarget: null,
   playlistInfoPatch: null,
   playlistMenu: null,
+  albumMenu: null,
   addToPlaylistTrack: null,
+  addToPlaylistBatch: null,
   contextMenu: null,
   toast: null,
   confirm: null,
@@ -298,7 +307,12 @@ export const useUiStore = create<UiState>((set, get) => ({
   setRoute: (route) =>
     set((state) => {
       if (routesEqual(state.route, route)) {
-        return { lyricsOpen: false, contextMenu: null, playlistMenu: null };
+        return {
+          lyricsOpen: false,
+          contextMenu: null,
+          playlistMenu: null,
+          albumMenu: null,
+        };
       }
       const truncated = state.history.slice(0, state.historyIndex + 1);
       const nextHistory = [...truncated, route].slice(-MAX_HISTORY);
@@ -309,6 +323,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         lyricsOpen: false,
         contextMenu: null,
         playlistMenu: null,
+        albumMenu: null,
         pageHeader: null,
         routeAmbient: null,
       };
@@ -325,6 +340,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         lyricsOpen: false,
         contextMenu: null,
         playlistMenu: null,
+        albumMenu: null,
         pageHeader: null,
         routeAmbient: null,
       };
@@ -341,6 +357,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         lyricsOpen: false,
         contextMenu: null,
         playlistMenu: null,
+        albumMenu: null,
         pageHeader: null,
         routeAmbient: null,
       };
@@ -446,7 +463,12 @@ export const useUiStore = create<UiState>((set, get) => ({
     })),
   openPlaylistMenu: (playlistMenu) => set({ playlistMenu }),
   closePlaylistMenu: () => set({ playlistMenu: null }),
-  setAddToPlaylistTrack: (addToPlaylistTrack) => set({ addToPlaylistTrack }),
+  openAlbumMenu: (albumMenu) => set({ albumMenu }),
+  closeAlbumMenu: () => set({ albumMenu: null }),
+  setAddToPlaylistTrack: (addToPlaylistTrack) =>
+    set({ addToPlaylistTrack, addToPlaylistBatch: null }),
+  setAddToPlaylistBatch: (addToPlaylistBatch) =>
+    set({ addToPlaylistBatch, addToPlaylistTrack: null }),
   openTrackMenu: (contextMenu) => set({ contextMenu }),
   closeTrackMenu: () => set({ contextMenu: null }),
   setPageHeader: (pageHeader) => set({ pageHeader }),

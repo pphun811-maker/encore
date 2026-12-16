@@ -31,7 +31,7 @@ export function rgbToCss([r, g, b]: Rgb, alpha = 1): string {
     : `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${alpha})`;
 }
 
-function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+export function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255;
   const gn = g / 255;
   const bn = b / 255;
@@ -278,4 +278,31 @@ export async function extractCoverPalette(
     paletteCache.set(picUrl, result);
   }
   return result;
+}
+
+export interface CoverColorSortData {
+  hue: number | null;
+  lightness: number;
+  saturation: number;
+}
+
+/**
+ * Extract compact HSL color sort metadata for the Album Wall rainbow mode.
+ * Low-saturation or extreme-lightness covers are classified as achromatic (`hue: null`)
+ * so black/white/gray artwork groups smoothly at the end of the spectrum.
+ */
+export async function extractCoverColorSort(
+  picUrl: string | undefined,
+  proxyPort: number | null,
+): Promise<CoverColorSortData | null> {
+  if (!picUrl) return null;
+  const pal = await extractCoverPalette(picUrl, proxyPort);
+  if (!pal.fromImage) return null;
+  const [h, s, l] = rgbToHsl(pal.dominant[0], pal.dominant[1], pal.dominant[2]);
+  const chromatic = s > 0.14 && l > 0.08 && l < 0.93;
+  return {
+    hue: chromatic ? Math.round(h * 10) / 10 : null,
+    lightness: Math.round(l * 1000) / 1000,
+    saturation: Math.round(s * 1000) / 1000,
+  };
 }

@@ -27,13 +27,14 @@ use crate::karaoke::runtime::KaraokeRuntimeStatus;
 use crate::karaoke::{KaraokeManager, KaraokeStartResult};
 use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
-    AlbumDetail, ArtistDetail, ListenStats, LyricData, PlayReportResult, PlaylistDetail,
-    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
+    AlbumDetail, ArtistDetail, ListenStats, LyricData, NcmSubAlbumSyncResult, PlayReportResult,
+    PlaylistDetail, PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData,
+    Track, UserProfile,
 };
 use crate::ncm::NcmClient;
 use crate::smtc::{SmtcController, SmtcMetadata};
 use crate::state::AppState;
-use crate::storage::{AppSettings, PersistedPlaybackState, Storage};
+use crate::storage::{AlbumWallState, AppSettings, PersistedPlaybackState, Storage};
 
 #[tauri::command]
 fn get_local_library(state: State<'_, AppState>) -> LocalLibrarySnapshot {
@@ -640,6 +641,19 @@ async fn ncm_playlist_add_track(
 }
 
 #[tauri::command]
+async fn ncm_playlist_add_tracks(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    song_ids: Vec<u64>,
+) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_add_tracks(playlist_id, &song_ids)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_playlist_remove_track(
     state: State<'_, AppState>,
     playlist_id: u64,
@@ -787,6 +801,73 @@ async fn ncm_album_detail(
         .album_detail(id)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_sync_sub_albums(
+    state: State<'_, AppState>,
+    cached_count: Option<u64>,
+    cached_paid_count: Option<u64>,
+    cached_head_id: Option<u64>,
+    cached_head_sub_time: Option<i64>,
+    force: Option<bool>,
+) -> Result<NcmSubAlbumSyncResult, String> {
+    state
+        .ncm
+        .sync_subscribed_albums(
+            cached_count,
+            cached_paid_count,
+            cached_head_id,
+            cached_head_sub_time,
+            force.unwrap_or(false),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_album_wall_state(state: State<'_, AppState>) -> AlbumWallState {
+    state.storage.load_album_wall()
+}
+
+#[tauri::command]
+fn save_album_wall_state(
+    state: State<'_, AppState>,
+    wall: AlbumWallState,
+) -> Result<(), String> {
+    state.storage.save_album_wall(&wall)
+}
+
+#[tauri::command]
+fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let target = std::path::PathBuf::from(path.trim())
+        .canonicalize()
+        .map_err(|e| format!("无法访问路径: {e}"))?;
+    let Some(root_str) = state.local_library.root() else {
+        return Err("尚未配置本地音乐目录".to_string());
+    };
+    let root = std::path::PathBuf::from(root_str)
+        .canonicalize()
+        .map_err(|e| format!("无法访问本地音乐目录: {e}"))?;
+    if !target.starts_with(&root) {
+        return Err("路径不在本地音乐目录内".to_string());
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        if target.is_file() {
+            cmd.arg(format!("/select,{}", target.display()));
+        } else {
+            cmd.arg(&target);
+        }
+        cmd.spawn().map_err(|e| format!("打开资源管理器失败: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        Err("当前平台暂不支持".to_string())
+    }
 }
 
 #[tauri::command]
@@ -1020,6 +1101,7 @@ pub fn run() {
             ncm_like_song,
             ncm_playlist_track_ids,
             ncm_playlist_add_track,
+            ncm_playlist_add_tracks,
             ncm_playlist_remove_track,
             ncm_playlist_reorder_tracks,
             ncm_playlist_create,
@@ -1032,6 +1114,10 @@ pub fn run() {
             ncm_song_url,
             ncm_artist_detail,
             ncm_album_detail,
+            ncm_sync_sub_albums,
+            get_album_wall_state,
+            save_album_wall_state,
+            reveal_in_explorer,
             ncm_report_play,
             ncm_listen_stats,
             set_taskbar_playing,
