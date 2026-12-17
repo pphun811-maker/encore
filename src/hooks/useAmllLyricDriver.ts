@@ -308,7 +308,6 @@ export interface UseAmllLyricDriverOptions {
   /** True when the containing lyrics view is mounted, visible, selected, and uncovered. */
   active: boolean;
   windowVisible: boolean;
-  windowFocused: boolean;
   isPlaying: boolean;
   hasLyrics: boolean;
   trackId: number | null;
@@ -331,7 +330,6 @@ export function useAmllLyricDriver({
   viewportRef,
   active,
   windowVisible,
-  windowFocused,
   isPlaying,
   hasLyrics,
   trackId,
@@ -352,7 +350,9 @@ export function useAmllLyricDriver({
   const scrubPreviewRef = useRef<number | null>(scrubPreview);
   scrubPreviewRef.current = scrubPreview;
 
-  const isForeground = active && windowVisible && windowFocused;
+  // Keep lyrics animating whenever the view is mounted & the window isn't minimized:
+  // losing OS focus to another app must not suspend the lyric animations.
+  const isForeground = active && windowVisible;
   const shouldPlayAnimations = isForeground && isPlaying;
 
   const clearWakeTimer = useCallback(() => {

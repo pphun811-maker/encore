@@ -709,7 +709,7 @@ html[data-keyboard-mode="off"] :focus-visible {
   transition: transform var(--dur-base) var(--ease-standard);
 }
 .lg-press-squish:active {
-  transform: scaleX(1.035) scaleY(0.955);
+  transform: scaleX(1.015) scaleY(0.985);
 }
 
 /*
@@ -872,7 +872,7 @@ html[data-keyboard-mode="off"] :focus-visible {
 }
 
 .am-pressable:active:not(:disabled) {
-  transform: scale(0.93);
+  transform: scale(0.965);
 }
 
 /* Barely-there press for long list rows: the whole row should not visibly
@@ -886,7 +886,7 @@ html[data-keyboard-mode="off"] :focus-visible {
 }
 
 .am-pressable-subtle:active:not(:disabled) {
-  transform: scale(0.988);
+  transform: scale(0.994);
 }
 
 /* Immersive Dock controls: dynamic mode expands labels leftward from a right
@@ -932,7 +932,7 @@ html[data-keyboard-mode="off"] :focus-visible {
 }
 
 .am-dock-btn:active:not(:disabled) {
-  transform: scale(0.93);
+  transform: scale(0.965);
 }
 
 .am-dock-btn-label {
@@ -1165,7 +1165,7 @@ body.am-queue-dragging * {
 }
 
 .am-transport-btn:active:not(:disabled) {
-  transform: scale(0.92);
+  transform: scale(0.96);
 }
 
 /* Heart pop on like — eased, no elastic overshoot */
@@ -1192,7 +1192,9 @@ body.am-queue-dragging * {
 }
 
 .am-route-stage {
-  animation: am-route-enter var(--dur-quick) var(--ease-standard) both;
+  /* 不用 forwards/both 保留终帧 transform：遗留的 translateY(0) 会让路由容器成为
+     fixed 后代的 containing block，导致关闭时脱离 top layer 的弹窗（如简介弹窗）错位。 */
+  animation: am-route-enter var(--dur-quick) var(--ease-standard) backwards;
 }
 
 /* Simple opacity fade-in for immersive stage panels (lyrics / up-next) */

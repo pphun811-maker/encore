@@ -206,9 +206,7 @@ fn default_wall_sort_dir() -> String {
 pub struct AlbumWallState {
     #[serde(default = "default_wall_schema_version")]
     pub schema_version: u8,
-    #[serde(default)]
-    pub show_ncm_subscribed: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub show_local_albums: bool,
     #[serde(default)]
     pub picked_local_keys: Vec<String>,
@@ -249,15 +247,14 @@ pub struct AlbumWallState {
     #[serde(default = "default_wall_sort_dir")]
     pub sort_dir: String,
     #[serde(default)]
-    pub hide_singles: bool,
+    pub only_collected_albums: bool,
 }
 
 impl Default for AlbumWallState {
     fn default() -> Self {
         Self {
-            schema_version: 3,
-            show_ncm_subscribed: false,
-            show_local_albums: false,
+            schema_version: 5,
+            show_local_albums: true,
             picked_local_keys: Vec::new(),
             custom_titles: HashMap::new(),
             manual_albums: Vec::new(),
@@ -277,7 +274,7 @@ impl Default for AlbumWallState {
             cover_only: false,
             sort_by: default_wall_sort_by(),
             sort_dir: default_wall_sort_dir(),
-            hide_singles: false,
+            only_collected_albums: false,
         }
     }
 }

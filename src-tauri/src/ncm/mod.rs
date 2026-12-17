@@ -15,7 +15,8 @@ use tokio::sync::RwLock;
 
 use crate::ncm::crypto::{encrypt_eapi, encrypt_weapi};
 use crate::ncm::models::{
-    AlbumBrief, AlbumDetail, AlbumSummary, ArtistBrief, ArtistDetail, ArtistSummary, ListenStats,
+    AlbumBrief, AlbumDetail, AlbumSummary, ArtistBrief, ArtistDetail, ArtistSummary,
+    CollectedAlbumOrigin, ListenStats,
     LyricData, NcmSubAlbum, NcmSubAlbumSyncResult, PlayReportResult, PlaylistDetail,
     PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
 };
@@ -533,8 +534,55 @@ impl NcmClient {
                 .get("specialType")
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0),
+            update_time: json_timestamp(pl.get("updateTime"))
+                .max(json_timestamp(pl.get("trackUpdateTime")))
+                .max(0) as u64,
             tracks,
         })
+    }
+
+    /// 读取给定歌单内全部歌曲的专辑出处，按专辑 ID 去重后返回。
+    /// 每个歌单只请求一次详情，截取内联曲目的专辑信息，不额外请求专辑详情。
+    pub async fn collected_album_origins(
+        &self,
+        playlist_ids: &[u64],
+    ) -> NcmResult<Vec<CollectedAlbumOrigin>> {
+        let mut seen_playlists = std::collections::HashSet::new();
+        let unique_ids: Vec<u64> = playlist_ids
+            .iter()
+            .copied()
+            .filter(|id| *id > 0 && seen_playlists.insert(*id))
+            .collect();
+        let results: Vec<NcmResult<PlaylistDetail>> = stream::iter(unique_ids)
+            .map(|id| {
+                let client = self.clone();
+                async move { client.playlist_detail(id).await }
+            })
+            .buffered(4)
+            .collect()
+            .await;
+
+        let mut seen_albums = std::collections::HashSet::new();
+        let mut albums = Vec::new();
+        for result in results {
+            let Ok(detail) = result else { continue };
+            for track in detail.tracks {
+                let mut album = track.album;
+                if album.id == 0 || !seen_albums.insert(album.id) {
+                    continue;
+                }
+                if album.name.trim().is_empty() {
+                    album.name = "未知专辑".to_string();
+                }
+                albums.push(CollectedAlbumOrigin {
+                    id: album.id,
+                    name: album.name,
+                    pic_url: album.pic_url,
+                    artists: track.artists,
+                });
+            }
+        }
+        Ok(albums)
     }
 
     async fn song_details_chunk(&self, ids: &[u64]) -> NcmResult<Vec<Track>> {
@@ -1604,6 +1652,23 @@ impl NcmClient {
             head_sub_time,
             unchanged: false,
         })
+    }
+
+    /// 收藏 / 取消收藏专辑（同步到网易云账号）。
+    /// 与歌单收藏不同，专辑收藏/取消是两条独立路径，body 只需要 `{ id }`。
+    pub async fn album_subscribe(&self, album_id: u64, subscribe: bool) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let (weapi_path, eapi_path) = if subscribe {
+            ("/weapi/album/sub", "/api/album/sub")
+        } else {
+            ("/weapi/album/unsub", "/api/album/unsub")
+        };
+        let data = self
+            .post_weapi_with_eapi_fallback(weapi_path, eapi_path, json!({ "id": album_id }))
+            .await?;
+        check_code(&data)
     }
 
     pub async fn report_play(

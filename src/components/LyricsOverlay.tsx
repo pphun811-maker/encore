@@ -217,7 +217,7 @@ export function LyricsOverlay() {
 
   const track = queue[currentIndex] ?? null;
 
-  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
+  const { visible: windowVisible } = useWindowActivity();
 
   const { mounted, visible } = useAnimatedPresence(
     lyricsOpen && Boolean(track),
@@ -280,7 +280,6 @@ export function LyricsOverlay() {
     viewportRef: lyricViewportRef,
     active: mounted && visible && stageMode === "lyrics" && Boolean(track),
     windowVisible,
-    windowFocused,
     isPlaying,
     hasLyrics: displayLyrics.length > 0,
     trackId: track ? trackNonce : null,
@@ -836,7 +835,6 @@ export function LyricsOverlay() {
         speed={dynamicBgSpeed}
         bpmSync={dynamicBgBpmSync}
         windowVisible={windowVisible}
-        windowFocused={windowFocused}
         onBpmChange={setDetectedBpm}
       />
 
@@ -855,7 +853,7 @@ export function LyricsOverlay() {
           title={t("immersive.closeTitle")}
           className="group absolute left-1/2 -translate-x-1/2 top-2.5 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full focus-visible:outline-white"
         >
-          <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-95 transition-[width,background-color,transform] duration-150" />
+          <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-[0.97] transition-[width,background-color,transform] duration-150" />
         </button>
       </div>
 
@@ -948,7 +946,7 @@ export function LyricsOverlay() {
                 <div className="select-text cursor-text">
                   <AmMarquee
                     text={track.name}
-                    active={visible && windowVisible && windowFocused && isPlaying}
+                    active={visible && windowVisible && isPlaying}
                     className={
                       isArtworkOnly
                         ? "text-[clamp(37.5px,4.25vh,50px)] font-bold tracking-[-0.04em] leading-[1.2] pb-[0.1em]"
@@ -1372,7 +1370,7 @@ export function LyricsOverlay() {
           dockVisible ? "opacity-0 pointer-events-none" : "opacity-100"
         }`}
       >
-        <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-95 transition-[width,background-color,transform] duration-150" />
+        <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-[0.97] transition-[width,background-color,transform] duration-150" />
       </button>
 
       {/* Bottom Apple Music Immersive Mode Dock (Lyrics / Queue / Pure Cover / Translation) */}

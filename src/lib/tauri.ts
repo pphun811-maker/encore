@@ -6,6 +6,7 @@ import type {
   ArtistDetail,
   AudioLevel,
   CacheStats,
+  CollectedAlbumOrigin,
   KaraokeRuntimeStatus,
   KaraokeStartResult,
   ListenStats,
@@ -86,6 +87,12 @@ export const api = {
     invoke<void>("save_playback_state", { playback }),
   setTaskbarPlaying: (playing: boolean) =>
     invoke<void>("set_taskbar_playing", { playing }),
+  setTaskbarCover: (
+    width: number,
+    height: number,
+    rgbaBase64: string | null,
+  ) =>
+    invoke<void>("set_taskbar_cover", { width, height, rgbaBase64 }),
   setLocale: (locale: string) => invoke<void>("set_locale", { locale }),
   getCacheStats: () => invoke<CacheStats>("get_cache_stats"),
   clearAudioCache: () => invoke<CacheStats>("clear_audio_cache"),
@@ -158,6 +165,8 @@ export const api = {
     invoke<PlaylistSummary[]>("ncm_user_playlists", { uid }),
   ncmPlaylistDetail: (id: number) =>
     invoke<PlaylistDetail>("ncm_playlist_detail", { id }),
+  ncmCollectedAlbumOrigins: (playlistIds: number[]) =>
+    invoke<CollectedAlbumOrigin[]>("ncm_collected_album_origins", { playlistIds }),
   ncmDailySongs: () => invoke<Track[]>("ncm_daily_songs"),
   ncmRecommendPlaylists: () =>
     invoke<PlaylistSummary[]>("ncm_recommend_playlists"),
@@ -209,6 +218,8 @@ export const api = {
     invoke<SongUrlData>("ncm_song_url", { songId, level }),
   ncmArtistDetail: (id: number) => invoke<ArtistDetail>("ncm_artist_detail", { id }),
   ncmAlbumDetail: (id: number) => invoke<AlbumDetail>("ncm_album_detail", { id }),
+  ncmAlbumSubscribe: (albumId: number, subscribe: boolean) =>
+    invoke<void>("ncm_album_subscribe", { albumId, subscribe }),
   ncmSyncSubAlbums: (params: {
     cachedCount?: number | null;
     cachedPaidCount?: number | null;

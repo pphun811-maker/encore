@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Disc3, FolderOpen, Loader2, RefreshCw, Search, X } from "lucide-react";
+import { useCollectedAlbumOrigins } from "../hooks/useCollectedAlbumOrigins";
 import { useDialogTransition } from "../hooks/useDialogTransition";
 import { useI18n } from "../i18n";
 import { ncmAlbumWallKey } from "../lib/albumWall";
@@ -67,16 +68,15 @@ export function ManageNcmAlbumsDialog() {
   const syncing = useAlbumWallStore((s) => s.syncing);
   const syncNcm = useAlbumWallStore((s) => s.syncNcm);
   const setCoverOnly = useAlbumWallStore((s) => s.setCoverOnly);
-  const setShowNcmSubscribed = useAlbumWallStore((s) => s.setShowNcmSubscribed);
   const setShowLocalAlbums = useAlbumWallStore((s) => s.setShowLocalAlbums);
+  const setOnlyCollectedAlbums = useAlbumWallStore((s) => s.setOnlyCollectedAlbums);
   const setAlbumHidden = useAlbumWallStore((s) => s.setAlbumHidden);
   const setHiddenKeysBatch = useAlbumWallStore((s) => s.setHiddenKeysBatch);
-  const toggleManualAlbumSilent = useAlbumWallStore((s) => s.toggleManualAlbumSilent);
-  const setManualAlbumsBatch = useAlbumWallStore((s) => s.setManualAlbumsBatch);
   const toggleLocalAlbumSilent = useAlbumWallStore((s) => s.toggleLocalAlbumSilent);
   const setPickedLocalKeysBatch = useAlbumWallStore((s) => s.setPickedLocalKeysBatch);
 
   const user = useAuthStore((s) => s.user);
+  const refreshPlaylists = useAuthStore((s) => s.refreshPlaylists);
   const localSnapshot = useLocalStore((s) => s.snapshot);
   const localScanning = useLocalStore((s) => s.scanning);
   const refreshLocal = useLocalStore((s) => s.refresh);
@@ -87,15 +87,24 @@ export function ManageNcmAlbumsDialog() {
 
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement | null>(null);
+  const {
+    albums: originAlbums,
+    loading: originsLoading,
+    refresh: refreshOrigins,
+  } = useCollectedAlbumOrigins(
+    open && tab === "ncm" && !wall.onlyCollectedAlbums,
+  );
 
   const { dialogProps, requestClose } = useDialogTransition(open, () => {
     setOpen(false);
     setQuery("");
   });
 
-  // Fetch NetEase subscribed & purchased albums on demand when opening the NetEase tab
+  // Fetch NetEase subscribed & purchased albums on demand when opening the NetEase tab.
+  // 同时轻量刷新歌单列表与收藏变动（命中缓存时不会重新拉取全曲专辑）。
   useEffect(() => {
     if (!open || tab !== "ncm" || !user) return;
+    void refreshPlaylists().catch(() => {});
     const elapsed = Date.now() - wall.ncmSyncedAt;
     if (
       wall.ncmSyncedUserId !== user.userId ||
@@ -106,11 +115,10 @@ export function ManageNcmAlbumsDialog() {
     }
   }, [open, tab, user?.userId]);
 
+  // 全曲模式（关闭「仅显示收藏专辑」）的歌单专辑出处列表由 useCollectedAlbumOrigins
+  // 提供：按用户与歌单签名缓存，只有歌单变化或手动刷新时才重新请求。
+
   const hiddenSet = useMemo(() => new Set(wall.hiddenKeys), [wall.hiddenKeys]);
-  const manualIdSet = useMemo(
-    () => new Set(wall.manualAlbums.map((a) => a.id)),
-    [wall.manualAlbums],
-  );
   const pickedLocalSet = useMemo(
     () => new Set(wall.pickedLocalKeys),
     [wall.pickedLocalKeys],
@@ -120,10 +128,41 @@ export function ManageNcmAlbumsDialog() {
   const syncedAlbums = wall.ncmSyncedAlbums;
   const localAlbums = localSnapshot?.albums ?? [];
 
+  // 全部专辑模式只列当前歌单曲目涉及的专辑（不再混入已不在歌单中的旧收藏专辑）；
+  // 已同步到的收藏元数据只用于补齐封面/曲目数/已购标记，不额外增加行。
+  const sourceNcmAlbums = useMemo<NcmSubAlbum[]>(() => {
+    if (wall.onlyCollectedAlbums) return syncedAlbums;
+    const syncedById = new Map(syncedAlbums.map((al) => [al.id, al]));
+    return originAlbums.map((origin) => {
+      const synced = syncedById.get(origin.id);
+      if (!synced) {
+        return {
+          id: origin.id,
+          name: origin.name,
+          picUrl: origin.picUrl,
+          artists: origin.artists,
+          size: 0,
+          subTime: 0,
+          aliases: [],
+          publishTime: null,
+          albumType: null,
+          isPurchased: false,
+          isSubscribed: false,
+        };
+      }
+      return {
+        ...synced,
+        name: synced.name || origin.name,
+        picUrl: synced.picUrl || origin.picUrl,
+        artists: synced.artists.length > 0 ? synced.artists : origin.artists,
+      };
+    });
+  }, [wall.onlyCollectedAlbums, originAlbums, syncedAlbums]);
+
   const filteredNcm = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return syncedAlbums;
-    return syncedAlbums.filter((al) => {
+    if (!q) return sourceNcmAlbums;
+    return sourceNcmAlbums.filter((al) => {
       const custom = customTitles[ncmAlbumWallKey(al.id)]?.toLowerCase();
       if (custom && custom.includes(q)) return true;
       if (al.name.toLowerCase().includes(q)) return true;
@@ -131,7 +170,7 @@ export function ManageNcmAlbumsDialog() {
       if (al.aliases.some((a) => a.toLowerCase().includes(q))) return true;
       return false;
     });
-  }, [query, syncedAlbums, customTitles]);
+  }, [query, sourceNcmAlbums, customTitles]);
 
   const filteredLocal = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -146,26 +185,13 @@ export function ManageNcmAlbumsDialog() {
     });
   }, [query, localAlbums, customTitles]);
 
-  const toManualPayload = (al: NcmSubAlbum) => ({
-    id: al.id,
-    name: al.name,
-    picUrl: al.picUrl,
-    artists: al.artists,
-    size: al.size,
-    publishTime: al.publishTime ?? null,
-  });
-
   const ncmShownCount = useMemo(() => {
     let count = 0;
-    for (const al of syncedAlbums) {
-      const key = ncmAlbumWallKey(al.id);
-      if (hiddenSet.has(key)) continue;
-      if (wall.showNcmSubscribed || manualIdSet.has(al.id)) {
-        count += 1;
-      }
+    for (const al of sourceNcmAlbums) {
+      if (!hiddenSet.has(ncmAlbumWallKey(al.id))) count += 1;
     }
     return count;
-  }, [wall.showNcmSubscribed, syncedAlbums, hiddenSet, manualIdSet]);
+  }, [sourceNcmAlbums, hiddenSet]);
 
   const localShownCount = useMemo(() => {
     let count = 0;
@@ -182,18 +208,17 @@ export function ManageNcmAlbumsDialog() {
 
   const listEdges = useScrollEdges(
     listRef,
-    `${open ? 1 : 0}-${tab}-${activeFilteredLen}-${wall.showNcmSubscribed ? 1 : 0}-${wall.showLocalAlbums ? 1 : 0}`,
+    `${open ? 1 : 0}-${tab}-${activeFilteredLen}-${wall.onlyCollectedAlbums ? 1 : 0}-${wall.showLocalAlbums ? 1 : 0}`,
   );
 
   const handleSelectAllFiltered = () => {
     if (tab === "ncm") {
-      if (wall.showNcmSubscribed) {
+      // 只控制显示/隐藏：全曲模式下歌单专辑的显示不改变「收藏」状态
+      if (filteredNcm.length > 0) {
         setHiddenKeysBatch(
           filteredNcm.map((al) => ncmAlbumWallKey(al.id)),
           false,
         );
-      } else {
-        setManualAlbumsBatch(filteredNcm.map(toManualPayload), true);
       }
     } else {
       if (wall.showLocalAlbums) {
@@ -212,13 +237,11 @@ export function ManageNcmAlbumsDialog() {
 
   const handleHideAllFiltered = () => {
     if (tab === "ncm") {
-      if (wall.showNcmSubscribed) {
+      if (filteredNcm.length > 0) {
         setHiddenKeysBatch(
           filteredNcm.map((al) => ncmAlbumWallKey(al.id)),
           true,
         );
-      } else {
-        setManualAlbumsBatch(filteredNcm.map(toManualPayload), false);
       }
     } else {
       if (wall.showLocalAlbums) {
@@ -235,8 +258,25 @@ export function ManageNcmAlbumsDialog() {
     }
   };
 
+  const handleSyncNcm = () => {
+    if (!user) return;
+    refreshOrigins();
+    void refreshPlaylists().catch(() => {});
+    void syncNcm(user.userId, true);
+  };
+
+  // 关闭「仅显示收藏专辑」切到全部专辑模式时：只轻量刷新歌单摘要，
+  // 曲目出处列表命中缓存就直接复用，不整表重载。
+  const handleToggleOnlyCollected = (onlyCollected: boolean) => {
+    setOnlyCollectedAlbums(onlyCollected);
+    if (!onlyCollected && user) {
+      void refreshPlaylists().catch(() => {});
+    }
+  };
+
   const showAlbumNames = !wall.coverOnly;
-  const activeTotal = tab === "ncm" ? syncedAlbums.length : localAlbums.length;
+  const activeTotal =
+    tab === "ncm" ? sourceNcmAlbums.length : localAlbums.length;
   const activeShown = tab === "ncm" ? ncmShownCount : localShownCount;
 
   return (
@@ -308,12 +348,12 @@ export function ManageNcmAlbumsDialog() {
             {tab === "ncm" ? (
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[13.5px] font-medium">
-                  {t("albumWall.manageShowToggle")}
+                  {t("albumWall.manageOnlyCollected")}
                 </span>
                 <DialogSwitch
-                  checked={wall.showNcmSubscribed}
-                  onChange={setShowNcmSubscribed}
-                  label={t("albumWall.manageShowToggle")}
+                  checked={wall.onlyCollectedAlbums}
+                  onChange={handleToggleOnlyCollected}
+                  label={t("albumWall.manageOnlyCollected")}
                 />
               </div>
             ) : (
@@ -467,7 +507,7 @@ export function ManageNcmAlbumsDialog() {
                 <button
                   type="button"
                   disabled={syncing}
-                  onClick={() => void syncNcm(user.userId, true)}
+                  onClick={handleSyncNcm}
                   title={t("albumWall.syncNow")}
                   aria-label={t("albumWall.syncNow")}
                   className="am-pressable h-[34px] w-[34px] rounded-[11px] flex items-center justify-center cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-50"
@@ -531,7 +571,19 @@ export function ManageNcmAlbumsDialog() {
                   {t("common.goToSignIn")}
                 </button>
               </div>
-            ) : syncedAlbums.length === 0 ? (
+            ) : !wall.onlyCollectedAlbums &&
+              originsLoading &&
+              originAlbums.length === 0 ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-[13.5px]">
+                <Loader2
+                  className="w-4 h-4 animate-spin"
+                  style={{ color: "var(--text-tertiary)" }}
+                />
+                <span style={{ color: "var(--text-secondary)" }}>
+                  {t("albumWall.manageCollectedLoading")}
+                </span>
+              </div>
+            ) : sourceNcmAlbums.length === 0 ? (
               <div className="py-10 text-center space-y-3">
                 <p
                   className="text-[13.5px]"
@@ -542,7 +594,7 @@ export function ManageNcmAlbumsDialog() {
                 {!syncing && (
                   <button
                     type="button"
-                    onClick={() => void syncNcm(user.userId, true)}
+                    onClick={handleSyncNcm}
                     className="am-pressable px-4 py-2 rounded-full text-[13px] font-medium cursor-pointer"
                     style={{
                       backgroundColor: "var(--bg-input)",
@@ -564,9 +616,7 @@ export function ManageNcmAlbumsDialog() {
                 >
                   {filteredNcm.map((al) => {
                     const key = ncmAlbumWallKey(al.id);
-                    const checked = wall.showNcmSubscribed
-                      ? !hiddenSet.has(key)
-                      : manualIdSet.has(al.id) && !hiddenSet.has(key);
+                    const checked = !hiddenSet.has(key);
                     const displayTitle = customTitles[key]?.trim() || al.name;
                     const artistLabel =
                       al.artists.map((a) => a.name).join(" / ") ||
@@ -575,13 +625,7 @@ export function ManageNcmAlbumsDialog() {
                       <button
                         key={al.id}
                         type="button"
-                        onClick={() => {
-                          if (wall.showNcmSubscribed) {
-                            setAlbumHidden(key, !hiddenSet.has(key));
-                          } else {
-                            toggleManualAlbumSilent(toManualPayload(al));
-                          }
-                        }}
+                        onClick={() => setAlbumHidden(key, checked)}
                         className="am-pressable w-full flex items-center gap-3 px-2.5 py-2 rounded-[12px] hover:bg-[var(--bg-hover)] transition-colors duration-150 text-left cursor-pointer"
                       >
                         <span
@@ -638,14 +682,6 @@ export function ManageNcmAlbumsDialog() {
                             {artistLabel}
                           </div>
                         </div>
-                        {al.size > 0 && (
-                          <span
-                            className="shrink-0 text-[11.5px] tabular-nums"
-                            style={{ color: "var(--text-tertiary)" }}
-                          >
-                            {t("common.songsShort", { count: al.size })}
-                          </span>
-                        )}
                       </button>
                     );
                   })}
@@ -765,14 +801,6 @@ export function ManageNcmAlbumsDialog() {
                           {artistLabel}
                         </div>
                       </div>
-                      {al.trackCount > 0 && (
-                        <span
-                          className="shrink-0 text-[11.5px] tabular-nums"
-                          style={{ color: "var(--text-tertiary)" }}
-                        >
-                          {t("common.songsShort", { count: al.trackCount })}
-                        </span>
-                      )}
                     </button>
                   );
                 })}

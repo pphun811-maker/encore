@@ -186,7 +186,7 @@ export function SearchView({ keyword }: SearchViewProps) {
   };
 
   return (
-    <div className="px-8 pt-2 pb-6 max-w-[1360px] mx-auto space-y-6">
+    <div className="px-8 pt-2 pb-0 max-w-[1360px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-[30px] font-bold tracking-[-0.03em]">
           {egg ?? t("search.heading", { keyword })}

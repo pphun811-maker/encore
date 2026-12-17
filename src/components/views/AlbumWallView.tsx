@@ -14,6 +14,8 @@ import {
   ArrowUpDown,
   Check,
   Disc3,
+  FolderOpen,
+  ListMusic,
   Loader2,
   Minus,
   MoreHorizontal,
@@ -24,6 +26,8 @@ import {
   X,
 } from "lucide-react";
 import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
+import { useCollectedAlbumOrigins } from "../../hooks/useCollectedAlbumOrigins";
+import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useI18n } from "../../i18n";
 import {
   buildWallAlbums,
@@ -48,43 +52,6 @@ import { AmPlayIcon } from "../AppleMusicIcons";
 import { LiquidGlass } from "../LiquidGlass";
 
 const ROW_OVERSCAN = 3;
-
-function PopoverSwitch({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className="relative inline-flex items-center p-0 w-[36px] h-[20px] rounded-full shrink-0 transition-colors duration-200 cursor-pointer"
-      style={{
-        backgroundColor: checked ? "var(--accent)" : "var(--lg-inset-bg-hover)",
-        boxShadow: checked
-          ? "inset 0 1px 1px rgba(0,0,0,0.12)"
-          : "inset 0 0 0 1px var(--border-subtle)",
-      }}
-    >
-      <span
-        className="absolute top-[2px] left-[2px] w-[16px] h-[16px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.35)] transition-transform duration-[var(--dur-base)]"
-        style={{
-          transform: checked
-            ? "translate3d(16px, 0, 0)"
-            : "translate3d(0, 0, 0)",
-          transitionTimingFunction: "var(--ease-emphasized)",
-        }}
-      />
-    </button>
-  );
-}
 
 interface FlipSnapshot {
   rects: Map<string, DOMRect>;
@@ -115,6 +82,7 @@ export function AlbumWallView() {
   const savedScrollTop = useAlbumWallStore((s) => s.savedScrollTop);
   const yearBackfillProgress = useAlbumWallStore((s) => s.yearBackfillProgress);
   const colorExtractProgress = useAlbumWallStore((s) => s.colorExtractProgress);
+  const originAlbumList = useCollectedAlbumOrigins(!wall.onlyCollectedAlbums).albums;
 
   const bootstrapWall = useAlbumWallStore((s) => s.bootstrap);
   const syncNcm = useAlbumWallStore((s) => s.syncNcm);
@@ -124,8 +92,6 @@ export function AlbumWallView() {
   const openManageDialog = useAlbumWallStore((s) => s.openManageDialog);
   const setDensity = useAlbumWallStore((s) => s.setDensity);
   const stepDensity = useAlbumWallStore((s) => s.stepDensity);
-  const setCoverOnly = useAlbumWallStore((s) => s.setCoverOnly);
-  const setHideSingles = useAlbumWallStore((s) => s.setHideSingles);
   const setSort = useAlbumWallStore((s) => s.setSort);
   const reorderAlbums = useAlbumWallStore((s) => s.reorderAlbums);
   const startYearBackfill = useAlbumWallStore((s) => s.startYearBackfill);
@@ -134,6 +100,7 @@ export function AlbumWallView() {
   const stopColorExtraction = useAlbumWallStore((s) => s.stopColorExtraction);
 
   const user = useAuthStore((s) => s.user);
+  const refreshPlaylists = useAuthStore((s) => s.refreshPlaylists);
   const localSnapshot = useLocalStore((s) => s.snapshot);
   const bootstrapLocal = useLocalStore((s) => s.bootstrap);
   const proxyPort = usePlayerStore((s) => s.proxyPort);
@@ -147,6 +114,7 @@ export function AlbumWallView() {
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
 
   const [quickPlayingKey, setQuickPlayingKey] = useState<string | null>(null);
+  const [hoveredCardKey, setHoveredCardKey] = useState<string | null>(null);
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsPresence = useAnimatedPresence(optionsOpen, GLASS_FADE_MS);
@@ -163,6 +131,8 @@ export function AlbumWallView() {
   const lastWheelZoomRef = useRef<number>(0);
   const densityBarRef = useRef<HTMLDivElement | null>(null);
   const dragOverlayRef = useRef<HTMLDivElement | null>(null);
+  const dragOverlayCardRef = useRef<HTMLDivElement | null>(null);
+  const dragSettleTimerRef = useRef<number | null>(null);
   const dragTargetRef = useRef<number>(-1);
   const suppressClickRef = useRef<boolean>(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -184,14 +154,23 @@ export function AlbumWallView() {
     void bootstrapLocal();
   }, [bootstrapWall, bootstrapLocal]);
 
-  // Only auto-sync NetEase subscribed albums if the user opted into showing all of them
+  // Refresh playlist summaries (for all-albums origins) and NetEase album collection
+  // state (for the collected-only mode and per-album saved badges).
   useEffect(() => {
-    if (!hydrated || !user || !wall.showNcmSubscribed) return;
+    if (!hydrated || !user) return;
+    if (!wall.onlyCollectedAlbums) {
+      void refreshPlaylists().catch(() => {});
+    }
     const elapsed = Date.now() - wall.ncmSyncedAt;
     if (wall.ncmSyncedUserId !== user.userId || elapsed > 60_000) {
       void syncNcm(user.userId, false);
     }
-  }, [hydrated, user?.userId, wall.showNcmSubscribed]);
+  }, [
+    hydrated,
+    user?.userId,
+    refreshPlaylists,
+    wall.onlyCollectedAlbums,
+  ]);
 
   useEffect(() => {
     setPageHeader({ title: t("albumWall.title") });
@@ -203,11 +182,11 @@ export function AlbumWallView() {
       buildWallAlbums(wall, localSnapshot, {
         sourceFilter,
         query,
-        hideSingles: wall.hideSingles,
         sortBy: wall.sortBy,
         sortDir: wall.sortDir,
+        originAlbums: originAlbumList,
       }),
-    [wall, localSnapshot, sourceFilter, query],
+    [wall, localSnapshot, sourceFilter, query, originAlbumList],
   );
 
   // Lazy background year backfill only when sorting by release year
@@ -285,7 +264,16 @@ export function AlbumWallView() {
     itemCount: items.length,
   };
 
-  useEffect(() => () => dragCleanupRef.current?.(), []);
+  useEffect(
+    () => () => {
+      dragCleanupRef.current?.();
+      if (dragSettleTimerRef.current !== null) {
+        window.clearTimeout(dragSettleTimerRef.current);
+        dragSettleTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const prevFilterRef = useRef({ sourceFilter, query });
   useEffect(() => {
@@ -317,15 +305,6 @@ export function AlbumWallView() {
     const mainEl = root?.closest("main") as HTMLElement | null;
     if (!mainEl) return;
 
-    // Restore saved scroll position when returning to the album wall
-    if (savedScrollTop > 0) {
-      window.requestAnimationFrame(() => {
-        if (mainEl) {
-          mainEl.scrollTop = savedScrollTop;
-        }
-      });
-    }
-
     let rafId: number | null = null;
     const measure = () => {
       rafId = null;
@@ -353,7 +332,6 @@ export function AlbumWallView() {
     window.addEventListener("resize", onScroll);
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
-      setSavedScrollTop(mainEl.scrollTop);
       mainEl.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
     };
@@ -530,14 +508,6 @@ export function AlbumWallView() {
     [captureFlipSnapshot, setDensity],
   );
 
-  const handleToggleCoverOnly = useCallback(
-    (next: boolean) => {
-      captureFlipSnapshot();
-      setCoverOnly(next);
-    },
-    [captureFlipSnapshot, setCoverOnly],
-  );
-
   // Position and outside-click close for the Sort & Display glass popover
   useLayoutEffect(() => {
     if (!optionsOpen || !optionsBtnRef.current) return;
@@ -679,6 +649,7 @@ export function AlbumWallView() {
       }
 
       if (e.button !== 0 || items.length < 2) return;
+      if (dragSettleTimerRef.current !== null) return;
       if ((e.target as HTMLElement | null)?.closest("button, [data-artist-link]")) {
         return;
       }
@@ -771,14 +742,11 @@ export function AlbumWallView() {
           suppressClickRef.current = false;
         }, 60);
 
-        if (!commit) {
-          captureFlipSnapshot(false);
+        const completeDrop = () => {
+          dragSettleTimerRef.current = null;
           setDragState(null);
-          return;
-        }
+          if (!commit || finalTarget < 0 || finalTarget === index) return;
 
-        setDragState(null);
-        if (finalTarget >= 0 && finalTarget !== index) {
           const storeState = useAlbumWallStore.getState();
           const allCurrentKeys = buildWallAlbums(
             storeState.wall,
@@ -786,9 +754,9 @@ export function AlbumWallView() {
             {
               sourceFilter: "all",
               query: "",
-              hideSingles: false,
               sortBy: storeState.wall.sortBy,
               sortDir: storeState.wall.sortDir,
+              originAlbums: originAlbumList,
             },
           ).items.map((x) => x.key);
 
@@ -798,7 +766,33 @@ export function AlbumWallView() {
             toIndex: finalTarget,
             allCurrentKeys,
           });
+        };
+
+        // 吸附动画与歌单行拖动落位一致：180ms 内浮层滑入目标格并收回 1.04 放大，
+        // 阴影同时收敛到静止卡片的大小，落位完成后才真正提交排序并移除浮层。
+        const overlay = dragOverlayRef.current;
+        const gridEl = gridRef.current;
+        if (!overlay || !gridEl) {
+          completeDrop();
+          return;
         }
+        const metrics = layoutMetricsRef.current;
+        const landingIndex = commit && finalTarget >= 0 ? finalTarget : index;
+        const landingCol = landingIndex % metrics.cols;
+        const landingRow = Math.floor(landingIndex / metrics.cols);
+        const gridRect = gridEl.getBoundingClientRect();
+        const landingX = gridRect.left + landingCol * (metrics.cardWidth + metrics.colGap);
+        const landingY = gridRect.top + landingRow * metrics.rowHeight;
+
+        overlay.style.transition = "transform 180ms var(--ease-standard)";
+        overlay.style.transform = `translate3d(${landingX}px, ${landingY}px, 0) scale(1)`;
+        const cardLayer = dragOverlayCardRef.current;
+        if (cardLayer) {
+          cardLayer.style.transition = "box-shadow 180ms var(--ease-standard)";
+          cardLayer.style.boxShadow =
+            "0 0 0 0 rgba(0, 0, 0, 0), 0 0 0 0 rgba(0, 0, 0, 0), 0 0 0 0 rgba(255, 255, 255, 0)";
+        }
+        dragSettleTimerRef.current = window.setTimeout(completeDrop, 190);
       };
 
       const onMove = (ev: PointerEvent) => {
@@ -869,7 +863,7 @@ export function AlbumWallView() {
   const activeSortLabel =
     sortOptions.find((o) => o.id === wall.sortBy)?.label ??
     t("albumWall.sortAdded");
-  const hasFilterAccent = wall.hideSingles || wall.coverOnly;
+  const hasFilterAccent = wall.coverOnly;
 
   const statusText = syncing
     ? t("albumWall.syncing")
@@ -888,7 +882,7 @@ export function AlbumWallView() {
   const hasAnyAlbums = counts.all > 0 || counts.ncm > 0 || counts.local > 0;
 
   return (
-    <div ref={rootRef} className="px-8 pt-3 pb-10 min-h-full">
+    <div ref={rootRef} className="px-8 pt-3 pb-0 min-h-full">
       {/* Header & Controls Row */}
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 mb-6">
         <div className="flex items-baseline gap-3 min-w-0">
@@ -1093,10 +1087,16 @@ export function AlbumWallView() {
                 <button
                   type="button"
                   onClick={() => openManageDialog("ncm")}
-                  className="am-pressable px-5 py-2 rounded-full text-[13px] font-semibold text-white cursor-pointer"
-                  style={{ backgroundColor: "var(--accent)" }}
+                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                  style={{
+                    background:
+                      "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                    boxShadow:
+                      "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                  }}
                 >
-                  {t("albumWall.pickNcmButton")}
+                  <ListMusic className="w-4 h-4" />
+                  <span>{t("albumWall.pickNcmButton")}</span>
                 </button>
               </div>
             </>
@@ -1115,10 +1115,14 @@ export function AlbumWallView() {
                 <button
                   type="button"
                   onClick={() => openManageDialog("local")}
-                  className="am-pressable px-5 py-2 rounded-full text-[13px] font-semibold text-white cursor-pointer"
-                  style={{ backgroundColor: "var(--accent)" }}
+                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                  style={{
+                    ...SOLID_CAPSULE_GLOSS,
+                    color: "var(--accent)",
+                  }}
                 >
-                  {t("albumWall.pickLocalButton")}
+                  <FolderOpen className="w-4 h-4" />
+                  <span>{t("albumWall.pickLocalButton")}</span>
                 </button>
               </div>
             </>
@@ -1137,22 +1141,28 @@ export function AlbumWallView() {
                 <button
                   type="button"
                   onClick={() => openManageDialog("ncm")}
-                  className="am-pressable px-5 py-2 rounded-full text-[13px] font-semibold text-white cursor-pointer"
-                  style={{ backgroundColor: "var(--accent)" }}
+                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                  style={{
+                    background:
+                      "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                    boxShadow:
+                      "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                  }}
                 >
-                  {t("albumWall.pickNcmButton")}
+                  <ListMusic className="w-4 h-4" />
+                  <span>{t("albumWall.pickNcmButton")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => openManageDialog("local")}
-                  className="am-pressable px-5 py-2 rounded-full text-[13px] font-medium cursor-pointer hover:bg-[var(--bg-hover)]"
+                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                   style={{
-                    backgroundColor: "var(--bg-input)",
-                    border: "1px solid var(--border-subtle)",
-                    color: "var(--text-primary)",
+                    ...SOLID_CAPSULE_GLOSS,
+                    color: "var(--accent)",
                   }}
                 >
-                  {t("albumWall.pickLocalButton")}
+                  <FolderOpen className="w-4 h-4" />
+                  <span>{t("albumWall.pickLocalButton")}</span>
                 </button>
               </div>
             </>
@@ -1166,7 +1176,6 @@ export function AlbumWallView() {
                 onClick={() => {
                   setQuery("");
                   setSourceFilter("all");
-                  setHideSingles(false);
                 }}
                 className="am-pressable px-4 py-2 rounded-full text-[13px] font-medium cursor-pointer"
                 style={{
@@ -1225,6 +1234,18 @@ export function AlbumWallView() {
                   handleOpenAlbum(item);
                 }}
                 onPointerDown={(e) => handleCardPointerDown(e, item, index)}
+                onPointerEnter={() => setHoveredCardKey(item.key)}
+                onPointerLeave={() =>
+                  setHoveredCardKey((cur) => (cur === item.key ? null : cur))
+                }
+                onFocus={() => setHoveredCardKey(item.key)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setHoveredCardKey((cur) =>
+                      cur === item.key ? null : cur,
+                    );
+                  }
+                }}
                 onContextMenu={(e) => e.preventDefault()}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -1307,43 +1328,85 @@ export function AlbumWallView() {
                         : `items-end justify-between ${padSize}`
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleQuickPlay(item);
-                      }}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      aria-label={t("artist.playAlbumAria", { name: item.name })}
-                      title={t("artist.playAlbumTitle")}
-                      className={`am-pressable ${btnSize} rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 ${
-                        isMini ? "scale-90 group-hover:scale-100" : "translate-y-1 group-hover:translate-y-0"
-                      } transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10`}
-                      style={{ transitionTimingFunction: "var(--ease-apple)" }}
-                    >
-                      {quickPlayingKey === item.key ? (
-                        <Loader2 className={`${iconSize} animate-spin`} />
-                      ) : (
-                        <AmPlayIcon className={`${iconSize} ml-0.5`} />
-                      )}
-                    </button>
+                    {hoveredCardKey === item.key && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleQuickPlay(item);
+                          }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          aria-label={t("artist.playAlbumAria", {
+                            name: item.name,
+                          })}
+                          title={t("artist.playAlbumTitle")}
+                          className={`am-pressable group/ctrl ${btnSize} relative rounded-full flex items-center justify-center text-white cursor-pointer z-10`}
+                        >
+                          <LiquidGlass
+                            variant="dock"
+                            radius={999}
+                            reducedTransparency={reducedTransparency}
+                            gaussianGlass={gaussianGlass}
+                            className="pointer-events-none"
+                            style={{ position: "absolute", inset: 0 }}
+                          >
+                            <span className="flex h-full w-full items-center justify-center">
+                              {quickPlayingKey === item.key ? (
+                                <Loader2
+                                  className={`${iconSize} animate-spin`}
+                                />
+                              ) : (
+                                <AmPlayIcon
+                                  className={`${iconSize} ml-0.5`}
+                                />
+                              )}
+                            </span>
+                          </LiquidGlass>
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 z-20 rounded-full bg-white/0 transition-colors duration-150 group-hover/ctrl:bg-white/15"
+                          />
+                        </button>
 
-                    {!isMini && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          openMenuForItem(item, rect.right, rect.bottom + 4, false);
-                        }}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        aria-label={t("common.moreActions")}
-                        title={t("common.moreActions")}
-                        className={`am-pressable ${btnSize} rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10`}
-                        style={{ transitionTimingFunction: "var(--ease-apple)" }}
-                      >
-                        <MoreHorizontal className={iconSize} />
-                      </button>
+                        {!isMini && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect =
+                                e.currentTarget.getBoundingClientRect();
+                              openMenuForItem(
+                                item,
+                                rect.right,
+                                rect.bottom + 4,
+                                false,
+                              );
+                            }}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            aria-label={t("common.moreActions")}
+                            title={t("common.moreActions")}
+                            className={`am-pressable group/ctrl ${btnSize} relative rounded-full flex items-center justify-center text-white cursor-pointer z-10`}
+                          >
+                            <LiquidGlass
+                              variant="dock"
+                              radius={999}
+                              reducedTransparency={reducedTransparency}
+                              gaussianGlass={gaussianGlass}
+                              className="pointer-events-none"
+                              style={{ position: "absolute", inset: 0 }}
+                            >
+                              <span className="flex h-full w-full items-center justify-center">
+                                <MoreHorizontal className={iconSize} />
+                              </span>
+                            </LiquidGlass>
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 z-20 rounded-full bg-white/0 transition-colors duration-150 group-hover/ctrl:bg-white/15"
+                            />
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                   )}
@@ -1425,7 +1488,7 @@ export function AlbumWallView() {
               <div className="p-4 space-y-4">
                 {/* Sort By */}
                 <div>
-                  <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-start justify-between mb-2">
                     <span
                       className="text-[11.5px] font-semibold tracking-[-0.01em]"
                       style={{ color: "var(--text-tertiary)" }}
@@ -1442,7 +1505,8 @@ export function AlbumWallView() {
                       <button
                         type="button"
                         onClick={() => setSort(wall.sortBy, "asc")}
-                        className="am-pressable inline-flex items-center gap-1 px-2 h-[22px] rounded-full text-[11px] font-medium cursor-pointer"
+                        aria-label={t("albumWall.sortAsc")}
+                        className="am-pressable inline-flex items-center justify-center px-2 h-[22px] rounded-full text-[11px] font-medium cursor-pointer"
                         style={{
                           backgroundColor:
                             wall.sortDir === "asc"
@@ -1455,12 +1519,12 @@ export function AlbumWallView() {
                         }}
                       >
                         <ArrowUp className="w-3 h-3" />
-                        <span>{t("albumWall.sortAsc")}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setSort(wall.sortBy, "desc")}
-                        className="am-pressable inline-flex items-center gap-1 px-2 h-[22px] rounded-full text-[11px] font-medium cursor-pointer"
+                        aria-label={t("albumWall.sortDesc")}
+                        className="am-pressable inline-flex items-center justify-center px-2 h-[22px] rounded-full text-[11px] font-medium cursor-pointer"
                         style={{
                           backgroundColor:
                             wall.sortDir === "desc"
@@ -1473,7 +1537,6 @@ export function AlbumWallView() {
                         }}
                       >
                         <ArrowDown className="w-3 h-3" />
-                        <span>{t("albumWall.sortDesc")}</span>
                       </button>
                     </div>
                   </div>
@@ -1509,45 +1572,6 @@ export function AlbumWallView() {
                         </button>
                       );
                     })}
-                  </div>
-                </div>
-
-                {/* View & Filter Switches */}
-                <div className="space-y-2.5">
-                  <div
-                    className="text-[11.5px] font-semibold tracking-[-0.01em]"
-                    style={{ color: "var(--text-tertiary)" }}
-                  >
-                    {t("albumWall.displayTitle")}
-                  </div>
-
-                  <div
-                    className="rounded-[12px] px-3 py-2.5 space-y-2.5"
-                    style={{
-                      backgroundColor: "var(--bg-input)",
-                      border: "1px solid var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-[12.5px] leading-snug">
-                        {t("albumWall.hideSingles")}
-                      </span>
-                      <PopoverSwitch
-                        checked={wall.hideSingles}
-                        onChange={setHideSingles}
-                        label={t("albumWall.hideSingles")}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-[12.5px] leading-snug">
-                        {t("albumWall.showAlbumNames")}
-                      </span>
-                      <PopoverSwitch
-                        checked={!wall.coverOnly}
-                        onChange={(show) => handleToggleCoverOnly(!show)}
-                        label={t("albumWall.showAlbumNames")}
-                      />
-                    </div>
                   </div>
                 </div>
 
@@ -1695,6 +1719,7 @@ export function AlbumWallView() {
                 />
               )}
               <div
+                ref={dragOverlayCardRef}
                 className="am-cover-hairline relative z-10 w-full h-full overflow-hidden bg-[var(--bg-card)]"
                 style={{
                   borderRadius: `${preset.radius}px`,

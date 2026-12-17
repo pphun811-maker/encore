@@ -15,7 +15,10 @@ import { resizeCover } from "../../lib/format";
 import { sortPlaylists } from "../../lib/playlistOrder";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { useAuthStore } from "../../store/useAuthStore";
-import { usePlayerStore } from "../../store/usePlayerStore";
+import {
+  guardManualNextList,
+  usePlayerStore,
+} from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import type { PlaylistSummary } from "../../types/music";
 import { AmPauseIcon, AmPlayIcon } from "../AppleMusicIcons";
@@ -344,8 +347,12 @@ export function DiscoverView() {
           {/* Personal FM Showcase Card */}
           <div
             onClick={() => {
-              setRoute({ kind: "fm" });
-              void startPersonalFm();
+              const enterFm = () => {
+                setRoute({ kind: "fm" });
+                void startPersonalFm();
+              };
+              if (guardManualNextList(enterFm)) return;
+              enterFm();
             }}
             className="group relative h-[228px] rounded-[20px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
             style={{

@@ -2,8 +2,12 @@ import { useEffect } from "react";
 import { Loader2, ThumbsDown } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { resizeCover } from "../../lib/format";
+import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useAuthStore } from "../../store/useAuthStore";
-import { usePlayerStore } from "../../store/usePlayerStore";
+import {
+  guardManualNextList,
+  usePlayerStore,
+} from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   AmForwardIcon,
@@ -54,6 +58,8 @@ export function PersonalFmView() {
           style={{
             background:
               "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+            boxShadow:
+              "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
           }}
         >
           {t("common.signInNow")}
@@ -86,11 +92,17 @@ export function PersonalFmView() {
         </h1>
         <button
           type="button"
-          onClick={() => void startPersonalFm()}
+          onClick={() => {
+            const enterFm = () => void startPersonalFm();
+            if (guardManualNextList(enterFm)) return;
+            enterFm();
+          }}
           className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-white cursor-pointer"
           style={{
             background:
               "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+            boxShadow:
+              "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
           }}
         >
           {t("fm.startListening")}
@@ -112,24 +124,22 @@ export function PersonalFmView() {
           aria-label={t("player.openFullscreenLyrics")}
           className="am-pressable shrink-0 group relative w-[308px] h-[308px] cursor-pointer"
         >
-          {ambientThumb && (
-            <img
-              src={ambientThumb}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-5 scale-[0.9] blur-2xl opacity-52 pointer-events-none"
-            />
-          )}
-          <div className="am-cover-hairline relative z-10 w-full h-full rounded-[20px] overflow-hidden shadow-[0_22px_52px_-16px_rgba(0,0,0,0.48)] bg-[var(--bg-card)]">
-            <img
-              src={cover}
-              alt={track.name}
-              className="w-full h-full object-cover transition-transform duration-500"
-              style={{
-                transform: isPlaying ? "scale(1)" : "scale(0.95)",
-                transitionTimingFunction: "var(--ease-apple)",
-              }}
-            />
+          <div className="relative w-full h-full">
+            {ambientThumb && (
+              <img
+                src={ambientThumb}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
+              />
+            )}
+            <div className="am-cover-hairline relative z-10 w-full h-full rounded-[18px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
+              <img
+                src={cover}
+                alt={track.name}
+                className="w-full h-full object-cover"
+              />
+            </div>
           </div>
         </button>
 
@@ -187,7 +197,7 @@ export function PersonalFmView() {
               aria-label={liked ? t("common.unlike") : t("common.like")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
+                ...SOLID_CAPSULE_GLOSS,
                 color: liked ? "var(--accent)" : "var(--text-primary)",
               }}
             >
@@ -201,7 +211,7 @@ export function PersonalFmView() {
               aria-label={t("player.dislikeSkip")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
+                ...SOLID_CAPSULE_GLOSS,
                 color: "var(--text-secondary)",
               }}
             >
@@ -213,9 +223,9 @@ export function PersonalFmView() {
               onClick={() => void nextTrack(false)}
               title={t("common.next")}
               aria-label={t("common.next")}
-              className="am-pressable am-transport-btn w-[42px] h-[42px] rounded-full flex items-center justify-center cursor-pointer"
+              className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
+                ...SOLID_CAPSULE_GLOSS,
                 color: "var(--text-primary)",
               }}
             >
@@ -229,7 +239,7 @@ export function PersonalFmView() {
               aria-label={t("fm.viewLyrics")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
+                ...SOLID_CAPSULE_GLOSS,
                 color: "var(--text-secondary)",
               }}
             >

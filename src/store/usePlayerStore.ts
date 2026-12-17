@@ -345,7 +345,7 @@ let manualListGuardBypass = false;
  * with its own body (the guard never runs the action itself, so each play runs
  * exactly once).
  */
-function guardManualNextList(action: () => void): boolean {
+export function guardManualNextList(action: () => void): boolean {
   const state = usePlayerStore.getState();
   // Nothing to ask: say "go ahead" and let the caller run its own body. The
   // guard must never invoke `action` here — the actions are re-entrant (they

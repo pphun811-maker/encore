@@ -10,6 +10,7 @@ import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { useAlbumWallStore } from "../../store/useAlbumWallStore";
+import { useAuthStore } from "../../store/useAuthStore";
 import { useLocalStore } from "../../store/useLocalStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -70,11 +71,13 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
   // Subscribe to wall store so the "Add to Wall / On Album Wall" button updates reactively
   const wall = useAlbumWallStore((s) => s.wall);
   const bootstrapWall = useAlbumWallStore((s) => s.bootstrap);
-  const isNcmAlbumOnWall = useAlbumWallStore((s) => s.isNcmAlbumOnWall);
+  const syncNcm = useAlbumWallStore((s) => s.syncNcm);
+  const isNcmAlbumSaved = useAlbumWallStore((s) => s.isNcmAlbumSaved);
   const isLocalAlbumOnWall = useAlbumWallStore((s) => s.isLocalAlbumOnWall);
-  const toggleNcmAlbumOnWall = useAlbumWallStore((s) => s.toggleNcmAlbumOnWall);
+  const toggleNcmAlbumSaved = useAlbumWallStore((s) => s.toggleNcmAlbumSaved);
   const toggleLocalAlbumOnWall = useAlbumWallStore((s) => s.toggleLocalAlbumOnWall);
   const recordAlbumMeta = useAlbumWallStore((s) => s.recordAlbumMeta);
+  const authUser = useAuthStore((s) => s.user);
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
@@ -150,6 +153,19 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
     };
   }, [albumId, isLocalMode, localLoaded, recordAlbumMeta]);
 
+  // 打开网易云专辑页时轻量校验收藏状态（未登录或无变化时不会重新拉取）
+  useEffect(() => {
+    if (isLocalMode || !albumId || !authUser) return;
+    const elapsed = Date.now() - wall.ncmSyncedAt;
+    if (
+      wall.ncmSyncedUserId !== authUser.userId ||
+      elapsed > 60_000
+    ) {
+      void syncNcm(authUser.userId, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLocalMode, albumId, authUser?.userId, wall.ncmSyncedUserId, wall.ncmSyncedAt, syncNcm]);
+
   const detail = isLocalMode ? (localResolved?.detail ?? null) : ncmDetail;
   const localSummary = localResolved?.summary ?? null;
   const wallKey = isLocalMode
@@ -208,7 +224,7 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
 
   const onAlbumWall = isLocalMode
     ? Boolean(localAlbumKey && wall && isLocalAlbumOnWall(localAlbumKey))
-    : Boolean(detail.id > 0 && wall && isNcmAlbumOnWall(detail.id));
+    : Boolean(detail.id > 0 && wall && isNcmAlbumSaved(detail.id));
 
   const cover = resizeCover(detail.picUrl, 500);
   const ambientThumb = resizeCover(detail.picUrl, 64);
@@ -317,7 +333,7 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
                     if (isLocalMode && localAlbumKey) {
                       toggleLocalAlbumOnWall(localAlbumKey, displayAlbumName);
                     } else if (detail.id > 0) {
-                      toggleNcmAlbumOnWall({
+                      void toggleNcmAlbumSaved({
                         id: detail.id,
                         name: detail.name,
                         picUrl: detail.picUrl,

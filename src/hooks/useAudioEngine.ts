@@ -203,7 +203,7 @@ export function getActiveAudioElement(): HTMLAudioElement | null {
 
 export function useAudioEngine() {
   const nativeMode = isTauriRuntime();
-  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
+  const { visible: windowVisible } = useWindowActivity();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   /** Browser-fallback binding state. */
   const boundRef = useRef<{ nonce: number; src: string } | null>(null);
@@ -428,12 +428,14 @@ export function useAudioEngine() {
 
   // Immediately refresh store playback time when returning focus so scrubbers
   // jump straight to the live position without having re-rendered while blurred.
+  // Immediately refresh store playback time when returning from minimized/hidden so
+  // scrubbers jump straight to the live position.
   useEffect(() => {
-    if (!nativeMode || !windowVisible || !windowFocused || !nativeClock.valid) return;
+    if (!nativeMode || !windowVisible || !nativeClock.valid) return;
     usePlayerStore
       .getState()
       .setTime(getLiveAudioTime(), nativeClock.durationSec || undefined);
-  }, [nativeMode, windowVisible, windowFocused]);
+  }, [nativeMode, windowVisible]);
 
   // =========================================================================
   // TAURI NATIVE RUST AUDIO ENGINE PATH
@@ -459,7 +461,7 @@ export function useAudioEngine() {
         syncNativeClockFromEvent(payload);
         enginePlayingRef.current = payload.isPlaying;
         const winActivity = getWindowActivity();
-        if ((winActivity.visible && winActivity.focused) || !payload.isPlaying) {
+        if (winActivity.visible || !payload.isPlaying) {
           store.setTime(payload.positionSec, payload.durationSec);
         }
 

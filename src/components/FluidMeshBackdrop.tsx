@@ -36,7 +36,6 @@ interface FluidMeshBackdropProps {
   speed?: DynamicBgSpeed;
   bpmSync?: boolean;
   windowVisible?: boolean;
-  windowFocused?: boolean;
   onBpmChange?: (bpm: number | null) => void;
 }
 
@@ -151,7 +150,6 @@ export function FluidMeshBackdrop({
   speed = 2,
   bpmSync = true,
   windowVisible = true,
-  windowFocused = true,
   onBpmChange,
 }: FluidMeshBackdropProps) {
   const proxyPort = usePlayerStore((s) => s.proxyPort);
@@ -189,11 +187,7 @@ export function FluidMeshBackdrop({
 
   const canRender = active && windowVisible;
   const shouldFlow =
-    canRender &&
-    dynamicBackground &&
-    isPlaying &&
-    windowFocused &&
-    !prefersReducedMotion;
+    canRender && dynamicBackground && isPlaying && !prefersReducedMotion;
   const isStatic = !shouldFlow;
   // When BPM sync is enabled: default smoothly to Speed 1 while detecting, then let BPM
   // take full control once detected. When off, manual Speed 1/2/3 drives constant speed.
@@ -292,7 +286,6 @@ export function FluidMeshBackdrop({
 
     if (
       !canRenderRef.current ||
-      document.hidden ||
       (isStaticRef.current && !hasCoverRef.current)
     ) {
       bg.pause();
@@ -316,7 +309,7 @@ export function FluidMeshBackdrop({
         .then(() => {
           if (cancelled || bgRef.current !== bg) return;
           setAlbumReady(true);
-          if (canRenderRef.current && !document.hidden) {
+          if (canRenderRef.current) {
             bg.setStaticMode(isStaticRef.current);
             bg.resume();
             if (isStaticRef.current) {
@@ -333,31 +326,8 @@ export function FluidMeshBackdrop({
         });
     }
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        clearStaticSettleTimer();
-        bg.pause();
-      } else if (canRenderRef.current) {
-        bg.setLowFreqVolume(0);
-        bg.setFlowSpeed(flowSpeedRef.current);
-        bg.setStaticMode(isStaticRef.current);
-        if (isStaticRef.current && !hasCoverRef.current) {
-          bg.pause();
-        } else {
-          bg.resume();
-          if (isStaticRef.current) {
-            scheduleStaticSettlePause(bg);
-          } else {
-            clearStaticSettleTimer();
-          }
-        }
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
     return () => {
       cancelled = true;
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
       clearStaticSettleTimer();
       if (bgRef.current === bg) {
         bgRef.current = null;
@@ -394,7 +364,7 @@ export function FluidMeshBackdrop({
     if (!bg || !proxiedCover) return;
     let cancelled = false;
 
-    if (canRenderRef.current && !document.hidden) {
+    if (canRenderRef.current) {
       bg.setStaticMode(isStaticRef.current);
       bg.resume();
     }
@@ -404,7 +374,7 @@ export function FluidMeshBackdrop({
       .then(() => {
         if (cancelled) return;
         setAlbumReady(true);
-        if (canRenderRef.current && !document.hidden) {
+        if (canRenderRef.current) {
           bg.setStaticMode(isStaticRef.current);
           bg.resume();
           if (isStaticRef.current) {
@@ -435,7 +405,7 @@ export function FluidMeshBackdrop({
     }
     bg.setFlowSpeed(baseTargetFlowSpeed);
 
-    if (!canRender || document.hidden) {
+    if (!canRender) {
       clearStaticSettleTimer();
       bg.pause();
       return;
@@ -510,7 +480,7 @@ export function FluidMeshBackdrop({
     };
   }, [trackId, isLocal, audioLevel, bpmSync, styleConfig.baseFlowSpeed]);
 
-  // Real-time BPM & rhythm modulation loop (only active when playing, visible, focused, and bpmSync=true)
+  // Real-time BPM & rhythm modulation loop (only active when playing, visible, and bpmSync=true)
   useEffect(() => {
     if (isTauriRuntime()) {
       if (!shouldFlow || !bpmSync) {

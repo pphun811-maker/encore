@@ -5,6 +5,7 @@ import {
   setPlaylistMembershipOwner,
   syncPlaylistMemberships,
 } from "../lib/playlistMembership";
+import { clearCachedPlaylistDetails } from "../lib/playlistDetailCache";
 import type { PlaylistSummary, Track, UserProfile } from "../types/music";
 import { useUiStore } from "./useUiStore";
 
@@ -65,6 +66,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const profile = await api.ncmAccountInfo();
       if (!profile) {
         setPlaylistMembershipOwner(null);
+        clearCachedPlaylistDetails();
         set({
           user: null,
           playlists: [],
@@ -128,6 +130,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
     }
     setPlaylistMembershipOwner(null);
+    clearCachedPlaylistDetails();
     set({
       user: null,
       playlists: [],

@@ -106,6 +106,8 @@ pub struct PlaylistDetail {
     pub subscribed: bool,
     #[serde(default)]
     pub special_type: i64,
+    #[serde(default)]
+    pub update_time: u64,
     pub tracks: Vec<Track>,
 }
 
@@ -233,6 +235,15 @@ pub struct NcmSubAlbum {
     pub is_purchased: bool,
     #[serde(default)]
     pub is_subscribed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectedAlbumOrigin {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub artists: Vec<ArtistBrief>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

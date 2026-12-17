@@ -136,7 +136,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const toggleQueuePanel = useUiStore((s) => s.toggleQueuePanel);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
-  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
+  const { visible: windowVisible } = useWindowActivity();
 
   const [heartPopKey, setHeartPopKey] = useState(0);
   const [prevAnimKey, setPrevAnimKey] = useState(0);
@@ -362,12 +362,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                       >
                         <AmMarquee
                           text={track.name}
-                          active={
-                            isPlaying &&
-                            windowVisible &&
-                            windowFocused &&
-                            !lyricsOpen
-                          }
+                          active={isPlaying && windowVisible && !lyricsOpen}
                           className="text-[13px] font-semibold tracking-[-0.012em] leading-[17px]"
                         />
                       </button>
@@ -379,12 +374,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                         <AmMarquee
                           text={artistLabel}
                           content={<ArtistLinks artists={track.artists} />}
-                          active={
-                            isPlaying &&
-                            windowVisible &&
-                            windowFocused &&
-                            !lyricsOpen
-                          }
+                          active={isPlaying && windowVisible && !lyricsOpen}
                           className="text-[11.5px] leading-[15px]"
                         />
                       </div>

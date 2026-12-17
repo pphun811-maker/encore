@@ -14,6 +14,10 @@ import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { noteTrackRemovedFromPlaylist } from "../../lib/playlistMembership";
+import {
+  getCachedPlaylistDetail,
+  setCachedPlaylistDetail,
+} from "../../lib/playlistDetailCache";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -112,6 +116,8 @@ function PlaylistSkeleton({ fullBleed }: { fullBleed: boolean }) {
 
 export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const { t } = useI18n();
+  // 进入歌单先渲染轻量骨架屏，避免缓存中的大歌单同步渲染卡住路由切换动画；
+  // 校验完更新时间后再决定直接展示缓存还是继续加载新详情。
   const [detail, setDetail] = useState<PlaylistDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
@@ -147,35 +153,102 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     }
 
     let cancelled = false;
-    setLoading(true);
+    let raf1: number | null = null;
+    let raf2: number | null = null;
     setError("");
-    setPalette(null);
-    void api
-      .ncmPlaylistDetail(playlistId)
-      .then((res) => {
-        if (!cancelled) {
-          setDetail(res);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
+    setLoading(true);
+    const cached =
+      reloadNonce === 0 ? getCachedPlaylistDetail(playlistId) : undefined;
+
+    const findSummaryUpdateTime = (): number | null => {
+      const auth = useAuthStore.getState();
+      const summary =
+        auth.playlists.find((p) => p.id === playlistId) ??
+        auth.recommendPlaylists.find((p) => p.id === playlistId);
+      return summary ? summary.updateTime : null;
+    };
+
+    const showCached = () => {
+      if (cancelled || !cached) return;
+      setDetail(cached.detail);
+      setLoading(false);
+    };
+
+    const fetchDetail = async () => {
+      try {
+        const res = await api.ncmPlaylistDetail(playlistId);
+        if (cancelled) return;
+        const serverUpdateTime =
+          typeof res.updateTime === "number" && res.updateTime > 0
+            ? res.updateTime
+            : (findSummaryUpdateTime() ?? 0);
+        setCachedPlaylistDetail(playlistId, res, serverUpdateTime);
+        setDetail(res);
+        setError("");
+        setLoading(false);
+      } catch (err) {
+        if (cancelled) return;
+        // 校验通过后新详情拉取失败时，退回展示缓存内容而不是错误页。
+        if (cached) {
+          showCached();
+        } else {
           setError(String(err));
           setLoading(false);
         }
-      });
+      }
+    };
+
+    if (!cached) {
+      setLoading(true);
+      void fetchDetail();
+    } else {
+      const localUpdateTime = findSummaryUpdateTime();
+      if (localUpdateTime !== null && localUpdateTime !== cached.updateTime) {
+        // 本地摘要已表明歌单更新：照常显示加载屏幕并重新拉取详情。
+        setLoading(true);
+        void fetchDetail();
+        void refreshPlaylists().catch(() => {});
+      } else {
+        // 先让歌单页的加载屏幕完成至少一帧绘制，再展示缓存内容：
+        // 点击导航后立即切入歌单页，不在导航栏上卡顿；缓存命中时加载屏幕只闪一下。
+        raf1 = window.requestAnimationFrame(() => {
+          raf1 = null;
+          raf2 = window.requestAnimationFrame(() => {
+            raf2 = null;
+            if (cancelled) return;
+            showCached();
+            // 后台刷新歌单摘要；若服务端更新时间已变化，再静默拉取新详情替换。
+            void (async () => {
+              try {
+                await refreshPlaylists();
+              } catch {
+                return;
+              }
+              if (cancelled) return;
+              const freshUpdateTime = findSummaryUpdateTime();
+              if (freshUpdateTime === null) return;
+              if (freshUpdateTime === cached.updateTime) return;
+              void fetchDetail();
+            })();
+          });
+        });
+      }
+    }
+
     return () => {
       cancelled = true;
+      if (raf1 !== null) window.cancelAnimationFrame(raf1);
+      if (raf2 !== null) window.cancelAnimationFrame(raf2);
     };
-  }, [playlistId, reloadNonce]);
+  }, [playlistId, reloadNonce, refreshPlaylists]);
 
   // 侧栏右键「编辑」/ 收藏状态变化时，由全局弹窗或菜单广播补丁，当前歌单页同步更新；
   // 封面上传后若摘要里暂时拿不到新地址，则重新拉一次详情。
   useEffect(() => {
     const patch = playlistInfoPatch;
     if (!patch) return;
-    setDetail((current) => {
-      if (!current || current.id !== patch.id) return current;
+    const applyPatch = (current: PlaylistDetail): PlaylistDetail => {
+      if (current.id !== patch.id) return current;
       let next = current;
       if (patch.name !== undefined || patch.description !== undefined) {
         next = {
@@ -193,7 +266,15 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         next = { ...next, coverImgUrl: patch.coverImgUrl };
       }
       return next;
-    });
+    };
+    setDetail((current) => (current ? applyPatch(current) : current));
+    const cached = getCachedPlaylistDetail(patch.id);
+    if (cached) {
+      const patched = applyPatch(cached.detail);
+      if (patched !== cached.detail) {
+        setCachedPlaylistDetail(patch.id, patched, cached.updateTime);
+      }
+    }
     if (
       patch.id === playlistId &&
       patch.coverChanged &&
@@ -483,7 +564,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   );
 
   return (
-    <div className="pb-6">
+    <div className="pb-0">
       {isFullBleedHero ? (
         <div className="relative overflow-hidden -mt-[58px] h-[570px]">
           <div

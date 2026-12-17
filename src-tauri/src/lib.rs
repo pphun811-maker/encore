@@ -27,7 +27,8 @@ use crate::karaoke::runtime::KaraokeRuntimeStatus;
 use crate::karaoke::{KaraokeManager, KaraokeStartResult};
 use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
-    AlbumDetail, ArtistDetail, ListenStats, LyricData, NcmSubAlbumSyncResult, PlayReportResult,
+    AlbumDetail, ArtistDetail, CollectedAlbumOrigin, ListenStats, LyricData, NcmSubAlbumSyncResult,
+    PlayReportResult,
     PlaylistDetail, PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData,
     Track, UserProfile,
 };
@@ -243,6 +244,21 @@ fn set_taskbar_playing(app: tauri::AppHandle, state: State<'_, AppState>, playin
     #[cfg(not(windows))]
     {
         let _ = (app, playing);
+    }
+}
+
+#[tauri::command]
+fn set_taskbar_cover(
+    app: tauri::AppHandle,
+    width: u32,
+    height: u32,
+    rgba_base64: Option<String>,
+) {
+    #[cfg(windows)]
+    taskbar::set_cover(&app, width, height, rgba_base64.as_deref());
+    #[cfg(not(windows))]
+    {
+        let _ = (app, width, height, rgba_base64);
     }
 }
 
@@ -628,6 +644,18 @@ async fn ncm_playlist_track_ids(
 }
 
 #[tauri::command]
+async fn ncm_collected_album_origins(
+    state: State<'_, AppState>,
+    playlist_ids: Vec<u64>,
+) -> Result<Vec<CollectedAlbumOrigin>, String> {
+    state
+        .ncm
+        .collected_album_origins(&playlist_ids)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_playlist_add_track(
     state: State<'_, AppState>,
     playlist_id: u64,
@@ -799,6 +827,19 @@ async fn ncm_album_detail(
     state
         .ncm
         .album_detail(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_album_subscribe(
+    state: State<'_, AppState>,
+    album_id: u64,
+    subscribe: bool,
+) -> Result<(), String> {
+    state
+        .ncm
+        .album_subscribe(album_id, subscribe)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1100,6 +1141,7 @@ pub fn run() {
             ncm_liked_ids,
             ncm_like_song,
             ncm_playlist_track_ids,
+            ncm_collected_album_origins,
             ncm_playlist_add_track,
             ncm_playlist_add_tracks,
             ncm_playlist_remove_track,
@@ -1114,6 +1156,7 @@ pub fn run() {
             ncm_song_url,
             ncm_artist_detail,
             ncm_album_detail,
+            ncm_album_subscribe,
             ncm_sync_sub_albums,
             get_album_wall_state,
             save_album_wall_state,
@@ -1121,6 +1164,7 @@ pub fn run() {
             ncm_report_play,
             ncm_listen_stats,
             set_taskbar_playing,
+            set_taskbar_cover,
             smtc_set_metadata,
             set_locale,
         ])

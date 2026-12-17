@@ -87,7 +87,7 @@ function DrawerLyrics({
   );
   const showLyricRomaji = useUiStore((s) => s.settings.showLyricRomaji);
   const updateSettings = useUiStore((s) => s.updateSettings);
-  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
+  const { visible: windowVisible } = useWindowActivity();
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -141,7 +141,6 @@ function DrawerLyrics({
     viewportRef,
     active: active && Boolean(track),
     windowVisible,
-    windowFocused,
     isPlaying,
     hasLyrics: displayLyrics.length > 0,
     trackId: track ? trackNonce : null,

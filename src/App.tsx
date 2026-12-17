@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -42,6 +43,7 @@ import { useWindowActivity } from "./hooks/useWindowActivity";
 import { getLocale, syncNativeLocale, useI18n } from "./i18n";
 import { resizeCover } from "./lib/format";
 import { requestGlassResync } from "./lib/glassResync";
+import { useTaskbarCover } from "./lib/taskbarCover";
 import { isTauriRuntime } from "./lib/tauri";
 import { useAlbumWallStore } from "./store/useAlbumWallStore";
 import { useAuthStore } from "./store/useAuthStore";
@@ -114,7 +116,8 @@ export function App() {
   const initPlayer = usePlayerStore((s) => s.initPlayer);
 
   const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
-  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
+  useTaskbarCover();
+  const { visible: windowVisible } = useWindowActivity();
 
   const { audioRef, handlers } = useAudioEngine();
   const mainScrollRef = useRef<HTMLElement | null>(null);
@@ -288,7 +291,9 @@ export function App() {
     void syncAlbumWallNcm(authUserId, false);
   }, [authUserId, syncAlbumWallNcm]);
 
-  // Reset scroll to top on route navigation (AlbumWallView restores its own scrollTop on return)
+  // Each page keeps its own scroll position. Offsets are remembered per route key and
+  // restored when that route is opened again; async content that grows after mount is
+  // handled by re-applying the target until it can be reached or the user scrolls.
   const routeKey =
     route.kind === "playlist"
       ? `playlist-${route.id}`
@@ -301,23 +306,75 @@ export function App() {
             : route.kind === "search"
               ? `search-${route.keyword}`
               : route.kind;
+  const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const activeScrollRouteRef = useRef<string>("");
+  const pendingScrollRestoreRef = useRef<{ key: string; target: number } | null>(
+    null,
+  );
 
-  useEffect(() => {
-    if (route.kind === "albums") {
-      const saved = useAlbumWallStore.getState().savedScrollTop;
-      if (mainScrollRef.current) {
-        mainScrollRef.current.scrollTop = saved;
+  useLayoutEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    activeScrollRouteRef.current = routeKey;
+    const target = Math.max(0, scrollPositionsRef.current.get(routeKey) ?? 0);
+
+    const maxScrollable = () => Math.max(0, el.scrollHeight - el.clientHeight);
+    const applyTarget = () => {
+      const next = Math.min(target, maxScrollable());
+      if (Math.abs(el.scrollTop - next) > 1) {
+        el.scrollTop = next;
       }
-      setMainScrolled(saved > 20);
-      setHeroScrolled(saved > 210);
-      return;
+    };
+
+    applyTarget();
+    const top = el.scrollTop;
+    setMainScrolled(top > 20);
+    setHeroScrolled(top > 210);
+
+    let observer: ResizeObserver | null = null;
+    let stopped = false;
+    const stopPendingRestore = () => {
+      if (stopped) return;
+      stopped = true;
+      observer?.disconnect();
+      observer = null;
+      if (pendingScrollRestoreRef.current?.key === routeKey) {
+        pendingScrollRestoreRef.current = null;
+      }
+      window.removeEventListener("wheel", stopPendingRestore, true);
+      window.removeEventListener("pointerdown", stopPendingRestore, true);
+      window.removeEventListener("touchstart", stopPendingRestore, true);
+      window.removeEventListener("keydown", stopPendingRestore, true);
+    };
+
+    if (target > maxScrollable()) {
+      // Content is still loading or shorter than the remembered offset. Keep the
+      // intended target until the page can actually scroll that far.
+      pendingScrollRestoreRef.current = { key: routeKey, target };
+      const firstChild = el.firstElementChild;
+      observer = new ResizeObserver(() => {
+        if (stopped) return;
+        applyTarget();
+        if (maxScrollable() >= target) stopPendingRestore();
+      });
+      if (firstChild) observer.observe(firstChild);
+      window.addEventListener("wheel", stopPendingRestore, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener("pointerdown", stopPendingRestore, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener("touchstart", stopPendingRestore, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener("keydown", stopPendingRestore, true);
     }
-    if (mainScrollRef.current) {
-      mainScrollRef.current.scrollTop = 0;
-    }
-    setMainScrolled(false);
-    setHeroScrolled(false);
-  }, [routeKey, route.kind]);
+
+    return stopPendingRestore;
+  }, [routeKey]);
 
   // Memoised so collapsing/expanding the sidebar (which re-renders App to change
   // the workspace margin) does not re-render the active route's whole view tree.
@@ -491,6 +548,19 @@ export function App() {
 
   const handleMainScroll = useCallback(() => {
     const top = mainScrollRef.current?.scrollTop ?? 0;
+    const activeKey = activeScrollRouteRef.current;
+    if (activeKey) {
+      const pending = pendingScrollRestoreRef.current;
+      // While a restore is still waiting for content to grow, don't overwrite the
+      // remembered target with the temporarily clamped offset.
+      if (
+        !pending ||
+        pending.key !== activeKey ||
+        Math.abs(top - pending.target) <= 1
+      ) {
+        scrollPositionsRef.current.set(activeKey, top);
+      }
+    }
     const next = top > 20;
     const nextHero = top > 210;
     setMainScrolled((prev) => (prev === next ? prev : next));
@@ -528,7 +598,9 @@ export function App() {
     ? resizeCover(currentTrack.album.picUrl, 48)
     : "";
 
-  const pauseAmbientAnimations = !windowVisible || !windowFocused;
+  // Only pause ambient loops when minimized / hidden to tray; being covered by
+  // another app on the desktop must keep animations running.
+  const pauseAmbientAnimations = !windowVisible;
 
   return (
     <div
@@ -651,7 +723,13 @@ export function App() {
           <main
             ref={mainScrollRef}
             onScroll={handleMainScroll}
-            className="h-full w-full overflow-y-auto am-hide-native-scrollbar pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
+            className={`h-full w-full overflow-y-auto am-hide-native-scrollbar pt-[58px] scroll-pt-[64px] ${
+              route.kind === "albums" ||
+              route.kind === "playlist" ||
+              route.kind === "search"
+                ? "pb-[88px] scroll-pb-[88px]"
+                : "pb-[126px] scroll-pb-[126px]"
+            }`}
           >
             {routeContent}
           </main>

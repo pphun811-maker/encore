@@ -4,7 +4,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriRuntime } from "../lib/tauri";
 
 export interface WindowActivity {
-  /** False when document is hidden, minimized, or closed to system tray */
+  /**
+   * False only when Encore is minimized to the taskbar, hidden to the system tray,
+   * or (in a plain browser preview) the tab itself is hidden. Being covered by
+   * another app while still on the desktop keeps this true so animations keep running.
+   */
   visible: boolean;
   /** True when the OS window currently has foreground focus */
   focused: boolean;
@@ -16,9 +20,18 @@ const listeners = new Set<Listener>();
 let initialized = false;
 let tauriVisible = true;
 let state: WindowActivity = {
-  visible: typeof document !== "undefined" ? !document.hidden : true,
+  visible: true,
   focused: typeof document !== "undefined" ? document.hasFocus() : true,
 };
+
+function computeVisible(): boolean {
+  if (typeof window === "undefined") return true;
+  // In Tauri, rely on the native window state (isVisible && !isMinimized) rather
+  // than document.hidden: Chromium reports the document hidden when another app
+  // fully covers the window, which must NOT pause Encore's animations.
+  if (isTauriRuntime()) return tauriVisible;
+  return typeof document !== "undefined" ? !document.hidden : true;
+}
 
 function emitChange(nextVisible: boolean, nextFocused: boolean) {
   if (state.visible === nextVisible && state.focused === nextFocused) return;
@@ -27,30 +40,34 @@ function emitChange(nextVisible: boolean, nextFocused: boolean) {
 }
 
 function syncFromDom() {
-  const visible = !document.hidden && tauriVisible;
-  const focused = visible && document.hasFocus();
+  const visible = computeVisible();
+  const focused =
+    visible && (typeof document !== "undefined" ? document.hasFocus() : true);
   emitChange(visible, focused);
 }
 
 function ensureInitialized() {
   if (initialized || typeof window === "undefined") return;
   initialized = true;
+  state = {
+    visible: computeVisible(),
+    focused: typeof document !== "undefined" ? document.hasFocus() : true,
+  };
 
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      emitChange(false, false);
-    } else {
-      syncFromDom();
-    }
+    // In Tauri this can fire for occlusion as well as minimize; computeVisible()
+    // only tracks the native minimized/tray state, so occlusion keeps animations alive.
+    syncFromDom();
   });
 
   window.addEventListener("focus", () => {
     tauriVisible = true;
-    emitChange(!document.hidden, !document.hidden);
+    const visible = computeVisible();
+    emitChange(visible, visible);
   });
 
   window.addEventListener("blur", () => {
-    emitChange(!document.hidden && tauriVisible, false);
+    emitChange(computeVisible(), false);
   });
 
   window.addEventListener("pagehide", () => {
@@ -67,7 +84,7 @@ function ensureInitialized() {
     void Promise.all([win.isVisible(), win.isMinimized(), win.isFocused()])
       .then(([vis, min, foc]) => {
         tauriVisible = vis && !min;
-        const visible = tauriVisible && !document.hidden;
+        const visible = computeVisible();
         emitChange(visible, visible && foc);
       })
       .catch(() => {});
@@ -76,17 +93,23 @@ function ensureInitialized() {
       .onFocusChanged(({ payload: focused }) => {
         if (focused) {
           tauriVisible = true;
-          emitChange(!document.hidden, !document.hidden);
+          const visible = computeVisible();
+          emitChange(visible, visible);
         } else {
-          emitChange(!document.hidden && tauriVisible, false);
+          const visible = computeVisible();
+          emitChange(visible, false);
         }
       })
       .catch(() => {});
 
     void listen<boolean>("window:visibility", (event) => {
       tauriVisible = Boolean(event.payload);
-      const visible = tauriVisible && !document.hidden;
-      emitChange(visible, visible && state.focused);
+      const visible = computeVisible();
+      emitChange(
+        visible,
+        visible &&
+          (typeof document !== "undefined" ? document.hasFocus() : state.focused),
+      );
     }).catch(() => {});
   }
 }

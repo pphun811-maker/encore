@@ -23,7 +23,10 @@ import type { PlaylistSummary } from "../types/music";
 import { isLocalTrack } from "../lib/track";
 import { useScrollEdges } from "../lib/useScrollEdges";
 import { useAuthStore } from "../store/useAuthStore";
-import { usePlayerStore } from "../store/usePlayerStore";
+import {
+  guardManualNextList,
+  usePlayerStore,
+} from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import {
   AmDailyIcon,
@@ -373,7 +376,12 @@ export function Sidebar() {
             </button>
             <button
               type="button"
-              onClick={() => setRoute({ kind: "fm" })}
+              onClick={() => {
+                if (guardManualNextList(() => setRoute({ kind: "fm" }))) {
+                  return;
+                }
+                setRoute({ kind: "fm" });
+              }}
               className={navBtnClass(route.kind === "fm")}
               style={navBtnStyle(route.kind === "fm")}
             >

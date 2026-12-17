@@ -6,6 +6,7 @@ import type {
   AlbumWallSourceFilter,
   AlbumWallState,
   ArtistBrief,
+  CollectedAlbumOrigin,
   LocalLibrarySnapshot,
   WallAlbumItem,
 } from "../types/music";
@@ -52,7 +53,7 @@ export interface AlbumWallDensityPreset {
  * Levels 5–11 scale typography sub-linearly so titles stay crisp and legible.
  * Default level is 8 (~176px cards).
  */
-export const CURRENT_WALL_SCHEMA_VERSION = 3;
+export const CURRENT_WALL_SCHEMA_VERSION = 5;
 export const DEFAULT_DENSITY_LEVEL = 8;
 
 export const ALBUM_WALL_DENSITIES: readonly AlbumWallDensityPreset[] = [
@@ -338,9 +339,10 @@ function colorSortRank(entry: AlbumColorCacheEntry | undefined): [number, number
 export interface BuildWallOptions {
   sourceFilter: AlbumWallSourceFilter;
   query: string;
-  hideSingles: boolean;
   sortBy: AlbumWallSortBy;
   sortDir: AlbumWallSortDir;
+  /** Albums referenced by playlist tracks, shown on the wall only in "all albums" mode. */
+  originAlbums?: CollectedAlbumOrigin[];
 }
 
 export interface BuildWallResult {
@@ -369,10 +371,11 @@ export function buildWallAlbums(
     if (!customOrderMap.has(key)) customOrderMap.set(key, idx);
   });
 
-  // 1. Local lossless albums (opt-in by default unless showLocalAlbums is enabled)
+  // 1. Local lossless albums (opt-in by default unless showLocalAlbums is enabled;
+  //    hidden entirely in "仅显示收藏专辑" mode)
   const localItems: WallAlbumItem[] = [];
   const localDedupKeys = new Set<string>();
-  for (const al of localSnapshot?.albums ?? []) {
+  for (const al of wall.onlyCollectedAlbums ? [] : (localSnapshot?.albums ?? [])) {
     if (hiddenSet.has(al.key)) continue;
     if (!wall.showLocalAlbums && !pickedLocalSet.has(al.key)) continue;
     const artistText = al.albumArtist || formatArtistNames(al.artists);
@@ -405,10 +408,14 @@ export function buildWallAlbums(
     });
   }
 
-  // 2. NetEase albums: merge manual picks + (if enabled) synced subscribed/purchased albums
+  // 2. NetEase albums
+  //    - 仅显示收藏专辑：网易云真实收藏（已订阅/已购）的专辑
+  //    - 全部专辑：当前所有歌单曲目（不含「最近听过」历史）涉及到的专辑，不混入收藏里
+  //      但已不在任何歌单中的旧专辑
   const ncmMap = new Map<number, WallAlbumItem>();
+  const syncedById = new Map(wall.ncmSyncedAlbums.map((sub) => [sub.id, sub]));
 
-  if (wall.showNcmSubscribed) {
+  if (wall.onlyCollectedAlbums) {
     for (const sub of wall.ncmSyncedAlbums) {
       const key = ncmAlbumWallKey(sub.id);
       if (hiddenSet.has(key)) continue;
@@ -444,7 +451,49 @@ export function buildWallAlbums(
     }
   }
 
-  for (const manual of wall.manualAlbums) {
+  // 全专辑模式：歌单曲目中出现的专辑直接显示在墙上，但不改变它们的「收藏」状态
+  if (!wall.onlyCollectedAlbums) {
+    for (const origin of options.originAlbums ?? []) {
+      if (ncmMap.has(origin.id)) continue;
+      const key = ncmAlbumWallKey(origin.id);
+      if (hiddenSet.has(key)) continue;
+      const synced = syncedById.get(origin.id);
+      const artistText = formatArtistNames(origin.artists);
+      const customName = customTitles[key]?.trim();
+      const cachedMeta = wall.metaCache[String(origin.id)];
+      const publishTime =
+        (synced?.publishTime && synced.publishTime > 0
+          ? synced.publishTime
+          : null) ??
+        (cachedMeta?.publishTime && cachedMeta.publishTime > 0
+          ? cachedMeta.publishTime
+          : null);
+      ncmMap.set(origin.id, {
+        key,
+        source: "ncm",
+        ncmId: origin.id,
+        name: customName || origin.name,
+        originalName: origin.name,
+        artists: origin.artists,
+        artistText,
+        picUrl: origin.picUrl,
+        trackCount:
+          synced && synced.size > 0
+            ? synced.size
+            : (cachedMeta?.size ?? 0),
+        addedAt: synced?.subTime || 0,
+        year: yearFromPublishTime(publishTime),
+        publishTime,
+        aliases: synced?.aliases ?? [],
+        pinned: pinnedOrder.has(key),
+        isManual: false,
+        isNcmSubscribed: synced?.isSubscribed ?? false,
+        isPurchased: synced?.isPurchased ?? false,
+      });
+    }
+  }
+
+  for (const manual of wall.onlyCollectedAlbums ? [] : wall.manualAlbums) {
     const key = ncmAlbumWallKey(manual.id);
     if (hiddenSet.has(key)) continue;
     const cachedMeta = wall.metaCache[String(manual.id)];
@@ -517,11 +566,6 @@ export function buildWallAlbums(
         ? [...ncmItems]
         : allItems;
 
-  // Hide singles filter (keep trackCount === 0 e.g. purchased albums whose count hasn't been fetched yet)
-  if (options.hideSingles) {
-    list = list.filter((item) => item.trackCount === 0 || item.trackCount >= 4);
-  }
-
   // Live in-wall query filter
   const q = options.query.trim().toLowerCase();
   if (q) {
@@ -536,6 +580,14 @@ export function buildWallAlbums(
 
   // Sort: pinned items always stay at the front in their pin order
   const dir = options.sortDir === "asc" ? 1 : -1;
+  // 手动排序在尚未覆盖当前全部专辑时（从未拖拽过，或新增了专辑），默认按「最近添加」排序
+  const hasCompleteCustomOrder =
+    options.sortBy !== "custom" ||
+    list.every((item) => customOrderMap.has(item.key));
+  const sortBy =
+    options.sortBy === "custom" && !hasCompleteCustomOrder
+      ? "added"
+      : options.sortBy;
   list.sort((a, b) => {
     const aPin = pinnedOrder.get(a.key);
     const bPin = pinnedOrder.get(b.key);
@@ -543,7 +595,7 @@ export function buildWallAlbums(
     if (aPin !== undefined) return -1;
     if (bPin !== undefined) return 1;
 
-    switch (options.sortBy) {
+    switch (sortBy) {
       case "custom": {
         const aOrd = customOrderMap.get(a.key);
         const bOrd = customOrderMap.get(b.key);
@@ -553,12 +605,18 @@ export function buildWallAlbums(
         // Keep newly added albums (not yet placed in customOrder) at the front
         if (aOrd === undefined && bOrd !== undefined) return -1;
         if (aOrd !== undefined && bOrd === undefined) return 1;
-        const addedCmp = b.addedAt - a.addedAt;
-        return addedCmp !== 0 ? addedCmp : a.name.localeCompare(b.name, "zh-CN");
+        // 「最近添加」按“越新越靠前”为升序方向
+        const addedCmp = (b.addedAt - a.addedAt) * dir;
+        return addedCmp !== 0
+          ? addedCmp
+          : a.name.localeCompare(b.name, "zh-CN") * dir;
       }
       case "added": {
-        const cmp = (a.addedAt - b.addedAt) * dir;
-        return cmp !== 0 ? cmp : a.name.localeCompare(b.name, "zh-CN");
+        // 「最近添加」按“越新越靠前”为升序方向
+        const cmp = (b.addedAt - a.addedAt) * dir;
+        return cmp !== 0
+          ? cmp
+          : a.name.localeCompare(b.name, "zh-CN") * dir;
       }
       case "title": {
         const cmp =

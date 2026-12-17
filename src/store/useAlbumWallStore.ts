@@ -17,15 +17,16 @@ import type {
   AlbumWallSourceFilter,
   AlbumWallState,
   ManualWallAlbum,
+  NcmSubAlbum,
 } from "../types/music";
+import { useAuthStore } from "./useAuthStore";
 import { useUiStore } from "./useUiStore";
 
 const LEGACY_V1_DENSITY_MAP = [5, 6, 8, 9, 10, 11] as const;
 
 const DEFAULT_WALL_STATE: AlbumWallState = {
   schemaVersion: CURRENT_WALL_SCHEMA_VERSION,
-  showNcmSubscribed: false,
-  showLocalAlbums: false,
+  showLocalAlbums: true,
   pickedLocalKeys: [],
   customTitles: {},
   manualAlbums: [],
@@ -45,7 +46,7 @@ const DEFAULT_WALL_STATE: AlbumWallState = {
   coverOnly: false,
   sortBy: "added",
   sortDir: "desc",
-  hideSingles: false,
+  onlyCollectedAlbums: false,
 };
 
 function normalizeWallState(
@@ -82,16 +83,10 @@ function normalizeWallState(
     migrated: isLegacyPreV3,
     state: {
       schemaVersion: CURRENT_WALL_SCHEMA_VERSION,
-      showNcmSubscribed: isLegacyV1
-        ? false
-        : typeof raw.showNcmSubscribed === "boolean"
-          ? raw.showNcmSubscribed
-          : false,
-      showLocalAlbums: isLegacyPreV3
-        ? false
-        : typeof raw.showLocalAlbums === "boolean"
+      showLocalAlbums:
+        typeof raw.showLocalAlbums === "boolean"
           ? raw.showLocalAlbums
-          : false,
+          : true,
       pickedLocalKeys: Array.isArray(raw.pickedLocalKeys)
         ? raw.pickedLocalKeys
         : [],
@@ -99,7 +94,14 @@ function normalizeWallState(
         raw.customTitles && typeof raw.customTitles === "object"
           ? raw.customTitles
           : {},
-      manualAlbums: Array.isArray(raw.manualAlbums) ? raw.manualAlbums : [],
+      // v5：早期版本会把歌单专辑误写入本地收藏（manualAlbums）。
+      // 收藏态已改为与网易云真实收藏同步，这里清掉历史遗留的本地收藏记录。
+      manualAlbums:
+        rawVersion < 5
+          ? []
+          : Array.isArray(raw.manualAlbums)
+            ? raw.manualAlbums
+            : [],
       ncmSyncedAlbums: Array.isArray(raw.ncmSyncedAlbums) ? raw.ncmSyncedAlbums : [],
       ncmSyncedUserId:
         typeof raw.ncmSyncedUserId === "number" ? raw.ncmSyncedUserId : null,
@@ -120,7 +122,12 @@ function normalizeWallState(
       coverOnly: Boolean(raw.coverOnly),
       sortBy,
       sortDir,
-      hideSingles: Boolean(raw.hideSingles),
+      onlyCollectedAlbums:
+        rawVersion < 4
+          ? false
+          : typeof raw.onlyCollectedAlbums === "boolean"
+            ? raw.onlyCollectedAlbums
+            : false,
     },
   };
 }
@@ -129,6 +136,8 @@ let persistTimer: number | null = null;
 let bootstrapPromise: Promise<void> | null = null;
 let yearBackfillRunId = 0;
 let colorExtractRunId = 0;
+// 正在同步到网易云的专辑收藏请求，避免重复点击触发并发写操作
+const pendingNcmAlbumSaves = new Set<number>();
 
 function schedulePersist(wall: AlbumWallState): void {
   if (!isTauriRuntime()) return;
@@ -173,15 +182,14 @@ interface AlbumWallStore {
   setManageDialogTab: (tab: "ncm" | "local") => void;
   setRenameTarget: (target: RenameAlbumTarget | null) => void;
 
-  setShowNcmSubscribed: (enabled: boolean) => void;
   setShowLocalAlbums: (enabled: boolean) => void;
   setDensity: (density: number) => void;
   stepDensity: (delta: number) => boolean;
   setCoverOnly: (coverOnly: boolean) => void;
-  setHideSingles: (hideSingles: boolean) => void;
+  setOnlyCollectedAlbums: (onlyCollectedAlbums: boolean) => void;
   setSort: (sortBy: AlbumWallSortBy, sortDir?: AlbumWallSortDir) => void;
 
-  isNcmAlbumOnWall: (albumId: number) => boolean;
+  isNcmAlbumSaved: (albumId: number) => boolean;
   isLocalAlbumOnWall: (localKey: string) => boolean;
   addManualAlbum: (album: Omit<ManualWallAlbum, "addedAt">) => void;
   toggleManualAlbumSilent: (album: Omit<ManualWallAlbum, "addedAt">) => void;
@@ -193,8 +201,7 @@ interface AlbumWallStore {
   toggleLocalAlbumSilent: (localKey: string) => void;
   setPickedLocalKeysBatch: (keys: string[], include: boolean) => void;
   removeOrHideLocalAlbum: (localKey: string, albumName?: string) => void;
-  removeOrHideNcmAlbum: (albumId: number, albumName?: string) => void;
-  toggleNcmAlbumOnWall: (album: Omit<ManualWallAlbum, "addedAt">) => boolean;
+  toggleNcmAlbumSaved: (album: Omit<ManualWallAlbum, "addedAt">) => Promise<void>;
   setAlbumCustomTitle: (key: string, title: string | null) => void;
   setAlbumHidden: (key: string, hidden: boolean) => void;
   setHiddenKeysBatch: (keys: string[], hidden: boolean) => void;
@@ -346,10 +353,6 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
     setManageDialogTab: (manageDialogTab) => set({ manageDialogTab }),
     setRenameTarget: (renameTarget) => set({ renameTarget }),
 
-    setShowNcmSubscribed: (showNcmSubscribed) => {
-      mutateWall((cur) => ({ ...cur, showNcmSubscribed }));
-    },
-
     setShowLocalAlbums: (showLocalAlbums) => {
       mutateWall((cur) => ({ ...cur, showLocalAlbums }));
     },
@@ -372,37 +375,34 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
       mutateWall((cur) => ({ ...cur, coverOnly }));
     },
 
-    setHideSingles: (hideSingles) => {
-      mutateWall((cur) => ({ ...cur, hideSingles }));
+    setOnlyCollectedAlbums: (onlyCollectedAlbums) => {
+      mutateWall((cur) => ({
+        ...cur,
+        onlyCollectedAlbums,
+        // 切到「全部专辑」模式时自动打开「全部显示」，把隐藏的网易云专辑重新显示出来
+        hiddenKeys: onlyCollectedAlbums
+          ? cur.hiddenKeys
+          : cur.hiddenKeys.filter((key) => !key.startsWith("ncm:")),
+      }));
     },
 
     setSort: (sortBy, sortDir) => {
-      mutateWall((cur) => {
-        const nextDir: AlbumWallSortDir =
-          sortDir ??
-          (cur.sortBy === sortBy
-            ? cur.sortDir === "asc"
-              ? "desc"
-              : "asc"
-            : sortBy === "custom" ||
-                sortBy === "title" ||
-                sortBy === "artist" ||
-                sortBy === "color"
-              ? "asc"
-              : "desc");
-        return { ...cur, sortBy, sortDir: nextDir };
-      });
+      mutateWall((cur) => ({
+        ...cur,
+        sortBy,
+        // 正序/倒序全局共用一份状态：切换排序方式时保持当前方向不变
+        sortDir: sortDir ?? cur.sortDir,
+      }));
     },
 
-    isNcmAlbumOnWall: (albumId) => {
+    // 专辑是否已收藏：以网易云账号的真实收藏（已订阅）为准，不再使用本地手动收藏
+    isNcmAlbumSaved: (albumId) => {
       const wall = get().wall;
-      const key = ncmAlbumWallKey(albumId);
-      if (wall.hiddenKeys.includes(key)) return false;
-      if (wall.manualAlbums.some((a) => a.id === albumId)) return true;
-      if (wall.showNcmSubscribed && wall.ncmSyncedAlbums.some((a) => a.id === albumId)) {
-        return true;
-      }
-      return false;
+      const user = useAuthStore.getState().user;
+      if (!user || wall.ncmSyncedUserId !== user.userId) return false;
+      return wall.ncmSyncedAlbums.some(
+        (a) => a.id === albumId && a.isSubscribed,
+      );
     },
 
     isLocalAlbumOnWall: (localKey) => {
@@ -610,46 +610,101 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
         );
     },
 
-    removeOrHideNcmAlbum: (albumId, albumName) => {
-      const key = ncmAlbumWallKey(albumId);
-      mutateWall((cur) => {
-        const manualAlbums = cur.manualAlbums.filter((a) => a.id !== albumId);
-        const inSynced = cur.showNcmSubscribed && cur.ncmSyncedAlbums.some((a) => a.id === albumId);
-        const hiddenKeys =
-          inSynced && !cur.hiddenKeys.includes(key)
-            ? [...cur.hiddenKeys, key]
-            : cur.hiddenKeys;
-        const pinnedKeys = cur.pinnedKeys.filter((k) => k !== key);
-        return { ...cur, manualAlbums, hiddenKeys, pinnedKeys };
-      });
-      if (albumName) {
-        useUiStore
-          .getState()
-          .showToast(t("albumWall.removedToast", { name: albumName }));
+    // 收藏 / 取消收藏专辑：直接同步网易云账号的真实收藏状态（乐观更新，失败回滚）
+    toggleNcmAlbumSaved: async (album) => {
+      const user = useAuthStore.getState().user;
+      if (!user) {
+        useUiStore.getState().setLoginOpen(true);
+        useUiStore.getState().showToast(t("auth.signInRequired"));
+        return;
       }
-    },
+      if (pendingNcmAlbumSaves.has(album.id)) return;
+      pendingNcmAlbumSaves.add(album.id);
 
-    toggleNcmAlbumOnWall: (album) => {
-      const currentlyOn = get().isNcmAlbumOnWall(album.id);
-      if (currentlyOn) {
-        get().removeOrHideNcmAlbum(album.id, album.name);
-        return false;
-      }
       const key = ncmAlbumWallKey(album.id);
       const wall = get().wall;
-      const inSynced = wall.showNcmSubscribed && wall.ncmSyncedAlbums.some((a) => a.id === album.id);
-      if (inSynced && wall.hiddenKeys.includes(key)) {
+      const sameOwner = wall.ncmSyncedUserId === user.userId;
+      const baseSynced = sameOwner ? wall.ncmSyncedAlbums : [];
+      const existing = baseSynced.find((a) => a.id === album.id);
+      const currentlySaved = Boolean(existing?.isSubscribed);
+      const nextSaved = !currentlySaved;
+
+      const prevSynced = wall.ncmSyncedAlbums;
+      const prevHidden = wall.hiddenKeys;
+      const prevManual = wall.manualAlbums;
+      const prevOwner = wall.ncmSyncedUserId;
+
+      mutateWall((cur) => {
+        const currentSynced = cur.ncmSyncedUserId === user.userId
+          ? cur.ncmSyncedAlbums
+          : [];
+        const currentExisting = currentSynced.find((a) => a.id === album.id);
+        let nextSynced: NcmSubAlbum[];
+        if (nextSaved) {
+          const entry: NcmSubAlbum = {
+            id: album.id,
+            name: album.name,
+            picUrl: album.picUrl,
+            artists: album.artists,
+            size:
+              album.size > 0
+                ? album.size
+                : (cur.metaCache[String(album.id)]?.size ??
+                  currentExisting?.size ??
+                  0),
+            subTime: Date.now(),
+            aliases: currentExisting?.aliases ?? [],
+            publishTime:
+              album.publishTime ?? currentExisting?.publishTime ?? null,
+            albumType: currentExisting?.albumType ?? null,
+            isPurchased: currentExisting?.isPurchased ?? false,
+            isSubscribed: true,
+          };
+          nextSynced = [
+            entry,
+            ...currentSynced.filter((a) => a.id !== album.id),
+          ];
+        } else {
+          nextSynced = currentSynced
+            .map((a) =>
+              a.id === album.id ? { ...a, isSubscribed: false } : a,
+            )
+            .filter((a) => a.id !== album.id || a.isPurchased);
+        }
+        return {
+          ...cur,
+          ncmSyncedUserId: user.userId,
+          ncmSyncedAlbums: nextSynced,
+          hiddenKeys: nextSaved
+            ? cur.hiddenKeys.filter((k) => k !== key)
+            : cur.hiddenKeys,
+          manualAlbums: cur.manualAlbums.filter((a) => a.id !== album.id),
+        };
+      });
+
+      try {
+        await api.ncmAlbumSubscribe(album.id, nextSaved);
+        useUiStore.getState().showToast(
+          nextSaved
+            ? t("albumWall.addedToast", { name: album.name })
+            : t("albumWall.removedToast", { name: album.name }),
+        );
+      } catch (err) {
         mutateWall((cur) => ({
           ...cur,
-          hiddenKeys: cur.hiddenKeys.filter((k) => k !== key),
+          ncmSyncedUserId: prevOwner,
+          ncmSyncedAlbums: prevSynced,
+          hiddenKeys: prevHidden,
+          manualAlbums: prevManual,
         }));
         useUiStore
           .getState()
-          .showToast(t("albumWall.addedToast", { name: album.name }));
-      } else {
-        get().addManualAlbum(album);
+          .showToast(
+            t("albumWall.saveFailed", { error: String(err) }),
+          );
+      } finally {
+        pendingNcmAlbumSaves.delete(album.id);
       }
-      return true;
     },
 
     setAlbumHidden: (key, hidden) => {
@@ -777,7 +832,6 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
           pinnedKeys: nextPinned,
           customOrder: merged,
           sortBy: "custom",
-          sortDir: "asc",
         };
       });
 

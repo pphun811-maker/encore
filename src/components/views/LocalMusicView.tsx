@@ -323,10 +323,12 @@ export function LocalMusicView() {
               type="button"
               onClick={() => void chooseFolder()}
               disabled={scanning}
-              className="am-pressable mt-5 inline-flex items-center gap-2 px-5 h-[38px] rounded-full text-[13.5px] font-semibold text-white disabled:opacity-45 cursor-pointer"
+              className="am-pressable mt-5 inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
               style={{
                 background:
                   "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                boxShadow:
+                  "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
               }}
             >
               <FolderOpen className="w-4 h-4" />

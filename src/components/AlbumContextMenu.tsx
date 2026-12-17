@@ -62,9 +62,9 @@ export function AlbumContextMenu() {
   const appendTracksToQueue = usePlayerStore((s) => s.appendTracksToQueue);
 
   const wall = useAlbumWallStore((s) => s.wall);
-  const isNcmAlbumOnWall = useAlbumWallStore((s) => s.isNcmAlbumOnWall);
-  const toggleNcmAlbumOnWall = useAlbumWallStore((s) => s.toggleNcmAlbumOnWall);
-  const removeOrHideNcmAlbum = useAlbumWallStore((s) => s.removeOrHideNcmAlbum);
+  const isNcmAlbumSaved = useAlbumWallStore((s) => s.isNcmAlbumSaved);
+  const toggleNcmAlbumSaved = useAlbumWallStore((s) => s.toggleNcmAlbumSaved);
+  const setAlbumHidden = useAlbumWallStore((s) => s.setAlbumHidden);
   const removeOrHideLocalAlbum = useAlbumWallStore((s) => s.removeOrHideLocalAlbum);
   const setRenameTarget = useAlbumWallStore((s) => s.setRenameTarget);
   const togglePin = useAlbumWallStore((s) => s.togglePin);
@@ -73,13 +73,9 @@ export function AlbumContextMenu() {
 
   const isLocal = menu.source === "local";
   const isPinned = wall.pinnedKeys.includes(menu.key);
-  const isManualOnly = isLocal
-    ? !wall.showLocalAlbums
-    : menu.ncmId !== undefined &&
-      wall.manualAlbums.some((a) => a.id === menu.ncmId) &&
-      !(wall.showNcmSubscribed && wall.ncmSyncedAlbums.some((a) => a.id === menu.ncmId));
-  const onWallNow =
-    !isLocal && menu.ncmId !== undefined ? isNcmAlbumOnWall(menu.ncmId) : false;
+  const isManualOnly = isLocal && !wall.showLocalAlbums;
+  const isSaved =
+    !isLocal && menu.ncmId !== undefined ? isNcmAlbumSaved(menu.ncmId) : false;
   const clickableArtists = isLocal
     ? []
     : menu.artists.filter((a) => a.id > 0);
@@ -246,8 +242,9 @@ export function AlbumContextMenu() {
         onClick={() => {
           if (isLocal && menu.localKey) {
             removeOrHideLocalAlbum(menu.localKey, menu.name);
-          } else if (menu.ncmId !== undefined) {
-            removeOrHideNcmAlbum(menu.ncmId, menu.name);
+          } else {
+            setAlbumHidden(menu.key, true);
+            showToast(t("albumWall.hiddenToast", { name: menu.name }));
           }
           closeMenu();
         }}
@@ -269,11 +266,11 @@ export function AlbumContextMenu() {
   } else if (!isLocal && menu.ncmId !== undefined) {
     rows.push(
       <button
-        key="toggle-wall"
+        key="toggle-saved"
         type="button"
         role="menuitem"
         onClick={() => {
-          toggleNcmAlbumOnWall({
+          void toggleNcmAlbumSaved({
             id: menu.ncmId!,
             name: menu.name,
             picUrl: menu.picUrl,
@@ -285,13 +282,13 @@ export function AlbumContextMenu() {
         }}
         className={itemClass}
       >
-        {onWallNow ? (
+        {isSaved ? (
           <Trash2 className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
         ) : (
           <Disc3 className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
         )}
         <span>
-          {onWallNow ? t("albumWall.removeFromWall") : t("album.addToWall")}
+          {isSaved ? t("album.uncollect") : t("album.addToWall")}
         </span>
       </button>,
     );

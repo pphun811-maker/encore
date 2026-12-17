@@ -98,6 +98,7 @@ export interface PlaylistDetail {
   playCount: number;
   subscribed: boolean;
   specialType: number;
+  updateTime: number;
   tracks: Track[];
 }
 
@@ -248,6 +249,13 @@ export interface LocalLibrarySnapshot {
   skippedFiles: number;
 }
 
+export interface CollectedAlbumOrigin {
+  id: number;
+  name: string;
+  picUrl: string;
+  artists: ArtistBrief[];
+}
+
 export interface NcmSubAlbum {
   id: number;
   name: string;
@@ -308,7 +316,6 @@ export type AlbumWallSourceFilter = "all" | "ncm" | "local";
 
 export interface AlbumWallState {
   schemaVersion?: number;
-  showNcmSubscribed: boolean;
   showLocalAlbums: boolean;
   pickedLocalKeys: string[];
   customTitles: Record<string, string>;
@@ -329,7 +336,7 @@ export interface AlbumWallState {
   coverOnly: boolean;
   sortBy: AlbumWallSortBy;
   sortDir: AlbumWallSortDir;
-  hideSingles: boolean;
+  onlyCollectedAlbums: boolean;
 }
 
 export interface WallAlbumItem {
