@@ -62,13 +62,15 @@ export function AmMarquee({
     measure();
   }, [text]);
 
+  // Re-bind when `overflowPx` changes because the outer element's key includes
+  // `overflowPx` (remounting the DOM node to keep mask and span animations in phase).
   useEffect(() => {
     const outer = outerRef.current;
     if (!outer) return;
     const ro = new ResizeObserver(() => measure());
     ro.observe(outer);
     return () => ro.disconnect();
-  }, [text]);
+  }, [text, overflowPx]);
 
   const isOverflowing = overflowPx > 0;
   const shouldAnimate = isOverflowing && active;

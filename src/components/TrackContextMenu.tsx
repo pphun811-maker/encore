@@ -18,8 +18,17 @@ import { useUiStore } from "../store/useUiStore";
 import { AmContextMenu } from "./AmContextMenu";
 
 export function TrackContextMenu() {
-  const { t } = useI18n();
   const menu = useUiStore((s) => s.contextMenu);
+  if (!menu) return null;
+  return <TrackContextMenuContent menu={menu} />;
+}
+
+function TrackContextMenuContent({
+  menu,
+}: {
+  menu: NonNullable<ReturnType<typeof useUiStore.getState>["contextMenu"]>;
+}) {
+  const { t } = useI18n();
   const closeTrackMenu = useUiStore((s) => s.closeTrackMenu);
   const setRoute = useUiStore((s) => s.setRoute);
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
@@ -34,8 +43,6 @@ export function TrackContextMenu() {
   // extends that list, so the entry stays hidden until there is one.
   const hasManualNext = usePlayerStore((s) => s.insertedNextIds.length > 0);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
-
-  if (!menu) return null;
 
   const { track, queueIndex, onRemoveFromPlaylist } = menu;
   const local = isLocalTrack(track);

@@ -1,5 +1,11 @@
 import { create } from "zustand";
 import { t } from "../i18n";
+import {
+  applyAccentToDocument,
+  normalizeAccentColor,
+  readStoredAccentColor,
+  storeAccentColor,
+} from "../lib/accentColors";
 import type { Rgb } from "../lib/coverPalette";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type {
@@ -229,6 +235,7 @@ function normalizeKaraokeQuality(value: unknown): KaraokeQuality {
 function normalizeSettings(raw: AppSettings): AppSettings {
   return {
     ...raw,
+    accentColor: normalizeAccentColor(raw.accentColor),
     dynamicBgStyle: normalizeDynamicBgStyle(raw.dynamicBgStyle),
     dynamicBgSpeed: normalizeDynamicBgSpeed(raw.dynamicBgSpeed),
     dynamicBgBpmSync:
@@ -271,6 +278,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   searchNonce: 0,
   settings: {
     theme: "system",
+    accentColor: "red",
     audioLevel: "lossless",
     maxCacheMb: 2048,
     closeToTray: true,
@@ -386,20 +394,39 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   loadSettings: async () => {
-    if (!isTauriRuntime()) return;
+    const storedAccent = readStoredAccentColor();
+    applyAccentToDocument(storedAccent);
+    if (!isTauriRuntime()) {
+      set({
+        settings: normalizeSettings({
+          ...get().settings,
+          accentColor: storedAccent,
+        }),
+      });
+      return;
+    }
     try {
       const loaded = await api.getSettings();
       const settings = normalizeSettings({ ...get().settings, ...loaded });
       applyThemeToDocument(settings.theme);
+      applyAccentToDocument(settings.accentColor);
+      storeAccentColor(settings.accentColor);
       set({ settings });
     } catch {
-      // Keep defaults
+      set({
+        settings: normalizeSettings({
+          ...get().settings,
+          accentColor: storedAccent,
+        }),
+      });
     }
   },
 
   updateSettings: async (patch) => {
     const next = normalizeSettings({ ...get().settings, ...patch });
     applyThemeToDocument(next.theme);
+    applyAccentToDocument(next.accentColor);
+    storeAccentColor(next.accentColor);
     set({ settings: next });
     if (isTauriRuntime()) {
       try {

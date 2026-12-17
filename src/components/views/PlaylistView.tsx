@@ -500,9 +500,10 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
         onClick={() => playTrackList(detail.tracks, 0, false, detail.id)}
         className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
         style={{
-          background: "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+          background:
+            "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
           boxShadow:
-            "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+            "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
         }}
       >
         <AmPlayIcon className="w-4 h-4" />
@@ -555,7 +556,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             })
           }
           aria-label={t("playlist.edit")}
-          title={t("playlist.edit")}
+          data-tooltip={t("playlist.edit")}
           className="am-pressable inline-flex items-center justify-center w-[40px] h-[40px] rounded-full hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
           style={{
             ...SOLID_CAPSULE_GLOSS,
@@ -778,6 +779,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label={t("nav.clearSearch")}
+                  data-tooltip={t("nav.clearSearch")}
                   className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
                   style={{ color: "var(--text-tertiary)" }}
                 >

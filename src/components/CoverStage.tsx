@@ -484,21 +484,24 @@ export function CoverStage({
       <button
         type="button"
         aria-label={t("common.previous")}
-        title={t("common.previous")}
+        data-tooltip={t("common.previous")}
+        data-tooltip-anchor="cursor"
         onClick={() => onPrevious?.()}
         className="absolute top-0 bottom-0 left-0 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-w-resize focus-visible:outline-2 focus-visible:outline-white/80 rounded-l-[16px]"
       />
       <button
         type="button"
         aria-label={isPlaying ? t("common.pause") : t("common.play")}
-        title={isPlaying ? t("common.pause") : t("common.play")}
+        data-tooltip={isPlaying ? t("common.pause") : t("common.play")}
+        data-tooltip-anchor="cursor"
         onClick={() => onTogglePlay?.()}
         className="absolute top-0 bottom-0 left-1/3 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white/80"
       />
       <button
         type="button"
         aria-label={t("common.next")}
-        title={t("common.next")}
+        data-tooltip={t("common.next")}
+        data-tooltip-anchor="cursor"
         onClick={() => onNext?.()}
         className="absolute top-0 bottom-0 right-0 w-1/3 z-[3] bg-transparent border-0 p-0 cursor-e-resize focus-visible:outline-2 focus-visible:outline-white/80 rounded-r-[16px]"
       />

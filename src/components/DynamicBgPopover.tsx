@@ -6,6 +6,7 @@ import type { DynamicBgSpeed, DynamicBgStyle } from "../types/music";
 import { GLASS_FADE_MS } from "../lib/motion";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { AmDynamicBgIcon } from "./AppleMusicIcons";
+import { CapsuleSwitch } from "./CapsuleSwitch";
 import { LiquidGlass } from "./LiquidGlass";
 
 const BG_STYLES: DynamicBgStyle[] = [1, 2, 3, 4, 5];
@@ -15,43 +16,6 @@ interface DynamicBgTriggerProps {
   detectedBpm: number | null;
   isPlaying: boolean;
   onOpenChange?: (open: boolean) => void;
-}
-
-function OverlaySwitch({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className="relative inline-flex items-center p-0 w-[38px] h-[22px] rounded-full shrink-0 transition-colors duration-200 cursor-pointer"
-      style={{
-        backgroundColor: checked ? "var(--accent)" : "var(--lg-inset-bg-hover)",
-        boxShadow: checked
-          ? "inset 0 1px 1px rgba(0,0,0,0.12)"
-          : "inset 0 0 0 1px var(--border-subtle)",
-      }}
-    >
-      <span
-        className="absolute top-[2px] left-[2px] w-[18px] h-[18px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.35)] transition-transform duration-[var(--dur-base)]"
-        style={{
-          transform: checked
-            ? "translate3d(16px, 0, 0)"
-            : "translate3d(0, 0, 0)",
-          transitionTimingFunction: "var(--ease-emphasized)",
-        }}
-      />
-    </button>
-  );
 }
 
 /**
@@ -155,7 +119,7 @@ export function DynamicBgTrigger({
         type="button"
         data-dock-item="dynbg"
         onClick={() => setOpen((v) => !v)}
-        title={
+        data-tooltip={
           dynamicBgBpmSync
             ? t("dynbg.tooltipBpm", { style: dynamicBgStyle })
             : t("dynbg.tooltipSpeed", {
@@ -213,7 +177,7 @@ export function DynamicBgTrigger({
                     <div className="text-[13px] font-semibold tracking-tight">
                       {t("dynbg.title")}
                     </div>
-                    <OverlaySwitch
+                    <CapsuleSwitch
                       checked={dynamicBackground}
                       onChange={(next) =>
                         void updateSettings({ dynamicBackground: next })
@@ -295,7 +259,7 @@ export function DynamicBgTrigger({
                           {t("dynbg.bpmSyncDesc")}
                         </div>
                       </div>
-                      <OverlaySwitch
+                      <CapsuleSwitch
                         checked={dynamicBgBpmSync}
                         onChange={(next) =>
                           void updateSettings({ dynamicBgBpmSync: next })

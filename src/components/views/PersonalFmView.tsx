@@ -27,8 +27,7 @@ export function PersonalFmView() {
 
   const fmMode = usePlayerStore((s) => s.fmMode);
   const fmLoading = usePlayerStore((s) => s.fmLoading);
-  const queue = usePlayerStore((s) => s.queue);
-  const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const startPersonalFm = usePlayerStore((s) => s.startPersonalFm);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
@@ -57,9 +56,9 @@ export function PersonalFmView() {
           className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-white cursor-pointer"
           style={{
             background:
-              "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+              "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
             boxShadow:
-              "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+              "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
           }}
         >
           {t("common.signInNow")}
@@ -68,7 +67,7 @@ export function PersonalFmView() {
     );
   }
 
-  const track = fmMode ? (queue[currentIndex] ?? null) : null;
+  const track = fmMode ? currentTrack : null;
   const liked = track ? likedIds.has(track.id) : false;
 
   if (fmLoading && !track) {
@@ -100,9 +99,9 @@ export function PersonalFmView() {
           className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-white cursor-pointer"
           style={{
             background:
-              "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+              "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
             boxShadow:
-              "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+              "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
           }}
         >
           {t("fm.startListening")}
@@ -122,6 +121,8 @@ export function PersonalFmView() {
           type="button"
           onClick={() => setLyricsOpen(true)}
           aria-label={t("player.openFullscreenLyrics")}
+          data-tooltip={t("player.openFullscreenLyrics")}
+          data-tooltip-anchor="cursor"
           className="am-pressable shrink-0 group relative w-[308px] h-[308px] cursor-pointer"
         >
           <div className="relative w-full h-full">
@@ -178,9 +179,9 @@ export function PersonalFmView() {
               className="am-pressable am-transport-btn inline-flex items-center gap-2 px-7 h-[42px] rounded-full text-[14.5px] font-semibold text-white cursor-pointer"
               style={{
                 background:
-                  "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                  "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                 boxShadow:
-                  "inset 0 1px 0 rgba(255,255,255,0.26), 0 10px 22px -6px rgba(250,35,59,0.5)",
+                  "inset 0 1px 0 rgba(255,255,255,0.26), 0 10px 22px -6px var(--accent-glow)",
               }}
             >
               {isPlaying ? (
@@ -195,6 +196,7 @@ export function PersonalFmView() {
               type="button"
               onClick={() => void toggleLike(track.id)}
               aria-label={liked ? t("common.unlike") : t("common.like")}
+              data-tooltip={liked ? t("common.unlike") : t("common.like")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
                 ...SOLID_CAPSULE_GLOSS,
@@ -207,7 +209,7 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={() => void trashCurrentFm()}
-              title={t("player.dislikeSkip")}
+              data-tooltip={t("player.dislikeSkip")}
               aria-label={t("player.dislikeSkip")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
@@ -221,7 +223,7 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={() => void nextTrack(false)}
-              title={t("common.next")}
+              data-tooltip={t("common.next")}
               aria-label={t("common.next")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
@@ -235,7 +237,7 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={() => setLyricsOpen(true)}
-              title={t("fm.viewLyrics")}
+              data-tooltip={t("fm.viewLyrics")}
               aria-label={t("fm.viewLyrics")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{

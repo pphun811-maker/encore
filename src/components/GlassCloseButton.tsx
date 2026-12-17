@@ -26,7 +26,7 @@ export function GlassCloseButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={ariaLabel}
-      title={title}
+      data-tooltip={title ?? ariaLabel}
       className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0 disabled:opacity-50 ${className}`}
       style={{ color: "var(--text-secondary)" }}
     >

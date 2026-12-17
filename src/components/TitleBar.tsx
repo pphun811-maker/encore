@@ -1,4 +1,4 @@
-import { useEffect, useState, type WheelEvent } from "react";
+import { type WheelEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ChevronLeft, ChevronRight, Copy, Minus, Square, X } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -14,6 +14,7 @@ interface TitleBarProps {
   title?: string;
   scrolled: boolean;
   heroScrolled?: boolean;
+  maximized?: boolean;
   onHeaderWheel?: (e: WheelEvent<HTMLElement>) => void;
 }
 
@@ -21,10 +22,10 @@ export function TitleBar({
   title,
   scrolled,
   heroScrolled = false,
+  maximized = false,
   onHeaderWheel,
 }: TitleBarProps) {
   const { t } = useI18n();
-  const [maximized, setMaximized] = useState(false);
 
   const history = useUiStore((s) => s.history);
   const historyIndex = useUiStore((s) => s.historyIndex);
@@ -43,18 +44,6 @@ export function TitleBar({
   const hasRichContext = Boolean(pageHeader?.title);
   const showPill = hasRichContext ? heroScrolled : Boolean(scrolled && title);
   const pillPresence = useAnimatedPresence(showPill, GLASS_FADE_MS);
-
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    const win = getCurrentWindow();
-    void win.isMaximized().then(setMaximized).catch(() => {});
-    const unlistenPromise = win.onResized(() => {
-      void win.isMaximized().then(setMaximized).catch(() => {});
-    });
-    return () => {
-      void unlistenPromise.then((u) => u());
-    };
-  }, []);
 
   const handleMinimize = () => {
     if (!isTauriRuntime()) return;
@@ -110,7 +99,7 @@ export function TitleBar({
               onClick={goBack}
               disabled={!canGoBack}
               aria-label={t("titlebar.back")}
-              title={t("titlebar.backTitle")}
+              data-tooltip={t("titlebar.backTitle")}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-30 disabled:cursor-default cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -126,7 +115,7 @@ export function TitleBar({
               onClick={goForward}
               disabled={!canGoForward}
               aria-label={t("titlebar.forward")}
-              title={t("titlebar.forwardTitle")}
+              data-tooltip={t("titlebar.forwardTitle")}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-30 disabled:cursor-default cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -193,11 +182,11 @@ export function TitleBar({
                       type="button"
                       onClick={pageHeader.onPlay}
                       aria-label={t("common.playTrack", { name: pillTitle })}
-                      title={t("common.playAll")}
+                      data-tooltip={t("common.playAll")}
                       className="am-pressable w-[24px] h-[24px] rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer"
                       style={{
                         background:
-                          "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                          "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                       }}
                     >
                       <AmPlayIcon className="w-3 h-3 ml-0.5" />
@@ -225,7 +214,7 @@ export function TitleBar({
               type="button"
               onClick={handleMinimize}
               aria-label={t("titlebar.minimize")}
-              title={t("titlebar.minimize")}
+              data-tooltip={t("titlebar.minimize")}
               className="am-pressable w-8 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -235,7 +224,7 @@ export function TitleBar({
               type="button"
               onClick={handleToggleMaximize}
               aria-label={maximized ? t("titlebar.restore") : t("titlebar.maximize")}
-              title={maximized ? t("titlebar.restore") : t("titlebar.maximize")}
+              data-tooltip={maximized ? t("titlebar.restore") : t("titlebar.maximize")}
               className="am-pressable w-8 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -249,7 +238,7 @@ export function TitleBar({
               type="button"
               onClick={handleClose}
               aria-label={t("titlebar.closeToTray")}
-              title={t("titlebar.closeToTray")}
+              data-tooltip={t("titlebar.closeToTray")}
               className="am-pressable w-8 h-7 rounded-full flex items-center justify-center hover:bg-[#e81123] hover:text-white cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >

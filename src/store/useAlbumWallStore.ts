@@ -47,6 +47,7 @@ const DEFAULT_WALL_STATE: AlbumWallState = {
   sortBy: "added",
   sortDir: "desc",
   onlyCollectedAlbums: false,
+  readPlaylistTracks: false,
 };
 
 function normalizeWallState(
@@ -58,7 +59,7 @@ function normalizeWallState(
       ? raw.schemaVersion
       : 1;
   const isLegacyV1 = rawVersion < 2;
-  const isLegacyPreV3 = rawVersion < CURRENT_WALL_SCHEMA_VERSION;
+  const needsSchemaPersist = rawVersion < CURRENT_WALL_SCHEMA_VERSION;
   const sortBy =
     raw.sortBy === "custom" ||
     raw.sortBy === "added" ||
@@ -80,7 +81,7 @@ function normalizeWallState(
     }
   }
   return {
-    migrated: isLegacyPreV3,
+    migrated: needsSchemaPersist,
     state: {
       schemaVersion: CURRENT_WALL_SCHEMA_VERSION,
       showLocalAlbums:
@@ -128,6 +129,7 @@ function normalizeWallState(
           : typeof raw.onlyCollectedAlbums === "boolean"
             ? raw.onlyCollectedAlbums
             : false,
+      readPlaylistTracks: raw.readPlaylistTracks === true,
     },
   };
 }
@@ -187,6 +189,7 @@ interface AlbumWallStore {
   stepDensity: (delta: number) => boolean;
   setCoverOnly: (coverOnly: boolean) => void;
   setOnlyCollectedAlbums: (onlyCollectedAlbums: boolean) => void;
+  setReadPlaylistTracks: (enabled: boolean) => void;
   setSort: (sortBy: AlbumWallSortBy, sortDir?: AlbumWallSortDir) => void;
 
   isNcmAlbumSaved: (albumId: number) => boolean;
@@ -343,7 +346,10 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
 
     setSourceFilter: (sourceFilter) => set({ sourceFilter }),
     setQuery: (query) => set({ query }),
-    setSavedScrollTop: (savedScrollTop) => set({ savedScrollTop }),
+    setSavedScrollTop: (savedScrollTop) => {
+      if (get().savedScrollTop === savedScrollTop) return;
+      set({ savedScrollTop });
+    },
     setManageDialogOpen: (manageDialogOpen) => set({ manageDialogOpen }),
     openManageDialog: (tab) =>
       set((state) => ({
@@ -384,6 +390,10 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
           ? cur.hiddenKeys
           : cur.hiddenKeys.filter((key) => !key.startsWith("ncm:")),
       }));
+    },
+
+    setReadPlaylistTracks: (readPlaylistTracks) => {
+      mutateWall((cur) => ({ ...cur, readPlaylistTracks }));
     },
 
     setSort: (sortBy, sortDir) => {

@@ -13,6 +13,12 @@ import { LiquidGlass } from "./LiquidGlass";
  * 仅修改 Encore 本地专辑墙与详情页展示的标题，不改动本地音频标签，也不回写网易云。
  */
 export function RenameAlbumDialog() {
+  const target = useAlbumWallStore((s) => s.renameTarget);
+  if (!target) return null;
+  return <RenameAlbumDialogContent />;
+}
+
+function RenameAlbumDialogContent() {
   const { t } = useI18n();
   const target = useAlbumWallStore((s) => s.renameTarget);
   const setTarget = useAlbumWallStore((s) => s.setRenameTarget);

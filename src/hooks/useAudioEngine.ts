@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "../i18n";
-import { getWindowActivity, useWindowActivity } from "./useWindowActivity";
+import { getWindowActivity, useWindowVisible } from "./useWindowActivity";
 import { getCachedTrackBpm, setCachedTrackBpm } from "../lib/audioTempo";
 import { formatArtists, resizeCover } from "../lib/format";
 import { KaraokeMixerEngine } from "../lib/karaokeEngine";
@@ -203,7 +203,7 @@ export function getActiveAudioElement(): HTMLAudioElement | null {
 
 export function useAudioEngine() {
   const nativeMode = isTauriRuntime();
-  const { visible: windowVisible } = useWindowActivity();
+  const windowVisible = useWindowVisible();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   /** Browser-fallback binding state. */
   const boundRef = useRef<{ nonce: number; src: string } | null>(null);

@@ -53,7 +53,7 @@ export interface AlbumWallDensityPreset {
  * Levels 5–11 scale typography sub-linearly so titles stay crisp and legible.
  * Default level is 8 (~176px cards).
  */
-export const CURRENT_WALL_SCHEMA_VERSION = 5;
+export const CURRENT_WALL_SCHEMA_VERSION = 6;
 export const DEFAULT_DENSITY_LEVEL = 8;
 
 export const ALBUM_WALL_DENSITIES: readonly AlbumWallDensityPreset[] = [
@@ -409,50 +409,47 @@ export function buildWallAlbums(
   }
 
   // 2. NetEase albums
-  //    - 仅显示收藏专辑：网易云真实收藏（已订阅/已购）的专辑
-  //    - 全部专辑：当前所有歌单曲目（不含「最近听过」历史）涉及到的专辑，不混入收藏里
-  //      但已不在任何歌单中的旧专辑
+  //    - 收藏/已购专辑始终进入基础集合
+  //    - 全专辑模式开启「读取歌单内歌曲」时，再追加歌单曲目涉及的专辑
   const ncmMap = new Map<number, WallAlbumItem>();
   const syncedById = new Map(wall.ncmSyncedAlbums.map((sub) => [sub.id, sub]));
 
-  if (wall.onlyCollectedAlbums) {
-    for (const sub of wall.ncmSyncedAlbums) {
-      const key = ncmAlbumWallKey(sub.id);
-      if (hiddenSet.has(key)) continue;
-      const cachedMeta = wall.metaCache[String(sub.id)];
-      const publishTime =
-        (sub.publishTime && sub.publishTime > 0 ? sub.publishTime : null) ??
-        (cachedMeta?.publishTime && cachedMeta.publishTime > 0
-          ? cachedMeta.publishTime
-          : null);
-      const trackCount =
-        sub.size > 0 ? sub.size : (cachedMeta?.size ?? 0);
-      const artistText = formatArtistNames(sub.artists);
-      const customName = customTitles[key]?.trim();
-      ncmMap.set(sub.id, {
-        key,
-        source: "ncm",
-        ncmId: sub.id,
-        name: customName || sub.name,
-        originalName: sub.name,
-        artists: sub.artists,
-        artistText,
-        picUrl: sub.picUrl,
-        trackCount,
-        addedAt: sub.subTime || 0,
-        year: yearFromPublishTime(publishTime),
-        publishTime,
-        aliases: sub.aliases ?? [],
-        pinned: pinnedOrder.has(key),
-        isManual: false,
-        isNcmSubscribed: sub.isSubscribed,
-        isPurchased: sub.isPurchased,
-      });
-    }
+  for (const sub of wall.ncmSyncedAlbums) {
+    const key = ncmAlbumWallKey(sub.id);
+    if (hiddenSet.has(key)) continue;
+    const cachedMeta = wall.metaCache[String(sub.id)];
+    const publishTime =
+      (sub.publishTime && sub.publishTime > 0 ? sub.publishTime : null) ??
+      (cachedMeta?.publishTime && cachedMeta.publishTime > 0
+        ? cachedMeta.publishTime
+        : null);
+    const trackCount = sub.size > 0 ? sub.size : (cachedMeta?.size ?? 0);
+    const artistText = formatArtistNames(sub.artists);
+    const customName = customTitles[key]?.trim();
+    ncmMap.set(sub.id, {
+      key,
+      source: "ncm",
+      ncmId: sub.id,
+      name: customName || sub.name,
+      originalName: sub.name,
+      artists: sub.artists,
+      artistText,
+      picUrl: sub.picUrl,
+      trackCount,
+      addedAt: sub.subTime || 0,
+      year: yearFromPublishTime(publishTime),
+      publishTime,
+      aliases: sub.aliases ?? [],
+      pinned: pinnedOrder.has(key),
+      isManual: false,
+      isNcmSubscribed: sub.isSubscribed,
+      isPurchased: sub.isPurchased,
+    });
   }
 
-  // 全专辑模式：歌单曲目中出现的专辑直接显示在墙上，但不改变它们的「收藏」状态
-  if (!wall.onlyCollectedAlbums) {
+  // 全专辑模式开启「读取歌单内歌曲」后，再追加歌单出处专辑；
+  // 已有收藏记录时保留收藏元数据，不改变收藏状态。
+  if (!wall.onlyCollectedAlbums && wall.readPlaylistTracks) {
     for (const origin of options.originAlbums ?? []) {
       if (ncmMap.has(origin.id)) continue;
       const key = ncmAlbumWallKey(origin.id);
@@ -540,18 +537,22 @@ export function buildWallAlbums(
 
   const ncmItems = Array.from(ncmMap.values());
 
-  // Deduplicated "All" list: prefer local lossless over NetEase when normalized (name, artist) matches
-  const allItems: WallAlbumItem[] = [
-    ...localItems,
-    ...ncmItems.filter((item) => {
-      const origDedup = normalizeAlbumDedupKey(item.originalName, item.artistText);
-      const dispDedup = normalizeAlbumDedupKey(item.name, item.artistText);
-      return (
-        (!origDedup || !localDedupKeys.has(origDedup)) &&
-        (!dispDedup || !localDedupKeys.has(dispDedup))
-      );
-    }),
-  ];
+  // Deduplicated "All" list: prefer local lossless over NetEase when normalized (name, artist) matches.
+  // Skip per-album NFKC normalization when there are no local albums to deduplicate against.
+  const allItems: WallAlbumItem[] =
+    localDedupKeys.size === 0
+      ? [...ncmItems]
+      : [
+          ...localItems,
+          ...ncmItems.filter((item) => {
+            const origDedup = normalizeAlbumDedupKey(item.originalName, item.artistText);
+            const dispDedup = normalizeAlbumDedupKey(item.name, item.artistText);
+            return (
+              (!origDedup || !localDedupKeys.has(origDedup)) &&
+              (!dispDedup || !localDedupKeys.has(dispDedup))
+            );
+          }),
+        ];
 
   const counts = {
     all: allItems.length,

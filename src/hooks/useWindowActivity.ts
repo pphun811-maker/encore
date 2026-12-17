@@ -132,6 +132,19 @@ export function getWindowActivity(): WindowActivity {
   return state;
 }
 
+function getVisibleSnapshot(): boolean {
+  ensureInitialized();
+  return state.visible;
+}
+
 export function useWindowActivity(): WindowActivity {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Subscribe only to window visibility (minimize / tray hide), ignoring focus/blur
+ * transitions so focus changes do not re-render App, PlayerBar, LyricsOverlay, etc.
+ */
+export function useWindowVisible(): boolean {
+  return useSyncExternalStore(subscribe, getVisibleSnapshot, getVisibleSnapshot);
 }

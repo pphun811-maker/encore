@@ -7,6 +7,7 @@ import {
   useState,
   type WheelEvent,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AddToPlaylistDialog } from "./components/AddToPlaylistDialog";
 import { AlbumContextMenu } from "./components/AlbumContextMenu";
@@ -39,9 +40,11 @@ import { PlaylistView } from "./components/views/PlaylistView";
 import { SearchView } from "./components/views/SearchView";
 import { LocalMusicView } from "./components/views/LocalMusicView";
 import { useAudioEngine } from "./hooks/useAudioEngine";
-import { useWindowActivity } from "./hooks/useWindowActivity";
+import { useEqualizerFrameCap } from "./hooks/useEqualizerFrameCap";
+import { useWindowVisible } from "./hooks/useWindowActivity";
 import { getLocale, syncNativeLocale, useI18n } from "./i18n";
 import { resizeCover } from "./lib/format";
+import { installGlobalTooltip } from "./lib/globalTooltip";
 import { requestGlassResync } from "./lib/glassResync";
 import { useTaskbarCover } from "./lib/taskbarCover";
 import { isTauriRuntime } from "./lib/tauri";
@@ -114,10 +117,11 @@ export function App() {
   const bootstrapAlbumWall = useAlbumWallStore((s) => s.bootstrap);
   const syncAlbumWallNcm = useAlbumWallStore((s) => s.syncNcm);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
 
   const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
   useTaskbarCover();
-  const { visible: windowVisible } = useWindowActivity();
+  const windowVisible = useWindowVisible();
 
   const { audioRef, handlers } = useAudioEngine();
   const mainScrollRef = useRef<HTMLElement | null>(null);
@@ -126,6 +130,9 @@ export function App() {
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [windowFullscreen, setWindowFullscreen] = useState(false);
   const [lyricsCovering, setLyricsCovering] = useState(false);
+
+  useEqualizerFrameCap(isPlaying && windowVisible && !lyricsCovering);
+  useEffect(() => installGlobalTooltip(), []);
 
   // F11 true-fullscreen (covers the OS dock/taskbar) is managed here so
   // leaving immersive always restores the pre-immersive window state.
@@ -160,21 +167,27 @@ export function App() {
   }, [windowVisible]);
 
   // Keep outer 28px rounded window corners in sync with window state
-  // (0px when maximized or true-fullscreen).
+  // (0px when maximized or true-fullscreen). Rust emits `window:state` only on
+  // actual maximize/fullscreen transitions, avoiding per-pixel resize IPC churn.
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const win = getCurrentWindow();
     void win.isMaximized().then(setWindowMaximized).catch(() => {});
-    void win.isFullscreen().then((v) => {
-      trueFullscreenRef.current = v;
-      setWindowFullscreen(v);
-    }).catch(() => {});
-    const unlistenPromise = win.onResized(() => {
-      void win.isMaximized().then(setWindowMaximized).catch(() => {});
-      void win.isFullscreen().then((v) => {
+    void win
+      .isFullscreen()
+      .then((v) => {
         trueFullscreenRef.current = v;
         setWindowFullscreen(v);
-      }).catch(() => {});
+      })
+      .catch(() => {});
+    const unlistenPromise = listen<{
+      maximized: boolean;
+      fullscreen: boolean;
+    }>("window:state", (event) => {
+      const { maximized, fullscreen } = event.payload;
+      setWindowMaximized(maximized);
+      trueFullscreenRef.current = fullscreen;
+      setWindowFullscreen(fullscreen);
     });
     return () => {
       void unlistenPromise.then((u) => u());
@@ -718,6 +731,7 @@ export function App() {
           title={titleLabel}
           scrolled={mainScrolled}
           heroScrolled={heroScrolled}
+          maximized={windowMaximized}
           onHeaderWheel={handleHeaderWheel}
         />
 

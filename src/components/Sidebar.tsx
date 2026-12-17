@@ -241,7 +241,7 @@ export function Sidebar() {
         type="button"
         onClick={() => setSidebarCollapsed(false)}
         aria-label={t("nav.expandSidebar")}
-        title={t("nav.expandSidebarTitle")}
+        data-tooltip={t("nav.expandSidebarTitle")}
         className="am-pressable flex-1 h-7 px-2 rounded-full flex items-center justify-center gap-1 text-[12.5px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer"
         style={{ color: "var(--text-primary)" }}
       >
@@ -263,7 +263,7 @@ export function Sidebar() {
           }, 140);
         }}
         aria-label={t("nav.search")}
-        title={t("nav.search")}
+        data-tooltip={t("nav.search")}
         className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
         style={{ color: "var(--text-secondary)" }}
       >
@@ -283,7 +283,7 @@ export function Sidebar() {
           type="button"
           onClick={toggleSidebarCollapsed}
           aria-label={t("nav.collapseSidebar")}
-          title={t("nav.collapseSidebarTitle")}
+          data-tooltip={t("nav.collapseSidebarTitle")}
           className="am-pressable w-[32px] h-[32px] rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
           style={{
             backgroundColor: "var(--lg-inset-bg)",
@@ -320,6 +320,7 @@ export function Sidebar() {
                 type="button"
                 onClick={() => setSearchInput("")}
                 aria-label={t("nav.clearSearch")}
+                data-tooltip={t("nav.clearSearch")}
                 className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
                 style={{ color: "var(--text-tertiary)" }}
               >
@@ -524,7 +525,7 @@ export function Sidebar() {
                   setPlaylistCreateOpen(true);
                 }}
                 aria-label={t("playlist.createTitle")}
-                title={t("playlist.createTitle")}
+                data-tooltip={t("playlist.createTitle")}
                 className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -739,9 +740,9 @@ export function Sidebar() {
             className="am-pressable flex items-center justify-center gap-2 flex-1 h-[36px] px-3 rounded-full text-[13px] font-semibold text-white cursor-pointer"
             style={{
               background:
-                "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
               boxShadow:
-                "inset 0 1px 0 rgba(255,255,255,0.28), 0 6px 14px -4px rgba(250,35,59,0.45)",
+                "inset 0 1px 0 rgba(255,255,255,0.28), 0 6px 14px -4px var(--accent-glow-soft)",
             }}
           >
             <LogIn className="w-3.5 h-3.5" />
@@ -753,7 +754,7 @@ export function Sidebar() {
           type="button"
           onClick={() => setSettingsOpen(true)}
           aria-label={t("nav.settings")}
-          title={t("nav.settings")}
+          data-tooltip={t("nav.settings")}
           className="am-pressable w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg)] cursor-pointer"
           style={{ color: "var(--text-secondary)" }}
         >

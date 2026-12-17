@@ -1,7 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, FolderOpen, LogOut, RefreshCw, Trash2 } from "lucide-react";
+import {
+  Check,
+  FolderOpen,
+  LogOut,
+  Music2,
+  Palette,
+  PanelsTopLeft,
+  RefreshCw,
+  Settings2,
+  Trash2,
+  UserRound,
+} from "lucide-react";
 import { useDialogTransition } from "../hooks/useDialogTransition";
-import { SUPPORTED_LOCALES, useI18n } from "../i18n";
+import { SUPPORTED_LOCALES, useI18n, type MessageKey } from "../i18n";
+import { ACCENT_COLORS } from "../lib/accentColors";
 import {
   formatBytes,
   formatListenDuration,
@@ -10,9 +22,11 @@ import {
 } from "../lib/format";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useScrollEdges } from "../lib/useScrollEdges";
+import { useAlbumWallStore } from "../store/useAlbumWallStore";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
 import type {
+  AccentColor,
   AudioLevel,
   CacheStats,
   ImmersiveDockMode,
@@ -26,6 +40,7 @@ import type {
 } from "../types/music";
 import { AmLosslessIcon } from "./AppleMusicIcons";
 import { NativeAutoHideScrollbar } from "./AutoHideScrollbar";
+import { CapsuleSwitch } from "./CapsuleSwitch";
 import { GlassCloseButton } from "./GlassCloseButton";
 import { LiquidGlass } from "./LiquidGlass";
 
@@ -33,44 +48,52 @@ const CACHE_LIMIT_MBS = [0, 512, 1024, 2048, 5120] as const;
 
 const AUDIO_LEVELS: AudioLevel[] = ["standard", "exhigh", "lossless", "hires"];
 
-function AmSwitch({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-}) {
+type SettingsCategory =
+  | "appearance"
+  | "layout"
+  | "playback"
+  | "account"
+  | "system";
+
+const SETTINGS_CATEGORIES = [
+  { id: "appearance", icon: Palette, label: "settings.navAppearance" },
+  { id: "layout", icon: PanelsTopLeft, label: "settings.navLayout" },
+  { id: "playback", icon: Music2, label: "settings.navPlayback" },
+  { id: "account", icon: UserRound, label: "settings.navAccount" },
+  { id: "system", icon: Settings2, label: "settings.navSystem" },
+] as const;
+
+const ACCENT_LABEL_KEYS: Record<AccentColor, MessageKey> = {
+  red: "settings.accentRed",
+  orange: "settings.accentOrange",
+  green: "settings.accentGreen",
+  teal: "settings.accentTeal",
+  blue: "settings.accentBlue",
+  indigo: "settings.accentIndigo",
+  purple: "settings.accentPurple",
+  pink: "settings.accentPink",
+};
+
+export function SettingsDialog() {
+  const open = useUiStore((s) => s.settingsOpen);
+  const [activeCategory, setActiveCategory] =
+    useState<SettingsCategory>("appearance");
+  if (!open) return null;
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className="relative inline-flex items-center p-0 w-[42px] h-[24px] rounded-full shrink-0 transition-colors duration-200 cursor-pointer"
-      style={{
-        backgroundColor: checked ? "var(--accent)" : "var(--lg-inset-bg-hover)",
-        boxShadow: checked
-          ? "inset 0 1px 1px rgba(0,0,0,0.12)"
-          : "inset 0 0 0 1px var(--border-subtle)",
-      }}
-    >
-      <span
-        className="absolute top-[2px] left-[2px] w-[20px] h-[20px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.28)] transition-transform duration-[var(--dur-base)]"
-        style={{
-          transform: checked
-            ? "translate3d(18px, 0, 0)"
-            : "translate3d(0, 0, 0)",
-          transitionTimingFunction: "var(--ease-emphasized)",
-        }}
-      />
-    </button>
+    <SettingsDialogContent
+      activeCategory={activeCategory}
+      setActiveCategory={setActiveCategory}
+    />
   );
 }
 
-export function SettingsDialog() {
+function SettingsDialogContent({
+  activeCategory,
+  setActiveCategory,
+}: {
+  activeCategory: SettingsCategory;
+  setActiveCategory: (next: SettingsCategory) => void;
+}) {
   const { t, locale, setLocale } = useI18n();
   const open = useUiStore((s) => s.settingsOpen);
   const setOpen = useUiStore((s) => s.setSettingsOpen);
@@ -85,6 +108,12 @@ export function SettingsDialog() {
 
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const readPlaylistTracks = useAlbumWallStore(
+    (s) => s.wall.readPlaylistTracks,
+  );
+  const setReadPlaylistTracks = useAlbumWallStore(
+    (s) => s.setReadPlaylistTracks,
+  );
 
   // Closing is animated: the sheet fades out (same curve as the confirm sheet)
   // and only then is the dialog actually taken down.
@@ -102,7 +131,7 @@ export function SettingsDialog() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scrollEdges = useScrollEdges(
     scrollRef,
-    `${open}-${Boolean(user)}-${Boolean(listenStats)}-${Boolean(cacheStats)}-${listenStatsLoading}`,
+    `${open}-${activeCategory}-${Boolean(user)}-${Boolean(listenStats)}-${Boolean(cacheStats)}-${listenStatsLoading}`,
   );
 
   const loadListenStats = async () => {
@@ -193,6 +222,7 @@ export function SettingsDialog() {
       aria-labelledby="settings-title"
       {...dialogProps}
       className={`${dialogProps.className} am-dialog-glass`}
+      style={{ width: "min(92vw, 880px)", maxWidth: "min(92vw, 880px)" }}
     >
       <LiquidGlass
         variant="drawer"
@@ -201,7 +231,7 @@ export function SettingsDialog() {
         gaussianGlass={gaussianGlass}
         className="w-full"
       >
-      <div className="flex flex-col max-h-[84vh] select-none">
+      <div className="flex flex-col h-[min(84vh,520px)] select-none">
         {/* Sticky Apple Sheet Header. No divider line: like the sidebar / lyrics / queue, the
             scrollable body carries the shared top+bottom edge fade (`.am-queue-mask`) instead. */}
         <div className="px-6 py-4 flex items-center justify-between shrink-0">
@@ -217,14 +247,56 @@ export function SettingsDialog() {
           />
         </div>
 
-        {/* Inset Scrollable Content Area */}
-        <div className="relative flex-1 min-h-0 flex flex-col">
-          <div
-            ref={scrollRef}
-            data-at-top={scrollEdges.atTop ? "true" : "false"}
-            data-at-bottom={scrollEdges.atBottom ? "true" : "false"}
-            className="am-queue-mask flex-1 min-h-0 overflow-y-auto am-hide-native-scrollbar px-6 py-5 space-y-5"
+        <div className="flex min-h-0 flex-1 gap-3 px-3 pb-3">
+          <nav
+            aria-label={t("settings.navigationAria")}
+            className="w-[158px] shrink-0 rounded-[18px] p-1.5 self-start space-y-1"
+            style={{
+              backgroundColor: "var(--bg-input)",
+              border: "1px solid var(--border-subtle)",
+            }}
           >
+            {SETTINGS_CATEGORIES.map((category) => {
+              const Icon = category.icon;
+              const active = activeCategory === category.id;
+              return (
+                <button
+                  key={category.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => {
+                    setActiveCategory(category.id);
+                    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+                  }}
+                  className="am-pressable w-full h-9 px-2.5 rounded-[12px] flex items-center gap-2 text-[12.5px] font-medium text-left cursor-pointer transition-colors duration-150 hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--bg-segment-active)"
+                      : "transparent",
+                    color: active
+                      ? "var(--text-primary)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  <Icon
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: active ? "var(--accent)" : undefined }}
+                  />
+                  <span className="truncate">{t(category.label)}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="relative min-w-0 flex-1 min-h-0 flex flex-col">
+            <div
+              ref={scrollRef}
+              data-at-top={scrollEdges.atTop ? "true" : "false"}
+              data-at-bottom={scrollEdges.atBottom ? "true" : "false"}
+              className="am-queue-mask flex-1 min-h-0 overflow-y-auto am-hide-native-scrollbar px-2 py-2 space-y-5"
+            >
+          {activeCategory === "account" && (
+            <>
           {/* Account Card */}
           <section className="space-y-2">
             <h2
@@ -276,7 +348,7 @@ export function SettingsDialog() {
                 className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold text-white cursor-pointer"
                 style={{
                   background:
-                    "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                    "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                 }}
               >
                 {t("settings.signInNcm")}
@@ -383,6 +455,7 @@ export function SettingsDialog() {
                     className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 disabled:opacity-50"
                     style={{ color: "var(--text-secondary)" }}
                     aria-label={t("settings.refreshStatsAria")}
+                    data-tooltip={t("settings.refreshStatsAria")}
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${
@@ -405,7 +478,11 @@ export function SettingsDialog() {
               </div>
             )}
           </section>
+            </>
+          )}
 
+          {activeCategory === "appearance" && (
+          <>
           {/* Appearance & Glass */}
           <section className="space-y-2">
             <h2
@@ -490,6 +567,61 @@ export function SettingsDialog() {
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
+                    {t("settings.accentColor")}
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {t(ACCENT_LABEL_KEYS[settings.accentColor])}
+                  </div>
+                </div>
+                <div
+                  role="group"
+                  aria-label={t("settings.accentColor")}
+                  className="flex items-center gap-2 shrink-0"
+                >
+                  {ACCENT_COLORS.map((option) => {
+                    const selected = settings.accentColor === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-label={t(ACCENT_LABEL_KEYS[option.id])}
+                        aria-pressed={selected}
+                        data-tooltip={
+                          option.id === "red"
+                            ? t("settings.accentRedTooltip")
+                            : t(ACCENT_LABEL_KEYS[option.id])
+                        }
+                        onClick={() =>
+                          void updateSettings({ accentColor: option.id })
+                        }
+                        className="am-pressable relative w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-transform duration-150"
+                        style={{
+                          background: `linear-gradient(145deg, ${option.swatch}, color-mix(in srgb, ${option.swatch} 76%, black))`,
+                          boxShadow: selected
+                            ? "0 0 0 2px var(--bg-input), 0 0 0 4px var(--text-primary)"
+                            : "inset 0 0 0 1px rgba(255,255,255,0.2)",
+                        }}
+                      >
+                        {selected && (
+                          <Check className="w-3.5 h-3.5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
                     {t("settings.reducedTransparency")}
                   </div>
                   <div
@@ -499,10 +631,11 @@ export function SettingsDialog() {
                     {t("settings.reducedTransparencyDesc")}
                   </div>
                 </div>
-                <AmSwitch
+                <CapsuleSwitch
                   checked={reducedTransparency}
                   onChange={setReducedTransparency}
                   label={t("settings.reducedTransparency")}
+                  size="md"
                 />
               </div>
 
@@ -523,16 +656,21 @@ export function SettingsDialog() {
                     {t("settings.gaussianGlassDesc")}
                   </div>
                 </div>
-                <AmSwitch
+                <CapsuleSwitch
                   checked={gaussianGlass}
                   onChange={setGaussianGlass}
                   label={t("settings.gaussianGlass")}
+                  size="md"
                 />
               </div>
 
             </div>
           </section>
+          </>
+          )}
 
+          {activeCategory === "layout" && (
+          <>
           {/* Layout */}
           <section className="space-y-2">
             <h2
@@ -613,7 +751,7 @@ export function SettingsDialog() {
                 <div
                   role="group"
                   aria-labelledby="settings-immersive-dock-mode"
-                  className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[276px] shrink-0"
+                  className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[252px] shrink-0"
                   style={{ backgroundColor: "var(--bg-input)" }}
                 >
                   {(
@@ -753,7 +891,7 @@ export function SettingsDialog() {
                 <div
                   role="group"
                   aria-labelledby="settings-playlist-sort-mode"
-                  className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[300px] shrink-0"
+                  className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[288px] shrink-0"
                   style={{ backgroundColor: "var(--bg-input)" }}
                 >
                   {(
@@ -791,6 +929,48 @@ export function SettingsDialog() {
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+          </section>
+
+          </>
+          )}
+
+          {activeCategory === "playback" && (
+          <>
+          {/* Library Sources */}
+          <section className="space-y-2">
+            <h2
+              className="px-1 text-[12px] font-semibold tracking-tight"
+              style={{ color: "var(--text-tertiary)" }}
+            >
+              {t("settings.sectionLibrary")}
+            </h2>
+            <div
+              className="rounded-[18px] overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-input)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.readPlaylistTracks")}
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5 leading-relaxed"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {t("settings.readPlaylistTracksDesc")}
+                  </div>
+                </div>
+                <CapsuleSwitch
+                  checked={readPlaylistTracks}
+                  onChange={setReadPlaylistTracks}
+                  label={t("settings.readPlaylistTracks")}
+                  size="md"
+                />
               </div>
             </div>
           </section>
@@ -926,17 +1106,23 @@ export function SettingsDialog() {
                     {t("settings.karaokePreRenderNextDesc")}
                   </div>
                 </div>
-                <AmSwitch
+                <CapsuleSwitch
                   checked={settings.karaokePreRenderNext}
                   onChange={(next) =>
                     void updateSettings({ karaokePreRenderNext: next })
                   }
                   label={t("settings.karaokePreRenderNext")}
+                  size="md"
                 />
               </div>
             </div>
           </section>
 
+          </>
+          )}
+
+          {activeCategory === "system" && (
+          <>
           {/* Disk Cache & Window Behavior */}
           <section className="space-y-2">
             <div className="px-1 flex items-center justify-between">
@@ -1169,12 +1355,13 @@ export function SettingsDialog() {
                     {t("settings.closeToTrayDesc")}
                   </div>
                 </div>
-                <AmSwitch
+                <CapsuleSwitch
                   checked={settings.closeToTray}
                   onChange={(next) =>
                     void updateSettings({ closeToTray: next })
                   }
                   label={t("settings.closeToTray")}
+                  size="md"
                 />
               </div>
 
@@ -1195,21 +1382,25 @@ export function SettingsDialog() {
                     {t("settings.keyboardModeDesc")}
                   </div>
                 </div>
-                <AmSwitch
+                <CapsuleSwitch
                   checked={settings.keyboardMode}
                   onChange={(next) =>
                     void updateSettings({ keyboardMode: next })
                   }
                   label={t("settings.keyboardMode")}
+                  size="md"
                 />
               </div>
             </div>
           </section>
+          </>
+          )}
           </div>
           <NativeAutoHideScrollbar
             scrollRef={scrollRef}
             className="right-0 top-0 bottom-0 z-20"
           />
+        </div>
         </div>
       </div>
       </LiquidGlass>

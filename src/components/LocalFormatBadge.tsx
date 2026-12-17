@@ -18,7 +18,7 @@ export function LocalFormatBadge({
 
   return (
     <span
-      title={detail}
+      data-tooltip={detail}
       className={`inline-flex items-center gap-1 px-1.5 h-6 rounded-full shrink-0 ${
         overlay
           ? "bg-white/[0.08] text-white/78"

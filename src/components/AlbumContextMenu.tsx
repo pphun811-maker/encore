@@ -49,8 +49,17 @@ async function resolveAlbumTracks(menu: AlbumContextMenuState): Promise<Track[]>
  * 支持按住右键拖动松手激活手势。
  */
 export function AlbumContextMenu() {
-  const { t } = useI18n();
   const menu = useUiStore((s) => s.albumMenu);
+  if (!menu) return null;
+  return <AlbumContextMenuContent menu={menu} />;
+}
+
+function AlbumContextMenuContent({
+  menu,
+}: {
+  menu: NonNullable<ReturnType<typeof useUiStore.getState>["albumMenu"]>;
+}) {
+  const { t } = useI18n();
   const closeMenu = useUiStore((s) => s.closeAlbumMenu);
   const setRoute = useUiStore((s) => s.setRoute);
   const setAddToPlaylistBatch = useUiStore((s) => s.setAddToPlaylistBatch);
@@ -68,8 +77,6 @@ export function AlbumContextMenu() {
   const removeOrHideLocalAlbum = useAlbumWallStore((s) => s.removeOrHideLocalAlbum);
   const setRenameTarget = useAlbumWallStore((s) => s.setRenameTarget);
   const togglePin = useAlbumWallStore((s) => s.togglePin);
-
-  if (!menu) return null;
 
   const isLocal = menu.source === "local";
   const isPinned = wall.pinnedKeys.includes(menu.key);

@@ -82,8 +82,9 @@ export const TrackList = memo(function TrackList({
   onRemoveFromPlaylist,
 }: TrackListProps) {
   const { t } = useI18n();
-  const queue = usePlayerStore((s) => s.queue);
-  const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const activeTrackId = usePlayerStore(
+    (s) => s.queue[s.currentIndex]?.id ?? null,
+  );
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
@@ -105,7 +106,6 @@ export const TrackList = memo(function TrackList({
   const flyingRef = useRef<HTMLElement | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
 
-  const activeTrackId = queue[currentIndex]?.id ?? null;
   const playTrackAt = (index: number) => {
     if (playbackMode === "insert-next") {
       playTrackAfterCurrent(tracks[index]);
@@ -573,6 +573,11 @@ export const TrackList = memo(function TrackList({
                           ? t("common.pauseTrack", { name: track.name })
                           : t("common.playTrack", { name: track.name })
                       }
+                      data-tooltip={
+                        isCurrent && isPlaying
+                          ? t("common.pauseTrack", { name: track.name })
+                          : t("common.playTrack", { name: track.name })
+                      }
                       className="am-pressable absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 cursor-pointer"
                       style={{ color: "var(--accent)" }}
                     >
@@ -611,7 +616,8 @@ export const TrackList = memo(function TrackList({
                         aria-label={t("tracklist.dragReorderAria", {
                           name: track.name,
                         })}
-                        title={t("tracklist.dragReorderTitle")}
+                        data-tooltip={t("tracklist.dragReorderTitle")}
+                        data-tooltip-anchor="cursor"
                         // `touch-none` hands touch presses to the pointer handlers instead of
                         // letting the list scroll underneath them.
                         className="absolute inset-0 flex items-center justify-center rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 cursor-grab active:cursor-grabbing touch-none transition-opacity duration-150"
@@ -631,6 +637,11 @@ export const TrackList = memo(function TrackList({
                     type="button"
                     onClick={handlePlayClick}
                     aria-label={
+                      isCurrent && isPlaying
+                        ? t("common.pauseTrack", { name: track.name })
+                        : t("common.playTrack", { name: track.name })
+                    }
+                    data-tooltip={
                       isCurrent && isPlaying
                         ? t("common.pauseTrack", { name: track.name })
                         : t("common.playTrack", { name: track.name })
@@ -751,6 +762,7 @@ export const TrackList = memo(function TrackList({
                     type="button"
                     onClick={() => void toggleLike(track.id)}
                     aria-label={liked ? t("common.unlike") : t("common.like")}
+                  data-tooltip={liked ? t("common.unlike") : t("common.like")}
                     className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer ${
                       liked
                         ? "opacity-100"
@@ -770,7 +782,7 @@ export const TrackList = memo(function TrackList({
                   type="button"
                   onClick={() => playNextInQueue(track)}
                   aria-label={t("menu.playNext")}
-                  title={t("menu.playNext")}
+                  data-tooltip={t("menu.playNext")}
                   className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ color: "var(--text-secondary)" }}
                 >
@@ -781,7 +793,7 @@ export const TrackList = memo(function TrackList({
                     type="button"
                     onClick={() => setAddToPlaylistTrack(track)}
                     aria-label={t("menu.addToPlaylist")}
-                    title={t("menu.addToPlaylist")}
+                    data-tooltip={t("menu.addToPlaylist")}
                     className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ color: "var(--text-secondary)" }}
                   >
@@ -806,7 +818,7 @@ export const TrackList = memo(function TrackList({
                     });
                   }}
                   aria-label={t("common.moreActions")}
-                  title={t("common.moreActions")}
+                  data-tooltip={t("common.moreActions")}
                   className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ color: "var(--text-secondary)" }}
                 >

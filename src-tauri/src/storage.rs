@@ -11,6 +11,8 @@ use crate::ncm::models::{ArtistBrief, NcmSubAlbum, Track};
 pub struct AppSettings {
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_accent_color")]
+    pub accent_color: String,
     #[serde(default = "default_audio_level")]
     pub audio_level: String,
     #[serde(default = "default_max_cache_mb")]
@@ -37,6 +39,8 @@ pub struct AppSettings {
     pub immersive_dock_mode: String,
     #[serde(default = "default_playlist_hero_style")]
     pub playlist_hero_style: String,
+    #[serde(default = "default_artist_hero_style")]
+    pub artist_hero_style: String,
     #[serde(default = "default_playlist_sort_mode")]
     pub playlist_sort_mode: String,
     #[serde(default = "default_karaoke_quality")]
@@ -50,6 +54,9 @@ pub struct AppSettings {
 
 fn default_theme() -> String {
     "system".to_string()
+}
+fn default_accent_color() -> String {
+    "red".to_string()
 }
 fn default_audio_level() -> String {
     "lossless".to_string()
@@ -75,6 +82,9 @@ fn default_immersive_dock_mode() -> String {
 fn default_playlist_hero_style() -> String {
     "full".to_string()
 }
+fn default_artist_hero_style() -> String {
+    "classic".to_string()
+}
 fn default_playlist_sort_mode() -> String {
     "netease".to_string()
 }
@@ -86,6 +96,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: default_theme(),
+            accent_color: default_accent_color(),
             audio_level: default_audio_level(),
             max_cache_mb: default_max_cache_mb(),
             close_to_tray: true,
@@ -99,6 +110,7 @@ impl Default for AppSettings {
             immersive_margin_mode: default_immersive_margin_mode(),
             immersive_dock_mode: default_immersive_dock_mode(),
             playlist_hero_style: default_playlist_hero_style(),
+            artist_hero_style: default_artist_hero_style(),
             playlist_sort_mode: default_playlist_sort_mode(),
             karaoke_quality: default_karaoke_quality(),
             karaoke_pre_render_next: false,
@@ -248,12 +260,14 @@ pub struct AlbumWallState {
     pub sort_dir: String,
     #[serde(default)]
     pub only_collected_albums: bool,
+    #[serde(default)]
+    pub read_playlist_tracks: bool,
 }
 
 impl Default for AlbumWallState {
     fn default() -> Self {
         Self {
-            schema_version: 5,
+            schema_version: 6,
             show_local_albums: true,
             picked_local_keys: Vec::new(),
             custom_titles: HashMap::new(),
@@ -275,6 +289,7 @@ impl Default for AlbumWallState {
             sort_by: default_wall_sort_by(),
             sort_dir: default_wall_sort_dir(),
             only_collected_albums: false,
+            read_playlist_tracks: false,
         }
     }
 }
@@ -505,6 +520,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed.theme, "dark");
+        assert_eq!(parsed.accent_color, "red");
         assert!(parsed.dynamic_background);
         assert_eq!(parsed.dynamic_bg_style, 1);
         assert_eq!(parsed.dynamic_bg_speed, 2);
@@ -512,7 +528,24 @@ mod tests {
         assert_eq!(parsed.immersive_margin_mode, "balanced");
         assert_eq!(parsed.immersive_dock_mode, "dynamic");
         assert_eq!(parsed.playlist_hero_style, "full");
+        assert_eq!(parsed.artist_hero_style, "classic");
         assert_eq!(parsed.playlist_sort_mode, "netease");
         assert!(!parsed.karaoke_pre_render_next);
+    }
+
+    #[test]
+    fn legacy_album_wall_keeps_playlist_reading_disabled() {
+        let parsed: AlbumWallState = serde_json::from_str(
+            r#"{"schemaVersion":5,"onlyCollectedAlbums":false}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.schema_version, 5);
+        assert!(!parsed.read_playlist_tracks);
+        let serialized = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(serialized["readPlaylistTracks"], false);
+
+        let defaults = AlbumWallState::default();
+        assert_eq!(defaults.schema_version, 6);
+        assert!(!defaults.read_playlist_tracks);
     }
 }

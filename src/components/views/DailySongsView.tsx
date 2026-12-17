@@ -32,7 +32,7 @@ export function DailySongsView() {
           className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-white cursor-pointer"
           style={{
             background:
-              "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+              "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
           }}
         >
           {t("common.signInNow")}
@@ -59,16 +59,16 @@ export function DailySongsView() {
               className="absolute inset-0 rounded-[20px] translate-y-4 scale-[0.9] blur-2xl opacity-45 pointer-events-none"
               style={{
                 background:
-                  "linear-gradient(155deg, #ff4e66 0%, #d91431 100%)",
+                  "linear-gradient(155deg, var(--accent-top) 0%, color-mix(in srgb, var(--accent) 85%, black) 100%)",
               }}
             />
             <div
               className="am-cover-hairline relative z-10 w-full h-full rounded-[18px] flex flex-col items-center justify-center text-white"
               style={{
                 background:
-                  "linear-gradient(155deg, #ff546b 0%, #fa233b 55%, #cf102a 100%)",
+                  "linear-gradient(155deg, var(--accent-top) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 82%, black) 100%)",
                 boxShadow:
-                  "inset 0 1px 0 rgba(255,255,255,0.36), 0 16px 36px -12px rgba(250,35,59,0.5)",
+                  "inset 0 1px 0 rgba(255,255,255,0.36), 0 16px 36px -12px var(--accent-glow)",
               }}
             >
               <span className="text-[15px] font-semibold text-white/85">
@@ -99,9 +99,9 @@ export function DailySongsView() {
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                 style={{
                   background:
-                    "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                    "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                   boxShadow:
-                    "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                    "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
                 }}
               >
                 <AmPlayIcon className="w-4 h-4" />

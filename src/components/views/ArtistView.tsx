@@ -424,9 +424,9 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                     className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                     style={{
                       background:
-                        "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                        "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                       boxShadow:
-                        "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                        "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
                     }}
                   >
                     <AmPlayIcon className="w-4 h-4" />
@@ -646,6 +646,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                     type="button"
                     onClick={() => setSongQuery("")}
                     aria-label={t("nav.clearSearch")}
+                    data-tooltip={t("nav.clearSearch")}
                     className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
                     style={{ color: "var(--text-tertiary)" }}
                   >
@@ -745,6 +746,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                       preset={ARTIST_ALBUM_PRESET}
                       hideMeta={false}
                       quickPlaying={quickPlayingAlbumId === al.id}
+                      className="am-artist-album-card"
                       style={{
                         width: "100%",
                         borderRadius: `${ARTIST_ALBUM_PRESET.radius}px`,

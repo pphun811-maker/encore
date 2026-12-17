@@ -16,7 +16,7 @@ import { Loader2, X } from "lucide-react";
 import { useAmllLyricDriver } from "../hooks/useAmllLyricDriver";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
-import { useWindowActivity } from "../hooks/useWindowActivity";
+import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
 import { PLAYED_ROW_MUTED_CLASS } from "../lib/trackRowStyle";
@@ -151,6 +151,35 @@ function ImmersiveScrubber({
 }
 
 export function LyricsOverlay() {
+  const lyricsOpen = useUiStore((s) => s.lyricsOpen);
+  const hasTrack = usePlayerStore((s) => Boolean(s.queue[s.currentIndex]));
+  const [stageMode, setStageMode] = useState<StageMode>("lyrics");
+  const { mounted, visible } = useAnimatedPresence(
+    lyricsOpen && hasTrack,
+    MOTION_MS.base + MOTION_EXIT_BUFFER_MS,
+  );
+  if (!mounted) return null;
+  return (
+    <LyricsOverlayContent
+      mounted={mounted}
+      visible={visible}
+      stageMode={stageMode}
+      setStageMode={setStageMode}
+    />
+  );
+}
+
+function LyricsOverlayContent({
+  mounted,
+  visible,
+  stageMode,
+  setStageMode,
+}: {
+  mounted: boolean;
+  visible: boolean;
+  stageMode: StageMode;
+  setStageMode: React.Dispatch<React.SetStateAction<StageMode>>;
+}) {
   const { t } = useI18n();
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const setLyricsOpen = useUiStore((s) => s.setLyricsOpen);
@@ -217,13 +246,7 @@ export function LyricsOverlay() {
 
   const track = queue[currentIndex] ?? null;
 
-  const { visible: windowVisible } = useWindowActivity();
-
-  const { mounted, visible } = useAnimatedPresence(
-    lyricsOpen && Boolean(track),
-    MOTION_MS.base + MOTION_EXIT_BUFFER_MS,
-  );
-  const [stageMode, setStageMode] = useState<StageMode>("lyrics");
+  const windowVisible = useWindowVisible();
   const [detectedBpm, setDetectedBpm] = useState<number | null>(null);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   const [heartPopKey, setHeartPopKey] = useState(0);
@@ -773,6 +796,7 @@ export function LyricsOverlay() {
           data-reorder-ignore="true"
           onClick={() => removeFromQueue(idx)}
           aria-label={t("queue.removeTrack", { name: item.name })}
+          data-tooltip={t("queue.removeTrack", { name: item.name })}
           className="am-pressable absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover/queue:opacity-100 hover:bg-white/10 transition-opacity duration-150 cursor-pointer"
           style={{ color: "rgba(255, 255, 255, 0.42)" }}
         >
@@ -850,7 +874,7 @@ export function LyricsOverlay() {
           type="button"
           onClick={() => setLyricsOpen(false)}
           aria-label={t("immersive.closeAria")}
-          title={t("immersive.closeTitle")}
+          data-tooltip={t("immersive.closeTitle")}
           className="group absolute left-1/2 -translate-x-1/2 top-2.5 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full focus-visible:outline-white"
         >
           <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-[0.97] transition-[width,background-color,transform] duration-150" />
@@ -976,9 +1000,12 @@ export function LyricsOverlay() {
                       void toggleLike(track.id);
                     }}
                     aria-label={liked ? t("common.unlike") : t("common.like")}
+                    data-tooltip={liked ? t("common.unlike") : t("common.like")}
                     className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 cursor-pointer"
                     style={{
-                      color: liked ? "#fa2d48" : "rgba(255,255,255,0.78)",
+                      color: liked
+                        ? "var(--accent)"
+                        : "rgba(255,255,255,0.78)",
                     }}
                   >
                     <AmHeartIcon
@@ -992,7 +1019,7 @@ export function LyricsOverlay() {
                   type="button"
                   onClick={handleOpenMore}
                   aria-label={t("common.moreActions")}
-                  title={t("common.moreActions")}
+                  data-tooltip={t("common.moreActions")}
                   className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 text-white/78 cursor-pointer"
                 >
                   <AmMoreIcon className="w-5 h-5" />
@@ -1048,7 +1075,7 @@ export function LyricsOverlay() {
                   type="button"
                   onClick={toggleShuffle}
                   aria-label={t("player.shuffleOff")}
-                  title={
+                  data-tooltip={
                     playMode === "shuffle"
                       ? t("player.shuffleOn")
                       : t("player.shuffleOff")
@@ -1074,6 +1101,7 @@ export function LyricsOverlay() {
                       prevTrack();
                     }}
                     aria-label={t("common.previous")}
+                    data-tooltip={t("common.previous")}
                     className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
                   >
                     <AmBackwardIcon animKey={prevAnimKey} className="w-9 h-7" />
@@ -1086,6 +1114,7 @@ export function LyricsOverlay() {
                       togglePlay();
                     }}
                     aria-label={isPlaying ? t("common.pause") : t("common.play")}
+                    data-tooltip={isPlaying ? t("common.pause") : t("common.play")}
                     className="am-pressable am-transport-btn w-14 h-14 rounded-full flex items-center justify-center text-white cursor-pointer"
                   >
                     <span
@@ -1109,6 +1138,7 @@ export function LyricsOverlay() {
                       void nextTrack(false);
                     }}
                     aria-label={t("common.next")}
+                    data-tooltip={t("common.next")}
                     className="am-pressable am-transport-btn w-12 h-12 rounded-full flex items-center justify-center text-white/92 cursor-pointer"
                   >
                     <AmForwardIcon animKey={nextAnimKey} className="w-9 h-7" />
@@ -1119,7 +1149,7 @@ export function LyricsOverlay() {
                   type="button"
                   onClick={toggleLoopOne}
                   aria-label={t("player.loopOneOff")}
-                  title={
+                  data-tooltip={
                     playMode === "loop-one"
                       ? t("player.loopOneOn")
                       : t("player.loopOneOff")
@@ -1152,6 +1182,7 @@ export function LyricsOverlay() {
                   toggleMute();
                 }}
                 aria-label={muted ? t("player.unmute") : t("player.mute")}
+                data-tooltip={muted ? t("player.unmute") : t("player.mute")}
                 className="h-6 inline-flex items-center justify-center text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
               >
                 <span
@@ -1185,6 +1216,7 @@ export function LyricsOverlay() {
                   setVolume(1);
                 }}
                 aria-label={t("player.maxVolume")}
+                data-tooltip={t("player.maxVolume")}
                 className="h-6 inline-flex items-center justify-center text-white/58 hover:text-white transition-colors duration-150 shrink-0 cursor-pointer"
               >
                 <span
@@ -1363,7 +1395,6 @@ export function LyricsOverlay() {
         aria-hidden={dockVisible || undefined}
         tabIndex={dockVisible ? -1 : 0}
         aria-label={t("immersive.showDock")}
-        title={t("immersive.showDock")}
         onPointerEnter={handleDockGuidePointerEnter}
         onFocus={revealDock}
         className={`group absolute left-1/2 -translate-x-1/2 bottom-3.5 z-20 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full transition-opacity duration-[var(--dur-base)] ease-[var(--ease-standard)] focus-visible:outline-white ${
@@ -1400,7 +1431,7 @@ export function LyricsOverlay() {
             type="button"
             data-dock-item="lyrics"
             onClick={() => toggleStageMode("lyrics")}
-            title={t("immersive.lyricsViewTitle")}
+            data-tooltip={t("immersive.lyricsViewTitle")}
             aria-label={t("immersive.lyricsView")}
             aria-pressed={stageMode === "lyrics"}
             className={`am-dock-btn h-8 rounded-full inline-flex items-center text-[12.5px] font-semibold cursor-pointer ${
@@ -1422,7 +1453,7 @@ export function LyricsOverlay() {
             type="button"
             data-dock-item="queue"
             onClick={() => toggleStageMode("queue")}
-            title={t("immersive.queueViewTitle")}
+            data-tooltip={t("immersive.queueViewTitle")}
             aria-label={t("player.queue")}
             aria-pressed={stageMode === "queue"}
             className={`am-dock-btn h-8 rounded-full inline-flex items-center text-[12.5px] font-semibold cursor-pointer ${
@@ -1479,7 +1510,7 @@ export function LyricsOverlay() {
                   revealDock();
                   toggleKaraoke();
                 }}
-                title={
+                data-tooltip={
                   !karaokeEnabled
                     ? karaokeQuality === "high"
                       ? t("karaoke.enableHigh")
@@ -1551,7 +1582,7 @@ export function LyricsOverlay() {
                 showLyricTranslation: !showLyricTranslation,
               });
             }}
-            title={
+            data-tooltip={
               showLyricTranslation
                 ? t("lyrics.hideTranslation")
                 : t("lyrics.showTranslation")
@@ -1576,7 +1607,7 @@ export function LyricsOverlay() {
                   showLyricRomaji: !showLyricRomaji,
                 });
               }}
-              title={
+            data-tooltip={
                 showLyricRomaji ? t("lyrics.hideRomaji") : t("lyrics.showRomaji")
               }
               aria-label={t("lyrics.romaji")}

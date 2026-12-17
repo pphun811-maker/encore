@@ -372,9 +372,16 @@ export function LiquidGlass({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetRadius, opticsKey, preset.backdropPrefix, preset.fallback]);
 
-  // Re-verify geometry after hidden round trips (minimize, tray, immersive cover) and on window
-  // resize: the element can come back at a new size without the observer ever seeing it.
+  // Re-verify geometry after hidden round trips (minimize, tray, immersive cover) and after a
+  // window resize settles: an element can return from a hidden state at a new size without the
+  // ResizeObserver firing.
+  //
+  // Only active SVG refraction instances need these listeners, and window resize is trailing-
+  // debounced with `force = false` so dragging the window never forces `glass.flush()` / filter ID
+  // churn on lenses whose own box did not change.
   useEffect(() => {
+    if (!activeSvg) return;
+    let windowResizeTimer: number | null = null;
     const resync = () => {
       if (document.visibilityState !== "visible") return;
       syncRef.current?.(true);
@@ -383,15 +390,22 @@ export function LiquidGlass({
     const onVisibility = () => {
       if (document.visibilityState === "visible") syncRef.current?.(true);
     };
-    const onWindowResize = () => syncRef.current?.(true);
+    const onWindowResize = () => {
+      if (windowResizeTimer !== null) window.clearTimeout(windowResizeTimer);
+      windowResizeTimer = window.setTimeout(() => {
+        windowResizeTimer = null;
+        syncRef.current?.(false);
+      }, 120);
+    };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("resize", onWindowResize);
     return () => {
+      if (windowResizeTimer !== null) window.clearTimeout(windowResizeTimer);
       unsubscribe();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onWindowResize);
     };
-  }, []);
+  }, [activeSvg]);
 
   // Development-only guard: warns the moment an ancestor creates a Backdrop Root, or the glass
   // layer collapses / loses its filter. Tree-shaken out of production builds.

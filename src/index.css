@@ -80,7 +80,14 @@
   --text-tertiary-light: #82828a;
   --accent-light: #fa233b;
   --accent-hover-light: #e31b32;
+  --accent-top-light: #ff475f;
   --scrollbar-thumb-light: rgba(0, 0, 0, 0.22);
+  --tooltip-bg-light: #1d1d1f;
+  --tooltip-border-light: rgba(255, 255, 255, 0.08);
+  --tooltip-shadow-light:
+    0 7px 18px -7px rgba(0, 0, 0, 0.26),
+    0 2px 5px -2px rgba(0, 0, 0, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
 
   /*
    * Liquid Glass Sheer Tints (Light) — calibrated per liquidglass.dev:
@@ -153,7 +160,14 @@
   --text-tertiary-dark: #72727b;
   --accent-dark: #fa2d48;
   --accent-hover-dark: #ff4760;
+  --accent-top-dark: #ff475f;
   --scrollbar-thumb-dark: rgba(255, 255, 255, 0.24);
+  --tooltip-bg-dark: #2a2a2f;
+  --tooltip-border-dark: rgba(255, 255, 255, 0.13);
+  --tooltip-shadow-dark:
+    0 9px 22px -7px rgba(0, 0, 0, 0.58),
+    0 2px 6px -2px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
 
   /* Liquid Glass Sheer Tints (Dark) — ~26%-44% so SVG rim light & refraction pop clearly */
   --lg-sidebar-tint-dark: rgba(26, 26, 32, 0.42);
@@ -214,7 +228,12 @@
   --text-tertiary: var(--text-tertiary-light);
   --accent: var(--accent-light);
   --accent-hover: var(--accent-hover-light);
+  --accent-top: var(--accent-top-light);
   --scrollbar-thumb: var(--scrollbar-thumb-light);
+  --tooltip-bg: var(--tooltip-bg-light);
+  --tooltip-border: var(--tooltip-border-light);
+  --tooltip-shadow: var(--tooltip-shadow-light);
+  --tooltip-fg: #f5f5f7;
 
   --lg-sidebar-tint: var(--lg-sidebar-tint-light);
   --lg-dock-tint: var(--lg-dock-tint-light);
@@ -258,7 +277,11 @@
     --text-tertiary: var(--text-tertiary-dark);
     --accent: var(--accent-dark);
     --accent-hover: var(--accent-hover-dark);
+    --accent-top: var(--accent-top-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
+    --tooltip-bg: var(--tooltip-bg-dark);
+    --tooltip-border: var(--tooltip-border-dark);
+    --tooltip-shadow: var(--tooltip-shadow-dark);
 
     --lg-sidebar-tint: var(--lg-sidebar-tint-dark);
     --lg-dock-tint: var(--lg-dock-tint-dark);
@@ -303,6 +326,7 @@
     --text-tertiary: light-dark(var(--text-tertiary-light), var(--text-tertiary-dark));
     --accent: light-dark(var(--accent-light), var(--accent-dark));
     --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+    --accent-top: light-dark(var(--accent-top-light), var(--accent-top-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
 
     --lg-sidebar-tint: light-dark(var(--lg-sidebar-tint-light), var(--lg-sidebar-tint-dark));
@@ -327,6 +351,10 @@
     --lg-sidebar-active-border: light-dark(var(--lg-sidebar-active-border-light), var(--lg-sidebar-active-border-dark));
   }
 
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-glow: color-mix(in srgb, var(--accent) 50%, transparent);
+  --accent-glow-strong: color-mix(in srgb, var(--accent) 55%, transparent);
+  --accent-glow-soft: color-mix(in srgb, var(--accent) 45%, transparent);
   accent-color: var(--accent);
 }
 
@@ -348,6 +376,9 @@
   --lg-shadow-dock: var(--lg-shadow-dock-light);
   --lg-shadow-pill: var(--lg-shadow-pill-light);
   --ambient-aura-opacity: var(--ambient-aura-opacity-light);
+  --tooltip-bg: var(--tooltip-bg-light);
+  --tooltip-border: var(--tooltip-border-light);
+  --tooltip-shadow: var(--tooltip-shadow-light);
 }
 
 :root[data-theme="dark"] {
@@ -356,6 +387,9 @@
   --lg-shadow-dock: var(--lg-shadow-dock-dark);
   --lg-shadow-pill: var(--lg-shadow-pill-dark);
   --ambient-aura-opacity: var(--ambient-aura-opacity-dark);
+  --tooltip-bg: var(--tooltip-bg-dark);
+  --tooltip-border: var(--tooltip-border-dark);
+  --tooltip-shadow: var(--tooltip-shadow-dark);
 }
 
 html,
@@ -1300,6 +1334,73 @@ dialog.am-dialog.is-closing {
   animation: am-menu-pop var(--dur-instant) var(--ease-standard) both;
 }
 
+/* Global opaque Tooltip bubble. It is a manual Popover, so it enters the top
+   layer above dialogs without adding any wrapper or Backdrop Root around
+   LiquidGlass hosts. No blur, refraction, arrow, or transparent fill. */
+.am-global-tooltip {
+  position: fixed;
+  inset: auto;
+  z-index: 10000;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 16px));
+  margin: 0;
+  padding: 4px 7px;
+  border: 1px solid var(--tooltip-border);
+  border-radius: 8px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-fg);
+  box-shadow: var(--tooltip-shadow);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(var(--am-tooltip-enter-x, 0), var(--am-tooltip-enter-y, 4px))
+    scale(0.97);
+  transition:
+    opacity 120ms var(--ease-fade),
+    transform var(--dur-instant) var(--ease-standard);
+}
+
+.am-global-tooltip:popover-open {
+  display: block;
+}
+
+.am-global-tooltip::backdrop {
+  background: transparent;
+}
+
+.am-global-tooltip[data-placement="bottom"] {
+  --am-tooltip-enter-y: -4px;
+}
+
+.am-global-tooltip[data-placement="left"] {
+  --am-tooltip-enter-x: 4px;
+  --am-tooltip-enter-y: 0px;
+}
+
+.am-global-tooltip[data-placement="right"] {
+  --am-tooltip-enter-x: -4px;
+  --am-tooltip-enter-y: 0px;
+}
+
+.am-global-tooltip[data-show="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-global-tooltip {
+    transform: none;
+    transition: none;
+  }
+}
+
 @keyframes am-glass-menu-pop {
   from {
     transform: scale(0.97);
@@ -1624,6 +1725,7 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 .am-eq-bar {
   transform-origin: bottom;
   animation: am-eq 0.9s ease-in-out infinite;
+  animation-play-state: paused;
 }
 
 /*
@@ -1672,12 +1774,25 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 }
 
 /*
- * Row covers opt out of the translateZ(0) promotion: a 1-2k row playlist otherwise creates one
- * composited layer per cover, and every content-visibility unlock/lock churns those layers.
- * The inset hairline still renders in the scroller's own raster.
+ * Row / dense-grid covers opt out of the translateZ(0) promotion: a 1-2k row playlist or low-density
+ * album wall otherwise creates hundreds/thousands of individual composited GPU layers, churning
+ * rasterization on every resize and content-visibility unlock. The inset hairline still renders
+ * crisply in the scroller's own raster.
  */
-.am-track-row .am-cover-hairline {
+.am-track-row .am-cover-hairline,
+.am-album-wall-card .am-cover-hairline,
+.am-manage-album-row .am-cover-hairline {
   transform: none;
+}
+
+.am-artist-album-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
+.am-manage-album-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }
 
 .am-track-row {
@@ -2092,6 +2207,8 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 [data-animations-paused="true"] .am-marquee-run,
 [data-animations-paused="true"] .am-marquee-fade-run,
 [data-animations-paused="true"] .am-buffering-sheen,
+[data-animations-paused="true"] .am-hero-center-title,
+[data-animations-paused="true"] .am-hero-title-char,
 [data-animations-paused="true"] .animate-spin {
   animation-play-state: paused !important;
 }

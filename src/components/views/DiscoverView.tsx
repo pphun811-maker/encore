@@ -52,6 +52,7 @@ function HorizontalShelf({
             type="button"
             onClick={() => scrollByPage(-1)}
             aria-label={t("discover.scrollLeft", { title })}
+            data-tooltip={t("discover.scrollLeft", { title })}
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{
               backgroundColor: "var(--bg-card)",
@@ -64,6 +65,7 @@ function HorizontalShelf({
             type="button"
             onClick={() => scrollByPage(1)}
             aria-label={t("discover.scrollRight", { title })}
+            data-tooltip={t("discover.scrollRight", { title })}
             className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{
               backgroundColor: "var(--bg-card)",
@@ -128,7 +130,7 @@ function PlaylistShelfCard({
               onQuickPlay();
             }}
             aria-label={t("discover.playPlaylistAria", { name: playlist.name })}
-            title={t("discover.playPlaylistTitle")}
+            data-tooltip={t("discover.playPlaylistTitle")}
             className="am-pressable w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10"
             style={{
               transitionTimingFunction: "var(--ease-apple)",
@@ -166,8 +168,9 @@ export function DiscoverView() {
   const toggleLike = useAuthStore((s) => s.toggleLike);
   const refreshAccountData = useAuthStore((s) => s.refreshAccountData);
 
-  const queue = usePlayerStore((s) => s.queue);
-  const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const activeTrackId = usePlayerStore(
+    (s) => s.queue[s.currentIndex]?.id ?? null,
+  );
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
@@ -179,7 +182,6 @@ export function DiscoverView() {
   const showToast = useUiStore((s) => s.showToast);
   const playlistSortMode = useUiStore((s) => s.settings.playlistSortMode);
   const [quickPlayingId, setQuickPlayingId] = useState<number | null>(null);
-  const activeTrackId = queue[currentIndex]?.id ?? null;
 
   const handleQuickPlayPlaylist = async (playlistId: number) => {
     if (!isTauriRuntime() || quickPlayingId === playlistId) return;
@@ -214,9 +216,9 @@ export function DiscoverView() {
           className="w-[68px] h-[68px] rounded-[20px] mx-auto mb-6 flex items-center justify-center"
           style={{
             background:
-              "linear-gradient(150deg, #ff546b 0%, #fa233b 62%, #d8162d 100%)",
+              "linear-gradient(150deg, var(--accent-top) 0%, var(--accent) 62%, color-mix(in srgb, var(--accent) 85%, black) 100%)",
             boxShadow:
-              "inset 0 1px 0 rgba(255,255,255,0.4), 0 18px 36px -10px rgba(250,35,59,0.5)",
+              "inset 0 1px 0 rgba(255,255,255,0.4), 0 18px 36px -10px var(--accent-glow)",
           }}
         >
           <Sparkles className="w-8 h-8 text-white" />
@@ -237,9 +239,9 @@ export function DiscoverView() {
             className="am-pressable inline-flex items-center gap-2 px-7 h-[44px] rounded-full text-[14.5px] font-semibold text-white cursor-pointer"
             style={{
               background:
-                "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
               boxShadow:
-                "inset 0 1px 0 rgba(255,255,255,0.28), 0 12px 24px -8px rgba(250,35,59,0.55)",
+                "inset 0 1px 0 rgba(255,255,255,0.28), 0 12px 24px -8px var(--accent-glow-strong)",
             }}
           >
             <LogIn className="w-4 h-4" />
@@ -337,7 +339,8 @@ export function DiscoverView() {
                   }
                 }}
                 aria-label={t("discover.playDailyAria")}
-                className="am-pressable w-11 h-11 rounded-full bg-white/92 text-[#fa233b] flex items-center justify-center shrink-0 shadow-[0_8px_22px_rgba(0,0,0,0.35)] hover:bg-white cursor-pointer"
+                data-tooltip={t("discover.playDailyAria")}
+                className="am-pressable w-11 h-11 rounded-full bg-white/92 text-[var(--accent)] flex items-center justify-center shrink-0 shadow-[0_8px_22px_rgba(0,0,0,0.35)] hover:bg-white cursor-pointer"
               >
                 <AmPlayIcon className="w-5 h-5 ml-0.5" />
               </button>
@@ -357,7 +360,7 @@ export function DiscoverView() {
             className="group relative h-[228px] rounded-[20px] overflow-hidden cursor-pointer flex flex-col justify-end shadow-[0_18px_42px_-16px_rgba(0,0,0,0.42)]"
             style={{
               background:
-                "linear-gradient(135deg, #272730 0%, #17171d 52%, #4a1929 100%)",
+                "linear-gradient(135deg, #272730 0%, #17171d 52%, color-mix(in srgb, var(--accent) 22%, #17171d) 100%)",
             }}
           >
             {fmCover && (
@@ -390,10 +393,11 @@ export function DiscoverView() {
                 </p>
               </div>
               <div
-                className="am-pressable w-11 h-11 rounded-full flex items-center justify-center shrink-0 shadow-[0_8px_22px_rgba(250,35,59,0.45)]"
+                className="am-pressable w-11 h-11 rounded-full flex items-center justify-center shrink-0"
                 style={{
                   background:
-                    "linear-gradient(180deg, #ff475f 0%, #fa233b 100%)",
+                    "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
+                  boxShadow: "0 8px 22px var(--accent-glow-soft)",
                 }}
               >
                 <Radio className="w-5 h-5 text-white" />
@@ -462,6 +466,11 @@ export function DiscoverView() {
                     type="button"
                     onClick={handlePlay}
                     aria-label={
+                      isCurrent && isPlaying
+                        ? t("common.pauseTrack", { name: track.name })
+                        : t("common.playTrack", { name: track.name })
+                    }
+                    data-tooltip={
                       isCurrent && isPlaying
                         ? t("common.pauseTrack", { name: track.name })
                         : t("common.playTrack", { name: track.name })
@@ -535,6 +544,7 @@ export function DiscoverView() {
                       type="button"
                       onClick={() => void toggleLike(track.id)}
                       aria-label={liked ? t("common.unlike") : t("common.like")}
+                      data-tooltip={liked ? t("common.unlike") : t("common.like")}
                       className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer transition-opacity duration-150 ${
                         liked
                           ? "opacity-100"
@@ -563,7 +573,7 @@ export function DiscoverView() {
                         });
                       }}
                       aria-label={t("common.moreActions")}
-                      title={t("common.moreActions")}
+                      data-tooltip={t("common.moreActions")}
                       className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[var(--bg-hover)] transition-opacity duration-150 cursor-pointer"
                       style={{ color: "var(--text-secondary)" }}
                     >

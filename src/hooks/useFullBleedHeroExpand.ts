@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useUiStore } from "../store/useUiStore";
+import { useWindowVisible } from "./useWindowActivity";
 
 const HERO_BASE_HEIGHT = 570;
 const DOCK_TOP = 80;
@@ -42,6 +44,15 @@ type HeroStage = 0 | 0.5 | 1;
  */
 export function useFullBleedHeroExpand(enabled: boolean) {
   const [expanded, setExpanded] = useState(false);
+  const windowVisible = useWindowVisible();
+  const lyricsOpen = useUiStore((s) => s.lyricsOpen);
+  const canAnimate = windowVisible && !lyricsOpen;
+  const canAnimateRef = useRef(canAnimate);
+  canAnimateRef.current = canAnimate;
+  const panControlRef = useRef<{
+    pause: () => void;
+    resume: () => void;
+  } | null>(null);
   const heroRef = useRef<HTMLDivElement | null>(null);
   const stickyRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HeroStage>(0);
@@ -49,6 +60,16 @@ export function useFullBleedHeroExpand(enabled: boolean) {
   const coverYRef = useRef(COVER_ORIGIN_Y);
   const panRafRef = useRef(0);
   const resetRafRef = useRef(0);
+
+  useEffect(() => {
+    const ctrl = panControlRef.current;
+    if (!ctrl) return;
+    if (canAnimate) {
+      if (stageRef.current === 1) ctrl.resume();
+    } else {
+      ctrl.pause();
+    }
+  }, [canAnimate]);
 
   useEffect(() => {
     if (!enabled) {
@@ -110,14 +131,21 @@ export function useFullBleedHeroExpand(enabled: boolean) {
       }
     };
 
-    const getCoverElements = () =>
-      heroRef.current
+    let cachedCovers: HTMLImageElement[] = [];
+    const refreshCoverElements = () => {
+      cachedCovers = heroRef.current
         ? Array.from(
             heroRef.current.querySelectorAll<HTMLImageElement>(
               "[data-hero-cover]",
             ),
           )
         : [];
+      return cachedCovers;
+    };
+    const getCoverElements = () =>
+      cachedCovers.length > 0 && cachedCovers[0].isConnected
+        ? cachedCovers
+        : refreshCoverElements();
 
     let coverLayout: {
       width: number;
@@ -129,7 +157,7 @@ export function useFullBleedHeroExpand(enabled: boolean) {
 
     const measureCoverLayout = () => {
       const hero = heroRef.current;
-      const cover = hero?.querySelector<HTMLImageElement>("[data-hero-cover]");
+      const cover = getCoverElements()[0];
       const naturalWidth = cover?.naturalWidth ?? 0;
       const naturalHeight = cover?.naturalHeight ?? 0;
       const width = hero?.clientWidth ?? 0;
@@ -157,6 +185,19 @@ export function useFullBleedHeroExpand(enabled: boolean) {
       return coverLayout;
     };
 
+    // Write static cover-fitted dimensions only when layout/image geometry changes
+    // (resize / load / pan start), never on every 165Hz animation frame.
+    const applyCoverBox = (layout: NonNullable<typeof coverLayout>) => {
+      for (const img of refreshCoverElements()) {
+        img.style.width = `${layout.scaledWidth}px`;
+        img.style.height = `${layout.scaledHeight}px`;
+        img.style.left = "0px";
+        img.style.top = "0px";
+        img.style.objectPosition = "center center";
+      }
+    };
+
+    // Pure compositor-only transform update for smooth per-frame sub-pixel panning.
     const applyCoverTransform = (
       layout: NonNullable<typeof coverLayout>,
     ) => {
@@ -164,14 +205,6 @@ export function useFullBleedHeroExpand(enabled: boolean) {
       const y = (-(layout.excess * coverYRef.current) / 100).toFixed(3);
       const transform = `translate3d(${x}px, ${y}px, 0)`;
       for (const img of getCoverElements()) {
-        // Explicit cover-fitted size + compositor transform: sub-pixel panning
-        // stays smooth at the slow top/bottom turnarounds, where object-position
-        // percentages snap to whole pixels and visibly stutter.
-        img.style.width = `${layout.scaledWidth}px`;
-        img.style.height = `${layout.scaledHeight}px`;
-        img.style.left = "0px";
-        img.style.top = "0px";
-        img.style.objectPosition = "center center";
         img.style.transform = transform;
       }
     };
@@ -179,10 +212,11 @@ export function useFullBleedHeroExpand(enabled: boolean) {
     const applyCoverGeometry = () => {
       const layout = measureCoverLayout();
       if (layout) {
+        applyCoverBox(layout);
         applyCoverTransform(layout);
         return;
       }
-      for (const img of getCoverElements()) {
+      for (const img of refreshCoverElements()) {
         img.style.width = "";
         img.style.height = "";
         img.style.left = "";
@@ -231,6 +265,10 @@ export function useFullBleedHeroExpand(enabled: boolean) {
     };
 
     const panFrame = (now: number) => {
+      if (!canAnimateRef.current) {
+        panRafRef.current = 0;
+        return;
+      }
       const t = Math.min(1, (now - panStartedAt) / panLegMs);
       setCoverY(panStartY + (panEndY - panStartY) * easeInOutSine(t));
       if (t >= 1) {
@@ -249,11 +287,29 @@ export function useFullBleedHeroExpand(enabled: boolean) {
       panRafRef.current = 0;
       resetRafRef.current = 0;
       applyCoverGeometry();
+      if (!canAnimateRef.current) return;
       panStartY = coverYRef.current;
-      panEndY = 100;
+      panEndY = panEndY === 0 ? 0 : 100;
+      if (Math.abs(panStartY - panEndY) < 0.5) {
+        panEndY = panEndY === 100 ? 0 : 100;
+      }
       panStartedAt = performance.now();
       panLegMs = legDurationMs(panStartY, panEndY);
       panRafRef.current = requestAnimationFrame(panFrame);
+    };
+
+    panControlRef.current = {
+      pause: () => {
+        if (panRafRef.current) {
+          cancelAnimationFrame(panRafRef.current);
+          panRafRef.current = 0;
+        }
+      },
+      resume: () => {
+        if (!panRafRef.current && stageRef.current === 1) {
+          startPan();
+        }
+      },
     };
 
     const resetCover = () => {
@@ -371,6 +427,7 @@ export function useFullBleedHeroExpand(enabled: boolean) {
 
     main.addEventListener("wheel", onWheel, { passive: false });
     return () => {
+      panControlRef.current = null;
       main.removeEventListener("wheel", onWheel);
       clearTimers();
       if (panRafRef.current) cancelAnimationFrame(panRafRef.current);

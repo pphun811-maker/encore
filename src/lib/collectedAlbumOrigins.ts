@@ -1,18 +1,120 @@
 import { api } from "./tauri";
-import type { CollectedAlbumOrigin, PlaylistSummary } from "../types/music";
+import type {
+  CollectedAlbumOrigin,
+  PlaylistOriginRequest,
+  PlaylistSummary,
+} from "../types/music";
 
 export const EMPTY_COLLECTED_ORIGINS: CollectedAlbumOrigin[] = [];
 
-const COLLECTED_CACHE_STORAGE_KEY = "encore:collectedAlbumOriginsCache:v2";
-const LEGACY_COLLECTED_CACHE_STORAGE_KEY = "encore:collectedAlbumOriginsCache";
-/** 专辑出处算法或来源过滤变化时递增，让旧缓存自然失效。 */
-const ORIGINS_CACHE_VERSION = "3";
+const CACHE_STORAGE_PREFIX = "encore:collectedAlbumOriginsCache:v3:";
+const LEGACY_CACHE_KEYS = [
+  "encore:collectedAlbumOriginsCache",
+  "encore:collectedAlbumOriginsCache:v2",
+] as const;
+const ORIGINS_CACHE_VERSION = "1";
+
+interface CachedPlaylistOrigins {
+  fingerprint: string;
+  albumIds: number[];
+}
+
+interface PersistentOriginsCache {
+  version: 1;
+  playlists: Record<string, CachedPlaylistOrigins>;
+  albums: Record<string, CollectedAlbumOrigin>;
+}
+
+export interface PlaylistOriginsLookup {
+  albums: CollectedAlbumOrigin[];
+  dirty: PlaylistOriginRequest[];
+  signature: string;
+}
+
+const accountCaches = new Map<number, PersistentOriginsCache>();
+const inflight = new Map<string, Promise<CollectedAlbumOrigin[]>>();
+
+function cacheStorageKey(userId: number): string {
+  return `${CACHE_STORAGE_PREFIX}${userId}`;
+}
+
+function emptyCache(): PersistentOriginsCache {
+  return { version: 1, playlists: {}, albums: {} };
+}
+
+export function pruneLegacyCollectedAlbumOriginsCaches(): void {
+  try {
+    for (const key of LEGACY_CACHE_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // 存储不可用时只保留内存缓存
+  }
+}
+
+function readAccountCache(userId: number): PersistentOriginsCache {
+  const existing = accountCaches.get(userId);
+  if (existing) return existing;
+  pruneLegacyCollectedAlbumOriginsCaches();
+  let parsed: Partial<PersistentOriginsCache> | null = null;
+  try {
+    const raw = window.localStorage.getItem(cacheStorageKey(userId));
+    parsed = raw ? (JSON.parse(raw) as Partial<PersistentOriginsCache>) : null;
+  } catch {
+    parsed = null;
+  }
+  const normalized = emptyCache();
+  if (parsed?.version === 1 && parsed.playlists && parsed.albums) {
+    for (const [playlistId, entry] of Object.entries(parsed.playlists)) {
+      if (
+        entry &&
+        typeof entry.fingerprint === "string" &&
+        Array.isArray(entry.albumIds)
+      ) {
+        normalized.playlists[playlistId] = {
+          fingerprint: entry.fingerprint,
+          albumIds: entry.albumIds.filter(
+            (id): id is number => typeof id === "number" && Number.isFinite(id),
+          ),
+        };
+      }
+    }
+    for (const [albumId, album] of Object.entries(parsed.albums)) {
+      if (
+        album &&
+        typeof album.id === "number" &&
+        typeof album.name === "string" &&
+        typeof album.picUrl === "string" &&
+        Array.isArray(album.artists)
+      ) {
+        normalized.albums[albumId] = album;
+      }
+    }
+  }
+  const valid = normalized;
+  accountCaches.set(userId, valid);
+  return valid;
+}
+
+function persistAccountCache(
+  userId: number,
+  cache: PersistentOriginsCache,
+): void {
+  accountCaches.set(userId, cache);
+  try {
+    window.localStorage.setItem(cacheStorageKey(userId), JSON.stringify(cache));
+  } catch {
+    // 超限或存储被禁用时，本次会话仍可使用内存缓存
+  }
+}
 
 /**
  * 「最近听过 / 最近播放」这类 listening history 不是用户维护的歌单，
  * 全专辑模式只统计歌单里现有的曲目，需要把它排除在外。
  */
-export function isHistoryPlaylist(playlist: Pick<PlaylistSummary, "name">): boolean {
+export function isHistoryPlaylist(
+  playlist: Pick<PlaylistSummary, "name">,
+): boolean {
   const name = playlist.name.trim().toLowerCase();
   return (
     name.includes("最近听过") ||
@@ -29,120 +131,162 @@ export function filterOriginPlaylists(
   return playlists.filter((p) => !isHistoryPlaylist(p));
 }
 
-export interface CollectedAlbumsCacheEntry {
-  signature: string;
-  collectedCount: number;
-  albums: CollectedAlbumOrigin[];
+/**
+ * 部分特殊歌单的 trackUpdateTime 每次请求都会变成当前时间；缓存必须使用
+ * 稳定的 updateTime，否则每次 refreshPlaylists 都会让整份缓存失效。
+ */
+export function playlistOriginFingerprint(
+  playlist: PlaylistSummary,
+): string {
+  const stable =
+    typeof playlist.stableUpdateTime === "number" &&
+    Number.isFinite(playlist.stableUpdateTime)
+      ? playlist.stableUpdateTime
+      : playlist.specialType === 100
+        ? 0
+        : playlist.updateTime;
+  return `${ORIGINS_CACHE_VERSION}:${playlist.id}:${playlist.trackCount}:${stable}`;
 }
 
-const collectedAlbumsCache = new Map<string, CollectedAlbumsCacheEntry>();
-const inflight = new Map<string, Promise<CollectedAlbumOrigin[]>>();
+export function playlistOriginsSignature(
+  playlists: PlaylistSummary[],
+): string {
+  return filterOriginPlaylists(playlists)
+    .map(playlistOriginFingerprint)
+    .join(",");
+}
 
-function readPersistedCollectedCache(): Record<string, CollectedAlbumsCacheEntry> {
-  try {
-    // Drop the legacy cache before loading so stale entries are never reused.
-    window.localStorage.removeItem(LEGACY_COLLECTED_CACHE_STORAGE_KEY);
-    const raw = window.localStorage.getItem(COLLECTED_CACHE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    const out: Record<string, CollectedAlbumsCacheEntry> = {};
-    for (const [key, value] of Object.entries(
-      parsed as Record<string, unknown>,
-    )) {
-      const entry = value as Partial<CollectedAlbumsCacheEntry> | null;
-      if (
-        entry &&
-        typeof entry.signature === "string" &&
-        typeof entry.collectedCount === "number" &&
-        Array.isArray(entry.albums)
-      ) {
-        out[key] = {
-          signature: entry.signature,
-          collectedCount: entry.collectedCount,
-          albums: entry.albums as CollectedAlbumOrigin[],
-        };
-      }
+function mergeContributions(
+  playlists: PlaylistSummary[],
+  cache: PersistentOriginsCache,
+): CollectedAlbumOrigin[] {
+  const seen = new Set<number>();
+  const albums: CollectedAlbumOrigin[] = [];
+  for (const playlist of playlists) {
+    const entry = cache.playlists[String(playlist.id)];
+    if (!entry) continue;
+    for (const albumId of entry.albumIds) {
+      if (seen.has(albumId)) continue;
+      const album = cache.albums[String(albumId)];
+      if (!album) continue;
+      seen.add(albumId);
+      albums.push(album);
     }
-    return out;
-  } catch {
-    return {};
   }
-}
-
-export function getCachedCollectedAlbums(
-  userId: number,
-): CollectedAlbumsCacheEntry | null {
-  const key = String(userId);
-  const cached = collectedAlbumsCache.get(key);
-  if (cached) return cached;
-  const persisted = readPersistedCollectedCache()[key];
-  if (persisted) {
-    collectedAlbumsCache.set(key, persisted);
-    return persisted;
-  }
-  return null;
-}
-
-function setCachedCollectedAlbums(
-  userId: number,
-  entry: CollectedAlbumsCacheEntry,
-): void {
-  const key = String(userId);
-  collectedAlbumsCache.set(key, entry);
-  try {
-    const all = readPersistedCollectedCache();
-    all[key] = entry;
-    window.localStorage.setItem(
-      COLLECTED_CACHE_STORAGE_KEY,
-      JSON.stringify(all),
-    );
-  } catch {
-    // 存储不可用或超限时仅保留内存缓存
-  }
-}
-
-export function clearCachedCollectedAlbums(): void {
-  collectedAlbumsCache.clear();
-  try {
-    window.localStorage.removeItem(COLLECTED_CACHE_STORAGE_KEY);
-  } catch {
-    // Ignore
-  }
-}
-
-export function playlistOriginsSignature(playlists: PlaylistSummary[]): string {
-  return (
-    `${ORIGINS_CACHE_VERSION}|` +
-    filterOriginPlaylists(playlists)
-      .map((p) => `${p.id}:${p.trackCount}:${p.updateTime}`)
-      .join(",")
-  );
+  return albums;
 }
 
 /**
- * Fetch deduplicated album origins from all playlist tracks for the given
- * signature, reusing any concurrent in-flight request. Results are cached per
- * account (memory + localStorage) so switching modes does not refetch.
+ * 读取当前账号下按歌单增量缓存的专辑出处。命中的歌单立即合并返回，
+ * 只有缺失或指纹变化的歌单会进入 dirty。
+ */
+export function getCachedCollectedAlbums(
+  userId: number,
+  playlists: PlaylistSummary[],
+): PlaylistOriginsLookup {
+  const active = filterOriginPlaylists(playlists);
+  const signature = active.map(playlistOriginFingerprint).join(",");
+  if (active.length === 0) {
+    return { albums: EMPTY_COLLECTED_ORIGINS, dirty: [], signature };
+  }
+
+  const cache = readAccountCache(userId);
+  const activeIds = new Set(active.map((p) => String(p.id)));
+  let pruned = false;
+  for (const id of Object.keys(cache.playlists)) {
+    if (!activeIds.has(id)) {
+      delete cache.playlists[id];
+      pruned = true;
+    }
+  }
+
+  const referencedAlbums = new Set<string>();
+  for (const entry of Object.values(cache.playlists)) {
+    for (const albumId of entry.albumIds) referencedAlbums.add(String(albumId));
+  }
+  for (const id of Object.keys(cache.albums)) {
+    if (!referencedAlbums.has(id)) {
+      delete cache.albums[id];
+      pruned = true;
+    }
+  }
+  if (pruned) persistAccountCache(userId, cache);
+
+  const dirty: PlaylistOriginRequest[] = [];
+  for (const playlist of active) {
+    const fingerprint = playlistOriginFingerprint(playlist);
+    const entry = cache.playlists[String(playlist.id)];
+    if (!entry || entry.fingerprint !== fingerprint) {
+      dirty.push({ id: playlist.id, fingerprint });
+    }
+  }
+
+  return {
+    albums: mergeContributions(active, cache),
+    dirty,
+    signature,
+  };
+}
+
+/**
+ * 只请求 dirty 歌单；成功返回的歌单写入按歌单缓存，失败项不落盘，
+ * 下次进入或手动刷新时自然重试。
  */
 export function fetchCollectedAlbumOrigins(
   userId: number,
-  signature: string,
-  playlistIds: number[],
-  collectedCount: number,
+  playlists: PlaylistSummary[],
+  dirty: PlaylistOriginRequest[],
+  force = false,
 ): Promise<CollectedAlbumOrigin[]> {
-  const key = `${userId}|${signature}|${collectedCount}`;
+  const key = `${userId}|${force ? "force" : "auto"}|${dirty
+    .map((item) => `${item.id}:${item.fingerprint}`)
+    .join(",")}`;
   const existing = inflight.get(key);
   if (existing) return existing;
+
   const request = api
-    .ncmCollectedAlbumOrigins(playlistIds)
-    .then((albums) => {
-      setCachedCollectedAlbums(userId, { signature, collectedCount, albums });
-      return albums;
+    .ncmCollectedAlbumOrigins(dirty, force)
+    .then((result) => {
+      const cache = readAccountCache(userId);
+      for (const contribution of result.items) {
+        for (const album of contribution.albums) {
+          cache.albums[String(album.id)] = album;
+        }
+        cache.playlists[String(contribution.id)] = {
+          fingerprint: contribution.fingerprint,
+          albumIds: contribution.albums.map((album) => album.id),
+        };
+      }
+      persistAccountCache(userId, cache);
+      return mergeContributions(filterOriginPlaylists(playlists), cache);
     })
     .finally(() => {
       inflight.delete(key);
     });
   inflight.set(key, request);
   return request;
+}
+
+export function clearCachedCollectedAlbums(userId?: number): void {
+  pruneLegacyCollectedAlbumOriginsCaches();
+  if (userId === undefined) {
+    accountCaches.clear();
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (key?.startsWith(CACHE_STORAGE_PREFIX)) keys.push(key);
+      }
+      for (const key of keys) window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+    return;
+  }
+  accountCaches.delete(userId);
+  try {
+    window.localStorage.removeItem(cacheStorageKey(userId));
+  } catch {
+    // Ignore
+  }
 }

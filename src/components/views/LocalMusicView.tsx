@@ -140,7 +140,7 @@ export function LocalMusicView() {
                         className="w-full h-full"
                         style={{
                           background:
-                            "linear-gradient(145deg, rgba(250,45,72,.28), rgba(24,24,28,.6))",
+                            "linear-gradient(145deg, color-mix(in srgb, var(--accent) 28%, transparent), rgba(24,24,28,.6))",
                         }}
                       />
                     );
@@ -151,7 +151,7 @@ export function LocalMusicView() {
                   className="w-full h-full flex items-center justify-center text-white/80"
                   style={{
                     background:
-                      "linear-gradient(145deg, #ff5068 0%, #b61531 58%, #2a2023 100%)",
+                      "linear-gradient(145deg, var(--accent-top) 0%, color-mix(in srgb, var(--accent) 72%, black) 58%, #2a2023 100%)",
                   }}
                 >
                   <Music2 className="w-16 h-16 opacity-75" />
@@ -181,7 +181,8 @@ export function LocalMusicView() {
                 type="button"
                 onClick={() => void chooseFolder()}
                 disabled={scanning}
-                title={snapshot.root}
+                data-tooltip={snapshot.root}
+                data-tooltip-anchor="cursor"
                 className="am-pressable inline-flex items-center gap-2 max-w-full px-3 h-8 rounded-full text-[12.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-card)",
@@ -237,9 +238,9 @@ export function LocalMusicView() {
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                 style={{
                   background:
-                    "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                    "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                   boxShadow:
-                    "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                    "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
                 }}
               >
                 <AmPlayIcon className="w-4 h-4" />
@@ -265,7 +266,7 @@ export function LocalMusicView() {
                 aria-label={
                   hasLibrary ? t("local.rescan") : t("local.selectFolderShort")
                 }
-                title={
+                data-tooltip={
                   hasLibrary ? t("local.rescan") : t("local.selectFolderShort")
                 }
                 className="am-pressable w-[40px] h-[40px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
@@ -300,7 +301,7 @@ export function LocalMusicView() {
               className="w-16 h-16 rounded-[20px] flex items-center justify-center mb-4"
               style={{
                 background:
-                  "linear-gradient(145deg, rgba(250,45,72,.2), rgba(250,45,72,.06))",
+                  "linear-gradient(145deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent) 6%, transparent))",
                 color: "var(--accent)",
               }}
             >
@@ -326,9 +327,9 @@ export function LocalMusicView() {
               className="am-pressable mt-5 inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
               style={{
                 background:
-                  "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                  "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                 boxShadow:
-                  "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                  "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
               }}
             >
               <FolderOpen className="w-4 h-4" />

@@ -4,6 +4,15 @@ import type {
 } from "@applemusic-like-lyrics/core";
 
 export type ThemeMode = "system" | "light" | "dark";
+export type AccentColor =
+  | "red"
+  | "orange"
+  | "green"
+  | "teal"
+  | "blue"
+  | "indigo"
+  | "purple"
+  | "pink";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
 export type PlayMode = "order" | "shuffle" | "loop-one";
 export type DynamicBgStyle = 1 | 2 | 3 | 4 | 5;
@@ -85,6 +94,8 @@ export interface PlaylistSummary {
   specialType: number;
   createTime: number;
   updateTime: number;
+  /** 适合作为缓存键的稳定更新时间；部分网易云特殊歌单的 trackUpdateTime 每次请求都会变。 */
+  stableUpdateTime?: number;
 }
 
 export interface PlaylistDetail {
@@ -173,6 +184,7 @@ export interface AlbumDetail {
 
 export interface AppSettings {
   theme: ThemeMode;
+  accentColor: AccentColor;
   audioLevel: AudioLevel;
   maxCacheMb: number;
   closeToTray: boolean;
@@ -263,6 +275,22 @@ export interface CollectedAlbumOrigin {
   artists: ArtistBrief[];
 }
 
+export interface PlaylistOriginRequest {
+  id: number;
+  fingerprint: string;
+}
+
+export interface PlaylistOriginContribution {
+  id: number;
+  fingerprint: string;
+  albums: CollectedAlbumOrigin[];
+}
+
+export interface PlaylistOriginBatchResult {
+  items: PlaylistOriginContribution[];
+  failedIds: number[];
+}
+
 export interface NcmSubAlbum {
   id: number;
   name: string;
@@ -344,6 +372,7 @@ export interface AlbumWallState {
   sortBy: AlbumWallSortBy;
   sortDir: AlbumWallSortDir;
   onlyCollectedAlbums: boolean;
+  readPlaylistTracks: boolean;
 }
 
 export interface WallAlbumItem {

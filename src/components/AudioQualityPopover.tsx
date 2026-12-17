@@ -107,7 +107,7 @@ export function AudioQualityTrigger({
           onClick={() => setOpen((v) => !v)}
           aria-haspopup="menu"
           aria-expanded={open}
-          title={t("quality.currentTitle", { label: currentInfo.label })}
+          data-tooltip={t("quality.currentTitle", { label: currentInfo.label })}
           className={`am-pressable inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full transition-colors duration-150 cursor-pointer ${
             open
               ? "bg-white/24 text-white"
@@ -128,7 +128,7 @@ export function AudioQualityTrigger({
           onClick={() => setOpen((v) => !v)}
           aria-haspopup="menu"
           aria-expanded={open}
-          title={t("quality.currentTitle", { label: currentInfo.label })}
+          data-tooltip={t("quality.currentTitle", { label: currentInfo.label })}
           aria-label={t("quality.currentAria", { label: currentInfo.label })}
           className={`am-pressable h-6 px-1.5 rounded-full flex items-center gap-1 hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer ${
             open ? "bg-[var(--lg-inset-bg-hover)]" : ""

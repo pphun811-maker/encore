@@ -27,10 +27,9 @@ use crate::karaoke::runtime::KaraokeRuntimeStatus;
 use crate::karaoke::{KaraokeManager, KaraokeStartResult};
 use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
-    AlbumDetail, ArtistAlbumsPage, ArtistDetail, CollectedAlbumOrigin, ListenStats, LyricData, NcmSubAlbumSyncResult,
-    PlayReportResult,
-    PlaylistDetail, PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData,
-    Track, UserProfile,
+    AlbumDetail, ArtistAlbumsPage, ArtistDetail, ListenStats, LyricData, NcmSubAlbumSyncResult,
+    PlayReportResult, PlaylistDetail, PlaylistOriginBatchResult, PlaylistOriginRequest,
+    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
 };
 use crate::ncm::NcmClient;
 use crate::smtc::{SmtcController, SmtcMetadata};
@@ -646,11 +645,12 @@ async fn ncm_playlist_track_ids(
 #[tauri::command]
 async fn ncm_collected_album_origins(
     state: State<'_, AppState>,
-    playlist_ids: Vec<u64>,
-) -> Result<Vec<CollectedAlbumOrigin>, String> {
+    playlists: Vec<PlaylistOriginRequest>,
+    force: Option<bool>,
+) -> Result<PlaylistOriginBatchResult, String> {
     state
         .ncm
-        .collected_album_origins(&playlist_ids)
+        .collected_album_origins(&playlists, force.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }
@@ -1085,6 +1085,8 @@ pub fn run() {
         })
         .on_window_event({
             let last_visible = Arc::new(AtomicBool::new(true));
+            let last_maximized = Arc::new(AtomicBool::new(false));
+            let last_fullscreen = Arc::new(AtomicBool::new(false));
             move |window, event| {
                 if window.label() != "main" {
                     return;
@@ -1112,12 +1114,39 @@ pub fn run() {
                         let is_minimized = window.is_minimized().unwrap_or(false);
                         let is_visible = window.is_visible().unwrap_or(true);
                         let active = is_visible && !is_minimized;
-                        if last_visible.swap(active, Ordering::SeqCst) != active {
+                        let active_changed =
+                            last_visible.swap(active, Ordering::SeqCst) != active;
+                        if active_changed {
                             let _ = window.emit("window:visibility", active);
                         }
+
+                        let is_maximized = window.is_maximized().unwrap_or(false);
+                        let is_fullscreen = window.is_fullscreen().unwrap_or(false);
+                        let max_changed =
+                            last_maximized.swap(is_maximized, Ordering::SeqCst) != is_maximized;
+                        let fs_changed =
+                            last_fullscreen.swap(is_fullscreen, Ordering::SeqCst) != is_fullscreen;
+                        if max_changed || fs_changed {
+                            let _ = window.emit(
+                                "window:state",
+                                serde_json::json!({
+                                    "maximized": is_maximized,
+                                    "fullscreen": is_fullscreen,
+                                }),
+                            );
+                        }
+
                         // Fullscreen / maximize / restore rebuild the non-client
                         // frame, which drops the window's DWM transparency and
                         // turns the rounded app corners into black squares.
+                        // Plain drag-resizes do not rebuild the non-client frame,
+                        // so only re-apply DWM state on actual state transitions.
+                        #[cfg(windows)]
+                        if active_changed || max_changed || fs_changed {
+                            window_backdrop::schedule(window.app_handle().clone());
+                        }
+                    }
+                    WindowEvent::ScaleFactorChanged { .. } => {
                         #[cfg(windows)]
                         window_backdrop::schedule(window.app_handle().clone());
                     }

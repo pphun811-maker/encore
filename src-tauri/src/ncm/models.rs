@@ -89,6 +89,10 @@ pub struct PlaylistSummary {
     /// 最近更新时间（毫秒时间戳）：取 updateTime 与 trackUpdateTime 的较大值。
     #[serde(default)]
     pub update_time: i64,
+    /// 用于增量缓存的稳定更新时间：specialType=100 的动态 trackUpdateTime
+    /// 每次都变化，因此这类歌单只使用 updateTime。
+    #[serde(default)]
+    pub stable_update_time: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -251,6 +255,29 @@ pub struct CollectedAlbumOrigin {
     pub name: String,
     pub pic_url: String,
     pub artists: Vec<ArtistBrief>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistOriginRequest {
+    pub id: u64,
+    #[serde(default)]
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistOriginItem {
+    pub id: u64,
+    pub fingerprint: String,
+    pub albums: Vec<CollectedAlbumOrigin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistOriginBatchResult {
+    pub items: Vec<PlaylistOriginItem>,
+    pub failed_ids: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

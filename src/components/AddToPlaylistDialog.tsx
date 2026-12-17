@@ -22,6 +22,14 @@ import { GlassCloseButton } from "./GlassCloseButton";
 import { LiquidGlass } from "./LiquidGlass";
 
 export function AddToPlaylistDialog() {
+  const isOpen = useUiStore((s) =>
+    Boolean(s.addToPlaylistTrack || s.addToPlaylistBatch),
+  );
+  if (!isOpen) return null;
+  return <AddToPlaylistDialogContent />;
+}
+
+function AddToPlaylistDialogContent() {
   const { t } = useI18n();
   const track = useUiStore((s) => s.addToPlaylistTrack);
   const batch = useUiStore((s) => s.addToPlaylistBatch);

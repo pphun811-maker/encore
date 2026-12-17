@@ -77,15 +77,13 @@ export function AlbumWallView() {
   const syncing = useAlbumWallStore((s) => s.syncing);
   const sourceFilter = useAlbumWallStore((s) => s.sourceFilter);
   const query = useAlbumWallStore((s) => s.query);
-  const savedScrollTop = useAlbumWallStore((s) => s.savedScrollTop);
   const yearBackfillProgress = useAlbumWallStore((s) => s.yearBackfillProgress);
   const colorExtractProgress = useAlbumWallStore((s) => s.colorExtractProgress);
   const {
     albums: originAlbumList,
     loading: originsLoading,
   } = useCollectedAlbumOrigins(
-    !wall.onlyCollectedAlbums && hydrated,
-    wall.ncmSyncedAlbums.length,
+    hydrated && !wall.onlyCollectedAlbums && wall.readPlaylistTracks,
   );
 
   const bootstrapWall = useAlbumWallStore((s) => s.bootstrap);
@@ -145,11 +143,11 @@ export function AlbumWallView() {
     scrollTop: number;
     viewportHeight: number;
     gridOffsetTop: number;
-  }>({
-    scrollTop: savedScrollTop,
+  }>(() => ({
+    scrollTop: useAlbumWallStore.getState().savedScrollTop,
     viewportHeight: 800,
     gridOffsetTop: 140,
-  });
+  }));
   // Route enters first with a loading screen; album cards are then revealed
   // for the visible rows only and appended progressively while scrolling.
   const [wallLoading, setWallLoading] = useState(true);
@@ -162,7 +160,7 @@ export function AlbumWallView() {
     void bootstrapLocal();
   }, [bootstrapWall, bootstrapLocal]);
 
-  const wallDataReady = hydrated && (wall.onlyCollectedAlbums || !originsLoading);
+  const wallDataReady = hydrated;
 
   useEffect(() => {
     if (!wallDataReady) return;
@@ -177,18 +175,11 @@ export function AlbumWallView() {
     };
   }, [wallDataReady]);
 
-  useEffect(() => {
-    if (hydrated && !wall.onlyCollectedAlbums && originsLoading) {
-      setWallLoading(true);
-      setLoadedRows(0);
-    }
-  }, [hydrated, wall.onlyCollectedAlbums, originsLoading]);
-
-  // Refresh playlist summaries (for all-albums origins) and NetEase album collection
-  // state (for the collected-only mode and per-album saved badges).
+  // Refresh playlist summaries only when playlist-derived albums are enabled,
+  // and always keep the lightweight NetEase collection badge in sync.
   useEffect(() => {
     if (!hydrated || !user) return;
-    if (!wall.onlyCollectedAlbums) {
+    if (!wall.onlyCollectedAlbums && wall.readPlaylistTracks) {
       void refreshPlaylists().catch(() => {});
     }
     const elapsed = Date.now() - wall.ncmSyncedAt;
@@ -200,12 +191,19 @@ export function AlbumWallView() {
     user?.userId,
     refreshPlaylists,
     wall.onlyCollectedAlbums,
+    wall.readPlaylistTracks,
   ]);
 
   useEffect(() => {
     setPageHeader({ title: t("albumWall.title") });
     return () => setPageHeader(null);
   }, [setPageHeader, t]);
+
+  // Narrow dependencies so density/coverOnly/ncmSyncedAt or inactive caches
+  // (e.g. colorCache when not sorting by color) never rebuild & re-sort the full list.
+  const activeColorCache = wall.sortBy === "color" ? wall.colorCache : null;
+  const activeMetaCache =
+    wall.sortBy === "year" || wall.sortBy === "tracks" ? wall.metaCache : null;
 
   const { items, counts } = useMemo(
     () =>
@@ -216,7 +214,27 @@ export function AlbumWallView() {
         sortDir: wall.sortDir,
         originAlbums: originAlbumList,
       }),
-    [wall, localSnapshot, sourceFilter, query, originAlbumList],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      wall.hiddenKeys,
+      wall.pickedLocalKeys,
+      wall.customTitles,
+      wall.pinnedKeys,
+      wall.customOrder,
+      wall.onlyCollectedAlbums,
+      wall.showLocalAlbums,
+      wall.readPlaylistTracks,
+      wall.ncmSyncedAlbums,
+      wall.manualAlbums,
+      wall.sortBy,
+      wall.sortDir,
+      activeColorCache,
+      activeMetaCache,
+      localSnapshot,
+      sourceFilter,
+      query,
+      originAlbumList,
+    ],
   );
 
   // Lazy background year backfill only when sorting by release year
@@ -283,7 +301,7 @@ export function AlbumWallView() {
         : initialVisibleRows;
   const wallResetKey = `${sourceFilter}|${query.trim()}|${
     wall.onlyCollectedAlbums ? 1 : 0
-  }|${wall.showLocalAlbums ? 1 : 0}`;
+  }|${wall.showLocalAlbums ? 1 : 0}|${wall.readPlaylistTracks ? 1 : 0}`;
 
   // Live preview-reordered items during drag-and-drop
   const displayItems = useMemo(() => {
@@ -433,7 +451,9 @@ export function AlbumWallView() {
     return () => ro.disconnect();
   }, [hydrated, items.length > 0, wallLoading]);
 
-  // Track parent `<main>` scroll for virtualization & scroll-position restoration
+  // Track parent `<main>` scroll & viewport size for virtualization.
+  // Only commit a new `scrollState` when the virtualized row window or
+  // progressive-load row count actually shifts, avoiding per-pixel re-renders.
   useEffect(() => {
     const root = rootRef.current;
     const mainEl = root?.closest("main") as HTMLElement | null;
@@ -443,17 +463,53 @@ export function AlbumWallView() {
     const measure = () => {
       rafId = null;
       const gridEl = gridRef.current;
+      const scrollTop = mainEl.scrollTop;
+      const viewportHeight = mainEl.clientHeight || 800;
       const gridOffsetTop = gridEl
         ? gridEl.getBoundingClientRect().top -
           mainEl.getBoundingClientRect().top +
-          mainEl.scrollTop
+          scrollTop
         : 140;
-      setScrollState({
-        scrollTop: mainEl.scrollTop,
-        viewportHeight: mainEl.clientHeight || 800,
-        gridOffsetTop,
+
+      setSavedScrollTop(scrollTop);
+      setScrollState((prev) => {
+        if (
+          Math.abs(prev.scrollTop - scrollTop) < 0.5 &&
+          prev.viewportHeight === viewportHeight &&
+          Math.abs(prev.gridOffsetTop - gridOffsetTop) < 0.5
+        ) {
+          return prev;
+        }
+        const { rowHeight: rh, totalRows: tr } = layoutMetricsRef.current;
+        if (rh > 0 && tr > 0) {
+          const prevRel = Math.max(0, prev.scrollTop - prev.gridOffsetTop);
+          const nextRel = Math.max(0, scrollTop - gridOffsetTop);
+          const prevStart = Math.max(0, Math.floor(prevRel / rh) - ROW_OVERSCAN);
+          const nextStart = Math.max(0, Math.floor(nextRel / rh) - ROW_OVERSCAN);
+          const prevEnd = Math.min(
+            tr - 1,
+            Math.ceil((prevRel + prev.viewportHeight) / rh) + ROW_OVERSCAN,
+          );
+          const nextEnd = Math.min(
+            tr - 1,
+            Math.ceil((nextRel + viewportHeight) / rh) + ROW_OVERSCAN,
+          );
+          const prevReq = Math.ceil(
+            Math.max(0, prev.scrollTop + prev.viewportHeight - prev.gridOffsetTop) / rh,
+          );
+          const nextReq = Math.ceil(
+            Math.max(0, scrollTop + viewportHeight - gridOffsetTop) / rh,
+          );
+          if (
+            prevStart === nextStart &&
+            prevEnd === nextEnd &&
+            prevReq === nextReq
+          ) {
+            return prev;
+          }
+        }
+        return { scrollTop, viewportHeight, gridOffsetTop };
       });
-      setSavedScrollTop(mainEl.scrollTop);
     };
 
     const onScroll = () => {
@@ -463,11 +519,12 @@ export function AlbumWallView() {
 
     measure();
     mainEl.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    const mainObserver = new ResizeObserver(onScroll);
+    mainObserver.observe(mainEl);
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       mainEl.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      mainObserver.disconnect();
     };
   }, [setSavedScrollTop]);
 
@@ -702,6 +759,13 @@ export function AlbumWallView() {
     return out;
   }, [displayItems, totalRows, startRow, endRow, cols, loadedItemLimit]);
 
+  const itemByKeyRef = useRef<Map<string, WallAlbumItem>>(new Map());
+  itemByKeyRef.current = useMemo(() => {
+    const map = new Map<string, WallAlbumItem>();
+    for (const item of displayItems) map.set(item.key, item);
+    return map;
+  }, [displayItems]);
+
   const handleOpenAlbum = useCallback(
     (item: WallAlbumItem) => {
       if (item.source === "local" && item.localKey) {
@@ -713,9 +777,33 @@ export function AlbumWallView() {
     [setRoute],
   );
 
+  const handleCardOpenByKey = useCallback(
+    (cardKey?: string) => {
+      if (!cardKey || suppressClickRef.current) return;
+      const item = itemByKeyRef.current.get(cardKey);
+      if (item) handleOpenAlbum(item);
+    },
+    [handleOpenAlbum],
+  );
+
+  const handleCardArtistClickByKey = useCallback(
+    (cardKey?: string) => {
+      if (!cardKey) return;
+      const item = itemByKeyRef.current.get(cardKey);
+      const primaryArtist = item?.artists[0];
+      if (item?.source === "ncm" && primaryArtist && primaryArtist.id > 0) {
+        setRoute({ kind: "artist", id: primaryArtist.id });
+      }
+    },
+    [setRoute],
+  );
+
+  const quickPlayingKeyRef = useRef<string | null>(quickPlayingKey);
+  quickPlayingKeyRef.current = quickPlayingKey;
+
   const handleQuickPlay = useCallback(
     async (item: WallAlbumItem) => {
-      if (quickPlayingKey === item.key) return;
+      if (quickPlayingKeyRef.current === item.key) return;
       setQuickPlayingKey(item.key);
       try {
         let tracks: Track[] = [];
@@ -747,7 +835,16 @@ export function AlbumWallView() {
         setQuickPlayingKey((cur) => (cur === item.key ? null : cur));
       }
     },
-    [playTrackList, quickPlayingKey, showToast, t],
+    [playTrackList, showToast, t],
+  );
+
+  const handleCardQuickPlayByKey = useCallback(
+    (cardKey?: string) => {
+      if (!cardKey) return;
+      const item = itemByKeyRef.current.get(cardKey);
+      if (item) void handleQuickPlay(item);
+    },
+    [handleQuickPlay],
   );
 
   const openMenuForItem = useCallback(
@@ -771,6 +868,15 @@ export function AlbumWallView() {
       });
     },
     [openAlbumMenu],
+  );
+
+  const handleCardMoreByKey = useCallback(
+    (rect: DOMRect, cardKey?: string) => {
+      if (!cardKey) return;
+      const item = itemByKeyRef.current.get(cardKey);
+      if (item) openMenuForItem(item, rect.right, rect.bottom + 4, false);
+    },
+    [openMenuForItem],
   );
 
   const handleCardPointerDown = useCallback(
@@ -978,6 +1084,19 @@ export function AlbumWallView() {
     [captureFlipSnapshot, items, openMenuForItem, reorderAlbums],
   );
 
+  const handleCardPointerDownByKey = useCallback(
+    (
+      e: ReactPointerEvent<HTMLDivElement>,
+      cardKey?: string,
+      index?: number,
+    ) => {
+      if (!cardKey || index === undefined) return;
+      const item = itemByKeyRef.current.get(cardKey);
+      if (item) handleCardPointerDown(e, item, index);
+    },
+    [handleCardPointerDown],
+  );
+
   const sortOptions: Array<{ id: AlbumWallSortBy; label: string; fullWidth?: boolean }> = [
     { id: "custom", label: t("albumWall.sortCustom"), fullWidth: true },
     { id: "added", label: t("albumWall.sortAdded") },
@@ -999,19 +1118,21 @@ export function AlbumWallView() {
     t("albumWall.sortAdded");
   const hasFilterAccent = wall.coverOnly;
 
-  const statusText = syncing
-    ? t("albumWall.syncing")
-    : yearBackfillProgress
-      ? t("albumWall.backfillingYears", {
-          done: yearBackfillProgress.done,
-          total: yearBackfillProgress.total,
-        })
-      : colorExtractProgress
-        ? t("albumWall.extractingColors", {
-            done: colorExtractProgress.done,
-            total: colorExtractProgress.total,
+  const statusText = originsLoading
+    ? t("albumWall.readingPlaylistAlbums")
+    : syncing
+      ? t("albumWall.syncing")
+      : yearBackfillProgress
+        ? t("albumWall.backfillingYears", {
+            done: yearBackfillProgress.done,
+            total: yearBackfillProgress.total,
           })
-        : null;
+        : colorExtractProgress
+          ? t("albumWall.extractingColors", {
+              done: colorExtractProgress.done,
+              total: colorExtractProgress.total,
+            })
+          : null;
 
   const hasAnyAlbums = counts.all > 0 || counts.ncm > 0 || counts.local > 0;
 
@@ -1113,6 +1234,7 @@ export function AlbumWallView() {
                 type="button"
                 onClick={() => setQuery("")}
                 aria-label={t("nav.clearSearch")}
+                  data-tooltip={t("nav.clearSearch")}
                 className="w-4 h-4 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}
               >
@@ -1151,7 +1273,7 @@ export function AlbumWallView() {
             onClick={() =>
               openManageDialog(sourceFilter === "local" ? "local" : "ncm")
             }
-            title={t("albumWall.manageTitle")}
+            data-tooltip={t("albumWall.manageTitle")}
             aria-label={t("albumWall.manageTitle")}
             className="am-pressable inline-flex items-center justify-center w-[34px] h-[34px] rounded-full cursor-pointer transition-colors duration-150 hover:bg-[var(--bg-hover)]"
             style={{
@@ -1224,9 +1346,9 @@ export function AlbumWallView() {
                   className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                   style={{
                     background:
-                      "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                      "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                     boxShadow:
-                      "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                      "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
                   }}
                 >
                   <ListMusic className="w-4 h-4" />
@@ -1278,9 +1400,9 @@ export function AlbumWallView() {
                   className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                   style={{
                     background:
-                      "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                      "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                     boxShadow:
-                      "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                      "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
                   }}
                 >
                   <ListMusic className="w-4 h-4" />
@@ -1341,6 +1463,7 @@ export function AlbumWallView() {
               <AlbumWallCard
                 key={item.key}
                 cardKey={item.key}
+                itemIndex={index}
                 name={item.name}
                 artistText={item.artistText}
                 picUrl={item.picUrl}
@@ -1353,28 +1476,20 @@ export function AlbumWallView() {
                 grabbing={Boolean(dragState)}
                 clickableArtist={Boolean(clickableArtist)}
                 className="absolute"
-                style={{
-                  left: `${left}px`,
-                  top: `${top}px`,
-                  width: `${cardWidth}px`,
-                  borderRadius: `${preset.radius}px`,
-                }}
-                onOpen={() => {
-                  if (suppressClickRef.current) return;
-                  handleOpenAlbum(item);
-                }}
-                onQuickPlay={() => void handleQuickPlay(item)}
+                left={left}
+                top={top}
+                width={cardWidth}
+                onOpen={handleCardOpenByKey}
+                onQuickPlay={handleCardQuickPlayByKey}
                 onMore={
                   preset.controlMode === "mini"
                     ? undefined
-                    : (rect) => openMenuForItem(item, rect.right, rect.bottom + 4, false)
+                    : handleCardMoreByKey
                 }
                 onArtistClick={
-                  clickableArtist
-                    ? () => setRoute({ kind: "artist", id: primaryArtist.id })
-                    : undefined
+                  clickableArtist ? handleCardArtistClickByKey : undefined
                 }
-                onPointerDown={(e) => handleCardPointerDown(e, item, index)}
+                onPointerDown={handleCardPointerDownByKey}
               />
             );
           })}
@@ -1438,6 +1553,7 @@ export function AlbumWallView() {
                         type="button"
                         onClick={() => setSort(wall.sortBy, "asc")}
                         aria-label={t("albumWall.sortAsc")}
+                        data-tooltip={t("albumWall.sortAsc")}
                         className="am-pressable inline-flex items-center justify-center px-2 h-[22px] rounded-full text-[11px] font-medium cursor-pointer"
                         style={{
                           backgroundColor:
@@ -1456,6 +1572,7 @@ export function AlbumWallView() {
                         type="button"
                         onClick={() => setSort(wall.sortBy, "desc")}
                         aria-label={t("albumWall.sortDesc")}
+                        data-tooltip={t("albumWall.sortDesc")}
                         className="am-pressable inline-flex items-center justify-center px-2 h-[22px] rounded-full text-[11px] font-medium cursor-pointer"
                         style={{
                           backgroundColor:
@@ -1535,6 +1652,7 @@ export function AlbumWallView() {
                       disabled={wall.density <= 0}
                       onClick={() => handleSetDensityAnimated(wall.density - 1)}
                       aria-label={t("albumWall.densityDecrease")}
+                      data-tooltip={t("albumWall.densityDecrease")}
                       className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer shrink-0"
                       style={{ color: "var(--text-secondary)" }}
                     >
@@ -1604,6 +1722,7 @@ export function AlbumWallView() {
                       disabled={wall.density >= MAX_DENSITY_LEVEL}
                       onClick={() => handleSetDensityAnimated(wall.density + 1)}
                       aria-label={t("albumWall.densityIncrease")}
+                      data-tooltip={t("albumWall.densityIncrease")}
                       className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer shrink-0"
                       style={{ color: "var(--text-secondary)" }}
                     >

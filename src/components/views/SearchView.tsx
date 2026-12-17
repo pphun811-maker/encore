@@ -106,7 +106,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                     className="w-full h-full flex items-center justify-center text-[40px] font-bold text-white"
                     style={{
                       background:
-                        "linear-gradient(145deg, rgba(250,35,59,0.9), rgba(80,80,90,0.95))",
+                        "linear-gradient(145deg, color-mix(in srgb, var(--accent) 90%, transparent), rgba(80,80,90,0.95))",
                     }}
                   >
                     {artist.name.slice(0, 1).toUpperCase()}
@@ -158,7 +158,10 @@ export function SearchView({ keyword }: SearchViewProps) {
               <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-end p-3">
                 <span
                   className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-lg"
-                  style={{ backgroundColor: "rgba(250, 35, 59, 0.92)" }}
+                  style={{
+                    backgroundColor:
+                      "color-mix(in srgb, var(--accent) 92%, transparent)",
+                  }}
                 >
                   <AmPlayIcon className="w-4 h-4 ml-0.5" />
                 </span>

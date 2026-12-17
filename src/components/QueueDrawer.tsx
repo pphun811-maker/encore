@@ -17,7 +17,7 @@ import { ChevronUp, Loader2, Trash2, X } from "lucide-react";
 import { useAmllLyricDriver } from "../hooks/useAmllLyricDriver";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
-import { useWindowActivity } from "../hooks/useWindowActivity";
+import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
 import { PLAYED_ROW_MUTED_CLASS } from "../lib/trackRowStyle";
@@ -87,7 +87,7 @@ function DrawerLyrics({
   );
   const showLyricRomaji = useUiStore((s) => s.settings.showLyricRomaji);
   const updateSettings = useUiStore((s) => s.updateSettings);
-  const { visible: windowVisible } = useWindowActivity();
+  const windowVisible = useWindowVisible();
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -243,7 +243,7 @@ function DrawerLyrics({
               }}
               aria-label={t("lyrics.translation")}
               aria-pressed={showLyricTranslation}
-              title={
+              data-tooltip={
                 showLyricTranslation
                   ? t("lyrics.hideTranslation")
                   : t("lyrics.showTranslation")
@@ -270,7 +270,7 @@ function DrawerLyrics({
                 }}
                 aria-label={t("lyrics.romaji")}
                 aria-pressed={showLyricRomaji}
-                title={
+                data-tooltip={
                   showLyricRomaji
                     ? t("lyrics.hideRomaji")
                     : t("lyrics.showRomaji")
@@ -293,6 +293,33 @@ function DrawerLyrics({
 }
 
 export function QueueDrawer({ covered = false }: { covered?: boolean }) {
+  const queueOpen = useUiStore((s) => s.queueOpen);
+  const { mounted, visible, closing } = useAnimatedPresence(
+    queueOpen,
+    MOTION_MS.slow + MOTION_EXIT_BUFFER_MS,
+  );
+  if (!mounted) return null;
+  return (
+    <QueueDrawerContent
+      covered={covered}
+      mounted={mounted}
+      visible={visible}
+      closing={closing}
+    />
+  );
+}
+
+function QueueDrawerContent({
+  covered = false,
+  mounted,
+  visible,
+  closing,
+}: {
+  covered?: boolean;
+  mounted: boolean;
+  visible: boolean;
+  closing: boolean;
+}) {
   const { t } = useI18n();
   const queueOpen = useUiStore((s) => s.queueOpen);
   const queuePanelView = useUiStore((s) => s.queuePanelView);
@@ -315,10 +342,6 @@ export function QueueDrawer({ covered = false }: { covered?: boolean }) {
   const clearQueue = usePlayerStore((s) => s.clearQueue);
   const isLyricsView = queuePanelView === "lyrics";
 
-  const { mounted, visible, closing } = useAnimatedPresence(
-    queueOpen,
-    MOTION_MS.slow + MOTION_EXIT_BUFFER_MS,
-  );
   const [rolledUp, setRolledUp] = useState(false);
   const [resizing, setResizing] = useState(false);
   const asideRef = useRef<HTMLElement | null>(null);
@@ -590,6 +613,11 @@ export function QueueDrawer({ covered = false }: { covered?: boolean }) {
                 ? t("common.pauseTrack", { name: track.name })
                 : t("common.playTrack", { name: track.name })
             }
+            data-tooltip={
+              active && isPlaying
+                ? t("common.pauseTrack", { name: track.name })
+                : t("common.playTrack", { name: track.name })
+            }
             className="am-pressable am-cover-hairline relative w-10 h-10 rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-sm cursor-pointer"
           >
             <img
@@ -632,6 +660,7 @@ export function QueueDrawer({ covered = false }: { covered?: boolean }) {
           data-reorder-ignore="true"
           onClick={() => removeFromQueue(idx)}
           aria-label={t("queue.removeTrack", { name: track.name })}
+          data-tooltip={t("queue.removeTrack", { name: track.name })}
           className="am-pressable w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-[var(--lg-inset-bg-hover)] transition-opacity duration-150 cursor-pointer shrink-0"
           style={{ color: "var(--text-tertiary)" }}
         >
@@ -687,7 +716,7 @@ export function QueueDrawer({ covered = false }: { covered?: boolean }) {
             type="button"
             onClick={() => setRolledUp((v) => !v)}
             className="min-w-0 flex-1 text-left cursor-pointer group"
-            title={
+            data-tooltip={
               rolledUp
                 ? isLyricsView
                   ? t("queue.expandLyrics")
@@ -735,7 +764,7 @@ export function QueueDrawer({ covered = false }: { covered?: boolean }) {
                 onClick={clearQueue}
                 aria-hidden={rolledUp}
                 aria-label={t("queue.clearQueue")}
-                title={t("queue.clearQueue")}
+                data-tooltip={t("queue.clearQueue")}
                 tabIndex={rolledUp ? -1 : 0}
                 className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer transition-opacity duration-[var(--dur-slow)] ${
                   rolledUp ? "opacity-0 pointer-events-none" : "opacity-100"
@@ -757,7 +786,7 @@ export function QueueDrawer({ covered = false }: { covered?: boolean }) {
                     ? t("queue.collapseLyricsAria")
                     : t("queue.collapseQueue")
               }
-              title={rolledUp ? t("queue.expand") : t("queue.collapse")}
+              data-tooltip={rolledUp ? t("queue.expand") : t("queue.collapse")}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -903,7 +932,8 @@ export function QueueDrawer({ covered = false }: { covered?: boolean }) {
             role="separator"
             aria-orientation="horizontal"
             aria-label={t("queue.resizeAria")}
-            title={t("queue.resizeTitle")}
+            data-tooltip={t("queue.resizeTitle")}
+            data-tooltip-anchor="cursor"
             onPointerDown={beginResize}
             onPointerMove={moveResize}
             onPointerUp={endResize}

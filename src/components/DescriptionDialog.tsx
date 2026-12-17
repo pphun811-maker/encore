@@ -19,7 +19,16 @@ interface DescriptionDialogProps {
  * surface, same fade in / fade out timing) but with nothing in it except the text:
  * no header, no close button — clicking the scrim or pressing Esc dismisses it.
  */
-export function DescriptionDialog({ open, text, onClose }: DescriptionDialogProps) {
+export function DescriptionDialog(props: DescriptionDialogProps) {
+  if (!props.open) return null;
+  return <DescriptionDialogContent {...props} />;
+}
+
+function DescriptionDialogContent({
+  open,
+  text,
+  onClose,
+}: DescriptionDialogProps) {
   const { t } = useI18n();
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);

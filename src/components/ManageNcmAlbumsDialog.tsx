@@ -12,45 +12,15 @@ import { useLocalStore } from "../store/useLocalStore";
 import { useUiStore } from "../store/useUiStore";
 import type { NcmSubAlbum } from "../types/music";
 import { NativeAutoHideScrollbar } from "./AutoHideScrollbar";
+import { CapsuleSwitch } from "./CapsuleSwitch";
 import { GlassCloseButton } from "./GlassCloseButton";
 import { LiquidGlass } from "./LiquidGlass";
 
-function DialogSwitch({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className="relative inline-flex items-center p-0 w-[38px] h-[22px] rounded-full shrink-0 transition-colors duration-200 cursor-pointer"
-      style={{
-        backgroundColor: checked ? "var(--accent)" : "var(--lg-inset-bg-hover)",
-        boxShadow: checked
-          ? "inset 0 1px 1px rgba(0,0,0,0.12)"
-          : "inset 0 0 0 1px var(--border-subtle)",
-      }}
-    >
-      <span
-        className="absolute top-[2px] left-[2px] w-[18px] h-[18px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.35)] transition-transform duration-[var(--dur-base)]"
-        style={{
-          transform: checked
-            ? "translate3d(16px, 0, 0)"
-            : "translate3d(0, 0, 0)",
-          transitionTimingFunction: "var(--ease-emphasized)",
-        }}
-      />
-    </button>
-  );
-}
+const MANAGE_ROW_HEIGHT = 56;
+const MANAGE_ROW_GAP = 4;
+const MANAGE_ROW_STRIDE = MANAGE_ROW_HEIGHT + MANAGE_ROW_GAP;
+const MANAGE_LIST_VIEWPORT_HEIGHT = 340;
+const MANAGE_ROW_OVERSCAN = 6;
 
 /**
  * 「管理专辑墙」玻璃弹窗：
@@ -59,6 +29,12 @@ function DialogSwitch({
  * - 所有隐藏与挑选仅改 Encore 本地数据，绝不回写网易云或本地音频文件。
  */
 export function ManageNcmAlbumsDialog() {
+  const open = useAlbumWallStore((s) => s.manageDialogOpen);
+  if (!open) return null;
+  return <ManageNcmAlbumsDialogContent />;
+}
+
+function ManageNcmAlbumsDialogContent() {
   const { t } = useI18n();
   const open = useAlbumWallStore((s) => s.manageDialogOpen);
   const tab = useAlbumWallStore((s) => s.manageDialogTab);
@@ -70,6 +46,9 @@ export function ManageNcmAlbumsDialog() {
   const setCoverOnly = useAlbumWallStore((s) => s.setCoverOnly);
   const setShowLocalAlbums = useAlbumWallStore((s) => s.setShowLocalAlbums);
   const setOnlyCollectedAlbums = useAlbumWallStore((s) => s.setOnlyCollectedAlbums);
+  const setReadPlaylistTracks = useAlbumWallStore(
+    (s) => s.setReadPlaylistTracks,
+  );
   const setAlbumHidden = useAlbumWallStore((s) => s.setAlbumHidden);
   const setHiddenKeysBatch = useAlbumWallStore((s) => s.setHiddenKeysBatch);
   const toggleLocalAlbumSilent = useAlbumWallStore((s) => s.toggleLocalAlbumSilent);
@@ -92,8 +71,10 @@ export function ManageNcmAlbumsDialog() {
     loading: originsLoading,
     refresh: refreshOrigins,
   } = useCollectedAlbumOrigins(
-    open && tab === "ncm" && !wall.onlyCollectedAlbums,
-    wall.ncmSyncedAlbums.length,
+    open &&
+      tab === "ncm" &&
+      !wall.onlyCollectedAlbums &&
+      wall.readPlaylistTracks,
   );
 
   const { dialogProps, requestClose } = useDialogTransition(open, () => {
@@ -105,7 +86,9 @@ export function ManageNcmAlbumsDialog() {
   // 同时轻量刷新歌单列表与收藏变动（命中缓存时不会重新拉取全曲专辑）。
   useEffect(() => {
     if (!open || tab !== "ncm" || !user) return;
-    void refreshPlaylists().catch(() => {});
+    if (!wall.onlyCollectedAlbums && wall.readPlaylistTracks) {
+      void refreshPlaylists().catch(() => {});
+    }
     const elapsed = Date.now() - wall.ncmSyncedAt;
     if (
       wall.ncmSyncedUserId !== user.userId ||
@@ -114,7 +97,13 @@ export function ManageNcmAlbumsDialog() {
     ) {
       void syncNcm(user.userId, false);
     }
-  }, [open, tab, user?.userId]);
+  }, [
+    open,
+    tab,
+    user?.userId,
+    wall.onlyCollectedAlbums,
+    wall.readPlaylistTracks,
+  ]);
 
   // 全曲模式（关闭「仅显示收藏专辑」）的歌单专辑出处列表由 useCollectedAlbumOrigins
   // 提供：按用户与歌单签名缓存，只有歌单变化或手动刷新时才重新请求。
@@ -129,15 +118,17 @@ export function ManageNcmAlbumsDialog() {
   const syncedAlbums = wall.ncmSyncedAlbums;
   const localAlbums = localSnapshot?.albums ?? [];
 
-  // 全部专辑模式只列当前歌单曲目涉及的专辑（不再混入已不在歌单中的旧收藏专辑）；
-  // 已同步到的收藏元数据只用于补齐封面/曲目数/已购标记，不额外增加行。
+  // 收藏/已购专辑始终是基础集合；开启「读取歌单内歌曲」后再并入歌单出处，
+  // 并优先使用已同步收藏的元数据补齐封面、曲目数与已购标记。
   const sourceNcmAlbums = useMemo<NcmSubAlbum[]>(() => {
     if (wall.onlyCollectedAlbums) return syncedAlbums;
-    const syncedById = new Map(syncedAlbums.map((al) => [al.id, al]));
-    return originAlbums.map((origin) => {
-      const synced = syncedById.get(origin.id);
+    const merged = new Map<number, NcmSubAlbum>();
+    for (const album of syncedAlbums) merged.set(album.id, album);
+    if (!wall.readPlaylistTracks) return Array.from(merged.values());
+    for (const origin of originAlbums) {
+      const synced = merged.get(origin.id);
       if (!synced) {
-        return {
+        merged.set(origin.id, {
           id: origin.id,
           name: origin.name,
           picUrl: origin.picUrl,
@@ -149,16 +140,23 @@ export function ManageNcmAlbumsDialog() {
           albumType: null,
           isPurchased: false,
           isSubscribed: false,
-        };
+        });
+      } else {
+        merged.set(origin.id, {
+          ...synced,
+          name: synced.name || origin.name,
+          picUrl: synced.picUrl || origin.picUrl,
+          artists: synced.artists.length > 0 ? synced.artists : origin.artists,
+        });
       }
-      return {
-        ...synced,
-        name: synced.name || origin.name,
-        picUrl: synced.picUrl || origin.picUrl,
-        artists: synced.artists.length > 0 ? synced.artists : origin.artists,
-      };
-    });
-  }, [wall.onlyCollectedAlbums, originAlbums, syncedAlbums]);
+    }
+    return Array.from(merged.values());
+  }, [
+    wall.onlyCollectedAlbums,
+    wall.readPlaylistTracks,
+    originAlbums,
+    syncedAlbums,
+  ]);
 
   const filteredNcm = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -206,10 +204,66 @@ export function ManageNcmAlbumsDialog() {
   }, [wall.showLocalAlbums, localAlbums, hiddenSet, pickedLocalSet]);
 
   const activeFilteredLen = tab === "ncm" ? filteredNcm.length : filteredLocal.length;
+  const [ncmWindow, setNcmWindow] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 20,
+  });
+
+  useEffect(() => {
+    if (tab !== "ncm") return;
+    const el = listRef.current;
+    const total = filteredNcm.length;
+    if (!el || total === 0) {
+      setNcmWindow((prev) =>
+        prev.start === 0 && prev.end === 0 ? prev : { start: 0, end: 0 },
+      );
+      return;
+    }
+
+    let rafId: number | null = null;
+    const updateWindow = () => {
+      rafId = null;
+      const scrollTop = el.scrollTop;
+      const viewH = el.clientHeight || MANAGE_LIST_VIEWPORT_HEIGHT;
+      const start = Math.max(
+        0,
+        Math.floor(scrollTop / MANAGE_ROW_STRIDE) - MANAGE_ROW_OVERSCAN,
+      );
+      const end = Math.min(
+        total,
+        Math.ceil((scrollTop + viewH) / MANAGE_ROW_STRIDE) + MANAGE_ROW_OVERSCAN,
+      );
+      setNcmWindow((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end },
+      );
+    };
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(updateWindow);
+    };
+
+    updateWindow();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      el.removeEventListener("scroll", onScroll);
+    };
+  }, [tab, filteredNcm.length, query, wall.onlyCollectedAlbums, wall.readPlaylistTracks]);
+
+  const ncmTotalHeight = Math.max(
+    0,
+    filteredNcm.length * MANAGE_ROW_STRIDE - MANAGE_ROW_GAP,
+  );
+  const visibleNcmStart = Math.min(ncmWindow.start, filteredNcm.length);
+  const visibleNcmEnd = Math.min(
+    Math.max(ncmWindow.end, visibleNcmStart + 1),
+    filteredNcm.length,
+  );
+  const visibleNcmSlice = filteredNcm.slice(visibleNcmStart, visibleNcmEnd);
 
   const listEdges = useScrollEdges(
     listRef,
-    `${open ? 1 : 0}-${tab}-${activeFilteredLen}-${wall.onlyCollectedAlbums ? 1 : 0}-${wall.showLocalAlbums ? 1 : 0}`,
+    `${open ? 1 : 0}-${tab}-${activeFilteredLen}-${wall.onlyCollectedAlbums ? 1 : 0}-${wall.showLocalAlbums ? 1 : 0}-${wall.readPlaylistTracks ? 1 : 0}`,
   );
 
   const handleSelectAllFiltered = () => {
@@ -261,8 +315,10 @@ export function ManageNcmAlbumsDialog() {
 
   const handleSyncNcm = () => {
     if (!user) return;
-    refreshOrigins();
-    void refreshPlaylists().catch(() => {});
+    if (!wall.onlyCollectedAlbums && wall.readPlaylistTracks) {
+      refreshOrigins();
+      void refreshPlaylists().catch(() => {});
+    }
     void syncNcm(user.userId, true);
   };
 
@@ -270,7 +326,7 @@ export function ManageNcmAlbumsDialog() {
   // 曲目出处列表命中缓存就直接复用，不整表重载。
   const handleToggleOnlyCollected = (onlyCollected: boolean) => {
     setOnlyCollectedAlbums(onlyCollected);
-    if (!onlyCollected && user) {
+    if (!onlyCollected && wall.readPlaylistTracks && user) {
       void refreshPlaylists().catch(() => {});
     }
   };
@@ -334,7 +390,7 @@ export function ManageNcmAlbumsDialog() {
               <span className="text-[13.5px] font-medium">
                 {t("albumWall.showAlbumNames")}
               </span>
-              <DialogSwitch
+              <CapsuleSwitch
                 checked={showAlbumNames}
                 onChange={(show) => setCoverOnly(!show)}
                 label={t("albumWall.showAlbumNames")}
@@ -351,7 +407,7 @@ export function ManageNcmAlbumsDialog() {
                 <span className="text-[13.5px] font-medium">
                   {t("albumWall.manageOnlyCollected")}
                 </span>
-                <DialogSwitch
+                <CapsuleSwitch
                   checked={wall.onlyCollectedAlbums}
                   onChange={handleToggleOnlyCollected}
                   label={t("albumWall.manageOnlyCollected")}
@@ -362,12 +418,39 @@ export function ManageNcmAlbumsDialog() {
                 <span className="text-[13.5px] font-medium">
                   {t("albumWall.manageShowLocalToggle")}
                 </span>
-                <DialogSwitch
+                <CapsuleSwitch
                   checked={wall.showLocalAlbums}
                   onChange={setShowLocalAlbums}
                   label={t("albumWall.manageShowLocalToggle")}
                 />
               </div>
+            )}
+
+            {tab === "ncm" && (
+              <>
+                <div
+                  className="h-px"
+                  style={{ backgroundColor: "var(--border-subtle)" }}
+                />
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium">
+                      {t("albumWall.manageReadPlaylistTracks")}
+                    </div>
+                    <div
+                      className="text-[11px] mt-0.5 leading-relaxed"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {t("settings.readPlaylistTracksDesc")}
+                    </div>
+                  </div>
+                  <CapsuleSwitch
+                    checked={wall.readPlaylistTracks}
+                    onChange={setReadPlaylistTracks}
+                    label={t("albumWall.manageReadPlaylistTracks")}
+                  />
+                </div>
+              </>
             )}
           </div>
 
@@ -467,6 +550,7 @@ export function ManageNcmAlbumsDialog() {
                     type="button"
                     onClick={() => setQuery("")}
                     aria-label={t("nav.clearSearch")}
+                    data-tooltip={t("nav.clearSearch")}
                     className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
                     style={{ color: "var(--text-secondary)" }}
                   >
@@ -509,7 +593,7 @@ export function ManageNcmAlbumsDialog() {
                   type="button"
                   disabled={syncing}
                   onClick={handleSyncNcm}
-                  title={t("albumWall.syncNow")}
+                  data-tooltip={t("albumWall.syncNow")}
                   aria-label={t("albumWall.syncNow")}
                   className="am-pressable h-[34px] w-[34px] rounded-[11px] flex items-center justify-center cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-50"
                   style={{
@@ -531,7 +615,7 @@ export function ManageNcmAlbumsDialog() {
                   type="button"
                   disabled={localScanning}
                   onClick={() => void refreshLocal()}
-                  title={t("local.rescan")}
+                  data-tooltip={t("local.rescan")}
                   aria-label={t("local.rescan")}
                   className="am-pressable h-[34px] w-[34px] rounded-[11px] flex items-center justify-center cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-50"
                   style={{
@@ -573,8 +657,9 @@ export function ManageNcmAlbumsDialog() {
                 </button>
               </div>
             ) : !wall.onlyCollectedAlbums &&
+              wall.readPlaylistTracks &&
               originsLoading &&
-              originAlbums.length === 0 ? (
+              sourceNcmAlbums.length === 0 ? (
               <div className="py-10 flex items-center justify-center gap-2 text-[13.5px]">
                 <Loader2
                   className="w-4 h-4 animate-spin"
@@ -613,79 +698,86 @@ export function ManageNcmAlbumsDialog() {
                   ref={listRef}
                   data-at-top={listEdges.atTop ? "true" : "false"}
                   data-at-bottom={listEdges.atBottom ? "true" : "false"}
-                  className="am-queue-mask max-h-[340px] overflow-y-auto am-hide-native-scrollbar space-y-1 pr-1"
+                  className="am-queue-mask max-h-[340px] overflow-y-auto am-hide-native-scrollbar pr-1"
                 >
-                  {filteredNcm.map((al) => {
-                    const key = ncmAlbumWallKey(al.id);
-                    const checked = !hiddenSet.has(key);
-                    const displayTitle = customTitles[key]?.trim() || al.name;
-                    const artistLabel =
-                      al.artists.map((a) => a.name).join(" / ") ||
-                      t("common.unknownArtist");
-                    return (
-                      <button
-                        key={al.id}
-                        type="button"
-                        onClick={() => setAlbumHidden(key, checked)}
-                        className="am-pressable w-full flex items-center gap-3 px-2.5 py-2 rounded-[12px] hover:bg-[var(--bg-hover)] transition-colors duration-150 text-left cursor-pointer"
-                      >
-                        <span
-                          className="w-5 h-5 rounded-[6px] shrink-0 flex items-center justify-center transition-colors duration-150"
-                          style={{
-                            backgroundColor: checked
-                              ? "var(--accent)"
-                              : "var(--bg-input)",
-                            border: checked
-                              ? "1px solid transparent"
-                              : "1px solid var(--border-subtle)",
-                            color: "#ffffff",
-                          }}
+                  <div
+                    className="relative w-full"
+                    style={{ height: `${ncmTotalHeight}px` }}
+                  >
+                    {visibleNcmSlice.map((al, offset) => {
+                      const index = visibleNcmStart + offset;
+                      const key = ncmAlbumWallKey(al.id);
+                      const checked = !hiddenSet.has(key);
+                      const displayTitle = customTitles[key]?.trim() || al.name;
+                      const artistLabel =
+                        al.artists.map((a) => a.name).join(" / ") ||
+                        t("common.unknownArtist");
+                      return (
+                        <button
+                          key={al.id}
+                          type="button"
+                          onClick={() => setAlbumHidden(key, checked)}
+                          className="am-manage-album-row am-pressable absolute inset-x-0 flex items-center gap-3 px-2.5 h-[56px] rounded-[12px] hover:bg-[var(--bg-hover)] transition-colors duration-150 text-left cursor-pointer"
+                          style={{ top: `${index * MANAGE_ROW_STRIDE}px` }}
                         >
-                          {checked && <Check className="w-3.5 h-3.5 stroke-[2.6]" />}
-                        </span>
-                        <span className="am-cover-hairline block w-10 h-10 rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-input)] flex items-center justify-center">
-                          {al.picUrl ? (
-                            <img
-                              src={resizeCover(al.picUrl, 96)}
-                              alt=""
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <Disc3
-                              className="w-4 h-4"
-                              style={{ color: "var(--text-tertiary)" }}
-                            />
-                          )}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[13.5px] font-medium truncate">
-                              {displayTitle}
-                            </span>
-                            {al.isPurchased && (
-                              <span
-                                className="shrink-0 text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px]"
-                                style={{
-                                  backgroundColor: "var(--bg-segment-active)",
-                                  color: "var(--accent)",
-                                }}
-                              >
-                                {t("albumWall.purchasedTag")}
-                              </span>
-                            )}
-                          </div>
-                          <div
-                            className="text-[12px] truncate"
-                            style={{ color: "var(--text-secondary)" }}
+                          <span
+                            className="w-5 h-5 rounded-[6px] shrink-0 flex items-center justify-center transition-colors duration-150"
+                            style={{
+                              backgroundColor: checked
+                                ? "var(--accent)"
+                                : "var(--bg-input)",
+                              border: checked
+                                ? "1px solid transparent"
+                                : "1px solid var(--border-subtle)",
+                              color: "#ffffff",
+                            }}
                           >
-                            {artistLabel}
+                            {checked && <Check className="w-3.5 h-3.5 stroke-[2.6]" />}
+                          </span>
+                          <span className="am-cover-hairline block w-10 h-10 rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-input)] flex items-center justify-center">
+                            {al.picUrl ? (
+                              <img
+                                src={resizeCover(al.picUrl, 96)}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Disc3
+                                className="w-4 h-4"
+                                style={{ color: "var(--text-tertiary)" }}
+                              />
+                            )}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-[13.5px] font-medium truncate">
+                                {displayTitle}
+                              </span>
+                              {al.isPurchased && (
+                                <span
+                                  className="shrink-0 text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px]"
+                                  style={{
+                                    backgroundColor: "var(--bg-segment-active)",
+                                    color: "var(--accent)",
+                                  }}
+                                >
+                                  {t("albumWall.purchasedTag")}
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="text-[12px] truncate"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              {artistLabel}
+                            </div>
                           </div>
-                        </div>
-                      </button>
-                    );
-                  })}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <NativeAutoHideScrollbar
                   scrollRef={listRef}
@@ -746,7 +838,7 @@ export function ManageNcmAlbumsDialog() {
                           toggleLocalAlbumSilent(al.key);
                         }
                       }}
-                      className="am-pressable w-full flex items-center gap-3 px-2.5 py-2 rounded-[12px] hover:bg-[var(--bg-hover)] transition-colors duration-150 text-left cursor-pointer"
+                      className="am-manage-album-row am-pressable w-full flex items-center gap-3 px-2.5 py-2 rounded-[12px] hover:bg-[var(--bg-hover)] transition-colors duration-150 text-left cursor-pointer"
                     >
                       <span
                         className="w-5 h-5 rounded-[6px] shrink-0 flex items-center justify-center transition-colors duration-150"

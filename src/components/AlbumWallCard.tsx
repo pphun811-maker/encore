@@ -1,4 +1,5 @@
 import {
+  memo,
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
@@ -24,20 +25,28 @@ interface AlbumWallCardProps {
   grabbing?: boolean;
   clickableArtist?: boolean;
   cardKey?: string;
+  itemIndex?: number;
+  left?: number;
+  top?: number;
+  width?: number;
   className?: string;
   style?: CSSProperties;
-  onOpen: () => void;
-  onQuickPlay: () => void;
-  onMore?: (anchor: DOMRect) => void;
-  onArtistClick?: () => void;
-  onPointerDown?: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  onOpen: (cardKey?: string) => void;
+  onQuickPlay: (cardKey?: string) => void;
+  onMore?: (anchor: DOMRect, cardKey?: string) => void;
+  onArtistClick?: (cardKey?: string) => void;
+  onPointerDown?: (
+    e: ReactPointerEvent<HTMLDivElement>,
+    cardKey?: string,
+    index?: number,
+  ) => void;
 }
 
 /**
  * Shared album card used by the album wall and the artist page's Albums tab,
  * so both surfaces keep the exact same density, typography and hover controls.
  */
-export function AlbumWallCard({
+export const AlbumWallCard = memo(function AlbumWallCard({
   name,
   artistText,
   picUrl,
@@ -50,6 +59,10 @@ export function AlbumWallCard({
   grabbing = false,
   clickableArtist = false,
   cardKey,
+  itemIndex,
+  left,
+  top,
+  width,
   className = "",
   style,
   onOpen,
@@ -81,15 +94,28 @@ export function AlbumWallCard({
       ? "w-3.5 h-3.5"
       : "w-4 h-4";
   const padSize = isCompact ? "p-1.5" : "p-2.5";
+  const resolvedStyle: CSSProperties | undefined =
+    left !== undefined || top !== undefined || width !== undefined
+      ? {
+          ...style,
+          ...(left !== undefined ? { left: `${left}px` } : null),
+          ...(top !== undefined ? { top: `${top}px` } : null),
+          ...(width !== undefined ? { width: `${width}px` } : null),
+          borderRadius: `${preset.radius}px`,
+        }
+      : style;
 
   return (
     <div
       data-wall-card-key={cardKey}
       role="button"
       tabIndex={0}
-      title={hideMeta ? `${name} — ${artistText}` : undefined}
-      onClick={onOpen}
-      onPointerDown={onPointerDown}
+      data-tooltip={hideMeta ? `${name} — ${artistText}` : undefined}
+      data-tooltip-anchor={hideMeta ? "cursor" : undefined}
+      onClick={() => onOpen(cardKey)}
+      onPointerDown={
+        onPointerDown ? (e) => onPointerDown(e, cardKey, itemIndex) : undefined
+      }
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       onFocus={() => setHovered(true)}
@@ -103,13 +129,13 @@ export function AlbumWallCard({
         if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onOpen();
+          onOpen(cardKey);
         }
       }}
-      className={`group text-left select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+      className={`am-album-wall-card group text-left select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
         grabbing ? "cursor-grabbing" : "cursor-pointer"
       } ${className}`}
-      style={style}
+      style={resolvedStyle}
     >
       {isDraggedSlot ? (
         <div
@@ -179,11 +205,11 @@ export function AlbumWallCard({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onQuickPlay();
+                      onQuickPlay(cardKey);
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
                     aria-label={t("artist.playAlbumAria", { name })}
-                    title={t("artist.playAlbumTitle")}
+                    data-tooltip={t("artist.playAlbumTitle")}
                     className={`am-pressable group/ctrl ${btnSize} relative rounded-full flex items-center justify-center text-white cursor-pointer z-10`}
                   >
                     <LiquidGlass
@@ -213,11 +239,11 @@ export function AlbumWallCard({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onMore(e.currentTarget.getBoundingClientRect());
+                        onMore(e.currentTarget.getBoundingClientRect(), cardKey);
                       }}
                       onPointerDown={(e) => e.stopPropagation()}
                       aria-label={t("common.moreActions")}
-                      title={t("common.moreActions")}
+                      data-tooltip={t("common.moreActions")}
                       className={`am-pressable group/ctrl ${btnSize} relative rounded-full flex items-center justify-center text-white cursor-pointer z-10`}
                     >
                       <LiquidGlass
@@ -274,7 +300,7 @@ export function AlbumWallCard({
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onArtistClick();
+                  onArtistClick(cardKey);
                 }}
                 className="hover:text-[var(--accent)] transition-colors duration-150"
               >
@@ -288,4 +314,4 @@ export function AlbumWallCard({
       )}
     </div>
   );
-}
+});

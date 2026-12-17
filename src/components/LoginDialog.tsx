@@ -11,6 +11,12 @@ import { LiquidGlass } from "./LiquidGlass";
 type LoginTab = "qr" | "web" | "cookie";
 
 export function LoginDialog() {
+  const open = useUiStore((s) => s.loginOpen);
+  if (!open) return null;
+  return <LoginDialogContent />;
+}
+
+function LoginDialogContent() {
   const { t } = useI18n();
   const open = useUiStore((s) => s.loginOpen);
   const setOpen = useUiStore((s) => s.setLoginOpen);

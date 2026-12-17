@@ -1,6 +1,6 @@
 import { useRef, useState, type MouseEvent, type WheelEvent } from "react";
 import { Loader2, Maximize2, ThumbsDown } from "lucide-react";
-import { useWindowActivity } from "../hooks/useWindowActivity";
+import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
@@ -105,9 +105,7 @@ function getVolumeLevel(
 
 export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const { t } = useI18n();
-  const queue = usePlayerStore((s) => s.queue);
-  const currentIndex = usePlayerStore((s) => s.currentIndex);
-  const track = queue[currentIndex] ?? null;
+  const track = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isBuffering = usePlayerStore((s) => s.isBuffering);
   const volume = usePlayerStore((s) => s.volume);
@@ -136,7 +134,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const toggleQueuePanel = useUiStore((s) => s.toggleQueuePanel);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
-  const { visible: windowVisible } = useWindowActivity();
+  const windowVisible = useWindowVisible();
 
   const [heartPopKey, setHeartPopKey] = useState(0);
   const [prevAnimKey, setPrevAnimKey] = useState(0);
@@ -166,7 +164,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
       x: rect.right,
       y: rect.top - 8,
       track,
-      queueIndex: currentIndex,
+      queueIndex: usePlayerStore.getState().currentIndex,
     });
   };
 
@@ -194,7 +192,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                 type="button"
                 onClick={() => void trashCurrentFm()}
                 disabled={!track}
-                title={t("player.dislikeSkip")}
+                data-tooltip={t("player.dislikeSkip")}
                 aria-label={t("player.dislikeSkip")}
                 className="am-pressable am-transport-btn w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}
@@ -205,7 +203,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
               <button
                 type="button"
                 onClick={toggleShuffle}
-                title={
+                data-tooltip={
                   playMode === "shuffle"
                     ? t("player.shuffleOn")
                     : t("player.shuffleOff")
@@ -236,6 +234,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
               }}
               disabled={!track}
               aria-label={t("common.previous")}
+              data-tooltip={t("common.previous")}
               className="am-pressable am-transport-btn w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -250,6 +249,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
               }}
               disabled={!track}
               aria-label={isPlaying ? t("common.pause") : t("common.play")}
+              data-tooltip={isPlaying ? t("common.pause") : t("common.play")}
               className="am-pressable am-transport-btn w-9 h-9 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -279,6 +279,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
               }}
               disabled={!track}
               aria-label={t("common.next")}
+              data-tooltip={t("common.next")}
               className="am-pressable am-transport-btn w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -289,7 +290,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
               <button
                 type="button"
                 onClick={toggleLoopOne}
-                title={
+                data-tooltip={
                   playMode === "loop-one"
                     ? t("player.loopOneOn")
                     : t("player.loopOneOff")
@@ -325,6 +326,8 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                   type="button"
                   onClick={toggleLyrics}
                   aria-label={t("player.openFullscreenLyrics")}
+                  data-tooltip={t("player.openFullscreenLyrics")}
+                  data-tooltip-anchor="cursor"
                   className="am-pressable am-cover-hairline group relative w-[48px] h-[48px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                 >
                   <img
@@ -393,6 +396,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                           type="button"
                           onClick={handleToggleLike}
                           aria-label={liked ? t("common.unlike") : t("common.like")}
+                          data-tooltip={liked ? t("common.unlike") : t("common.like")}
                           className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
                           style={{
                             color: liked
@@ -412,7 +416,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                         type="button"
                         onClick={handleOpenMore}
                         aria-label={t("common.moreActions")}
-                        title={t("common.moreActions")}
+                        data-tooltip={t("common.moreActions")}
                         className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
                         style={{ color: "var(--text-secondary)" }}
                       >
@@ -455,7 +459,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
           <div className="flex items-center justify-end gap-1.5 shrink-0">
             <div
               onWheel={handleVolumeWheel}
-              title={t("player.volumeWheelHint")}
+              data-tooltip={t("player.volumeWheelHint")}
               className="flex items-center gap-1.5 w-[108px] mr-1"
             >
               <button
@@ -465,6 +469,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                   toggleMute();
                 }}
                 aria-label={muted ? t("player.unmute") : t("player.mute")}
+                data-tooltip={muted ? t("player.unmute") : t("player.mute")}
                 className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
                 style={{ color: "var(--text-secondary)" }}
               >
@@ -497,7 +502,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
               onClick={() => toggleQueuePanel("lyrics")}
               disabled={!track}
               aria-label={t("player.lyricsPanel")}
-              title={t("player.lyrics")}
+              data-tooltip={t("player.lyrics")}
               aria-pressed={queueOpen && queuePanelView === "lyrics"}
               className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer shrink-0"
               style={{
@@ -521,7 +526,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
               type="button"
               onClick={() => toggleQueuePanel("queue")}
               aria-label={t("player.queue")}
-              title={t("player.queue")}
+              data-tooltip={t("player.queue")}
               aria-pressed={queueOpen && queuePanelView === "queue"}
               className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
               style={{

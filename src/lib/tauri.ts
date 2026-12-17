@@ -7,7 +7,6 @@ import type {
   ArtistDetail,
   AudioLevel,
   CacheStats,
-  CollectedAlbumOrigin,
   KaraokeRuntimeStatus,
   KaraokeStartResult,
   ListenStats,
@@ -17,6 +16,8 @@ import type {
   PersistedPlaybackState,
   PlayReportResult,
   PlaylistDetail,
+  PlaylistOriginBatchResult,
+  PlaylistOriginRequest,
   PlaylistSummary,
   QrCheckResponse,
   QrKeyResponse,
@@ -166,8 +167,14 @@ export const api = {
     invoke<PlaylistSummary[]>("ncm_user_playlists", { uid }),
   ncmPlaylistDetail: (id: number) =>
     invoke<PlaylistDetail>("ncm_playlist_detail", { id }),
-  ncmCollectedAlbumOrigins: (playlistIds: number[]) =>
-    invoke<CollectedAlbumOrigin[]>("ncm_collected_album_origins", { playlistIds }),
+  ncmCollectedAlbumOrigins: (
+    playlists: PlaylistOriginRequest[],
+    force = false,
+  ) =>
+    invoke<PlaylistOriginBatchResult>("ncm_collected_album_origins", {
+      playlists,
+      force,
+    }),
   ncmDailySongs: () => invoke<Track[]>("ncm_daily_songs"),
   ncmRecommendPlaylists: () =>
     invoke<PlaylistSummary[]>("ncm_recommend_playlists"),

@@ -44,7 +44,12 @@ interface PlaylistInfoDialogProps {
  * 字段包含歌单名称（必填）、可选上传封面与（编辑时）可选简介。失败时保持
  * 打开并在表单内显示原因。
  */
-export function PlaylistInfoDialog({
+export function PlaylistInfoDialog(props: PlaylistInfoDialogProps) {
+  if (!props.open) return null;
+  return <PlaylistInfoDialogContent {...props} />;
+}
+
+function PlaylistInfoDialogContent({
   open,
   title,
   submitLabel,
@@ -310,6 +315,12 @@ export function PlaylistInfoDialog({
  * 侧栏「创建的歌单」+ 号打开的全局新建弹窗。成功后刷新侧栏歌单列表并直接进入新歌单。
  */
 export function PlaylistCreateDialog() {
+  const open = useUiStore((s) => s.playlistCreateOpen);
+  if (!open) return null;
+  return <PlaylistCreateDialogContent />;
+}
+
+function PlaylistCreateDialogContent() {
   const { t } = useI18n();
   const open = useUiStore((s) => s.playlistCreateOpen);
   const setOpen = useUiStore((s) => s.setPlaylistCreateOpen);
@@ -352,6 +363,12 @@ export function PlaylistCreateDialog() {
  * 保存后同步侧栏摘要，并通过 `playlistInfoPatch` 通知正在显示该歌单的页面。
  */
 export function PlaylistEditDialog() {
+  const target = useUiStore((s) => s.playlistEditTarget);
+  if (!target) return null;
+  return <PlaylistEditDialogContent />;
+}
+
+function PlaylistEditDialogContent() {
   const { t } = useI18n();
   const target = useUiStore((s) => s.playlistEditTarget);
   const setTarget = useUiStore((s) => s.setPlaylistEditTarget);

@@ -16,9 +16,10 @@ use tokio::sync::RwLock;
 use crate::ncm::crypto::{encrypt_eapi, encrypt_weapi};
 use crate::ncm::models::{
     AlbumBrief, AlbumDetail, AlbumSummary, ArtistBrief, ArtistDetail, ArtistSummary,
-    CollectedAlbumOrigin, ListenStats,
-    LyricData, NcmSubAlbum, NcmSubAlbumSyncResult, PlayReportResult, PlaylistDetail,
-    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
+    CollectedAlbumOrigin, ListenStats, LyricData, NcmSubAlbum, NcmSubAlbumSyncResult,
+    PlayReportResult, PlaylistDetail, PlaylistOriginBatchResult, PlaylistOriginItem,
+    PlaylistOriginRequest, PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult,
+    SongUrlData, Track, UserProfile,
 };
 
 use rand::Rng;
@@ -49,10 +50,17 @@ pub enum NcmError {
 pub type NcmResult<T> = Result<T, NcmError>;
 
 #[derive(Clone)]
+struct CachedPlaylistOrigins {
+    fingerprint: String,
+    albums: Vec<CollectedAlbumOrigin>,
+}
+
+#[derive(Clone)]
 pub struct NcmClient {
     http: reqwest::Client,
     cookies: Arc<RwLock<HashMap<String, String>>>,
     device_id: String,
+    playlist_origins_cache: Arc<RwLock<HashMap<u64, CachedPlaylistOrigins>>>,
     artist_albums_cache: Arc<RwLock<HashMap<u64, (Instant, Vec<AlbumSummary>)>>>,
     artist_songs_cache: Arc<RwLock<HashMap<u64, (Instant, Vec<Track>)>>>,
     artist_meta_cache: Arc<RwLock<HashMap<u64, (Instant, String, u64, u64)>>>,
@@ -75,6 +83,7 @@ impl NcmClient {
             http,
             cookies: Arc::new(RwLock::new(initial_cookies)),
             device_id,
+            playlist_origins_cache: Arc::new(RwLock::new(HashMap::new())),
             artist_albums_cache: Arc::new(RwLock::new(HashMap::new())),
             artist_songs_cache: Arc::new(RwLock::new(HashMap::new())),
             artist_meta_cache: Arc::new(RwLock::new(HashMap::new())),
@@ -491,10 +500,16 @@ impl NcmClient {
             .map(|arr| arr.iter().filter_map(|t| parse_track(t, None)).collect())
             .unwrap_or_default();
 
-        let tracks = if track_ids.len() > inline_tracks.len() {
-            self.song_details_batch(&track_ids).await?
-        } else {
+        let tracks = if track_ids.is_empty() {
             inline_tracks
+        } else {
+            let missing_ids = missing_playlist_track_ids(&track_ids, &inline_tracks);
+            let fetched_tracks = if missing_ids.is_empty() {
+                Vec::new()
+            } else {
+                self.song_details_batch(&missing_ids).await?
+            };
+            merge_playlist_tracks(&track_ids, inline_tracks, fetched_tracks)
         };
 
         let creator = pl.get("creator");
@@ -549,48 +564,109 @@ impl NcmClient {
         })
     }
 
-    /// 读取给定歌单内全部歌曲的专辑出处，按专辑 ID 去重后返回。
-    /// 每个歌单只请求一次详情，截取内联曲目的专辑信息，不额外请求专辑详情。
+    /// 按歌单读取专辑出处，并按 `(id, fingerprint)` 维护进程内增量缓存。
+    /// 单歌单失败不阻断其余结果，失败 ID 通过 `failed_ids` 返回且不写入缓存。
     pub async fn collected_album_origins(
         &self,
-        playlist_ids: &[u64],
-    ) -> NcmResult<Vec<CollectedAlbumOrigin>> {
-        let mut seen_playlists = std::collections::HashSet::new();
-        let unique_ids: Vec<u64> = playlist_ids
-            .iter()
-            .copied()
-            .filter(|id| *id > 0 && seen_playlists.insert(*id))
-            .collect();
-        let results: Vec<NcmResult<PlaylistDetail>> = stream::iter(unique_ids)
-            .map(|id| {
+        playlists: &[PlaylistOriginRequest],
+        force: bool,
+    ) -> NcmResult<PlaylistOriginBatchResult> {
+        let mut seen_playlists = HashSet::new();
+        let mut unique_requests = Vec::new();
+        for request in playlists {
+            if request.id > 0 && seen_playlists.insert(request.id) {
+                unique_requests.push(request.clone());
+            }
+        }
+        let unique_order: Vec<u64> = unique_requests.iter().map(|request| request.id).collect();
+
+        let mut items_by_id: HashMap<u64, PlaylistOriginItem> = HashMap::new();
+        let mut misses = Vec::new();
+        if force {
+            misses = unique_requests.clone();
+        } else {
+            let cache = self.playlist_origins_cache.read().await;
+            for request in &unique_requests {
+                if let Some(cached) = cache
+                    .get(&request.id)
+                    .filter(|cached| cached.fingerprint == request.fingerprint)
+                {
+                    items_by_id.insert(
+                        request.id,
+                        PlaylistOriginItem {
+                            id: request.id,
+                            fingerprint: request.fingerprint.clone(),
+                            albums: cached.albums.clone(),
+                        },
+                    );
+                } else {
+                    misses.push(request.clone());
+                }
+            }
+        }
+
+        let results: Vec<(PlaylistOriginRequest, NcmResult<Vec<CollectedAlbumOrigin>>)> =
+            stream::iter(misses)
+            .map(|request| {
                 let client = self.clone();
-                async move { client.playlist_detail(id).await }
+                async move {
+                    let albums = client.playlist_origin_albums(request.id).await;
+                    (request, albums)
+                }
             })
             .buffered(4)
             .collect()
             .await;
 
-        let mut seen_albums = std::collections::HashSet::new();
-        let mut albums = Vec::new();
-        for result in results {
-            let Ok(detail) = result else { continue };
-            for track in detail.tracks {
-                let mut album = track.album;
-                if album.id == 0 || !seen_albums.insert(album.id) {
-                    continue;
+        let mut failed_ids = HashSet::new();
+        let mut cache = self.playlist_origins_cache.write().await;
+        for (request, result) in results {
+            match result {
+                Ok(albums) => {
+                    cache.insert(
+                        request.id,
+                        CachedPlaylistOrigins {
+                            fingerprint: request.fingerprint.clone(),
+                            albums: albums.clone(),
+                        },
+                    );
+                    items_by_id.insert(
+                        request.id,
+                        PlaylistOriginItem {
+                            id: request.id,
+                            fingerprint: request.fingerprint,
+                            albums,
+                        },
+                    );
                 }
-                if album.name.trim().is_empty() {
-                    album.name = "未知专辑".to_string();
+                Err(err) => {
+                    tracing::warn!(
+                        "failed to load playlist {} album origins: {}",
+                        request.id,
+                        err
+                    );
+                    failed_ids.insert(request.id);
                 }
-                albums.push(CollectedAlbumOrigin {
-                    id: album.id,
-                    name: album.name,
-                    pic_url: album.pic_url,
-                    artists: track.artists,
-                });
             }
         }
-        Ok(albums)
+
+        let items = unique_order
+            .iter()
+            .filter_map(|id| items_by_id.remove(id))
+            .collect();
+        let failed_ids = unique_order
+            .into_iter()
+            .filter(|id| failed_ids.contains(id))
+            .collect();
+        Ok(PlaylistOriginBatchResult { items, failed_ids })
+    }
+
+    async fn playlist_origin_albums(
+        &self,
+        playlist_id: u64,
+    ) -> NcmResult<Vec<CollectedAlbumOrigin>> {
+        let detail = self.playlist_detail(playlist_id).await?;
+        Ok(album_origins_from_tracks(detail.tracks))
     }
 
     async fn song_details_chunk(&self, ids: &[u64]) -> NcmResult<Vec<Track>> {
@@ -2525,6 +2601,52 @@ fn https_url(raw: &str) -> String {
     }
 }
 
+fn missing_playlist_track_ids(track_ids: &[u64], inline_tracks: &[Track]) -> Vec<u64> {
+    let mut seen: HashSet<u64> = inline_tracks.iter().map(|track| track.id).collect();
+    track_ids
+        .iter()
+        .copied()
+        .filter(|id| seen.insert(*id))
+        .collect()
+}
+
+fn merge_playlist_tracks(
+    track_ids: &[u64],
+    inline_tracks: Vec<Track>,
+    fetched_tracks: Vec<Track>,
+) -> Vec<Track> {
+    let by_id: HashMap<u64, Track> = inline_tracks
+        .into_iter()
+        .chain(fetched_tracks)
+        .map(|track| (track.id, track))
+        .collect();
+    track_ids
+        .iter()
+        .filter_map(|id| by_id.get(id).cloned())
+        .collect()
+}
+
+fn album_origins_from_tracks(tracks: Vec<Track>) -> Vec<CollectedAlbumOrigin> {
+    let mut seen_albums = HashSet::new();
+    let mut albums = Vec::new();
+    for track in tracks {
+        let mut album = track.album;
+        if album.id == 0 || !seen_albums.insert(album.id) {
+            continue;
+        }
+        if album.name.trim().is_empty() {
+            album.name = "未知专辑".to_string();
+        }
+        albums.push(CollectedAlbumOrigin {
+            id: album.id,
+            name: album.name,
+            pic_url: album.pic_url,
+            artists: track.artists,
+        });
+    }
+    albums
+}
+
 fn parse_track(item: &Value, reason: Option<String>) -> Option<Track> {
     let id = item.get("id").and_then(|v| v.as_u64())?;
     let name = item
@@ -2653,6 +2775,17 @@ fn parse_artist_summary(item: &Value) -> Option<ArtistSummary> {
 fn parse_playlist_summary(item: &Value) -> Option<PlaylistSummary> {
     let id = item.get("id").and_then(|v| v.as_u64())?;
     let creator = item.get("creator");
+    let special_type = item
+        .get("specialType")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let update_time = json_timestamp(item.get("updateTime"));
+    let track_update_time = json_timestamp(item.get("trackUpdateTime"));
+    let stable_update_time = if special_type == 100 {
+        update_time
+    } else {
+        update_time.max(track_update_time)
+    };
     Some(PlaylistSummary {
         id,
         name: item
@@ -2685,13 +2818,10 @@ fn parse_playlist_summary(item: &Value) -> Option<PlaylistSummary> {
             .get("description")
             .and_then(|v| v.as_str())
             .map(str::to_string),
-        special_type: item
-            .get("specialType")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0),
+        special_type,
         create_time: json_timestamp(item.get("createTime")),
-        update_time: json_timestamp(item.get("updateTime"))
-            .max(json_timestamp(item.get("trackUpdateTime"))),
+        update_time: update_time.max(track_update_time),
+        stable_update_time,
     })
 }
 
@@ -2979,6 +3109,8 @@ fn album_search_belongs_to_artist(item: &Value, artist_id: u64) -> bool {
 fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {
     let id = item.get("id").and_then(|v| v.as_u64())?;
     let creator = item.get("creator");
+    let update_time = json_timestamp(item.get("updateTime"));
+    let track_update_time = json_timestamp(item.get("trackUpdateTime"));
     Some(PlaylistSummary {
         id,
         name: item
@@ -3014,8 +3146,8 @@ fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {
             .map(str::to_string),
         special_type: 0,
         create_time: json_timestamp(item.get("createTime")),
-        update_time: json_timestamp(item.get("updateTime"))
-            .max(json_timestamp(item.get("trackUpdateTime"))),
+        update_time: update_time.max(track_update_time),
+        stable_update_time: update_time.max(track_update_time),
     })
 }
 
@@ -3112,5 +3244,130 @@ mod live_tests {
                 item.sub_time
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod playlist_origin_tests {
+    use super::*;
+
+    fn track(item_id: u64, album_id: u64, album_name: &str) -> Track {
+        parse_track(
+            &json!({
+                "id": item_id,
+                "name": format!("track-{item_id}"),
+                "ar": [{ "id": 9, "name": "Artist" }],
+                "al": { "id": album_id, "name": album_name, "picUrl": "http://cover" }
+            }),
+            None,
+        )
+        .expect("valid track fixture")
+    }
+
+    #[test]
+    fn stable_update_time_ignores_dynamic_special_type_100_timestamp() {
+        let special = parse_playlist_summary(&json!({
+            "id": 1,
+            "specialType": 100,
+            "updateTime": 1000,
+            "trackUpdateTime": 9000
+        }))
+        .unwrap();
+        assert_eq!(special.update_time, 9000);
+        assert_eq!(special.stable_update_time, 1000);
+
+        let regular = parse_playlist_summary(&json!({
+            "id": 2,
+            "specialType": 0,
+            "updateTime": 1000,
+            "trackUpdateTime": 9000
+        }))
+        .unwrap();
+        assert_eq!(regular.update_time, 9000);
+        assert_eq!(regular.stable_update_time, 9000);
+    }
+
+    #[test]
+    fn playlist_fetch_requests_only_missing_ids_and_merges_in_track_order() {
+        let inline = vec![track(10, 100, "one")];
+        let track_ids = vec![30, 10, 20, 30];
+        let missing = missing_playlist_track_ids(&track_ids, &inline);
+        assert_eq!(missing, vec![30, 20]);
+
+        let fetched = vec![track(20, 200, "two"), track(30, 300, "three")];
+        let merged = merge_playlist_tracks(&track_ids, inline, fetched);
+        assert_eq!(
+            merged.iter().map(|item| item.id).collect::<Vec<_>>(),
+            vec![30, 10, 20, 30]
+        );
+    }
+
+    #[test]
+    fn playlist_origins_dedupe_albums_and_fill_unknown_names() {
+        let albums = album_origins_from_tracks(vec![
+            track(1, 10, "First"),
+            track(2, 10, "Duplicate"),
+            track(3, 20, "  "),
+        ]);
+        assert_eq!(
+            albums
+                .iter()
+                .map(|album| (album.id, album.name.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(10, "First"), (20, "未知专辑")]
+        );
+    }
+
+    #[test]
+    fn origin_batch_uses_expected_json_contract() {
+        let request: PlaylistOriginRequest =
+            serde_json::from_value(json!({ "id": 7, "fingerprint": "fp-7" })).unwrap();
+        assert_eq!(request.id, 7);
+        assert_eq!(request.fingerprint, "fp-7");
+
+        let payload = serde_json::to_value(PlaylistOriginBatchResult {
+            items: vec![PlaylistOriginItem {
+                id: 7,
+                fingerprint: "fp-7".to_string(),
+                albums: Vec::new(),
+            }],
+            failed_ids: vec![8],
+        })
+        .unwrap();
+        assert_eq!(payload["items"][0]["id"], 7);
+        assert_eq!(payload["items"][0]["fingerprint"], "fp-7");
+        assert_eq!(payload["items"][0]["albums"], json!([]));
+        assert_eq!(payload["failedIds"], json!([8]));
+    }
+
+    #[tokio::test]
+    async fn origin_cache_hit_avoids_network_fetch() {
+        let client = NcmClient::new(HashMap::new());
+        client.playlist_origins_cache.write().await.insert(
+            42,
+            CachedPlaylistOrigins {
+                fingerprint: "fp-42".to_string(),
+                albums: vec![CollectedAlbumOrigin {
+                    id: 100,
+                    name: "Cached Album".to_string(),
+                    pic_url: String::new(),
+                    artists: Vec::new(),
+                }],
+            },
+        );
+
+        let result = client
+            .collected_album_origins(
+                &[PlaylistOriginRequest {
+                    id: 42,
+                    fingerprint: "fp-42".to_string(),
+                }],
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(result.failed_ids.is_empty());
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].albums[0].id, 100);
     }
 }
