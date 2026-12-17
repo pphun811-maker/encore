@@ -307,14 +307,37 @@ export function AlbumWallView() {
     setLoadingMoreAlbums(false);
   }, [wallResetKey]);
 
-  // On entering (after loading screen) only cover the currently visible rows.
-  useEffect(() => {
+  // On entering (after loading screen) only cover the rows actually visible in
+  // the viewport. Measure the freshly mounted grid synchronously so header /
+  // padding height differences cannot over- or under-count visible rows.
+  useLayoutEffect(() => {
     if (wallLoading) {
       setLoadedRows(0);
       return;
     }
     if (totalRows <= 0) return;
-    const initial = Math.min(totalRows, Math.max(1, initialVisibleRows));
+    const gridEl = gridRef.current;
+    const mainEl = rootRef.current?.closest("main") as HTMLElement | null;
+    let scrollTop = scrollState.scrollTop;
+    let viewportHeight = scrollState.viewportHeight;
+    let gridOffsetTop = scrollState.gridOffsetTop;
+    if (gridEl && mainEl) {
+      gridOffsetTop =
+        gridEl.getBoundingClientRect().top -
+        mainEl.getBoundingClientRect().top +
+        mainEl.scrollTop;
+      scrollTop = mainEl.scrollTop;
+      viewportHeight = mainEl.clientHeight || 800;
+      setScrollState({ scrollTop, viewportHeight, gridOffsetTop });
+    }
+    const visibleBottom = Math.max(
+      0,
+      scrollTop + viewportHeight - gridOffsetTop,
+    );
+    const initial = Math.min(
+      totalRows,
+      Math.max(1, Math.ceil(visibleBottom / Math.max(1, rowHeight))),
+    );
     setLoadedRows((prev) => (prev === 0 ? initial : prev));
     // Intentionally only react to loading/row count changes, not scroll:
     // further rows are appended by the scroll loader below.
@@ -395,8 +418,9 @@ export function AlbumWallView() {
     setSavedScrollTop(0);
   }, [sourceFilter, query, setSavedScrollTop]);
 
-  // Observe grid container width
-  useEffect(() => {
+  // Observe grid container width once the grid actually mounts (after the
+  // loading screen), so card widths always match the real container width.
+  useLayoutEffect(() => {
     const el = gridRef.current;
     if (!el) return;
     const updateWidth = () => {
@@ -407,7 +431,7 @@ export function AlbumWallView() {
     const ro = new ResizeObserver(updateWidth);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [hydrated, items.length > 0]);
+  }, [hydrated, items.length > 0, wallLoading]);
 
   // Track parent `<main>` scroll for virtualization & scroll-position restoration
   useEffect(() => {
