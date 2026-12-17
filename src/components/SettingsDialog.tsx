@@ -19,6 +19,7 @@ import type {
   ImmersiveMarginMode,
   KaraokeQuality,
   ListenStats,
+  ArtistHeroStyle,
   PlaylistHeroStyle,
   PlaylistSortMode,
   ThemeMode,
@@ -661,12 +662,6 @@ export function SettingsDialog() {
                   <div className="text-[13.5px] font-medium">
                     {t("settings.playlistCover")}
                   </div>
-                  <div
-                    className="text-[11.5px] mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.playlistCoverDesc")}
-                  </div>
                 </div>
                 <div
                   className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
@@ -686,6 +681,45 @@ export function SettingsDialog() {
                       }
                       className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
                         settings.playlistHeroStyle === opt.value
+                          ? "bg-[var(--bg-segment-active)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div
+                className="mx-4 h-px"
+                style={{ backgroundColor: "var(--border-subtle)" }}
+              />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.artistCover")}
+                  </div>
+                </div>
+                <div
+                  className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {(
+                    [
+                      { value: "full", label: t("settings.heroFull") },
+                      { value: "classic", label: t("settings.heroClassic") },
+                    ] as Array<{ value: ArtistHeroStyle; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() =>
+                        void updateSettings({ artistHeroStyle: opt.value })
+                      }
+                      className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                        settings.artistHeroStyle === opt.value
                           ? "bg-[var(--bg-segment-active)] shadow-sm text-[var(--text-primary)]"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}

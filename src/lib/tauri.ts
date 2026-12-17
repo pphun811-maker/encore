@@ -3,6 +3,7 @@ import type {
   AlbumDetail,
   AlbumWallState,
   AppSettings,
+  ArtistAlbumsPage,
   ArtistDetail,
   AudioLevel,
   CacheStats,
@@ -217,6 +218,9 @@ export const api = {
   ncmSongUrl: (songId: number, level: string) =>
     invoke<SongUrlData>("ncm_song_url", { songId, level }),
   ncmArtistDetail: (id: number) => invoke<ArtistDetail>("ncm_artist_detail", { id }),
+  ncmArtistAlbums: (id: number, offset = 0, limit = 12) =>
+    invoke<ArtistAlbumsPage>("ncm_artist_albums", { id, offset, limit }),
+  ncmArtistSongs: (id: number) => invoke<Track[]>("ncm_artist_songs", { id }),
   ncmAlbumDetail: (id: number) => invoke<AlbumDetail>("ncm_album_detail", { id }),
   ncmAlbumSubscribe: (albumId: number, subscribe: boolean) =>
     invoke<void>("ncm_album_subscribe", { albumId, subscribe }),

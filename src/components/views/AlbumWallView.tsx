@@ -18,8 +18,6 @@ import {
   ListMusic,
   Loader2,
   Minus,
-  MoreHorizontal,
-  Pin,
   Plus,
   Search,
   SlidersHorizontal,
@@ -48,7 +46,7 @@ import type {
   Track,
   WallAlbumItem,
 } from "../../types/music";
-import { AmPlayIcon } from "../AppleMusicIcons";
+import { AlbumWallCard } from "../AlbumWallCard";
 import { LiquidGlass } from "../LiquidGlass";
 
 const ROW_OVERSCAN = 3;
@@ -82,7 +80,13 @@ export function AlbumWallView() {
   const savedScrollTop = useAlbumWallStore((s) => s.savedScrollTop);
   const yearBackfillProgress = useAlbumWallStore((s) => s.yearBackfillProgress);
   const colorExtractProgress = useAlbumWallStore((s) => s.colorExtractProgress);
-  const originAlbumList = useCollectedAlbumOrigins(!wall.onlyCollectedAlbums).albums;
+  const {
+    albums: originAlbumList,
+    loading: originsLoading,
+  } = useCollectedAlbumOrigins(
+    !wall.onlyCollectedAlbums && hydrated,
+    wall.ncmSyncedAlbums.length,
+  );
 
   const bootstrapWall = useAlbumWallStore((s) => s.bootstrap);
   const syncNcm = useAlbumWallStore((s) => s.syncNcm);
@@ -114,7 +118,6 @@ export function AlbumWallView() {
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
 
   const [quickPlayingKey, setQuickPlayingKey] = useState<string | null>(null);
-  const [hoveredCardKey, setHoveredCardKey] = useState<string | null>(null);
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsPresence = useAnimatedPresence(optionsOpen, GLASS_FADE_MS);
@@ -147,12 +150,39 @@ export function AlbumWallView() {
     viewportHeight: 800,
     gridOffsetTop: 140,
   });
+  // Route enters first with a loading screen; album cards are then revealed
+  // for the visible rows only and appended progressively while scrolling.
+  const [wallLoading, setWallLoading] = useState(true);
+  const [loadedRows, setLoadedRows] = useState(0);
+  const [loadingMoreAlbums, setLoadingMoreAlbums] = useState(false);
 
   // Bootstrap wall & local library on mount
   useEffect(() => {
     void bootstrapWall();
     void bootstrapLocal();
   }, [bootstrapWall, bootstrapLocal]);
+
+  const wallDataReady = hydrated && (wall.onlyCollectedAlbums || !originsLoading);
+
+  useEffect(() => {
+    if (!wallDataReady) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => setWallLoading(false));
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [wallDataReady]);
+
+  useEffect(() => {
+    if (hydrated && !wall.onlyCollectedAlbums && originsLoading) {
+      setWallLoading(true);
+      setLoadedRows(0);
+    }
+  }, [hydrated, wall.onlyCollectedAlbums, originsLoading]);
 
   // Refresh playlist summaries (for all-albums origins) and NetEase album collection
   // state (for the collected-only mode and per-album saved badges).
@@ -233,6 +263,28 @@ export function AlbumWallView() {
   const totalRows = Math.ceil(items.length / cols);
   const totalHeight = Math.max(0, totalRows * rowHeight - (totalRows > 0 ? rowGap : 0));
 
+  const visibleRowsNeeded = Math.max(
+    1,
+    Math.ceil(
+      Math.max(
+        0,
+        scrollState.scrollTop +
+          scrollState.viewportHeight -
+          scrollState.gridOffsetTop,
+      ) / Math.max(1, rowHeight),
+    ),
+  );
+  const initialVisibleRows = Math.min(totalRows, visibleRowsNeeded);
+  const loadedRowsEffective =
+    totalRows === 0
+      ? 0
+      : loadedRows > 0
+        ? Math.min(loadedRows, totalRows)
+        : initialVisibleRows;
+  const wallResetKey = `${sourceFilter}|${query.trim()}|${
+    wall.onlyCollectedAlbums ? 1 : 0
+  }|${wall.showLocalAlbums ? 1 : 0}`;
+
   // Live preview-reordered items during drag-and-drop
   const displayItems = useMemo(() => {
     if (!dragState || dragState.fromIndex === dragState.targetIndex) {
@@ -244,6 +296,64 @@ export function AlbumWallView() {
     next.splice(dragState.targetIndex, 0, moved);
     return next;
   }, [items, dragState]);
+  const loadedItemLimit = Math.min(
+    displayItems.length,
+    loadedRowsEffective * cols,
+  );
+
+  // Reset the visible-first window when the album set changes.
+  useEffect(() => {
+    setLoadedRows(0);
+    setLoadingMoreAlbums(false);
+  }, [wallResetKey]);
+
+  // On entering (after loading screen) only cover the currently visible rows.
+  useEffect(() => {
+    if (wallLoading) {
+      setLoadedRows(0);
+      return;
+    }
+    if (totalRows <= 0) return;
+    const initial = Math.min(totalRows, Math.max(1, initialVisibleRows));
+    setLoadedRows((prev) => (prev === 0 ? initial : prev));
+    // Intentionally only react to loading/row count changes, not scroll:
+    // further rows are appended by the scroll loader below.
+  }, [wallLoading, totalRows, wallResetKey]);
+
+  const visibleBottomRelative = Math.max(
+    0,
+    scrollState.scrollTop + scrollState.viewportHeight - scrollState.gridOffsetTop,
+  );
+  const requiredRows =
+    totalRows === 0
+      ? 0
+      : Math.min(
+          totalRows,
+          Math.max(1, Math.ceil(visibleBottomRelative / Math.max(1, rowHeight))),
+        );
+  const requiredRowsRef = useRef(requiredRows);
+  requiredRowsRef.current = requiredRows;
+  const loadedBottomPx = loadedRowsEffective * rowHeight;
+  const needMoreRows =
+    !wallLoading &&
+    totalRows > 0 &&
+    loadedRowsEffective < totalRows &&
+    visibleBottomRelative > loadedBottomPx + 0.5;
+
+  useEffect(() => {
+    if (!needMoreRows) {
+      setLoadingMoreAlbums(false);
+      return;
+    }
+    setLoadingMoreAlbums(true);
+    const timer = window.setTimeout(() => {
+      const targetRequired = requiredRowsRef.current;
+      const gap = Math.max(1, targetRequired - loadedRowsEffective);
+      const step = gap <= 2 ? 2 : Math.max(2, Math.ceil(gap / 2));
+      setLoadedRows(Math.min(totalRows, loadedRowsEffective + step));
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [needMoreRows, loadedRowsEffective, totalRows]);
 
   const layoutMetricsRef = useRef({
     cols,
@@ -561,12 +671,12 @@ export function AlbumWallView() {
       const base = r * cols;
       for (let c = 0; c < cols; c += 1) {
         const idx = base + c;
-        if (idx >= displayItems.length) break;
+        if (idx >= displayItems.length || idx >= loadedItemLimit) break;
         out.push({ item: displayItems[idx], index: idx, row: r, col: c });
       }
     }
     return out;
-  }, [displayItems, totalRows, startRow, endRow, cols]);
+  }, [displayItems, totalRows, startRow, endRow, cols, loadedItemLimit]);
 
   const handleOpenAlbum = useCallback(
     (item: WallAlbumItem) => {
@@ -1036,7 +1146,7 @@ export function AlbumWallView() {
       </div>
 
       {/* Empty States */}
-      {!hydrated ? (
+      {wallLoading ? (
         <div
           className="grid animate-pulse"
           style={{
@@ -1199,265 +1309,63 @@ export function AlbumWallView() {
           {visibleSlice.map(({ item, index, row, col }) => {
             const left = col * (cardWidth + colGap);
             const top = row * rowHeight;
-            const coverSrc = resizeCover(item.picUrl, preset.thumbSize);
-            const isDraggedSlot = dragState?.item.key === item.key;
-            const isMini = preset.controlMode === "mini";
-            const isCompact = preset.controlMode === "compact";
-            const btnSize = isMini
-              ? preset.level === 0
-                ? "w-6 h-6"
-                : "w-7 h-7"
-              : isCompact
-                ? "w-7 h-7"
-                : "w-9 h-9";
-            const iconSize = isMini
-              ? preset.level === 0
-                ? "w-2.5 h-2.5"
-                : "w-3 h-3"
-              : isCompact
-                ? "w-3.5 h-3.5"
-                : "w-4 h-4";
-            const padSize = isCompact ? "p-1.5" : "p-2.5";
             const primaryArtist = item.artists[0];
             const clickableArtist =
               item.source === "ncm" && primaryArtist && primaryArtist.id > 0;
 
             return (
-              <div
+              <AlbumWallCard
                 key={item.key}
-                data-wall-card-key={item.key}
-                role="button"
-                tabIndex={0}
-                title={hideMeta ? `${item.name} — ${item.artistText}` : undefined}
-                onClick={() => {
-                  if (suppressClickRef.current) return;
-                  handleOpenAlbum(item);
-                }}
-                onPointerDown={(e) => handleCardPointerDown(e, item, index)}
-                onPointerEnter={() => setHoveredCardKey(item.key)}
-                onPointerLeave={() =>
-                  setHoveredCardKey((cur) => (cur === item.key ? null : cur))
-                }
-                onFocus={() => setHoveredCardKey(item.key)}
-                onBlur={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                    setHoveredCardKey((cur) =>
-                      cur === item.key ? null : cur,
-                    );
-                  }
-                }}
-                onContextMenu={(e) => e.preventDefault()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleOpenAlbum(item);
-                  }
-                }}
-                className={`group absolute text-left select-none outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                  dragState ? "cursor-grabbing" : "cursor-pointer"
-                }`}
+                cardKey={item.key}
+                name={item.name}
+                artistText={item.artistText}
+                picUrl={item.picUrl}
+                pinned={item.pinned}
+                preset={preset}
+                hideMeta={hideMeta}
+                quickPlaying={quickPlayingKey === item.key}
+                isDraggedSlot={dragState?.item.key === item.key}
+                suppressHoverOverlay={Boolean(dragState)}
+                grabbing={Boolean(dragState)}
+                clickableArtist={Boolean(clickableArtist)}
+                className="absolute"
                 style={{
                   left: `${left}px`,
                   top: `${top}px`,
                   width: `${cardWidth}px`,
                   borderRadius: `${preset.radius}px`,
                 }}
-              >
-                {/* 1:1 Album Artwork (or soft recessed drop-target placeholder while dragging) */}
-                {isDraggedSlot ? (
-                  <div
-                    className="relative aspect-square overflow-hidden"
-                    style={{
-                      borderRadius: `${preset.radius}px`,
-                      backgroundColor: "var(--bg-input)",
-                      border: "1px solid var(--border-subtle)",
-                      boxShadow: "inset 0 0 18px rgba(255, 255, 255, 0.06)",
-                    }}
-                  >
-                    {coverSrc && (
-                      <img
-                        src={coverSrc}
-                        alt=""
-                        aria-hidden="true"
-                        draggable={false}
-                        className="block w-full h-full object-cover opacity-18"
-                      />
-                    )}
-                  </div>
-                ) : (
-                <div
-                  className="am-cover-hairline relative aspect-square overflow-hidden bg-[var(--bg-card)] shadow-[0_8px_22px_-10px_rgba(0,0,0,0.32)]"
-                  style={{ borderRadius: `${preset.radius}px` }}
-                >
-                  {coverSrc ? (
-                    <img
-                      src={coverSrc}
-                      alt={item.name}
-                      loading="lazy"
-                      decoding="async"
-                      draggable={false}
-                      className="block w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div
-                      className="w-full h-full flex items-center justify-center"
-                      style={{ color: "var(--text-tertiary)" }}
-                    >
-                      <Disc3 className="w-1/3 h-1/3" />
-                    </div>
-                  )}
-
-                  {/* Subtle pin indicator when pinned */}
-                  {item.pinned && (
-                    <span
-                      aria-hidden="true"
-                      className={`absolute rounded-full flex items-center justify-center text-white bg-black/55 border border-white/15 pointer-events-none ${
-                        isMini ? "top-1 right-1 w-4 h-4" : "top-2 right-2 w-5 h-5"
-                      }`}
-                    >
-                      <Pin className={isMini ? "w-2 h-2" : "w-2.5 h-2.5"} />
-                    </span>
-                  )}
-
-                  {/* Apple Music desktop hover overlay (hidden while dragging) */}
-                  {!dragState && (
-                  <div
-                    className={`absolute inset-0 bg-black/0 group-hover:bg-black/22 transition-colors duration-200 flex ${
-                      isMini
-                        ? "items-center justify-center"
-                        : `items-end justify-between ${padSize}`
-                    }`}
-                  >
-                    {hoveredCardKey === item.key && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleQuickPlay(item);
-                          }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          aria-label={t("artist.playAlbumAria", {
-                            name: item.name,
-                          })}
-                          title={t("artist.playAlbumTitle")}
-                          className={`am-pressable group/ctrl ${btnSize} relative rounded-full flex items-center justify-center text-white cursor-pointer z-10`}
-                        >
-                          <LiquidGlass
-                            variant="dock"
-                            radius={999}
-                            reducedTransparency={reducedTransparency}
-                            gaussianGlass={gaussianGlass}
-                            className="pointer-events-none"
-                            style={{ position: "absolute", inset: 0 }}
-                          >
-                            <span className="flex h-full w-full items-center justify-center">
-                              {quickPlayingKey === item.key ? (
-                                <Loader2
-                                  className={`${iconSize} animate-spin`}
-                                />
-                              ) : (
-                                <AmPlayIcon
-                                  className={`${iconSize} ml-0.5`}
-                                />
-                              )}
-                            </span>
-                          </LiquidGlass>
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 z-20 rounded-full bg-white/0 transition-colors duration-150 group-hover/ctrl:bg-white/15"
-                          />
-                        </button>
-
-                        {!isMini && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const rect =
-                                e.currentTarget.getBoundingClientRect();
-                              openMenuForItem(
-                                item,
-                                rect.right,
-                                rect.bottom + 4,
-                                false,
-                              );
-                            }}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            aria-label={t("common.moreActions")}
-                            title={t("common.moreActions")}
-                            className={`am-pressable group/ctrl ${btnSize} relative rounded-full flex items-center justify-center text-white cursor-pointer z-10`}
-                          >
-                            <LiquidGlass
-                              variant="dock"
-                              radius={999}
-                              reducedTransparency={reducedTransparency}
-                              gaussianGlass={gaussianGlass}
-                              className="pointer-events-none"
-                              style={{ position: "absolute", inset: 0 }}
-                            >
-                              <span className="flex h-full w-full items-center justify-center">
-                                <MoreHorizontal className={iconSize} />
-                              </span>
-                            </LiquidGlass>
-                            <span
-                              aria-hidden="true"
-                              className="pointer-events-none absolute inset-0 z-20 rounded-full bg-white/0 transition-colors duration-150 group-hover/ctrl:bg-white/15"
-                            />
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                  )}
-                </div>
-                )}
-
-                {/* Sub-linearly scaled 2-line metadata (auto-hidden on dense mosaic levels or cover-only mode) */}
-                {!hideMeta && (
-                  <div
-                    className={`px-0.5 ${isDraggedSlot ? "opacity-25" : ""}`}
-                    style={{ marginTop: `${preset.metaTopGap}px` }}
-                  >
-                    <div
-                      className="font-medium truncate group-hover:text-[var(--accent)] transition-colors duration-150"
-                      style={{
-                        fontSize: `${preset.titleSize}px`,
-                        lineHeight: `${preset.titleLineHeight}px`,
-                      }}
-                    >
-                      {item.name}
-                    </div>
-                    <div
-                      className="truncate"
-                      style={{
-                        fontSize: `${preset.artistSize}px`,
-                        lineHeight: `${preset.artistLineHeight}px`,
-                        marginTop: `${preset.artistTopGap}px`,
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      {clickableArtist ? (
-                        <span
-                          data-artist-link="true"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setRoute({ kind: "artist", id: primaryArtist.id });
-                          }}
-                          className="hover:text-[var(--accent)] transition-colors duration-150"
-                        >
-                          {item.artistText}
-                        </span>
-                      ) : (
-                        item.artistText
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+                onOpen={() => {
+                  if (suppressClickRef.current) return;
+                  handleOpenAlbum(item);
+                }}
+                onQuickPlay={() => void handleQuickPlay(item)}
+                onMore={
+                  preset.controlMode === "mini"
+                    ? undefined
+                    : (rect) => openMenuForItem(item, rect.right, rect.bottom + 4, false)
+                }
+                onArtistClick={
+                  clickableArtist
+                    ? () => setRoute({ kind: "artist", id: primaryArtist.id })
+                    : undefined
+                }
+                onPointerDown={(e) => handleCardPointerDown(e, item, index)}
+              />
             );
           })}
+          {loadingMoreAlbums && (
+            <div
+              className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center"
+              style={{
+                top: `${loadedRowsEffective * rowHeight + 8}px`,
+                color: "var(--text-tertiary)",
+              }}
+              aria-hidden="true"
+            >
+              <Loader2 className="w-4 h-4 animate-spin" />
+            </div>
+          )}
         </div>
       )}
 

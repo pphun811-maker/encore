@@ -6,6 +6,7 @@ import { api, isTauriRuntime } from "../../lib/tauri";
 import { useUiStore } from "../../store/useUiStore";
 import type { SearchResult } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
+import { CapsuleTabs } from "../CapsuleTabs";
 import { TrackList } from "../TrackList";
 
 interface SearchViewProps {
@@ -192,51 +193,15 @@ export function SearchView({ keyword }: SearchViewProps) {
           {egg ?? t("search.heading", { keyword })}
         </h1>
 
-        <div
-          className="inline-grid grid-cols-3 p-1 rounded-full"
-          style={{ backgroundColor: "var(--bg-input)" }}
-          role="tablist"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "songs"}
-            onClick={() => setTab("songs")}
-            className={`px-5 h-[30px] text-[13px] font-semibold rounded-full transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
-              tab === "songs"
-                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            {t("search.tabSongs")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "artists"}
-            onClick={() => setTab("artists")}
-            className={`px-5 h-[30px] text-[13px] font-semibold rounded-full transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
-              tab === "artists"
-                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            {t("search.tabArtists")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "playlists"}
-            onClick={() => setTab("playlists")}
-            className={`px-5 h-[30px] text-[13px] font-semibold rounded-full transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
-              tab === "playlists"
-                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            {t("search.tabPlaylists")}
-          </button>
-        </div>
+        <CapsuleTabs
+          items={[
+            { id: "songs", label: t("search.tabSongs") },
+            { id: "artists", label: t("search.tabArtists") },
+            { id: "playlists", label: t("search.tabPlaylists") },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
       </div>
 
       {loading ? (

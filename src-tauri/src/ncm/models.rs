@@ -181,7 +181,14 @@ pub struct ArtistDetail {
     pub music_size: u64,
     pub album_size: u64,
     pub hot_songs: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistAlbumsPage {
+    pub total: u64,
     pub albums: Vec<AlbumSummary>,
+    pub has_more: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
