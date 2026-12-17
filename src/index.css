@@ -859,6 +859,11 @@ html[data-keyboard-mode="off"] :focus-visible {
     color-mix(in oklab, var(--bg-window) 34%, transparent) 0%,
     transparent 100%
   );
+  transition: opacity var(--dur-slower) var(--ease-standard);
+}
+
+html[data-hero-expanded="true"] [data-app-workspace="true"] .am-bottom-veil {
+  opacity: 0;
 }
 
 /* Tactile Apple press feedback — long, monotonic travel. No spring rebound:
@@ -2114,5 +2119,211 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   .am-marquee-fade-run,
   .am-buffering-sheen {
     animation: none !important;
+  }
+}
+
+
+/* Images cannot be dragged out of the app or selected as content. */
+img {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ============================================================================
+ * Full-bleed playlist/artist hero pull-open choreography
+ * ========================================================================== */
+.am-hero-expand {
+  transition: height var(--dur-slower) var(--ease-emphasized);
+}
+
+.am-hero-sticky {
+  transition:
+    bottom var(--dur-slower) var(--ease-emphasized),
+    opacity var(--dur-slower) var(--ease-fade),
+    transform var(--dur-slower) var(--ease-standard);
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-sticky {
+  opacity: 0;
+  transform: translateY(32px);
+  pointer-events: none;
+}
+
+.am-hero-cover-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.am-hero-cover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 10%;
+  transform: translateZ(0);
+  will-change: transform;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+
+.am-hero-cover-clear {
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-slower) var(--ease-standard);
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-cover-clear {
+  opacity: 1;
+}
+
+.am-hero-details {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--dur-slower) var(--ease-standard),
+    margin var(--dur-slower) var(--ease-standard),
+    opacity var(--dur-slower) var(--ease-fade),
+    transform var(--dur-slower) var(--ease-standard);
+}
+
+.am-hero-details > * {
+  transition: opacity var(--dur-slower) var(--ease-fade);
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-details {
+  grid-template-rows: 0fr;
+  margin-top: 0;
+  margin-bottom: 0;
+  opacity: 0;
+  transform: translateY(24px);
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-details > * {
+  opacity: 0;
+}
+
+
+/* ============================================================================
+ * Centered title overlay for fully expanded full-bleed heroes
+ * ========================================================================== */
+.am-hero-center-title-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--dur-slower) var(--ease-fade);
+}
+
+.am-hero-center-title-stage--leaving {
+  opacity: 0;
+}
+
+.am-hero-center-title-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.am-hero-center-title-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  white-space: nowrap;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.am-hero-center-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  transform-origin: center center;
+  animation: am-hero-title-breathe 3400ms ease-in-out infinite alternate;
+  will-change: transform, filter;
+}
+
+.am-hero-title-char {
+  display: inline-block;
+  white-space: pre;
+  opacity: 0;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  will-change: opacity, filter, transform, text-shadow;
+  animation-name: am-hero-title-char-in, am-hero-title-char-out;
+  animation-duration: 5000ms, 7000ms;
+  animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1), var(--ease-standard);
+  animation-fill-mode: forwards, forwards;
+}
+
+@keyframes am-hero-title-char-in {
+  0% {
+    opacity: 0;
+    filter: blur(18px);
+    transform: scale(0.97);
+    text-shadow:
+      0 1px 3px rgba(0, 0, 0, 0.6),
+      0 0 0 rgba(255, 255, 255, 0),
+      0 0 0 rgba(255, 255, 255, 0);
+  }
+  42% {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1.06);
+    text-shadow:
+      0 1px 3px rgba(0, 0, 0, 0.6),
+      0 0 22px rgba(255, 255, 255, 0.62),
+      0 0 48px rgba(255, 255, 255, 0.3);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+    text-shadow:
+      0 1px 3px rgba(0, 0, 0, 0.6),
+      0 0 0 rgba(255, 255, 255, 0),
+      0 0 0 rgba(255, 255, 255, 0);
+  }
+}
+
+@keyframes am-hero-title-char-out {
+  0% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(14px);
+  }
+}
+
+@keyframes am-hero-title-breathe {
+  0% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 0 rgba(255, 255, 255, 0));
+  }
+  100% {
+    transform: scale(1.015);
+    filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.32));
   }
 }

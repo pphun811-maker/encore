@@ -93,6 +93,7 @@ export function ManageNcmAlbumsDialog() {
     refresh: refreshOrigins,
   } = useCollectedAlbumOrigins(
     open && tab === "ncm" && !wall.onlyCollectedAlbums,
+    wall.ncmSyncedAlbums.length,
   );
 
   const { dialogProps, requestClose } = useDialogTransition(open, () => {

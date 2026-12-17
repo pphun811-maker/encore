@@ -45,6 +45,12 @@ const WM_APP_FOCUS_WEBVIEW: u32 = 0x8000 + 0x45;
 const WA_INACTIVE: u32 = 0;
 const WA_CLICKACTIVE: u32 = 2;
 const HTCLIENT: u32 = 1;
+const HTLEFT: u32 = 10;
+const HTRIGHT: u32 = 11;
+const HTTOP: u32 = 12;
+const HTTOPLEFT: u32 = 13;
+const HTTOPRIGHT: u32 = 14;
+const WM_NCHITTEST: u32 = 0x0084;
 /// Activate the window but discard the mouse press that caused the activation.
 const MA_ACTIVATEANDEAT: isize = 2;
 
@@ -542,6 +548,21 @@ unsafe extern "system" fn subclass_proc(
             ATE_PAGE_UP.store(release_message(down), Ordering::Relaxed);
             return LRESULT(MA_ACTIVATEANDEAT);
         }
+    }
+
+    // Keep the window's top edge fixed while resizing: only left/right/bottom
+    // (and bottom corners) may change the frame. Dragging the top edge is
+    // treated as client input; top corners resize horizontally only.
+    if msg == WM_NCHITTEST {
+        let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+        let hit = result.0 as u32;
+        let mapped = match hit {
+            HTTOP => HTCLIENT,
+            HTTOPLEFT => HTLEFT,
+            HTTOPRIGHT => HTRIGHT,
+            _ => hit,
+        };
+        return LRESULT(if mapped == hit { result.0 } else { mapped as isize });
     }
 
     if msg == WM_ACTIVATE {

@@ -11,6 +11,7 @@ import type {
   ImmersiveDockMode,
   ImmersiveMarginMode,
   KaraokeQuality,
+  ArtistHeroStyle,
   PlaylistHeroStyle,
   PlaylistSortMode,
   ThemeMode,
@@ -212,6 +213,10 @@ function normalizePlaylistHeroStyle(value: unknown): PlaylistHeroStyle {
   return value === "classic" ? "classic" : "full";
 }
 
+function normalizeArtistHeroStyle(value: unknown): ArtistHeroStyle {
+  return value === "full" ? "full" : "classic";
+}
+
 function normalizePlaylistSortMode(value: unknown): PlaylistSortMode {
   if (value === "create-time" || value === "update-time") return value;
   return "netease";
@@ -237,6 +242,7 @@ function normalizeSettings(raw: AppSettings): AppSettings {
     ),
     immersiveDockMode: normalizeImmersiveDockMode(raw.immersiveDockMode),
     playlistHeroStyle: normalizePlaylistHeroStyle(raw.playlistHeroStyle),
+    artistHeroStyle: normalizeArtistHeroStyle(raw.artistHeroStyle),
     playlistSortMode: normalizePlaylistSortMode(raw.playlistSortMode),
     karaokeQuality: normalizeKaraokeQuality(raw.karaokeQuality),
     karaokePreRenderNext:
@@ -278,6 +284,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     immersiveMarginMode: "balanced",
     immersiveDockMode: "dynamic",
     playlistHeroStyle: "full",
+    artistHeroStyle: "classic",
     playlistSortMode: "netease",
     karaokeQuality: "standard",
     karaokePreRenderNext: false,

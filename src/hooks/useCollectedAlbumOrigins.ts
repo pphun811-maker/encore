@@ -15,11 +15,16 @@ import type { CollectedAlbumOrigin } from "../types/music";
  * album wall and the manage dialog). Reads from cache synchronously on render
  * and only fetches when the playlist signature changes or after refresh().
  */
-export function useCollectedAlbumOrigins(enabled: boolean) {
+export function useCollectedAlbumOrigins(
+  enabled: boolean,
+  collectedCount = 0,
+) {
   const user = useAuthStore((s) => s.user);
   const playlists = useAuthStore((s) => s.playlists);
   const [fetched, setFetched] = useState<{
     userId: number;
+    signature: string;
+    collectedCount: number;
     albums: CollectedAlbumOrigin[];
   } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -40,19 +45,32 @@ export function useCollectedAlbumOrigins(enabled: boolean) {
       return;
     }
     const cached = getCachedCollectedAlbums(user.userId);
-    if (cached && cached.signature === signature) {
+    if (
+      cached &&
+      cached.signature === signature &&
+      cached.collectedCount === collectedCount
+    ) {
       setLoading(false);
       return;
     }
     let cancelled = false;
+    setFetched(null);
     setLoading(true);
     void fetchCollectedAlbumOrigins(
       user.userId,
       signature,
       originPlaylists.map((p) => p.id),
+      collectedCount,
     )
       .then((albums) => {
-        if (!cancelled) setFetched({ userId: user.userId, albums });
+        if (!cancelled) {
+          setFetched({
+            userId: user.userId,
+            signature,
+            collectedCount,
+            albums,
+          });
+        }
       })
       .catch(() => {
         // 保留已有缓存/列表，等待下次重试
@@ -63,15 +81,31 @@ export function useCollectedAlbumOrigins(enabled: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [enabled, user?.userId, originPlaylists, signature, nonce]);
+  }, [
+    enabled,
+    user?.userId,
+    originPlaylists,
+    signature,
+    collectedCount,
+    nonce,
+  ]);
 
   const cached = user ? getCachedCollectedAlbums(user.userId) : null;
+  const cachedMatches =
+    cached &&
+    cached.signature === signature &&
+    cached.collectedCount === collectedCount;
   const albums =
     !user || originPlaylists.length === 0
       ? EMPTY_COLLECTED_ORIGINS
-      : fetched && fetched.userId === user.userId
+      : fetched &&
+          fetched.userId === user.userId &&
+          fetched.signature === signature &&
+          fetched.collectedCount === collectedCount
         ? fetched.albums
-        : (cached?.albums ?? EMPTY_COLLECTED_ORIGINS);
+        : cachedMatches
+          ? cached.albums
+          : EMPTY_COLLECTED_ORIGINS;
 
   const refresh = useCallback(() => {
     clearCachedCollectedAlbums();

@@ -3,7 +3,7 @@ pub mod models;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{stream, StreamExt};
 use qrcode::render::svg;
@@ -28,6 +28,7 @@ const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 const MAC_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const ARTIST_ALBUMS_PAGE_SIZE: u64 = 100;
+const ARTIST_ALBUMS_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const SONG_DETAILS_CHUNK_SIZE: usize = 400;
 const SONG_DETAILS_CONCURRENCY: usize = 3;
 
@@ -52,6 +53,9 @@ pub struct NcmClient {
     http: reqwest::Client,
     cookies: Arc<RwLock<HashMap<String, String>>>,
     device_id: String,
+    artist_albums_cache: Arc<RwLock<HashMap<u64, (Instant, Vec<AlbumSummary>)>>>,
+    artist_songs_cache: Arc<RwLock<HashMap<u64, (Instant, Vec<Track>)>>>,
+    artist_meta_cache: Arc<RwLock<HashMap<u64, (Instant, String, u64, u64)>>>,
 }
 
 impl NcmClient {
@@ -71,6 +75,9 @@ impl NcmClient {
             http,
             cookies: Arc::new(RwLock::new(initial_cookies)),
             device_id,
+            artist_albums_cache: Arc::new(RwLock::new(HashMap::new())),
+            artist_songs_cache: Arc::new(RwLock::new(HashMap::new())),
+            artist_meta_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -1319,22 +1326,9 @@ impl NcmClient {
     }
 
     pub async fn artist_detail(&self, artist_id: u64) -> NcmResult<ArtistDetail> {
-        let artist_path = format!("/weapi/v1/artist/{artist_id}");
-        let albums_path = format!("/weapi/artist/albums/{artist_id}");
-
-        let (info_res, albums_res) = tokio::join!(
-            self.post_weapi(&artist_path, json!({})),
-            self.post_weapi(
-                &albums_path,
-                json!({
-                    "limit": ARTIST_ALBUMS_PAGE_SIZE,
-                    "offset": 0,
-                    "total": true
-                })
-            )
-        );
-
-        let info_json = info_res?;
+        let info_json = self
+            .post_weapi(&format!("/weapi/v1/artist/{artist_id}"), json!({}))
+            .await?;
         check_code(&info_json)?;
 
         let artist = info_json
@@ -1346,37 +1340,6 @@ impl NcmClient {
             .and_then(|v| v.as_array())
             .map(|arr| arr.iter().filter_map(|t| parse_track(t, None)).collect())
             .unwrap_or_default();
-
-        let mut albums = Vec::new();
-        let mut seen_album_ids = HashSet::new();
-        let mut albums_res = albums_res;
-        let mut offset = 0u64;
-        loop {
-            let page_json = albums_res?;
-            check_code(&page_json)?;
-            let page = parse_artist_albums_page(&page_json)
-                .ok_or_else(|| NcmError::Other("网易云歌手专辑响应格式异常".to_string()))?;
-            let raw_count = page.raw_count;
-            let has_more = page.has_more;
-            append_unique_albums(&mut albums, &mut seen_album_ids, page.albums);
-            let Some(next_offset) =
-                next_artist_albums_offset(offset, raw_count, has_more)
-            else {
-                break;
-            };
-
-            offset = next_offset;
-            albums_res = self
-                .post_weapi(
-                    &albums_path,
-                    json!({
-                        "limit": ARTIST_ALBUMS_PAGE_SIZE,
-                        "offset": offset,
-                        "total": true
-                    }),
-                )
-                .await;
-        }
 
         let aliases: Vec<String> = artist
             .get("alias")
@@ -1390,13 +1353,21 @@ impl NcmClient {
             })
             .unwrap_or_default();
 
+        let name = artist
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("未知艺人")
+            .to_string();
+        let music_size = artist.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0);
+        let album_size = artist.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0);
+        self.artist_meta_cache.write().await.insert(
+            artist_id,
+            (Instant::now(), name.clone(), album_size, music_size),
+        );
+
         Ok(ArtistDetail {
             id: artist.get("id").and_then(|v| v.as_u64()).unwrap_or(artist_id),
-            name: artist
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("未知艺人")
-                .to_string(),
+            name,
             aliases,
             pic_url: artist
                 .get("img1v1Url")
@@ -1409,11 +1380,493 @@ impl NcmClient {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string(),
-            music_size: artist.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0),
-            album_size: artist.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0),
+            music_size,
+            album_size,
             hot_songs,
-            albums,
         })
+    }
+
+    /// 歌手全部专辑（按发行时间从新到旧），进入专辑页时再加载。
+    /// 结果按歌手缓存，翻页请求直接命中缓存。
+    pub async fn artist_albums(&self, artist_id: u64) -> NcmResult<Vec<AlbumSummary>> {
+        if let Some((cached_at, albums)) = self
+            .artist_albums_cache
+            .read()
+            .await
+            .get(&artist_id)
+            .cloned()
+        {
+            if cached_at.elapsed() < ARTIST_ALBUMS_CACHE_TTL {
+                return Ok(albums);
+            }
+        }
+        let albums = self.fetch_artist_albums(artist_id).await?;
+        self.artist_albums_cache
+            .write()
+            .await
+            .insert(artist_id, (Instant::now(), albums.clone()));
+        Ok(albums)
+    }
+
+    async fn artist_artist_meta(&self, artist_id: u64) -> NcmResult<(String, u64, u64)> {
+        if let Some((cached_at, name, album_size, music_size)) = self
+            .artist_meta_cache
+            .read()
+            .await
+            .get(&artist_id)
+            .cloned()
+        {
+            if cached_at.elapsed() < ARTIST_ALBUMS_CACHE_TTL {
+                return Ok((name, album_size, music_size));
+            }
+        }
+        let info = self
+            .post_weapi(&format!("/weapi/v1/artist/{artist_id}"), json!({}))
+            .await?;
+        check_code(&info)?;
+        let artist = info
+            .get("artist")
+            .ok_or_else(|| NcmError::Other("未找到艺人信息".to_string()))?;
+        let name = artist
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("未知艺人")
+            .to_string();
+        let album_size = artist.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0);
+        let music_size = artist.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0);
+        self.artist_meta_cache.write().await.insert(
+            artist_id,
+            (Instant::now(), name.clone(), album_size, music_size),
+        );
+        Ok((name, album_size, music_size))
+    }
+
+    async fn fetch_artist_albums(&self, artist_id: u64) -> NcmResult<Vec<AlbumSummary>> {
+        let (artist_name, album_size, music_size) = self.artist_artist_meta(artist_id).await?;
+
+        // 1) 网易云官方歌手专辑接口与专辑搜索并行。
+        //    官方接口在部分网络环境会被 -460 风控拦截，此时走搜索 + 补全回退。
+        let (direct, mut matched) = tokio::join!(
+            self.artist_albums_direct(artist_id),
+            self.artist_albums_via_search(artist_id, &artist_name)
+        );
+        if !direct.is_empty() {
+            return Ok(sort_artist_albums(direct, None));
+        }
+
+        // 2) `artist.albumSize` 是网易云歌手页展示的权威总数。
+        //    搜索索引缺失的专辑再从歌手歌曲列表推导，并用专辑详情确认专辑级艺人归属，
+        //    最后按发行时间从新到旧截到 albumSize。
+        if album_size > 0 && (matched.len() as u64) < album_size {
+            let candidates = self
+                .artist_albums_via_songs(artist_id, &artist_name, music_size)
+                .await;
+            let extras: Vec<AlbumSummary> = candidates
+                .into_iter()
+                .filter(|al| !matched.contains_key(&al.id))
+                .collect();
+            if !extras.is_empty() {
+                let needed = (album_size as usize).saturating_sub(matched.len());
+                let hits = self
+                    .artist_albums_verify(extras, artist_id, &artist_name, needed)
+                    .await;
+                for album in hits {
+                    matched.insert(album.id, album);
+                }
+            }
+        }
+
+        let albums: Vec<AlbumSummary> = matched.into_values().collect();
+        Ok(sort_artist_albums(
+            albums,
+            if album_size > 0 {
+                Some(album_size as usize)
+            } else {
+                None
+            },
+        ))
+    }
+
+    async fn artist_albums_direct(&self, artist_id: u64) -> Vec<AlbumSummary> {
+        let albums_path = format!("/weapi/artist/albums/{artist_id}");
+        let mut albums = Vec::new();
+        let mut seen = HashSet::new();
+        let mut offset = 0u64;
+        for _page in 0..30 {
+            let Ok(page_json) = self
+                .post_weapi(
+                    &albums_path,
+                    json!({
+                        "limit": ARTIST_ALBUMS_PAGE_SIZE,
+                        "offset": offset,
+                        "total": true
+                    }),
+                )
+                .await
+            else {
+                break;
+            };
+            let Some(page) = parse_artist_albums_page(&page_json) else {
+                break;
+            };
+            let raw_count = page.raw_count;
+            let has_more = page.has_more;
+            append_unique_albums(&mut albums, &mut seen, page.albums);
+            let Some(next_offset) = next_artist_albums_offset(offset, raw_count, has_more) else {
+                break;
+            };
+            offset = next_offset;
+        }
+        albums
+    }
+
+    /// 通过专辑搜索收集歌手参与（含合作）的专辑。
+    async fn artist_albums_via_search(
+        &self,
+        artist_id: u64,
+        artist_name: &str,
+    ) -> HashMap<u64, AlbumSummary> {
+        const PAGE_SIZE: usize = 100;
+        const MAX_OFFSET: usize = 1200;
+        let mut matched: HashMap<u64, AlbumSummary> = HashMap::new();
+        let mut seen_raw: HashSet<u64> = HashSet::new();
+        let mut total: usize = 0;
+
+        let consume = |json: Option<Value>,
+                       matched: &mut HashMap<u64, AlbumSummary>,
+                       seen_raw: &mut HashSet<u64>|
+         -> usize {
+            let Some(json) = json else { return 0 };
+            if response_code(&json) != 200 {
+                return 0;
+            }
+            let total = json
+                .pointer("/result/albumCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            let Some(items) = json.pointer("/result/albums").and_then(Value::as_array) else {
+                return total;
+            };
+            for item in items {
+                let Some(id) = item.get("id").and_then(Value::as_u64) else {
+                    continue;
+                };
+                if !seen_raw.insert(id) {
+                    continue;
+                }
+                if album_search_belongs_to_artist(item, artist_id) {
+                    if let Some(album) = parse_album_summary(item) {
+                        matched.entry(album.id).or_insert(album);
+                    }
+                }
+            }
+            total
+        };
+
+        // 前 4 页（0/100/200/300）并发请求；接口在 offset>=300 时会一次性返回剩余结果。
+        let first_offsets: Vec<usize> = (0..4).map(|idx| idx * PAGE_SIZE).collect();
+        let results = futures_util::future::join_all(first_offsets.iter().map(|&offset| async move {
+            self.post_eapi(
+                "/api/cloudsearch/pc",
+                json!({
+                    "s": artist_name,
+                    "type": 10,
+                    "limit": PAGE_SIZE,
+                    "offset": offset,
+                    "total": true
+                }),
+            )
+            .await
+            .ok()
+        }))
+        .await;
+        for json in results {
+            let t = consume(json, &mut matched, &mut seen_raw);
+            if t > total {
+                total = t;
+            }
+        }
+        if total == 0 || seen_raw.len() >= total {
+            return matched;
+        }
+
+        let limit = total.min(MAX_OFFSET);
+        let rest: Vec<usize> = (PAGE_SIZE * 4..limit).step_by(PAGE_SIZE).collect();
+        for chunk in rest.chunks(4) {
+            if seen_raw.len() >= total {
+                break;
+            }
+            let before = seen_raw.len();
+            let results = futures_util::future::join_all(chunk.iter().map(|&offset| async move {
+                self.post_eapi(
+                    "/api/cloudsearch/pc",
+                    json!({
+                        "s": artist_name,
+                        "type": 10,
+                        "limit": PAGE_SIZE,
+                        "offset": offset,
+                        "total": true
+                    }),
+                )
+                .await
+                .ok()
+            }))
+            .await;
+            for json in results {
+                consume(json, &mut matched, &mut seen_raw);
+            }
+            if seen_raw.len() == before {
+                break;
+            }
+        }
+        matched
+    }
+
+    /// 搜索索引缺失的专辑从歌手歌曲列表推导候选，再逐张校验专辑级艺人。
+    async fn artist_albums_via_songs(
+        &self,
+        artist_id: u64,
+        artist_name: &str,
+        music_size: u64,
+    ) -> Vec<AlbumSummary> {
+        const PAGE_SIZE: usize = 100;
+        const MAX_PAGES: usize = 30;
+        let pages = (((music_size as usize).saturating_add(PAGE_SIZE - 1)) / PAGE_SIZE + 1)
+            .clamp(1, MAX_PAGES);
+        let offsets: Vec<usize> = (0..pages).map(|page| page * PAGE_SIZE).collect();
+        let mut albums: HashMap<u64, AlbumSummary> = HashMap::new();
+        let mut title_matches: HashSet<u64> = HashSet::new();
+
+        for chunk in offsets.chunks(8) {
+            let results = futures_util::future::join_all(chunk.iter().map(|&offset| async move {
+                self.post_weapi(
+                    "/weapi/v1/artist/songs",
+                    json!({
+                        "id": artist_id,
+                        "offset": offset,
+                        "limit": PAGE_SIZE,
+                        "order": "time",
+                        "work_type": 1,
+                        "private_cloud": true
+                    }),
+                )
+                .await
+                .ok()
+            }))
+            .await;
+            for json in results.into_iter().flatten() {
+                if response_code(&json) != 200 {
+                    continue;
+                }
+                let Some(songs) = json.get("songs").and_then(Value::as_array) else {
+                    continue;
+                };
+                for song in songs {
+                    let Some(al) = song.get("al") else {
+                        continue;
+                    };
+                    let Some(id) = al.get("id").and_then(Value::as_u64) else {
+                        continue;
+                    };
+                    if id == 0 {
+                        continue;
+                    }
+                    let album_name = al
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("未知专辑")
+                        .to_string();
+                    let song_name = song.get("name").and_then(Value::as_str).unwrap_or("");
+                    let title_match = !song_name.is_empty()
+                        && album_name.trim().eq_ignore_ascii_case(song_name.trim());
+                    if let Some(existing) = albums.get_mut(&id) {
+                        existing.size += 1;
+                        if title_match {
+                            title_matches.insert(id);
+                        }
+                        continue;
+                    }
+                    if title_match {
+                        title_matches.insert(id);
+                    }
+                    albums.insert(
+                        id,
+                        AlbumSummary {
+                            id,
+                            name: album_name,
+                            pic_url: al
+                                .get("picUrl")
+                                .and_then(Value::as_str)
+                                .map(https_url)
+                                .unwrap_or_default(),
+                            publish_time: 0,
+                            size: 1,
+                            artist_name: artist_name.to_string(),
+                        },
+                    );
+                }
+            }
+        }
+        // 优先验证最可能是真正专辑的候选（专辑名与曲名相同 / 收录曲目更多），
+        // 这样凑满缺失数量后即可提前停止，避免无谓的逐张请求。
+        let mut albums: Vec<AlbumSummary> = albums.into_values().collect();
+        albums.sort_by(|a, b| {
+            let a_match = title_matches.contains(&a.id);
+            let b_match = title_matches.contains(&b.id);
+            b_match
+                .cmp(&a_match)
+                .then_with(|| b.size.cmp(&a.size))
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        albums
+    }
+
+    /// 用专辑详情确认候选专辑的专辑级艺人列表里确实包含该歌手。
+    /// 找到 `needed` 个真实专辑后提前停止（网易云 albumSize 是权威总数）。
+    async fn artist_albums_verify(
+        &self,
+        extras: Vec<AlbumSummary>,
+        artist_id: u64,
+        artist_name: &str,
+        needed: usize,
+    ) -> Vec<AlbumSummary> {
+        let check = |candidate: AlbumSummary| async move {
+            let candidate_id = candidate.id;
+            for attempt in 0..3 {
+                let response = self
+                    .post_weapi(&format!("/weapi/v1/album/{}", candidate_id), json!({}))
+                    .await;
+                if let Ok(json) = response {
+                    if response_code(&json) == 200 {
+                        let Some(album) = json.get("album") else {
+                            return None;
+                        };
+                        let credited = album
+                            .get("artists")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter().any(|a| {
+                                    a.get("id").and_then(Value::as_u64) == Some(artist_id)
+                                })
+                            })
+                            .unwrap_or(false)
+                            || album
+                                .get("artist")
+                                .and_then(|a| a.get("id"))
+                                .and_then(Value::as_u64)
+                                == Some(artist_id);
+                        if !credited {
+                            return None;
+                        }
+                        return Some(AlbumSummary {
+                            id: candidate_id,
+                            name: album
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .unwrap_or(candidate.name),
+                            pic_url: album
+                                .get("picUrl")
+                                .and_then(Value::as_str)
+                                .map(https_url)
+                                .unwrap_or(candidate.pic_url),
+                            publish_time: album
+                                .get("publishTime")
+                                .and_then(Value::as_i64)
+                                .unwrap_or(candidate.publish_time),
+                            size: album
+                                .get("size")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(candidate.size),
+                            artist_name: album
+                                .get("artist")
+                                .and_then(|a| a.get("name"))
+                                .and_then(Value::as_str)
+                                .unwrap_or(artist_name)
+                                .to_string(),
+                        });
+                    }
+                }
+                if attempt < 2 {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                }
+            }
+            None
+        };
+
+        let mut hits = Vec::new();
+        let mut stream = stream::iter(extras.into_iter().map(|candidate| check(candidate)))
+            .buffer_unordered(16);
+        while let Some(result) = stream.next().await {
+            if let Some(album) = result {
+                hits.push(album);
+                if hits.len() >= needed {
+                    break;
+                }
+            }
+        }
+        hits
+    }
+
+    /// 歌手全部曲目（用于歌手页搜索框过滤）。
+    pub async fn artist_songs(&self, artist_id: u64) -> NcmResult<Vec<Track>> {
+        if let Some((cached_at, songs)) = self
+            .artist_songs_cache
+            .read()
+            .await
+            .get(&artist_id)
+            .cloned()
+        {
+            if cached_at.elapsed() < ARTIST_ALBUMS_CACHE_TTL {
+                return Ok(songs);
+            }
+        }
+        let (_name, _album_size, music_size) = self.artist_artist_meta(artist_id).await?;
+        const PAGE_SIZE: usize = 100;
+        const MAX_PAGES: usize = 60;
+        let pages = (((music_size as usize).saturating_add(PAGE_SIZE - 1)) / PAGE_SIZE + 1)
+            .clamp(1, MAX_PAGES);
+        let offsets: Vec<usize> = (0..pages).map(|page| page * PAGE_SIZE).collect();
+        let mut songs = Vec::new();
+        let mut seen = HashSet::new();
+        for chunk in offsets.chunks(8) {
+            let results = futures_util::future::join_all(chunk.iter().map(|&offset| async move {
+                self.post_weapi(
+                    "/weapi/v1/artist/songs",
+                    json!({
+                        "id": artist_id,
+                        "offset": offset,
+                        "limit": PAGE_SIZE,
+                        "order": "time",
+                        "work_type": 1,
+                        "private_cloud": true
+                    }),
+                )
+                .await
+                .ok()
+            }))
+            .await;
+            for json in results.into_iter().flatten() {
+                if response_code(&json) != 200 {
+                    continue;
+                }
+                let Some(list) = json.get("songs").and_then(Value::as_array) else {
+                    continue;
+                };
+                for item in list {
+                    if let Some(track) = parse_track(item, None) {
+                        if seen.insert(track.id) {
+                            songs.push(track);
+                        }
+                    }
+                }
+            }
+        }
+        self.artist_songs_cache
+            .write()
+            .await
+            .insert(artist_id, (Instant::now(), songs.clone()));
+        Ok(songs)
     }
 
     pub async fn album_detail(&self, album_id: u64) -> NcmResult<AlbumDetail> {
@@ -2458,18 +2911,30 @@ fn parse_album_summary(item: &Value) -> Option<AlbumSummary> {
     })
 }
 
-struct ArtistAlbumsPage {
+fn sort_artist_albums(mut albums: Vec<AlbumSummary>, limit: Option<usize>) -> Vec<AlbumSummary> {
+    albums.sort_by(|a, b| {
+        b.publish_time
+            .cmp(&a.publish_time)
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    if let Some(limit) = limit {
+        albums.truncate(limit);
+    }
+    albums
+}
+
+struct ArtistAlbumsRawPage {
     albums: Vec<AlbumSummary>,
     raw_count: usize,
     has_more: bool,
 }
 
-fn parse_artist_albums_page(data: &Value) -> Option<ArtistAlbumsPage> {
+fn parse_artist_albums_page(data: &Value) -> Option<ArtistAlbumsRawPage> {
     if response_code(data) != 200 {
         return None;
     }
     let items = data.get("hotAlbums").and_then(Value::as_array)?;
-    Some(ArtistAlbumsPage {
+    Some(ArtistAlbumsRawPage {
         albums: items.iter().filter_map(parse_album_summary).collect(),
         raw_count: items.len(),
         has_more: data.get("more").and_then(Value::as_bool).unwrap_or(false),
@@ -2493,6 +2958,22 @@ fn append_unique_albums(
             albums.push(album);
         }
     }
+}
+
+fn album_search_belongs_to_artist(item: &Value, artist_id: u64) -> bool {
+    let artist_matches = |artist: &Value| -> bool {
+        artist.get("id").and_then(Value::as_u64) == Some(artist_id)
+    };
+    if item.get("artist").map(artist_matches).unwrap_or(false) {
+        return true;
+    }
+    // 搜索结果里 `artist` 只是主艺人；合作专辑需要检查 `artists` / `ar` 列表。
+    ["artists", "ar"].iter().any(|key| {
+        item.get(*key)
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().any(artist_matches))
+            .unwrap_or(false)
+    })
 }
 
 fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {

@@ -305,10 +305,9 @@ export const zhCN = {
   "settings.dockDynamic": "动态收放",
   "settings.dockIconOnly": "纯图标",
   "settings.playlistCover": "歌单封面",
-  "settings.playlistCoverDesc":
-    "全屏封面铺满歌单页顶部，普通封面使用独立方形封面",
   "settings.heroFull": "全屏封面",
   "settings.heroClassic": "普通封面",
+  "settings.artistCover": "歌手封面",
   "settings.playlistSortMode": "歌单排序",
   "settings.playlistSortModeDesc":
     "保留网易云默认顺序，或按创建时间、更新时间从新到旧排列",
@@ -538,6 +537,9 @@ export const zhCN = {
   "artist.tabAlbums": "专辑",
   "artist.tabAbout": "歌手详情",
   "artist.topSongs": "热门歌曲",
+  "artist.searchPlaceholder": "在歌手中搜索",
+  "artist.searchAria": "搜索该歌手的全部曲目",
+  "artist.searching": "正在加载全部曲目…",
   "artist.noAlbums": "暂无专辑数据",
   "artist.playAlbumAria": "播放专辑 {name}",
   "artist.playAlbumTitle": "立即播放专辑",

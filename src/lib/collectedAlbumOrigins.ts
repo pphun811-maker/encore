@@ -3,9 +3,10 @@ import type { CollectedAlbumOrigin, PlaylistSummary } from "../types/music";
 
 export const EMPTY_COLLECTED_ORIGINS: CollectedAlbumOrigin[] = [];
 
-const COLLECTED_CACHE_STORAGE_KEY = "encore:collectedAlbumOriginsCache";
+const COLLECTED_CACHE_STORAGE_KEY = "encore:collectedAlbumOriginsCache:v2";
+const LEGACY_COLLECTED_CACHE_STORAGE_KEY = "encore:collectedAlbumOriginsCache";
 /** 专辑出处算法或来源过滤变化时递增，让旧缓存自然失效。 */
-const ORIGINS_CACHE_VERSION = "2";
+const ORIGINS_CACHE_VERSION = "3";
 
 /**
  * 「最近听过 / 最近播放」这类 listening history 不是用户维护的歌单，
@@ -30,6 +31,7 @@ export function filterOriginPlaylists(
 
 export interface CollectedAlbumsCacheEntry {
   signature: string;
+  collectedCount: number;
   albums: CollectedAlbumOrigin[];
 }
 
@@ -38,6 +40,8 @@ const inflight = new Map<string, Promise<CollectedAlbumOrigin[]>>();
 
 function readPersistedCollectedCache(): Record<string, CollectedAlbumsCacheEntry> {
   try {
+    // Drop the legacy cache before loading so stale entries are never reused.
+    window.localStorage.removeItem(LEGACY_COLLECTED_CACHE_STORAGE_KEY);
     const raw = window.localStorage.getItem(COLLECTED_CACHE_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
@@ -50,10 +54,12 @@ function readPersistedCollectedCache(): Record<string, CollectedAlbumsCacheEntry
       if (
         entry &&
         typeof entry.signature === "string" &&
+        typeof entry.collectedCount === "number" &&
         Array.isArray(entry.albums)
       ) {
         out[key] = {
           signature: entry.signature,
+          collectedCount: entry.collectedCount,
           albums: entry.albums as CollectedAlbumOrigin[],
         };
       }
@@ -123,14 +129,15 @@ export function fetchCollectedAlbumOrigins(
   userId: number,
   signature: string,
   playlistIds: number[],
+  collectedCount: number,
 ): Promise<CollectedAlbumOrigin[]> {
-  const key = `${userId}|${signature}`;
+  const key = `${userId}|${signature}|${collectedCount}`;
   const existing = inflight.get(key);
   if (existing) return existing;
   const request = api
     .ncmCollectedAlbumOrigins(playlistIds)
     .then((albums) => {
-      setCachedCollectedAlbums(userId, { signature, albums });
+      setCachedCollectedAlbums(userId, { signature, collectedCount, albums });
       return albums;
     })
     .finally(() => {

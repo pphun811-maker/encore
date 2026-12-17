@@ -27,7 +27,7 @@ use crate::karaoke::runtime::KaraokeRuntimeStatus;
 use crate::karaoke::{KaraokeManager, KaraokeStartResult};
 use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
-    AlbumDetail, ArtistDetail, CollectedAlbumOrigin, ListenStats, LyricData, NcmSubAlbumSyncResult,
+    AlbumDetail, ArtistAlbumsPage, ArtistDetail, CollectedAlbumOrigin, ListenStats, LyricData, NcmSubAlbumSyncResult,
     PlayReportResult,
     PlaylistDetail, PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData,
     Track, UserProfile,
@@ -820,6 +820,42 @@ async fn ncm_artist_detail(
 }
 
 #[tauri::command]
+async fn ncm_artist_albums(
+    state: State<'_, AppState>,
+    id: u64,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<ArtistAlbumsPage, String> {
+    let albums = state
+        .ncm
+        .artist_albums(id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let total = albums.len() as u64;
+    let offset = offset.unwrap_or(0) as usize;
+    let limit = limit.unwrap_or(12).max(1) as usize;
+    let page: Vec<_> = albums.into_iter().skip(offset).take(limit).collect();
+    let has_more = offset + page.len() < total as usize;
+    Ok(ArtistAlbumsPage {
+        total,
+        albums: page,
+        has_more,
+    })
+}
+
+#[tauri::command]
+async fn ncm_artist_songs(
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<Vec<Track>, String> {
+    state
+        .ncm
+        .artist_songs(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_album_detail(
     state: State<'_, AppState>,
     id: u64,
@@ -1155,6 +1191,8 @@ pub fn run() {
             ncm_lyric,
             ncm_song_url,
             ncm_artist_detail,
+            ncm_artist_albums,
+            ncm_artist_songs,
             ncm_album_detail,
             ncm_album_subscribe,
             ncm_sync_sub_albums,

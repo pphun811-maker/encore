@@ -12,6 +12,7 @@ import {
 } from "../../lib/format";
 import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
+import { useFullBleedHeroExpand } from "../../hooks/useFullBleedHeroExpand";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { noteTrackRemovedFromPlaylist } from "../../lib/playlistMembership";
 import {
@@ -23,6 +24,7 @@ import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import type { PlaylistDetail } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
+import { HeroCenterTitle } from "../HeroCenterTitle";
 import { TrackList } from "../TrackList";
 
 interface PlaylistViewProps {
@@ -134,6 +136,9 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
   const playlistHeroStyle = useUiStore((s) => s.settings.playlistHeroStyle);
+  const { heroRef, stickyRef, expanded } = useFullBleedHeroExpand(
+    playlistHeroStyle === "full" && !loading && !!detail,
+  );
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const showToast = useUiStore((s) => s.showToast);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
@@ -566,7 +571,11 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   return (
     <div className="pb-0">
       {isFullBleedHero ? (
-        <div className="relative overflow-hidden -mt-[58px] h-[570px]">
+        <div
+          ref={heroRef}
+          className="relative overflow-hidden -mt-[58px] am-hero-expand"
+          style={{ height: "570px" }}
+        >
           <div
             aria-hidden="true"
             className="absolute inset-0"
@@ -577,20 +586,45 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
               transform: "translateZ(0)",
             }}
           >
-            <img
-              src={cover}
-              alt=""
-              className="w-full h-full object-cover"
+            <div
+              className="am-hero-cover-layer"
               style={{
                 maskImage: HERO_BOTTOM_FADE_MASK,
                 WebkitMaskImage: HERO_BOTTOM_FADE_MASK,
-                transform: "translateZ(0)",
               }}
-            />
+            >
+              <img
+                src={cover}
+                alt=""
+                data-hero-cover="true"
+                draggable={false}
+                className="am-hero-cover"
+              />
+            </div>
+            <div
+              aria-hidden="true"
+              className="am-hero-cover-layer am-hero-cover-clear"
+              style={{ zIndex: 1 }}
+            >
+              <img
+                src={cover}
+                alt=""
+                aria-hidden="true"
+                data-hero-cover="true"
+                draggable={false}
+                className="am-hero-cover"
+              />
+            </div>
           </div>
 
-          <div className="absolute inset-x-0 bottom-0 z-10 px-8 pb-8">
-            <div className="min-w-0 space-y-2.5">
+          <HeroCenterTitle text={detail.name} active={expanded} />
+
+          <div
+            ref={stickyRef}
+            className="am-hero-sticky absolute inset-x-0 bottom-0 z-10 px-8 pb-6"
+            style={{ bottom: "0px" }}
+          >
+            <div className="min-w-0">
               <h1
                 className="text-[32px] font-bold tracking-[-0.03em] leading-tight line-clamp-2 select-text cursor-text text-white"
                 style={{ textShadow: "0 1px 3px rgba(0,0,0,0.6)" }}
@@ -598,41 +632,47 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
                 {detail.name}
               </h1>
 
-              <div
-                className="flex flex-wrap items-center gap-4 text-[13.5px] text-white/80"
-                style={{ textShadow: "0 1px 12px rgba(0,0,0,0.55)" }}
-              >
-                <span className="inline-flex items-center gap-2">
-                  {detail.creatorAvatar && (
-                    <img
-                      src={resizeCover(detail.creatorAvatar, 64)}
-                      alt=""
-                      className="w-5 h-5 rounded-full object-cover ring-1 ring-white/30"
-                    />
+              <div className="am-hero-details mt-2.5 mb-2.5">
+                <div className="min-h-0 overflow-hidden space-y-2.5">
+                  <div
+                    className="flex flex-wrap items-center gap-4 text-[13.5px] text-white/80"
+                    style={{ textShadow: "0 1px 12px rgba(0,0,0,0.55)" }}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {detail.creatorAvatar && (
+                        <img
+                          src={resizeCover(detail.creatorAvatar, 64)}
+                          alt=""
+                          className="w-5 h-5 rounded-full object-cover ring-1 ring-white/30"
+                        />
+                      )}
+                      <span className="font-semibold select-text cursor-text text-white">
+                        {detail.creatorName}
+                      </span>
+                    </span>
+                    <span className="tabular-nums">
+                      {t("common.songsCount", { count: detail.trackCount })}
+                    </span>
+                    {detail.playCount > 0 && (
+                      <span className="tabular-nums">
+                        {t("common.playCount", {
+                          count: formatPlayCount(detail.playCount),
+                        })}
+                      </span>
+                    )}
+                  </div>
+
+                  {detail.description && (
+                    <p className="text-[13.5px] leading-relaxed line-clamp-2 max-w-[680px] select-text cursor-text text-white/75">
+                      {detail.description}
+                    </p>
                   )}
-                  <span className="font-semibold select-text cursor-text text-white">
-                    {detail.creatorName}
-                  </span>
-                </span>
-                <span className="tabular-nums">
-                  {t("common.songsCount", { count: detail.trackCount })}
-                </span>
-                {detail.playCount > 0 && (
-                  <span className="tabular-nums">
-                    {t("common.playCount", {
-                      count: formatPlayCount(detail.playCount),
-                    })}
-                  </span>
-                )}
+                </div>
               </div>
 
-              {detail.description && (
-                <p className="text-[13.5px] leading-relaxed line-clamp-2 max-w-[680px] select-text cursor-text text-white/75">
-                  {detail.description}
-                </p>
-              )}
-
-              {heroActions}
+              <div className="am-hero-details">
+                <div className="min-h-0 overflow-hidden">{heroActions}</div>
+              </div>
             </div>
           </div>
         </div>

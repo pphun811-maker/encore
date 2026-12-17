@@ -419,6 +419,22 @@ export function App() {
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
+  // Block dragging any image out of the app (e.g. saving artwork by drag-drop).
+  useEffect(() => {
+    const onDragStart = (e: DragEvent) => {
+      const target = e.target;
+      if (
+        target instanceof Element &&
+        (target.tagName === "IMG" || target.closest("img"))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("dragstart", onDragStart, true);
+    return () => window.removeEventListener("dragstart", onDragStart, true);
+  }, []);
+
   // Keyboard mode: when off, Tab cannot move focus and Space/Enter cannot activate
   // focused controls (typing in text fields and global shortcuts keep working).
   useEffect(() => {
@@ -722,6 +738,7 @@ export function App() {
           {/* Full-height scrollable canvas so content glides underneath top pills & bottom dock */}
           <main
             ref={mainScrollRef}
+            data-app-scroll="true"
             onScroll={handleMainScroll}
             className={`h-full w-full overflow-y-auto am-hide-native-scrollbar pt-[58px] scroll-pt-[64px] ${
               route.kind === "albums" ||

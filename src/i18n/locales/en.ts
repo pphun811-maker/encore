@@ -312,10 +312,9 @@ export const en: Record<MessageKey, string> = {
   "settings.dockDynamic": "Dynamic",
   "settings.dockIconOnly": "Icons Only",
   "settings.playlistCover": "Playlist Header",
-  "settings.playlistCoverDesc":
-    "Full Bleed fills the top of the playlist view; Classic uses a square cover",
   "settings.heroFull": "Full Bleed",
   "settings.heroClassic": "Classic",
+  "settings.artistCover": "Artist Header",
   "settings.playlistSortMode": "Playlist Sorting",
   "settings.playlistSortModeDesc":
     "Keep NetEase's default order, or sort newest first by creation or update time",
@@ -550,6 +549,9 @@ export const en: Record<MessageKey, string> = {
   "artist.tabAlbums": "Albums",
   "artist.tabAbout": "About",
   "artist.topSongs": "Top Songs",
+  "artist.searchPlaceholder": "Search in artist",
+  "artist.searchAria": "Search all songs by this artist",
+  "artist.searching": "Loading all songs…",
   "artist.noAlbums": "No albums available",
   "artist.playAlbumAria": "Play album {name}",
   "artist.playAlbumTitle": "Play album",

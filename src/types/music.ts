@@ -11,6 +11,7 @@ export type DynamicBgSpeed = 1 | 2 | 3;
 export type ImmersiveMarginMode = "balanced" | "wide";
 export type ImmersiveDockMode = "always-text" | "dynamic" | "icon-only";
 export type PlaylistHeroStyle = "full" | "classic";
+export type ArtistHeroStyle = "full" | "classic";
 export type PlaylistSortMode = "netease" | "create-time" | "update-time";
 export type KaraokeQuality = "standard" | "high";
 
@@ -151,7 +152,12 @@ export interface ArtistDetail {
   musicSize: number;
   albumSize: number;
   hotSongs: Track[];
+}
+
+export interface ArtistAlbumsPage {
+  total: number;
   albums: AlbumSummary[];
+  hasMore: boolean;
 }
 
 export interface AlbumDetail {
@@ -180,6 +186,7 @@ export interface AppSettings {
   immersiveMarginMode: ImmersiveMarginMode;
   immersiveDockMode: ImmersiveDockMode;
   playlistHeroStyle: PlaylistHeroStyle;
+  artistHeroStyle: ArtistHeroStyle;
   playlistSortMode: PlaylistSortMode;
   karaokeQuality: KaraokeQuality;
   karaokePreRenderNext: boolean;
