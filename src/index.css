@@ -421,9 +421,17 @@ body,
   box-shadow: none !important;
 }
 
-/* Keyboard mode off: no focus ring, since keyboard focus traversal is disabled. */
-html[data-keyboard-mode="off"] :focus-visible {
+/* Suppress focus rings unless keyboard Tab traversal is actively engaged
+   (and always suppress when Keyboard Mode is turned off in Settings). */
+html[data-keyboard-mode="off"] :focus-visible,
+html[data-focus-ring="off"] :focus-visible {
   outline: none !important;
+}
+
+html[data-keyboard-mode="off"] .am-album-wall-card:focus-visible,
+html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: none !important;
 }
 
 /* Hide the native gutter wherever the overlay AutoHideScrollbar rail is mounted. */
@@ -1774,39 +1782,10 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   animation: am-lyrics-subline-fade-in var(--dur-slower) var(--ease-fade) both;
 }
 
-/* Playing mini equalizer bars */
-@keyframes am-eq {
-  0%, 100% { transform: scaleY(0.28); }
-  50% { transform: scaleY(1); }
-}
-
-.am-eq-bar {
-  transform-origin: bottom;
-  /* Stepped instead of continuously eased: a smooth infinite animation keeps the
-   * compositor producing a frame at display refresh (165Hz here), and every new
-   * frame re-composites the full-window Liquid Glass backdrops, capping idle at
-   * ~80fps and stealing GPU time from scrolling. Four discrete steps per half
-   * cycle only change on a handful of frames (reads as the same tiny pulsing
-   * bars) and lets Chromium skip drawing between them, restoring full refresh
-   * rate while playing. */
-  animation: am-eq 0.9s steps(4, end) infinite;
-}
-
-/* Paused rows keep their equalizer layer mounted (opacity 0) so toggling play/pause
- * can cross-fade it; pause the bar animation too so a hidden layer costs no frames. */
-.am-eq-idle .am-eq-bar,
-.group:hover .am-cover-eq .am-eq-bar {
-  animation-play-state: paused;
-}
-
-/* Keyboard focus reveals the play overlay and hides the equalizer. A mouse click
- * keeps :focus on the button but not :focus-visible, so the overlay no longer
- * sticks over the equalizer after the pointer leaves the row. */
+/* Keyboard focus reveals the play overlay over artwork. Using :focus-visible
+ * rather than group-focus-within avoids pinning the overlay after mouse clicks. */
 .am-cover-btn:focus-visible .am-cover-play {
   opacity: 1;
-}
-.am-cover-btn:focus-visible .am-cover-eq {
-  opacity: 0;
 }
 
 /*
@@ -1888,29 +1867,15 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   contain: layout paint style;
 }
 
-/* Large queue lists (drawer / immersive queue) keep their DOM for reorder drag,
- * but offscreen rows skip layout/paint so opening a 1–2k track queue does not
- * lay out and rasterise every row up front. */
-.am-queue-drawer-row {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 60px;
-}
-
+/* Virtualized queue lists (drawer / immersive queue) only mount the visible
+ * window; keep containment per row so hover/paint invalidation stays local. */
+.am-queue-drawer-row,
 .am-queue-immersive-row {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
+  contain: layout paint style;
 }
 
 .am-queue-history-row {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 52px;
-}
-
-/* Reorder gestures measure every row's rect and move them with transforms; keep
- * rows fully laid out while a queue drag is active. */
-.am-queue-drag-list .am-queue-drawer-row,
-.am-queue-drag-list .am-queue-immersive-row {
-  content-visibility: visible;
+  contain: layout paint style;
 }
 
 /* Playlist reorder: the pointer is captured by the row handle for the whole gesture, so any
@@ -2311,13 +2276,361 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   mix-blend-mode: normal;
 }
 
+/* Cover-harmonized perceptual legibility — ONLY active in Static -> Full-Bleed
+   Cover (Experimental) mode (`data-fullscreen-cover="true"`). Dynamic
+   backgrounds and Static Normal ultra-blurred backgrounds stay untouched.
+   Each UI region (top grabber, left controls, right lyrics/queue, bottom Dock)
+   independently resolves its own zone ink (`data-fc-zone-ink="light"|"dark"`)
+   using OkLCH cover-derived tonal pigments instead of flat #000/#fff. */
+
+/* Disable AMLL `plus-lighter` compositing under Full-Bleed Cover so both
+   cover-pigment dark ink on bright covers and boosted upcoming lines on dark
+   covers render cleanly without washing out. */
+[data-fullscreen-cover="true"] .am-amll-lyrics [class*="lyricMainLineBright"],
+[data-fullscreen-cover="true"] .am-amll-lyrics [class*="lyricMainLineDim"] {
+  mix-blend-mode: normal !important;
+}
+
+/* Boost unsung word visibility inside the currently active karaoke line so
+   word-by-word sweep stays legible without flattening active-vs-upcoming depth. */
+[data-fullscreen-cover="true"] .am-amll-lyrics [class*="lyricLine"][class*="gradientMask"] {
+  --dark-mask-alpha: 0.48;
+}
+
+/* --- Full-Bleed Cover Zone: LIGHT INK (dark / mid-clutter regions) --- */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] {
+  color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-amll-lyrics .amll-lyric-player {
+  color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
+  /* Diffuse cinematic shadow (no tight black outline) */
+  text-shadow:
+    0 2px 18px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.42),
+    0 1px 6px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.3);
+  transition: color 320ms ease;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-amll-lyrics
+  [class*="lyricLine"]:not([class*="gradientMask"])
+  > [class*="lyricMainLineDim"] {
+  opacity: 0.5 !important;
+}
+
+/* Non-dynamic (LRC) lines use inline `opacity: 0.2` on the wrapper; boost only
+   that 0.2 value so hidden/offscreen lines (`opacity: 0` / `0.0001`) stay hidden. */
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-amll-lyrics
+  [data-amll-role="line-wrapper"][style*="opacity: 0.2"] {
+  opacity: 0.5 !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-amll-lyrics
+  [data-amll-role="translation"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-amll-lyrics
+  [data-amll-role="romanization"] {
+  opacity: 0.56;
+}
+
+/* Airy translucent unfilled groove — zero backdrop-filter so 6px sliders
+   never trigger live GPU readback passes during vertical cover pan. */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-slider-track {
+  background-color: rgba(255, 255, 255, 0.28) !important;
+  transition: background-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-slider-fill {
+  background-color: rgba(var(--fc-ink-light-rgb, 252, 252, 254), 0.92) !important;
+  transition: background-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .tabular-nums,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-marquee-track,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] a {
+  text-shadow:
+    0 2px 14px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.42),
+    0 1px 5px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.3);
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] button svg {
+  filter: drop-shadow(0 2px 8px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.34));
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .bg-white\/\[0\.08\] {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-immersive-dock-pill {
+  background-color: rgba(var(--fc-deep-rgb, 24, 26, 34), 0.36) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  box-shadow:
+    0 12px 32px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  transition: background-color 320ms ease, border-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-immersive-dock-pill
+  button svg {
+  filter: none;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-immersive-grabber {
+  background-color: rgba(255, 255, 255, 0.48) !important;
+  box-shadow: 0 1px 8px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.36);
+}
+
+/* --- Full-Bleed Cover Zone: COVER-HARMONIZED PIGMENT INK (bright / pastel regions) --- */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-amll-lyrics .amll-lyric-player {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+  /* Whisper-soft wide paper aura (zero tight outline) */
+  text-shadow: 0 1px 12px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.46);
+  transition: color 320ms ease;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [class*="lyricLine"][class*="gradientMask"] {
+  --dark-mask-alpha: 0.5;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [class*="lyricLine"]:not([class*="gradientMask"])
+  > [class*="lyricMainLineDim"] {
+  color: rgb(var(--fc-ink-dark-muted-rgb, 74, 80, 94));
+  opacity: 0.56 !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [data-amll-role="line-wrapper"][style*="opacity: 0.2"] {
+  color: rgb(var(--fc-ink-dark-muted-rgb, 74, 80, 94));
+  opacity: 0.56 !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [data-amll-role="translation"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [data-amll-role="romanization"] {
+  color: rgb(var(--fc-ink-dark-muted-rgb, 74, 80, 94));
+  opacity: 0.6;
+}
+
+/* Translucent cover-tinted slider groove + pigment fill (no live backdrop-filter) */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-slider-track {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.17) !important;
+  transition: background-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-slider-fill {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.84) !important;
+  transition: background-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/92,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-marquee-track,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] h2,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] h3,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] a {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+  text-shadow: 0 1px 10px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.44);
+  transition: color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/72,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/78,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/65,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/62,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/58,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/55,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/45,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .tabular-nums {
+  color: rgba(var(--fc-ink-dark-muted-rgb, 74, 80, 94), 0.86) !important;
+  text-shadow: 0 1px 8px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.42);
+  transition: color 320ms ease;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  button:not([style*="var(--accent)"]) {
+  color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.84) !important;
+  transition: color 320ms ease, background-color 180ms ease;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  button:not([style*="var(--accent)"]):hover {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-transport-btn:hover {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.09) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-transport-btn[style*="rgba(255,255,255,0.22)"] {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.13) !important;
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] button svg {
+  filter: drop-shadow(0 1px 6px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.42));
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-grabber {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.34) !important;
+  box-shadow: 0 1px 6px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.45);
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .group:hover
+  .am-immersive-grabber,
+[data-fullscreen-cover="true"]
+  .group[data-fc-zone-ink="dark"]:hover
+  .am-immersive-grabber {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.68) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .bg-white\/\[0\.08\] {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.11) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .bg-white\/\[0\.08\]:hover,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .bg-white\/24 {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.16) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .bg-white\/12 {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.14) !important;
+}
+
+/* Pearlescent cover-tinted frosted Liquid Glass Dock over bright artwork */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-dock-pill {
+  background-color: rgba(var(--fc-glass-light-rgb, 244, 246, 250), 0.44) !important;
+  border-color: rgba(255, 255, 255, 0.58) !important;
+  box-shadow:
+    0 10px 28px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
+  backdrop-filter: blur(30px) saturate(195%);
+  -webkit-backdrop-filter: blur(30px) saturate(195%);
+  transition: background-color 320ms ease, border-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-dock-btn,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-karaoke-capsule {
+  color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.78) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-dock-btn:hover,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-karaoke-capsule:hover {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.08) !important;
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-dock-btn[aria-pressed="true"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-dock-btn[aria-expanded="true"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  button[aria-pressed="true"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-karaoke-capsule[data-karaoke="active"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-karaoke-capsule[data-karaoke="preparing"] {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.12) !important;
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  button svg {
+  filter: none;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-dock-sep {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.18) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-queue-immersive-row,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-queue-history-row {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-immersive-row:hover,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-history-row:hover {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.08) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-immersive-row
+  .text-white\/60,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-history-row
+  .text-white\/60 {
+  color: rgba(var(--fc-ink-dark-muted-rgb, 74, 80, 94), 0.76) !important;
+}
+
 /* Pause infinite decorative animations when window is hidden, unfocused, or covered by LyricsOverlay */
-[data-animations-paused="true"] .am-eq-bar,
 [data-animations-paused="true"] .am-marquee-run,
 [data-animations-paused="true"] .am-marquee-fade-run,
 [data-animations-paused="true"] .am-buffering-sheen,
 [data-animations-paused="true"] .am-hero-center-title,
 [data-animations-paused="true"] .am-hero-title-char,
+[data-animations-paused="true"] .am-hero-lyric-line,
 [data-animations-paused="true"] .animate-spin {
   animation-play-state: paused !important;
 }
@@ -2340,7 +2653,6 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
      must go too: at 0.01ms it would cycle thousands of times a second and the
      left edge would flicker, whereas its resting state (ramp cropped away) is
      exactly the correct no-motion rendering. */
-  .am-eq-bar,
   .am-marquee-run,
   .am-marquee-fade-run,
   .am-buffering-sheen {
@@ -2391,8 +2703,6 @@ img {
   height: 100%;
   object-fit: cover;
   object-position: center 10%;
-  transform: translateZ(0);
-  will-change: transform;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -2403,6 +2713,7 @@ img {
 /* Pulled-up fullscreen hero: soften the full-bleed cover behind the centre title. */
 .am-hero-expand[data-expanded="true"] .am-hero-cover {
   filter: blur(8px);
+  will-change: transform;
 }
 
 .am-hero-cover-clear {
@@ -2557,6 +2868,135 @@ img {
   100% {
     transform: scale(1.015);
     filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.32));
+  }
+}
+
+.am-hero-center-mode-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity var(--dur-slow) var(--ease-fade);
+}
+
+.am-hero-center-mode-layer.is-visible {
+  opacity: 1;
+}
+
+.am-hero-center-mode-layer.is-hidden {
+  opacity: 0;
+}
+
+.am-hero-lyric-stage {
+  position: relative;
+  width: 84%;
+  max-width: 960px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.am-hero-lyric-line {
+  position: absolute;
+  max-width: 100%;
+  text-align: center;
+  text-wrap: balance;
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.32;
+  padding: 0 0.5rem;
+  transform-origin: center center;
+}
+
+.am-hero-lyric-word {
+  display: inline-block;
+  white-space: pre-wrap;
+  color: transparent;
+  text-shadow: none;
+  -webkit-background-clip: text;
+  background-clip: text;
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 1) calc(var(--hero-word-p, -16%) - 14%),
+    rgba(255, 255, 255, 0.36) calc(var(--hero-word-p, -16%) + 14%)
+  );
+  transform: translateY(var(--hero-word-y, 0px));
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
+  transition: filter 180ms ease-out;
+}
+
+.am-hero-lyric-word[data-active="true"] {
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.48))
+    drop-shadow(0 0 14px rgba(255, 255, 255, 0.42));
+}
+
+.am-hero-lyric-line--exit .am-hero-lyric-word {
+  background-image: none;
+  color: #fff;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  transform: none;
+  filter: none;
+}
+
+.am-hero-lyric-line--enter {
+  animation: am-hero-lyric-in 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.am-hero-lyric-line--enter-delayed {
+  animation-delay: 85ms;
+}
+
+.am-hero-lyric-line--exit {
+  animation: am-hero-lyric-out 460ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes am-hero-lyric-in {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.96);
+    filter: blur(12px);
+    text-shadow:
+      0 2px 10px rgba(0, 0, 0, 0.4),
+      0 0 0 rgba(255, 255, 255, 0);
+  }
+  58% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.01);
+    filter: blur(0);
+    text-shadow:
+      0 2px 12px rgba(0, 0, 0, 0.48),
+      0 0 26px rgba(255, 255, 255, 0.42);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+    text-shadow:
+      0 2px 14px rgba(0, 0, 0, 0.52),
+      0 0 18px rgba(255, 255, 255, 0.16);
+  }
+}
+
+@keyframes am-hero-lyric-out {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+    text-shadow:
+      0 2px 14px rgba(0, 0, 0, 0.52),
+      0 0 18px rgba(255, 255, 255, 0.16);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.97);
+    filter: blur(10px);
+    text-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.25),
+      0 0 0 rgba(255, 255, 255, 0);
   }
 }
 

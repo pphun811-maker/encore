@@ -33,7 +33,11 @@ interface AlbumWallCardProps {
   style?: CSSProperties;
   onOpen: (cardKey?: string) => void;
   onQuickPlay: (cardKey?: string) => void;
-  onMore?: (anchor: DOMRect, cardKey?: string) => void;
+  onMore?: (
+    anchor: DOMRect,
+    cardKey?: string,
+    triggerEl?: HTMLElement | null,
+  ) => void;
   onArtistClick?: (cardKey?: string) => void;
   onPointerDown?: (
     e: ReactPointerEvent<HTMLDivElement>,
@@ -224,7 +228,7 @@ export const AlbumWallCard = memo(function AlbumWallCard({
                         {quickPlaying ? (
                           <Loader2 className={`${iconSize} animate-spin`} />
                         ) : (
-                          <AmPlayIcon className={`${iconSize} ml-0.5`} />
+                          <AmPlayIcon className={iconSize} />
                         )}
                       </span>
                     </LiquidGlass>
@@ -239,7 +243,11 @@ export const AlbumWallCard = memo(function AlbumWallCard({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onMore(e.currentTarget.getBoundingClientRect(), cardKey);
+                        onMore(
+                          e.currentTarget.getBoundingClientRect(),
+                          cardKey,
+                          e.currentTarget,
+                        );
                       }}
                       onPointerDown={(e) => e.stopPropagation()}
                       aria-label={t("common.moreActions")}

@@ -1,5 +1,5 @@
 import { useRef, useState, type MouseEvent, type WheelEvent } from "react";
-import { Loader2, Maximize2, ThumbsDown } from "lucide-react";
+import { ChevronDown, Loader2, Maximize2, ThumbsDown } from "lucide-react";
 import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
@@ -132,6 +132,8 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const queueOpen = useUiStore((s) => s.queueOpen);
   const queuePanelView = useUiStore((s) => s.queuePanelView);
   const toggleQueuePanel = useUiStore((s) => s.toggleQueuePanel);
+  const dockCollapsed = useUiStore((s) => s.dockCollapsed);
+  const setDockCollapsed = useUiStore((s) => s.setDockCollapsed);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
   const windowVisible = useWindowVisible();
@@ -176,15 +178,28 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   };
 
   return (
-    <footer className="absolute bottom-2 left-1/2 -translate-x-1/2 w-[min(calc(100%-16px),960px)] z-30 select-none">
-      <LiquidGlass
-        variant="dock"
-        radius={24}
-        reducedTransparency={reducedTransparency}
-        gaussianGlass={gaussianGlass}
-        className="w-full"
+    <>
+      <footer
+        aria-hidden={dockCollapsed || undefined}
+        inert={dockCollapsed || undefined}
+        className={`absolute bottom-2 left-1/2 -translate-x-1/2 w-[min(calc(100%-16px),960px)] z-30 select-none transition-transform ${
+          dockCollapsed
+            ? "translate-y-[calc(100%+24px)] pointer-events-none"
+            : "translate-y-0"
+        }`}
+        style={{
+          transitionDuration: "var(--dur-slow)",
+          transitionTimingFunction: "var(--ease-standard)",
+        }}
       >
-        <div className="h-[72px] px-3.5 flex items-center justify-between gap-3.5">
+        <LiquidGlass
+          variant="dock"
+          radius={24}
+          reducedTransparency={reducedTransparency}
+          gaussianGlass={gaussianGlass}
+          className="w-full"
+        >
+          <div className="h-[72px] px-3.5 flex items-center justify-between gap-3">
           {/* LEFT: Native Apple Music 5-Button Transport Cluster */}
           <div className="flex items-center gap-1 shrink-0">
             {fmMode ? (
@@ -319,7 +334,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
           </div>
 
           {/* CENTER: Now Playing info + scrubber sit directly on the dock glass (no nested panel) */}
-          <div className="flex-1 min-w-[260px] max-w-[504px] h-[58px] px-2.5 flex items-center gap-3 overflow-hidden">
+          <div className="flex-1 min-w-[240px] max-w-[496px] h-[58px] px-2 flex items-center gap-3 overflow-hidden">
             {track ? (
               <>
                 <button
@@ -365,7 +380,12 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                       >
                         <AmMarquee
                           text={track.name}
-                          active={isPlaying && windowVisible && !lyricsOpen}
+                          active={
+                            isPlaying &&
+                            windowVisible &&
+                            !lyricsOpen &&
+                            !dockCollapsed
+                          }
                           className="text-[13px] font-semibold tracking-[-0.012em] leading-[17px]"
                         />
                       </button>
@@ -377,7 +397,12 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                         <AmMarquee
                           text={artistLabel}
                           content={<ArtistLinks artists={track.artists} />}
-                          active={isPlaying && windowVisible && !lyricsOpen}
+                          active={
+                            isPlaying &&
+                            windowVisible &&
+                            !lyricsOpen &&
+                            !dockCollapsed
+                          }
                           className="text-[11.5px] leading-[15px]"
                         />
                       </div>
@@ -455,12 +480,12 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
             )}
           </div>
 
-          {/* RIGHT: Volume Slider + SF Symbols Lyrics & Up Next Queue */}
-          <div className="flex items-center justify-end gap-1.5 shrink-0">
+          {/* RIGHT: Volume Slider + Lyrics + Up Next Queue + Collapse Dock */}
+          <div className="flex items-center justify-end gap-1 shrink-0">
             <div
               onWheel={handleVolumeWheel}
               data-tooltip={t("player.volumeWheelHint")}
-              className="flex items-center gap-1.5 w-[108px] mr-1"
+              className="flex items-center gap-1.5 w-[96px] mr-0.5"
             >
               <button
                 type="button"
@@ -542,9 +567,37 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
             >
               <AmQueueIcon className="w-[17px] h-[17px]" />
             </button>
+
+            <button
+              type="button"
+              onClick={() => setDockCollapsed(true)}
+              aria-label={t("player.collapseDock")}
+              data-tooltip={t("player.collapseDock")}
+              className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </LiquidGlass>
     </footer>
+
+      {/* Collapsed dock reveal pill: sits flush at the bottom edge of the workspace */}
+      {dockCollapsed && (
+        <button
+          type="button"
+          onClick={() => setDockCollapsed(false)}
+          aria-label={t("player.expandDock")}
+          data-tooltip={t("player.expandDock")}
+          className="group absolute bottom-1 left-1/2 -translate-x-1/2 z-30 h-7 px-10 flex items-center justify-center rounded-full cursor-pointer"
+        >
+          <span
+            className="block w-12 h-[5px] rounded-full opacity-45 group-hover:opacity-85 group-hover:w-14 group-active:scale-[0.97] transition-[width,opacity,transform] duration-150"
+            style={{ backgroundColor: "var(--text-primary)" }}
+          />
+        </button>
+      )}
+    </>
   );
 }

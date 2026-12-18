@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { Loader2, Shuffle } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { getDensityPreset, ncmAlbumWallKey } from "../../lib/albumWall";
@@ -31,6 +38,10 @@ type ArtistTab = "songs" | "albums" | "about";
 const ARTIST_ALBUM_PRESET = getDensityPreset(10);
 const ARTIST_ALBUM_COLUMNS = 4;
 const ARTIST_ALBUM_PAGE_SIZE = 12;
+const ARTIST_ALBUM_CARD_STYLE = {
+  width: "100%",
+  borderRadius: `${ARTIST_ALBUM_PRESET.radius}px`,
+} as const;
 
 interface ArtistAlbumsCacheEntry {
   albums: AlbumSummary[];
@@ -355,22 +366,117 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     artistTabCache.set(artistId, tab);
   };
 
-  const handleQuickPlayAlbum = async (albumId: number) => {
-    if (!isTauriRuntime() || quickPlayingAlbumId === albumId) return;
-    setQuickPlayingAlbumId(albumId);
-    try {
-      const album = await api.ncmAlbumDetail(albumId);
-      if (album.tracks.length > 0) {
-        playTrackList(album.tracks, 0, false);
-      } else {
-        showToast(t("artist.albumNoPlayable"));
+  const quickPlayingAlbumIdRef = useRef<number | null>(quickPlayingAlbumId);
+  quickPlayingAlbumIdRef.current = quickPlayingAlbumId;
+  const detailRef = useRef<ArtistDetail | null>(detail);
+  detailRef.current = detail;
+  const albumByKeyRef = useRef<Map<string, AlbumSummary>>(new Map());
+  albumByKeyRef.current = useMemo(() => {
+    const map = new Map<string, AlbumSummary>();
+    for (const al of albums) map.set(String(al.id), al);
+    return map;
+  }, [albums]);
+
+  const handleQuickPlayAlbum = useCallback(
+    async (albumId: number) => {
+      if (!isTauriRuntime() || quickPlayingAlbumIdRef.current === albumId) return;
+      setQuickPlayingAlbumId(albumId);
+      try {
+        const album = await api.ncmAlbumDetail(albumId);
+        if (album.tracks.length > 0) {
+          playTrackList(album.tracks, 0, false);
+        } else {
+          showToast(t("artist.albumNoPlayable"));
+        }
+      } catch {
+        showToast(t("artist.albumLoadFailed"));
+      } finally {
+        setQuickPlayingAlbumId((cur) => (cur === albumId ? null : cur));
       }
-    } catch {
-      showToast(t("artist.albumLoadFailed"));
-    } finally {
-      setQuickPlayingAlbumId((cur) => (cur === albumId ? null : cur));
-    }
-  };
+    },
+    [playTrackList, showToast, t],
+  );
+
+  const openArtistAlbumMenuByKey = useCallback(
+    (
+      cardKey: string | undefined,
+      x: number,
+      y: number,
+      hold: boolean,
+      triggerEl?: HTMLElement | null,
+    ) => {
+      const curDetail = detailRef.current;
+      if (!cardKey || !curDetail) return;
+      const al = albumByKeyRef.current.get(cardKey);
+      if (!al) return;
+      openAlbumMenu({
+        x,
+        y,
+        key: ncmAlbumWallKey(al.id),
+        source: "ncm",
+        ncmId: al.id,
+        name: al.name,
+        artists: [
+          {
+            id: curDetail.id,
+            name: al.artistName || curDetail.name,
+          },
+        ],
+        picUrl: al.picUrl,
+        size: al.size,
+        publishTime: al.publishTime > 0 ? al.publishTime : null,
+        surface: "catalog",
+        hold,
+        triggerEl,
+      });
+    },
+    [openAlbumMenu],
+  );
+
+  const handleAlbumCardOpen = useCallback(
+    (cardKey?: string) => {
+      if (!cardKey) return;
+      const id = Number(cardKey);
+      if (Number.isFinite(id) && id > 0) {
+        setRoute({ kind: "album", id });
+      }
+    },
+    [setRoute],
+  );
+
+  const handleAlbumCardQuickPlay = useCallback(
+    (cardKey?: string) => {
+      if (!cardKey) return;
+      const id = Number(cardKey);
+      if (Number.isFinite(id) && id > 0) {
+        void handleQuickPlayAlbum(id);
+      }
+    },
+    [handleQuickPlayAlbum],
+  );
+
+  const handleAlbumCardMore = useCallback(
+    (rect: DOMRect, cardKey?: string, triggerEl?: HTMLElement | null) => {
+      openArtistAlbumMenuByKey(
+        cardKey,
+        rect.right,
+        rect.bottom + 4,
+        false,
+        triggerEl,
+      );
+    },
+    [openArtistAlbumMenuByKey],
+  );
+
+  const handleAlbumCardPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>, cardKey?: string) => {
+      if (e.button !== 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openArtistAlbumMenuByKey(cardKey, e.clientX, e.clientY, true);
+    },
+    [openArtistAlbumMenuByKey],
+  );
 
   if (loading) {
     return <ArtistSkeleton fullBleed={artistHeroStyle === "full"} />;
@@ -388,33 +494,6 @@ export function ArtistView({ artistId }: ArtistViewProps) {
   const avatar = resizeCover(detail.picUrl, isFullBleedHero ? 1080 : 500);
   const ambientThumb = resizeCover(detail.picUrl, 64);
   const albumCount = detail.albumSize > 0 ? detail.albumSize : albums.length;
-
-  const openArtistAlbumMenu = (
-    al: AlbumSummary,
-    x: number,
-    y: number,
-    hold: boolean,
-  ) => {
-    openAlbumMenu({
-      x,
-      y,
-      key: ncmAlbumWallKey(al.id),
-      source: "ncm",
-      ncmId: al.id,
-      name: al.name,
-      artists: [
-        {
-          id: detail.id,
-          name: al.artistName || detail.name,
-        },
-      ],
-      picUrl: al.picUrl,
-      size: al.size,
-      publishTime: al.publishTime > 0 ? al.publishTime : null,
-      surface: "catalog",
-      hold,
-    });
-  };
 
   const heroButtons = (
                 <div className="flex items-center gap-3 pt-2">
@@ -716,6 +795,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   {albums.map((al) => (
                     <AlbumWallCard
                       key={al.id}
+                      cardKey={String(al.id)}
                       name={al.name}
                       artistText={al.artistName || detail.name}
                       picUrl={al.picUrl}
@@ -723,26 +803,11 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                       hideMeta={false}
                       quickPlaying={quickPlayingAlbumId === al.id}
                       className="am-artist-album-card"
-                      style={{
-                        width: "100%",
-                        borderRadius: `${ARTIST_ALBUM_PRESET.radius}px`,
-                      }}
-                      onOpen={() => setRoute({ kind: "album", id: al.id })}
-                      onQuickPlay={() => void handleQuickPlayAlbum(al.id)}
-                      onMore={(rect) =>
-                        openArtistAlbumMenu(
-                          al,
-                          rect.right,
-                          rect.bottom + 4,
-                          false,
-                        )
-                      }
-                      onPointerDown={(e) => {
-                        if (e.button !== 2) return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        openArtistAlbumMenu(al, e.clientX, e.clientY, true);
-                      }}
+                      style={ARTIST_ALBUM_CARD_STYLE}
+                      onOpen={handleAlbumCardOpen}
+                      onQuickPlay={handleAlbumCardQuickPlay}
+                      onMore={handleAlbumCardMore}
+                      onPointerDown={handleAlbumCardPointerDown}
                     />
                   ))}
                 </div>

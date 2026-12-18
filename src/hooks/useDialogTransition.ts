@@ -62,6 +62,7 @@ export function useDialogTransition(
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const closingRef = useRef(false);
+  const pointerDownOnBackdropRef = useRef(false);
   const scrimRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   const [closing, setClosing] = useState(false);
@@ -85,11 +86,20 @@ export function useDialogTransition(
         closeTimerRef.current = null;
       }
       closingRef.current = false;
+      pointerDownOnBackdropRef.current = false;
       teardownScrim();
       setClosing(false);
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
       dialog.close();
+      if (
+        document.documentElement.dataset.focusRing !== "on" &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body &&
+        !document.activeElement.matches("input, textarea, select, [contenteditable]")
+      ) {
+        document.activeElement.blur();
+      }
     }
   }, [open, teardownScrim]);
 
@@ -124,6 +134,17 @@ export function useDialogTransition(
     // `close()` drops modality (the page behind is interactive again from this frame on);
     // the dialog keeps rendering through `.is-closing` until the timer below retires it.
     dialog.close();
+    // Native `<dialog>.close()` restores focus to the trigger button that opened
+    // the dialog; clear it when not in Tab navigation so a subsequent keypress
+    // cannot flash a focus ring on that button.
+    if (
+      document.documentElement.dataset.focusRing !== "on" &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
+      !document.activeElement.matches("input, textarea, select, [contenteditable]")
+    ) {
+      document.activeElement.blur();
+    }
     teardownScrim();
     scrimRef.current = mountClosingScrim(dialog, scrimFrom);
     closeTimerRef.current = window.setTimeout(() => {
@@ -182,8 +203,17 @@ export function useDialogTransition(
       setClosing(false);
       onCloseRef.current();
     },
+    onPointerDown: (e: React.PointerEvent<HTMLDialogElement>) => {
+      // Only treat a click as a backdrop dismissal when the pointer actually
+      // pressed down on the backdrop itself. Dragging text selection out of an
+      // input and releasing over the backdrop dispatches `click` on `<dialog>`
+      // (their common ancestor) and must never close the dialog.
+      pointerDownOnBackdropRef.current = e.target === e.currentTarget;
+    },
     onClick: (e: React.MouseEvent<HTMLDialogElement>) => {
-      if (e.target === e.currentTarget) requestClose();
+      const startedOnBackdrop = pointerDownOnBackdropRef.current;
+      pointerDownOnBackdropRef.current = false;
+      if (startedOnBackdrop && e.target === e.currentTarget) requestClose();
     },
     closedby,
   } as const;

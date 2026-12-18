@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type RefObject,
@@ -39,18 +40,43 @@ interface PrunableLine {
   disposeElements?: () => void;
 }
 
+interface SpringInternal {
+  getCurrentPosition?: () => number;
+  arrived?: () => boolean;
+}
+
 interface PrunableGroup {
   element?: HTMLElement;
   mainLine?: PrunableLine;
   bgLine?: PrunableLine;
+  posY?: SpringInternal;
+  top?: number;
+  onLineSizeChange?: (size: [number, number]) => void;
 }
 
 interface InternalLyricPlayer {
   currentLyricGroups?: PrunableGroup[];
+  size?: [number, number];
+  defaultLineHeight?: number;
+  lyricGroupSize?: WeakMap<object, [number, number]>;
+  layoutCalculator?: {
+    updateUnmeasuredHeights?: (height: number) => void;
+    setLineHeight?: (index: number, height: number) => void;
+  };
+  scrollState?: {
+    isAutoAlignSuspended?: boolean;
+  };
+  getElement?: () => HTMLElement;
+  onResize?: () => void;
   timelineController?: {
     getSnapshot?: () => { scrollToIndex?: number } | undefined;
   };
 }
+
+// Duration after entering/switching to lyrics during which late ResizeObserver
+// measurements of newly mounted lines snap immediately instead of springing up
+// from AMLL's initial `window.innerHeight * 2` offscreen seed.
+const INITIAL_SNAP_GUARD_MS = 260;
 
 interface MaskAnimMeta {
   activeStartMs: number;
@@ -302,6 +328,95 @@ function pruneOffscreenLines(player: unknown, focalIndex: number | null) {
   }
 }
 
+function snapPlayerLayout(
+  player: NonNullable<LyricPlayerRef["lyricPlayer"]>,
+  viewportEl: HTMLElement | null,
+  targetMs: number,
+  isPlaying: boolean,
+) {
+  const internal = player as unknown as InternalLyricPlayer;
+  const hostEl = internal.getElement?.() ?? viewportEl;
+
+  // Prime AMLL's internal viewport size synchronously before its async
+  // ResizeObserver fires; otherwise size === [0, 0] keeps lines unmounted
+  // until ResizeObserver triggers a spring-animated LayoutReason.Resize.
+  if (hostEl && Array.isArray(internal.size)) {
+    const w = hostEl.clientWidth;
+    const h = hostEl.clientHeight;
+    if (w > 0 && h > 0 && (internal.size[0] !== w || internal.size[1] !== h)) {
+      internal.size[0] = w;
+      internal.size[1] = h;
+      internal.onResize?.();
+      if (typeof internal.defaultLineHeight === "number") {
+        internal.layoutCalculator?.updateUnmeasuredHeights?.(
+          internal.defaultLineHeight,
+        );
+      }
+    }
+  }
+
+  // Align timeline to `targetMs` and snap all springs directly to target Y
+  // (LayoutReason.ContinuousScroll sets snapPosY=true without altering scroll
+  // suspension state), bypassing AMLL's default `window.innerHeight * 2` seed.
+  player.setCurrentTime(targetMs, true);
+  player.calcLayout(LayoutReason.ContinuousScroll);
+  player.update(0);
+
+  // Measure the now-connected visible lines synchronously and snap once more so
+  // AMLL's upcoming ResizeObserver callback sees matching heights and skips
+  // re-springing multi-line / translated lyrics.
+  const groups = internal.currentLyricGroups;
+  if (Array.isArray(groups) && groups.length > 0) {
+    let anyMeasured = false;
+    for (let i = 0; i < groups.length; i += 1) {
+      const group = groups[i];
+      const el = group?.element;
+      if (!el || !el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      const w = rect.width;
+      const h = rect.height;
+      if (w <= 0 || h <= 0) continue;
+      const prevSize = internal.lyricGroupSize?.get(group);
+      if (
+        !prevSize ||
+        Math.abs(prevSize[0] - w) > 0.5 ||
+        Math.abs(prevSize[1] - h) > 0.5
+      ) {
+        internal.lyricGroupSize?.set(group, [w, h]);
+        group.onLineSizeChange?.([w, h]);
+        internal.layoutCalculator?.setLineHeight?.(i, h);
+        anyMeasured = true;
+      }
+    }
+    if (anyMeasured) {
+      player.calcLayout(LayoutReason.ContinuousScroll);
+      player.update(0);
+    }
+  }
+
+  if (isPlaying) {
+    player.resume();
+  }
+  syncEnabledLineAnimations(player, targetMs, true);
+}
+
+function hasUnsnappedVisibleGroup(player: unknown): boolean {
+  const internal = player as InternalLyricPlayer | undefined;
+  if (internal?.scrollState?.isAutoAlignSuspended) return false;
+  const groups = internal?.currentLyricGroups;
+  if (!Array.isArray(groups) || groups.length === 0) return false;
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i];
+    if (!group?.posY || typeof group.top !== "number") continue;
+    const curY = group.posY.getCurrentPosition?.();
+    if (typeof curY !== "number") continue;
+    if (Math.abs(curY - group.top) > 1.5) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface UseAmllLyricDriverOptions {
   playerRef: RefObject<LyricPlayerRef | null>;
   viewportRef: RefObject<HTMLElement | null>;
@@ -315,6 +430,8 @@ export interface UseAmllLyricDriverOptions {
   scrubPreview?: number | null;
   /** Bumped when the lyrics panel freshly opens so initial snap runs again. */
   entryRevision?: number;
+  /** Reference to the current lyricLines array so newly loaded lyrics snap cleanly. */
+  lyricsKey?: unknown;
 }
 
 /**
@@ -336,16 +453,20 @@ export function useAmllLyricDriver({
   seekNonce,
   scrubPreview = null,
   entryRevision = 0,
+  lyricsKey,
 }: UseAmllLyricDriverOptions) {
   const maintainAutoAlign = useLyricAutoAlign(playerRef, viewportRef);
   const [wakeActive, setWakeActive] = useState(false);
 
   const wakeTimerRef = useRef<number | null>(null);
   const positionedTrackRef = useRef<number | null>(null);
+  const positionedLyricsKeyRef = useRef<unknown>(undefined);
   const lastEntryRevRef = useRef(entryRevision);
   const wasSuspendedRef = useRef(true);
   const lastPushedMsRef = useRef<number>(-1);
   const lastPrunedLineRef = useRef<number | null>(null);
+  const snapGuardUntilRef = useRef<number>(0);
+  const snapGuardLineRef = useRef<number | null>(null);
   const lastExplicitSeekRef = useRef({ nonce: seekNonce, preview: scrubPreview });
   const scrubPreviewRef = useRef<number | null>(scrubPreview);
   scrubPreviewRef.current = scrubPreview;
@@ -381,8 +502,11 @@ export function useAmllLyricDriver({
     if (lastEntryRevRef.current !== entryRevision) {
       lastEntryRevRef.current = entryRevision;
       positionedTrackRef.current = null;
+      positionedLyricsKeyRef.current = undefined;
       wasSuspendedRef.current = true;
       lastPrunedLineRef.current = null;
+      snapGuardUntilRef.current = 0;
+      snapGuardLineRef.current = null;
       lastExplicitSeekRef.current = { nonce: seekNonce, preview: scrubPreview };
     }
   }, [entryRevision, seekNonce, scrubPreview]);
@@ -444,13 +568,58 @@ export function useAmllLyricDriver({
     if (!player) return;
     const targetSec = scrubPreview ?? getLiveAudioTime();
     const targetMs = Math.max(0, Math.round(targetSec * 1000));
+    snapGuardUntilRef.current = 0;
     player.setCurrentTime(targetMs, true);
     player.update(0);
     syncEnabledLineAnimations(player, targetMs, true);
     positionedTrackRef.current = trackId;
+    positionedLyricsKeyRef.current = lyricsKey;
     wasSuspendedRef.current = false;
     lastPushedMsRef.current = targetMs;
-  }, [isForeground, hasLyrics, seekNonce, scrubPreview, trackId, playerRef]);
+  }, [isForeground, hasLyrics, seekNonce, scrubPreview, trackId, lyricsKey, playerRef]);
+
+  const syncInitial = useCallback((): boolean => {
+    const player = playerRef.current?.lyricPlayer;
+    if (!player) return false;
+    const targetSec = scrubPreviewRef.current ?? getLiveAudioTime();
+    const targetMs = Math.max(0, Math.round(targetSec * 1000));
+    const trackChanged = positionedTrackRef.current !== trackId;
+    const lyricsChanged =
+      lyricsKey !== undefined && positionedLyricsKeyRef.current !== lyricsKey;
+    const resumedFromSuspend = wasSuspendedRef.current;
+    const largeGap =
+      lastPushedMsRef.current >= 0 &&
+      Math.abs(targetMs - lastPushedMsRef.current) > 800;
+    const shouldSnap = trackChanged || lyricsChanged || resumedFromSuspend;
+
+    if (shouldSnap) {
+      lastPrunedLineRef.current = null;
+      snapPlayerLayout(player, viewportRef.current, targetMs, isPlaying);
+      snapGuardUntilRef.current = performance.now() + INITIAL_SNAP_GUARD_MS;
+      snapGuardLineRef.current = getFocalLineIndex(player);
+    } else {
+      player.setCurrentTime(targetMs, largeGap);
+      player.update(0);
+      if (largeGap && isPlaying) {
+        player.resume();
+      }
+      syncEnabledLineAnimations(player, targetMs, true);
+    }
+
+    positionedTrackRef.current = trackId;
+    positionedLyricsKeyRef.current = lyricsKey;
+    wasSuspendedRef.current = false;
+    lastPushedMsRef.current = targetMs;
+    return true;
+  }, [isPlaying, lyricsKey, playerRef, trackId, viewportRef]);
+
+  // Snap synchronously before browser paint whenever entering or switching to a
+  // lyrics surface that already has a live LyricPlayer instance (e.g. switching
+  // Queue -> Lyrics inside LyricsOverlay, or track change with cached lyrics).
+  useLayoutEffect(() => {
+    if (!isForeground || !hasLyrics) return;
+    syncInitial();
+  }, [isForeground, hasLyrics, trackId, lyricsKey, syncInitial]);
 
   // Consolidated 60 FPS driver loop: feeds monotonic clock, maintains auto-align,
   // advances AMLL springs, and prunes far-offscreen detached lines on line change.
@@ -459,38 +628,7 @@ export function useAmllLyricDriver({
 
     let rafId = 0;
     let lastUpdateMs = 0;
-    let synced = false;
-
-    const syncInitial = (): boolean => {
-      const player = playerRef.current?.lyricPlayer;
-      if (!player) return false;
-      const targetSec = scrubPreviewRef.current ?? getLiveAudioTime();
-      const targetMs = Math.max(0, Math.round(targetSec * 1000));
-      const trackChanged = positionedTrackRef.current !== trackId;
-      const resumedFromSuspend = wasSuspendedRef.current;
-      const largeGap =
-        lastPushedMsRef.current >= 0 &&
-        Math.abs(targetMs - lastPushedMsRef.current) > 800;
-      const shouldSeek = trackChanged || resumedFromSuspend || largeGap;
-
-      if (trackChanged || resumedFromSuspend) {
-        player.calcLayout(LayoutReason.ConfigChange);
-        lastPrunedLineRef.current = null;
-      }
-
-      player.setCurrentTime(targetMs, shouldSeek);
-      player.update(0);
-      if (shouldSeek && isPlaying) {
-        player.resume();
-      }
-      syncEnabledLineAnimations(player, targetMs, true);
-      positionedTrackRef.current = trackId;
-      wasSuspendedRef.current = false;
-      lastPushedMsRef.current = targetMs;
-      return true;
-    };
-
-    synced = syncInitial();
+    let synced = syncInitial();
 
     // If paused and wake settled and initial snap already succeeded, zero rAF needed.
     if (!isPlaying && !wakeActive && synced) {
@@ -519,11 +657,31 @@ export function useAmllLyricDriver({
 
       const player = playerRef.current?.lyricPlayer;
       if (player) {
+        const focalBefore = getFocalLineIndex(player);
+        if (
+          snapGuardUntilRef.current > 0 &&
+          now < snapGuardUntilRef.current &&
+          focalBefore === snapGuardLineRef.current &&
+          hasUnsnappedVisibleGroup(player)
+        ) {
+          player.calcLayout(LayoutReason.ContinuousScroll);
+          player.update(0);
+        }
+
         if (isPlaying) {
           const ms = Math.max(0, Math.round(getLiveAudioTime() * 1000));
           player.setCurrentTime(ms, false);
           lastPushedMsRef.current = ms;
           maintainAutoAlign();
+          const focalAfter = getFocalLineIndex(player);
+          if (
+            snapGuardUntilRef.current > 0 &&
+            focalAfter !== snapGuardLineRef.current
+          ) {
+            // Song naturally advanced to the next line — release snap guard so
+            // normal Apple Music spring scrolling takes over immediately.
+            snapGuardUntilRef.current = 0;
+          }
           player.update(dt);
           syncEnabledLineAnimations(player, ms);
         } else {
@@ -550,6 +708,8 @@ export function useAmllLyricDriver({
     isPlaying,
     wakeActive,
     trackId,
+    lyricsKey,
+    syncInitial,
     maintainAutoAlign,
     playerRef,
   ]);

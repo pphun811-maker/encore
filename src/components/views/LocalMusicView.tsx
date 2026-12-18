@@ -53,9 +53,10 @@ export function LocalMusicView() {
     }
     return Array.from(byAlbum.values()).slice(0, 4);
   }, [tracks]);
-  const totalDurationMs = tracks.reduce(
-    (sum, track) => sum + Math.max(0, track.durationMs),
-    0,
+  const totalDurationMs = useMemo(
+    () =>
+      tracks.reduce((sum, track) => sum + Math.max(0, track.durationMs), 0),
+    [tracks],
   );
   const filteredTracks = useMemo(() => {
     const keyword = query.trim().toLowerCase();

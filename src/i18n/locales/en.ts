@@ -91,6 +91,8 @@ export const en: Record<MessageKey, string> = {
   "player.lyrics": "Lyrics",
   "player.queue": "Up Next",
   "player.queueShort": "Up Next",
+  "player.collapseDock": "Hide player bar",
+  "player.expandDock": "Show player bar",
 
   // Audio Quality
   "quality.title": "Audio Quality",
@@ -178,13 +180,14 @@ export const en: Record<MessageKey, string> = {
     "Vocal separation failed, keeping original audio",
   "karaoke.startFailed": "Failed to start vocal separation",
 
-  // Dynamic Background Popover
+  // Playback Background Popover
   "dynbg.title": "Dynamic Background",
-  "dynbg.settingsAria": "Dynamic background settings",
-  "dynbg.short": "Motion",
-  "dynbg.enableAria": "Enable dynamic background",
-  "dynbg.tooltipBpm": "Dynamic Background",
-  "dynbg.tooltipSpeed": "Dynamic Background",
+  "dynbg.settingsAria": "Backdrop settings",
+  "dynbg.short": "Backdrop",
+  "dynbg.enableAria": "Select dynamic background",
+  "dynbg.tooltipBpm": "Backdrop",
+  "dynbg.tooltipSpeed": "Backdrop",
+  "dynbg.tooltipStatic": "Backdrop",
   "dynbg.style": "Style",
   "dynbg.styleItem": "Style {n}",
   "dynbg.bpmSync": "Sync with BPM",
@@ -197,6 +200,17 @@ export const en: Record<MessageKey, string> = {
   "dynbg.speed": "Speed",
   "dynbg.speedItem": "Speed {n}",
   "dynbg.bpmManaged": "Managed by BPM",
+  "dynbg.staticTitle": "Static Background",
+  "dynbg.staticEnableAria": "Select static background",
+  "dynbg.staticStyle": "Style",
+  "dynbg.staticStyleNormal": "Normal",
+  "dynbg.staticStyleFullscreen": "Full Cover (Experimental)",
+  "dynbg.staticScroll": "Vertical Pan",
+  "dynbg.staticScrollDesc": "Slowly pan the cover artwork vertically",
+  "dynbg.staticScrollAria": "Enable vertical pan for static background",
+  "dynbg.staticHideCover": "Hide Album Cover",
+  "dynbg.staticHideCoverDesc": "Hide the foreground cover card to showcase the backdrop",
+  "dynbg.staticHideCoverAria": "Hide album cover card in static background mode",
 
   // Track Context Menu & Track List
   "menu.aria": "Track actions menu",
@@ -580,7 +594,7 @@ export const en: Record<MessageKey, string> = {
   "search.noArtists": "No matching artists found",
   "search.artistStats": "{albums} albums / {songs} songs",
   "search.noPlaylists": "No matching playlists found",
-  "search.heading": 'Search "{keyword}"',
+  "search.heading": "Search: {keyword}",
   "search.tabSongs": "Songs",
   "search.tabArtists": "Artists",
   "search.tabPlaylists": "Playlists",

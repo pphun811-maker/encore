@@ -49,27 +49,66 @@ export function AmMarquee({
   const outerRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLSpanElement | null>(null);
   const [overflowPx, setOverflowPx] = useState(0);
+  const overflowRef = useRef(0);
+  overflowRef.current = overflowPx;
 
-  const measure = () => {
+  const measureImmediate = () => {
     const outer = outerRef.current;
     const inner = innerRef.current;
     if (!outer || !inner) return;
     const diff = Math.ceil(inner.scrollWidth - outer.clientWidth);
-    setOverflowPx(diff > 2 ? diff : 0);
+    const next = diff > 2 ? diff : 0;
+    setOverflowPx((prev) => (prev === next ? prev : next));
   };
 
   useLayoutEffect(() => {
-    measure();
+    measureImmediate();
   }, [text]);
 
   // Re-bind when `overflowPx` changes because the outer element's key includes
   // `overflowPx` (remounting the DOM node to keep mask and span animations in phase).
+  // Coalesce resize measurements via rAF and debounce already-overflowing distance
+  // tweaks so horizontal window drags do not remount the DOM node on every pixel.
   useEffect(() => {
     const outer = outerRef.current;
     if (!outer) return;
-    const ro = new ResizeObserver(() => measure());
+    let rafId = 0;
+    let settleTimer: number | null = null;
+    const check = () => {
+      rafId = 0;
+      const curOuter = outerRef.current;
+      const curInner = innerRef.current;
+      if (!curOuter || !curInner) return;
+      const diff = Math.ceil(curInner.scrollWidth - curOuter.clientWidth);
+      const next = diff > 2 ? diff : 0;
+      if (next === overflowRef.current) return;
+      // Crossing the fit ⇄ overflow boundary updates immediately; fine distance
+      // changes while already overflowing settle after resize pauses.
+      if (next === 0 || overflowRef.current === 0) {
+        if (settleTimer !== null) {
+          window.clearTimeout(settleTimer);
+          settleTimer = null;
+        }
+        setOverflowPx(next);
+        return;
+      }
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        settleTimer = null;
+        measureImmediate();
+      }, 160);
+    };
+    const schedule = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(check);
+    };
+    const ro = new ResizeObserver(schedule);
     ro.observe(outer);
-    return () => ro.disconnect();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      ro.disconnect();
+    };
   }, [text, overflowPx]);
 
   const isOverflowing = overflowPx > 0;

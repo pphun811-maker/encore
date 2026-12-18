@@ -15,8 +15,10 @@ import {
 } from "@applemusic-like-lyrics/react";
 import { ChevronUp, Loader2, Trash2, X } from "lucide-react";
 import { useAmllLyricDriver } from "../hooks/useAmllLyricDriver";
+import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
+import { useVirtualQueueWindow } from "../hooks/useVirtualQueueWindow";
 import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
@@ -38,6 +40,9 @@ import { LiquidGlass } from "./LiquidGlass";
 // Same hairline for both section breaks (history → up next, and the manual
 // 下一首 block), mirroring the immersive queue so the two lists read alike.
 const QUEUE_DIVIDER_CLASS = "mx-2.5 my-1.5 h-px";
+const DRAWER_ROW_HEIGHT = 56;
+const DRAWER_ROW_STRIDE = 58; // 56px row + 2px gap (space-y-0.5)
+const DRAWER_DIVIDER_OFFSET = 15; // 1px line + 12px vertical margin + 2px gap
 
 // The panel hangs from a fixed top edge (60px) and leaves room for the player
 // bar below, so its full height is `100vh - 172px`. The bottom bar trims that
@@ -127,6 +132,11 @@ function DrawerLyrics({
   }, []);
 
   const displayLyrics = useMemo(() => structuredClone(lyrics), [lyrics]);
+  const initialLyricTimeMs = useMemo(
+    () => Math.max(0, Math.round(getLiveAudioTime() * 1000)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [displayLyrics],
+  );
   const hasTranslation = useMemo(
     () => lyrics.some((line) => Boolean(line.translatedLyric)),
     [lyrics],
@@ -145,6 +155,7 @@ function DrawerLyrics({
     hasLyrics: displayLyrics.length > 0,
     trackId: track ? trackNonce : null,
     seekNonce,
+    lyricsKey: displayLyrics,
   });
 
   const handleLineClick = useCallback(
@@ -204,6 +215,8 @@ function DrawerLyrics({
             className="w-full h-full am-amll-lyrics"
             style={DRAWER_LYRIC_PLAYER_STYLE}
             lyricLines={displayLyrics}
+            currentTime={initialLyricTimeMs}
+            isSeeking
             playing={lyricPlaying}
             disabled
             // 20% from the top at full height; rises with the shrinking panel
@@ -347,6 +360,7 @@ function QueueDrawerContent({
   const asideRef = useRef<HTMLElement | null>(null);
   const activeRowRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const upcomingListRef = useRef<HTMLDivElement | null>(null);
   const listScrollTopRef = useRef<number | null>(null);
   const positionedForRef = useRef<number | null>(null);
   const lastNonceRef = useRef(queueOrderNonce);
@@ -472,50 +486,62 @@ function QueueDrawerContent({
     isLyricsView,
   ]);
 
-  const idOccurrences = new Map<number, number>();
-  const queueRows = queue.slice(currentIndex).map((track, offset) => {
-    const idx = currentIndex + offset;
-    const occurrence = idOccurrences.get(track.id) ?? 0;
-    idOccurrences.set(track.id, occurrence + 1);
-    return { track, idx, flipKey: `${track.id}#${occurrence}` };
-  });
-  const currentRow = queueRows[0] ?? null;
-  const upcomingRows = queueRows.slice(1);
+  const { currentRow, upcomingRows, reorderItems } = useMemo(() => {
+    const idOccurrences = new Map<number, number>();
+    const rows = queue.slice(currentIndex).map((track, offset) => {
+      const idx = currentIndex + offset;
+      const occurrence = idOccurrences.get(track.id) ?? 0;
+      idOccurrences.set(track.id, occurrence + 1);
+      return { track, idx, flipKey: `${track.id}#${occurrence}` };
+    });
+    const upcoming = rows.slice(1);
+    return {
+      currentRow: rows[0] ?? null,
+      upcomingRows: upcoming,
+      reorderItems: upcoming.map(({ idx, flipKey }) => ({
+        key: flipKey,
+        index: idx,
+      })),
+    };
+  }, [queue, currentIndex]);
+
   // The history block is a pure log: every entry the store recorded keeps its
   // place, duplicates included, even when the same song is also queued below or
-  // is the one playing right now. It used to be filtered against the up-next
-  // rows, which made entries appear and disappear as the queue moved — that is
-  // what read as "the history reorders itself when I pick something".
-  // Oldest first, so the track that just finished sits directly above the
-  // current song — same descending reading order as the up-next list below.
-  // Duplicates are allowed in the log, so keys need an occurrence suffix.
-  const historyOccurrences = new Map<number, number>();
-  const historyRows = queueHistory
-    .slice(0, 15)
-    .reverse()
-    .map((track) => {
-      const occurrence = historyOccurrences.get(track.id) ?? 0;
-      historyOccurrences.set(track.id, occurrence + 1);
-      return { track, flipKey: `history-${track.id}#${occurrence}` };
-    });
+  // is the one playing right now. Oldest first, so the track that just finished
+  // sits directly above the current song.
+  const historyRows = useMemo(() => {
+    const historyOccurrences = new Map<number, number>();
+    return queueHistory
+      .slice(0, 15)
+      .reverse()
+      .map((track) => {
+        const occurrence = historyOccurrences.get(track.id) ?? 0;
+        historyOccurrences.set(track.id, occurrence + 1);
+        return { track, flipKey: `history-${track.id}#${occurrence}` };
+      });
+  }, [queueHistory]);
+
   const remainingCount = Math.max(queue.length - currentIndex, 0);
   // Songs added through "下一首播放" sit as one block right above the untouched
   // playlist, so a hairline marks where the user's picks end.
-  const manualBlockCount = manualNextBlockLength(
-    queue,
-    currentIndex,
-    insertedNextIds,
+  const manualBlockCount = useMemo(
+    () => manualNextBlockLength(queue, currentIndex, insertedNextIds),
+    [queue, currentIndex, insertedNextIds],
   );
-  const userBlockDivider = (offset: number) =>
-    manualBlockCount > 0 &&
-    offset === manualBlockCount &&
-    offset < queueRows.length - 1;
+
+  const virtualLayout = useMemo(
+    () => ({
+      listRef: upcomingListRef,
+      rowHeight: DRAWER_ROW_HEIGHT,
+      rowStride: DRAWER_ROW_STRIDE,
+      dividerAfterCount: manualBlockCount,
+      dividerOffset: DRAWER_DIVIDER_OFFSET,
+    }),
+    [manualBlockCount],
+  );
 
   const queueReorder = useLongPressReorder({
-    items: upcomingRows.map(({ idx, flipKey }) => ({
-      key: flipKey,
-      index: idx,
-    })),
+    items: reorderItems,
     containerRef: listRef,
     enabled:
       mounted &&
@@ -525,8 +551,30 @@ function QueueDrawerContent({
       !isLyricsView &&
       upcomingRows.length > 1,
     onReorder: reorderQueue,
+    virtualLayout,
   });
   queueDragCancelRef.current = queueReorder.cancelDrag;
+
+  const visibleUpcomingRows = useMemo(() => {
+    if (!queueReorder.orderedKeys) return upcomingRows;
+    const byKey = new Map(upcomingRows.map((row) => [row.flipKey, row]));
+    return queueReorder.orderedKeys.flatMap((key) => {
+      const row = byKey.get(key);
+      return row ? [row] : [];
+    });
+  }, [upcomingRows, queueReorder.orderedKeys]);
+
+  const virtualWindow = useVirtualQueueWindow({
+    scrollerRef: listRef,
+    listRef: upcomingListRef,
+    totalCount: visibleUpcomingRows.length,
+    rowHeight: DRAWER_ROW_HEIGHT,
+    rowStride: DRAWER_ROW_STRIDE,
+    dividerAfterCount: manualBlockCount,
+    dividerOffset: DRAWER_DIVIDER_OFFSET,
+    enabled: mounted && !rolledUp && !isLyricsView && queue.length > 0,
+  });
+
   useFlipReorder(
     listRef,
     `${queueOrderNonce}:${queueReorder.previewNonce}`,
@@ -549,13 +597,6 @@ function QueueDrawerContent({
   if (!mounted) return null;
 
   const currentTrack = queue[currentIndex] ?? null;
-  const upcomingRowByKey = new Map(
-    upcomingRows.map((row) => [row.flipKey, row]),
-  );
-  const visibleUpcomingRows = queueReorder.orderedKeys.flatMap((key) => {
-    const row = upcomingRowByKey.get(key);
-    return row ? [row] : [];
-  });
 
   const renderRow = (
     track: Track,
@@ -563,9 +604,25 @@ function QueueDrawerContent({
     active: boolean,
     flipKey: string,
     reorderable = false,
+    topPx?: number,
   ) => {
     const isReordering =
       reorderable && queueReorder.activeKey === flipKey;
+    const rowStyle: CSSProperties | undefined =
+      topPx !== undefined
+        ? {
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: `${topPx}px`,
+            height: `${DRAWER_ROW_HEIGHT}px`,
+          }
+        : active
+          ? {
+              backgroundColor: "var(--lg-sidebar-active-bg)",
+              border: "1px solid var(--lg-sidebar-active-border)",
+            }
+          : undefined;
     return (
       <div
         key={flipKey}
@@ -595,14 +652,7 @@ function QueueDrawerContent({
         } ${reorderable ? "cursor-grab" : ""} ${
           isReordering ? "am-queue-drag-placeholder" : ""
         }`}
-        style={
-          active
-            ? {
-                backgroundColor: "var(--lg-sidebar-active-bg)",
-                border: "1px solid var(--lg-sidebar-active-border)",
-              }
-            : undefined
-        }
+        style={rowStyle}
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1 text-left">
           <button
@@ -820,7 +870,7 @@ function QueueDrawerContent({
           {isLyricsView ? (
             <DrawerLyrics
               track={currentTrack}
-              active={visible && !rolledUp && !covered}
+              active={!closing && !rolledUp && !covered}
             />
           ) : (
             <div className="relative flex-1 min-h-0 flex flex-col">
@@ -858,6 +908,9 @@ function QueueDrawerContent({
                             <img
                               src={resizeCover(track.album.picUrl, 80)}
                               alt=""
+                              draggable={false}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                           </div>
@@ -894,28 +947,42 @@ function QueueDrawerContent({
                       true,
                       currentRow.flipKey,
                     )}
-                  {visibleUpcomingRows.map(
-                    ({ track, idx, flipKey }, position) => (
-                      <Fragment key={flipKey}>
-                        {renderRow(
-                          track,
-                          idx,
-                          false,
-                          flipKey,
-                          upcomingRows.length > 1,
-                        )}
-                        {userBlockDivider(position + 1) && (
+                  {visibleUpcomingRows.length > 0 && (
+                    <div
+                      ref={upcomingListRef}
+                      className="relative"
+                      style={{ height: `${virtualWindow.totalHeight}px` }}
+                    >
+                      {visibleUpcomingRows
+                        .slice(virtualWindow.start, virtualWindow.end)
+                        .map(({ track, idx, flipKey }, offset) => {
+                          const position = virtualWindow.start + offset;
+                          return renderRow(
+                            track,
+                            idx,
+                            false,
+                            flipKey,
+                            upcomingRows.length > 1,
+                            virtualWindow.slotTop(position),
+                          );
+                        })}
+                      {virtualWindow.hasDivider &&
+                        manualBlockCount >= virtualWindow.start &&
+                        manualBlockCount <= virtualWindow.end && (
                           <div
                             aria-hidden
                             data-queue-divider="inserted"
-                            className={QUEUE_DIVIDER_CLASS}
+                            className="mx-2.5 h-px"
                             style={{
+                              position: "absolute",
+                              left: 0,
+                              right: 0,
+                              top: `${virtualWindow.dividerTop + 6}px`,
                               backgroundColor: "var(--border-subtle)",
                             }}
                           />
                         )}
-                      </Fragment>
-                    ),
+                    </div>
                   )}
                 </div>
               )}

@@ -21,13 +21,9 @@ import { useI18n } from "../i18n";
 import { sortPlaylists } from "../lib/playlistOrder";
 import { resizeCover } from "../lib/format";
 import type { PlaylistSummary } from "../types/music";
-import { isLocalTrack } from "../lib/track";
 import { useScrollEdges } from "../lib/useScrollEdges";
 import { useAuthStore } from "../store/useAuthStore";
-import {
-  guardManualNextList,
-  usePlayerStore,
-} from "../store/usePlayerStore";
+import { guardManualNextList } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import {
   AmDailyIcon,
@@ -40,36 +36,6 @@ import { LiquidGlass } from "./LiquidGlass";
 
 /** Must match --dur-slower in index.css (the geometry transition below). */
 const SIDEBAR_MORPH_MS = 400;
-
-/**
- * Sidebar equalizer bars. Kept mounted so play/pause cross-fades the layer with
- * the same opacity transition as list cover artwork; the bars pause while idle
- * (am-eq-idle) so a hidden indicator costs no animation frames.
- */
-function NavEqBars({ active, label }: { active: boolean; label: string }) {
-  return (
-    <span
-      aria-label={active ? label : undefined}
-      aria-hidden={!active}
-      className={`flex items-end gap-[2px] h-3 shrink-0 transition-opacity duration-150 ${
-        active ? "opacity-100" : "opacity-0 am-eq-idle pointer-events-none"
-      }`}
-    >
-      <span
-        className="w-[2px] h-full rounded-full am-eq-bar"
-        style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
-      />
-      <span
-        className="w-[2px] h-full rounded-full am-eq-bar"
-        style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
-      />
-      <span
-        className="w-[2px] h-full rounded-full am-eq-bar"
-        style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
-      />
-    </span>
-  );
-}
 
 export function Sidebar() {
   const { t } = useI18n();
@@ -92,11 +58,6 @@ export function Sidebar() {
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useUiStore((s) => s.setSidebarCollapsed);
   const toggleSidebarCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
-
-  const sourcePlaylistId = usePlayerStore((s) => s.sourcePlaylistId);
-  const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
-  const localPlaying = isPlaying && isLocalTrack(currentTrack);
 
   const [createdCollapsed, setCreatedCollapsed] = useState(false);
   const [subscribedCollapsed, setSubscribedCollapsed] = useState(false);
@@ -463,7 +424,6 @@ export function Sidebar() {
               style={{ color: "var(--accent)" }}
             />
             <span className="truncate flex-1">{t("nav.local")}</span>
-            <NavEqBars active={localPlaying} label={t("nav.playingLocal")} />
           </button>
           {likedPlaylist && (
             <button
@@ -484,10 +444,6 @@ export function Sidebar() {
                 style={{ color: "var(--accent)" }}
               />
               <span className="truncate flex-1">{t("nav.likedSongs")}</span>
-              <NavEqBars
-                active={isPlaying && sourcePlaylistId === likedPlaylist.id}
-                label={t("common.playing")}
-              />
             </button>
           )}
         </div>
@@ -543,7 +499,6 @@ export function Sidebar() {
               <div className="space-y-1">
                 {createdPlaylists.map((pl) => {
                   const active = route.kind === "playlist" && route.id === pl.id;
-                  const playingThis = isPlaying && sourcePlaylistId === pl.id;
                   return (
                     <button
                       key={pl.id}
@@ -562,6 +517,7 @@ export function Sidebar() {
                             src={resizeCover(pl.coverImgUrl, 96)}
                             alt=""
                             loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                           />
                         </span>
@@ -588,10 +544,6 @@ export function Sidebar() {
                           {t("common.songsCount", { count: pl.trackCount })}
                         </div>
                       </div>
-                      <NavEqBars
-                        active={playingThis}
-                        label={t("common.playing")}
-                      />
                     </button>
                   );
                 })}
@@ -621,7 +573,6 @@ export function Sidebar() {
               <div className="space-y-1">
                 {subscribedPlaylists.map((pl) => {
                   const active = route.kind === "playlist" && route.id === pl.id;
-                  const playingThis = isPlaying && sourcePlaylistId === pl.id;
                   return (
                     <button
                       key={pl.id}
@@ -640,6 +591,7 @@ export function Sidebar() {
                             src={resizeCover(pl.coverImgUrl, 96)}
                             alt=""
                             loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                           />
                         </span>
@@ -666,10 +618,6 @@ export function Sidebar() {
                           {t("common.songsCount", { count: pl.trackCount })}
                         </div>
                       </div>
-                      <NavEqBars
-                        active={playingThis}
-                        label={t("common.playing")}
-                      />
                     </button>
                   );
                 })}

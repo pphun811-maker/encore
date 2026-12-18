@@ -619,7 +619,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
             </div>
           </div>
 
-          <HeroCenterTitle text={detail.name} active={expanded} />
+          <HeroCenterTitle text={detail.name} active={expanded} showLiveLyric />
 
           <div
             ref={stickyRef}

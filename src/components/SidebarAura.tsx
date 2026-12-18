@@ -1,11 +1,14 @@
 import { useRef } from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import { resizeCover } from "../lib/format";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
+import { usePreblurredCover } from "../lib/preblurredCover";
 import { useUiStore } from "../store/useUiStore";
 
 /** Sidebar aura fade pulse; matches the `--dur-slower` opacity transition below. */
 const AURA_FADE_MS = MOTION_MS.slower;
 const AURA_EXIT_MS = AURA_FADE_MS + MOTION_EXIT_BUFFER_MS;
+const AURA_BLUR_PX = 4;
 
 const AURA_MASK =
   "linear-gradient(to right, #000 0%, #000 calc(100% - 40px), transparent 100%)";
@@ -35,6 +38,11 @@ export function SidebarAura({ coverUrl, suppressed }: SidebarAuraProps) {
   const lastCoverRef = useRef(coverUrl);
   if (coverUrl) lastCoverRef.current = coverUrl;
   const shownCover = coverUrl || lastCoverRef.current;
+  const preblurred = usePreblurredCover(
+    presence.mounted ? shownCover : undefined,
+    AURA_BLUR_PX,
+  );
+  const fallbackThumb = shownCover ? resizeCover(shownCover, 48) : "";
 
   if (!shownCover || !presence.mounted) return null;
 
@@ -56,15 +64,25 @@ export function SidebarAura({ coverUrl, suppressed }: SidebarAuraProps) {
         WebkitMaskImage: AURA_MASK,
       }}
     >
-      <div
-        className="am-aura-cover-blur absolute -inset-12 bg-cover bg-center transition-[background-image] duration-700"
-        style={{
-          backgroundImage: `url(${shownCover})`,
-          filter: "blur(28px) saturate(180%)",
-          transform: "translateZ(0) scale(1.15)",
-          contain: "strict",
-        }}
-      />
+      {preblurred ? (
+        <div
+          className="am-aura-cover-blur absolute inset-0 bg-cover bg-center transition-[background-image] duration-700"
+          style={{
+            backgroundImage: `url(${preblurred})`,
+            contain: "strict",
+          }}
+        />
+      ) : (
+        <div
+          className="am-aura-cover-blur absolute -inset-12 bg-cover bg-center transition-[background-image] duration-700"
+          style={{
+            backgroundImage: `url(${fallbackThumb})`,
+            filter: "blur(28px) saturate(180%)",
+            transform: "translateZ(0) scale(1.15)",
+            contain: "strict",
+          }}
+        />
+      )}
     </div>
   );
 }

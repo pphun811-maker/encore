@@ -12,9 +12,20 @@ import { AmContextMenu } from "./AmContextMenu";
  * 自己创建的歌单只有「编辑」「删除」；收藏的歌单只有「取消收藏」。
  */
 export function PlaylistContextMenu() {
-  const { t } = useI18n();
   const rawMenu = useUiStore((s) => s.playlistMenu);
   const { menu, closing } = useContextMenuPresence(rawMenu);
+  if (!menu) return null;
+  return <PlaylistContextMenuContent menu={menu} closing={closing} />;
+}
+
+function PlaylistContextMenuContent({
+  menu,
+  closing,
+}: {
+  menu: NonNullable<ReturnType<typeof useUiStore.getState>["playlistMenu"]>;
+  closing: boolean;
+}) {
+  const { t } = useI18n();
   const closeMenu = useUiStore((s) => s.closePlaylistMenu);
   const setRoute = useUiStore((s) => s.setRoute);
   const setPlaylistEditTarget = useUiStore((s) => s.setPlaylistEditTarget);
@@ -24,8 +35,6 @@ export function PlaylistContextMenu() {
   );
   const showToast = useUiStore((s) => s.showToast);
   const refreshPlaylists = useAuthStore((s) => s.refreshPlaylists);
-
-  if (!menu) return null;
 
   const itemClass =
     "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[14px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";

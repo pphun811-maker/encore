@@ -28,7 +28,9 @@ export function useScrollEdges(
     const element = ref.current;
     if (!element) return;
 
+    let rafId = 0;
     const measure = () => {
+      rafId = 0;
       const max = element.scrollHeight - element.clientHeight;
       const atTop = element.scrollTop <= 1;
       const atBottom = max <= 1 || element.scrollTop >= max - 1;
@@ -38,16 +40,21 @@ export function useScrollEdges(
           : { atTop, atBottom },
       );
     };
+    const schedule = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(measure);
+    };
 
     measure();
-    element.addEventListener("scroll", measure, { passive: true });
-    const observer = new ResizeObserver(measure);
+    element.addEventListener("scroll", schedule, { passive: true });
+    const observer = new ResizeObserver(schedule);
     observer.observe(element);
     if (element.firstElementChild) {
       observer.observe(element.firstElementChild);
     }
     return () => {
-      element.removeEventListener("scroll", measure);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      element.removeEventListener("scroll", schedule);
       observer.disconnect();
     };
   }, [ref, revision]);

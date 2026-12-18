@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -119,6 +119,7 @@ function PlaylistShelfCard({
           src={resizeCover(playlist.coverImgUrl, 400)}
           alt={playlist.name}
           loading="lazy"
+          decoding="async"
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.035]"
         />
         {/* Apple Music macOS bottom-left quick-play circle (plays directly without leaving page) */}
@@ -200,6 +201,11 @@ export function DiscoverView() {
     }
   };
 
+  const orderedPlaylists = useMemo(
+    () => sortPlaylists(playlists, playlistSortMode),
+    [playlists, playlistSortMode],
+  );
+
   if (initializing) {
     return (
       <div className="h-[60vh] flex items-center justify-center gap-2 text-[14px] text-[var(--text-secondary)]">
@@ -259,7 +265,6 @@ export function DiscoverView() {
       : `${today.getMonth() + 1} 月 ${today.getDate()} 日`;
   const dailyCover = dailySongs[0]?.album.picUrl;
   const fmCover = dailySongs[1]?.album.picUrl ?? dailyCover;
-  const orderedPlaylists = sortPlaylists(playlists, playlistSortMode);
 
   return (
     <div className="px-8 pt-2 pb-6 max-w-[1360px] mx-auto space-y-10">
@@ -483,28 +488,6 @@ export function DiscoverView() {
                       loading="lazy"
                       className="w-full h-full object-cover"
                     />
-                    {isCurrent && (
-                      <div
-                        className={`am-cover-eq absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150 ${
-                          isPlaying ? "opacity-100" : "opacity-0 am-eq-idle"
-                        }`}
-                      >
-                        <div className="flex items-end gap-[2.5px] h-3.5">
-                          <span
-                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
-                            style={{ animationDelay: "0ms" }}
-                          />
-                          <span
-                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
-                            style={{ animationDelay: "220ms" }}
-                          />
-                          <span
-                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
-                            style={{ animationDelay: "420ms" }}
-                          />
-                        </div>
-                      </div>
-                    )}
                     <div className="am-cover-play absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
                       {isCurrent && isPlaying ? (
                         <AmPauseIcon className="w-4 h-4" />

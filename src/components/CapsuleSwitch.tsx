@@ -3,6 +3,7 @@ interface CapsuleSwitchProps {
   onChange: (next: boolean) => void;
   label: string;
   size?: "sm" | "md";
+  disabled?: boolean;
 }
 
 const SIZE_STYLES = {
@@ -23,6 +24,7 @@ export function CapsuleSwitch({
   onChange,
   label,
   size = "sm",
+  disabled = false,
 }: CapsuleSwitchProps) {
   const dimensions = SIZE_STYLES[size];
 
@@ -30,10 +32,15 @@ export function CapsuleSwitch({
     <button
       type="button"
       role="switch"
+      disabled={disabled}
       aria-checked={checked}
       aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex items-center p-[2px] border-0 rounded-full shrink-0 transition-colors duration-200 cursor-pointer ${dimensions.track}`}
+      onClick={() => {
+        if (!disabled) onChange(!checked);
+      }}
+      className={`relative inline-flex items-center p-[2px] border-0 rounded-full shrink-0 transition-colors duration-200 ${
+        disabled ? "cursor-not-allowed" : "cursor-pointer"
+      } ${dimensions.track}`}
       style={{
         backgroundColor: checked ? "var(--accent)" : "var(--lg-inset-bg-hover)",
         boxShadow: checked

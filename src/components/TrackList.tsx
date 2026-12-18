@@ -721,49 +721,23 @@ export const TrackList = memo(function TrackList({
                     } hover:bg-[var(--bg-hover)]`
               } ${dragIndex === idx ? "am-queue-drag-placeholder" : ""}`}
             >
-              {/* Track Index (in Album mode: swaps to Apple Music play button on hover or rose-red equalizer when playing) */}
+              {/* Track Index (in Album mode: swaps to Apple Music play button on hover) */}
               <div className="relative flex items-center justify-center h-8">
                 {isAlbumMode ? (
                   <>
                     <div
                       className={`flex items-center justify-center transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0`}
                     >
-                      {isCurrent && isPlaying ? (
-                        <div className="flex items-end gap-[2.5px] h-3.5">
-                          <span
-                            className="w-[2.5px] h-full rounded-full am-eq-bar"
-                            style={{
-                              backgroundColor: "var(--accent)",
-                              animationDelay: "0ms",
-                            }}
-                          />
-                          <span
-                            className="w-[2.5px] h-full rounded-full am-eq-bar"
-                            style={{
-                              backgroundColor: "var(--accent)",
-                              animationDelay: "220ms",
-                            }}
-                          />
-                          <span
-                            className="w-[2.5px] h-full rounded-full am-eq-bar"
-                            style={{
-                              backgroundColor: "var(--accent)",
-                              animationDelay: "420ms",
-                            }}
-                          />
-                        </div>
-                      ) : (
-                        <span
-                          className="text-[13px] font-medium tabular-nums"
-                          style={{
-                            color: isCurrent
-                              ? "var(--accent)"
-                              : "var(--text-tertiary)",
-                          }}
-                        >
-                          {idx + 1}
-                        </span>
-                      )}
+                      <span
+                        className="text-[13px] font-medium tabular-nums"
+                        style={{
+                          color: isCurrent
+                            ? "var(--accent)"
+                            : "var(--text-tertiary)",
+                        }}
+                      >
+                        {idx + 1}
+                      </span>
                     </div>
                     <button
                       type="button"
@@ -856,37 +830,10 @@ export const TrackList = memo(function TrackList({
                       className="w-full h-full object-cover"
                     />
 
-                    {/* Playing equalizer mask (visible when active & not hovered).
-                        Kept mounted while this row is current so play/pause fades the
-                        layer in and out instead of popping it in abruptly. */}
-                    {isCurrent && (
-                      <div
-                        className={`am-cover-eq absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150 ${
-                          isPlaying ? "opacity-100" : "opacity-0 am-eq-idle"
-                        }`}
-                      >
-                        <div className="flex items-end gap-[2.5px] h-3.5">
-                          <span
-                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
-                            style={{ animationDelay: "0ms" }}
-                          />
-                          <span
-                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
-                            style={{ animationDelay: "220ms" }}
-                          />
-                          <span
-                            className="w-[3px] h-full rounded-full bg-white am-eq-bar"
-                            style={{ animationDelay: "420ms" }}
-                          />
-                        </div>
-                      </div>
-                    )}
-
                     {/* Hover play/pause overlay directly over artwork (Apple Music signature).
                         Keyboard focus is handled by `.am-cover-btn:focus-visible` rather
-                        than group-focus-within: a mouse click leaves :focus on the button,
-                        which kept this overlay pinned over the equalizer after the pointer
-                        left the row. */}
+                        than group-focus-within so mouse clicks do not pin the overlay after
+                        the pointer leaves the row. */}
                     <div className="am-cover-play absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
                       {isCurrent && isPlaying ? (
                         <AmPauseIcon className="w-4 h-4" />

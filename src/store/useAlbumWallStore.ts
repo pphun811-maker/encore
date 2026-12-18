@@ -134,21 +134,44 @@ function normalizeWallState(
 }
 
 let persistTimer: number | null = null;
+let pendingPersistWall: AlbumWallState | null = null;
+let pagehidePersistHooked = false;
 let bootstrapPromise: Promise<void> | null = null;
 let yearBackfillRunId = 0;
 let colorExtractRunId = 0;
 // 正在同步到网易云的专辑收藏请求，避免重复点击触发并发写操作
 const pendingNcmAlbumSaves = new Set<number>();
 
-function schedulePersist(wall: AlbumWallState): void {
+function flushPendingPersist(): void {
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  const wall = pendingPersistWall;
+  pendingPersistWall = null;
+  if (wall && isTauriRuntime()) {
+    void api.saveAlbumWallState(wall).catch(() => {});
+  }
+}
+
+function schedulePersist(wall: AlbumWallState, delayMs = 350): void {
   if (!isTauriRuntime()) return;
+  pendingPersistWall = wall;
+  if (!pagehidePersistHooked && typeof window !== "undefined") {
+    pagehidePersistHooked = true;
+    window.addEventListener("pagehide", flushPendingPersist);
+  }
   if (persistTimer !== null) {
     window.clearTimeout(persistTimer);
   }
   persistTimer = window.setTimeout(() => {
     persistTimer = null;
-    void api.saveAlbumWallState(wall).catch(() => {});
-  }, 350);
+    const latest = pendingPersistWall;
+    pendingPersistWall = null;
+    if (latest) {
+      void api.saveAlbumWallState(latest).catch(() => {});
+    }
+  }, delayMs);
 }
 
 export interface RenameAlbumTarget {
@@ -225,10 +248,13 @@ interface AlbumWallStore {
 }
 
 export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
-  const mutateWall = (updater: (prev: AlbumWallState) => AlbumWallState) => {
+  const mutateWall = (
+    updater: (prev: AlbumWallState) => AlbumWallState,
+    persistDelayMs = 350,
+  ) => {
     set((state) => {
       const next = updater(state.wall);
-      schedulePersist(next);
+      schedulePersist(next, persistDelayMs);
       return { wall: next };
     });
   };
@@ -888,15 +914,18 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
         let done = 0;
         let pendingBatch: Record<string, AlbumMetaCacheEntry> = {};
 
-        const flush = () => {
+        const flush = (final = false) => {
           const keys = Object.keys(pendingBatch);
           if (keys.length === 0) return;
           const chunk = pendingBatch;
           pendingBatch = {};
-          mutateWall((cur) => ({
-            ...cur,
-            metaCache: { ...cur.metaCache, ...chunk },
-          }));
+          mutateWall(
+            (cur) => ({
+              ...cur,
+              metaCache: { ...cur.metaCache, ...chunk },
+            }),
+            final ? 350 : 2500,
+          );
         };
 
         const worker = async () => {
@@ -924,7 +953,7 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
         };
 
         await Promise.all([worker(), worker()]);
-        flush();
+        flush(true);
         if (yearBackfillRunId === runId) {
           set({ yearBackfillProgress: null });
         }
@@ -962,14 +991,17 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
         let done = 0;
         let pendingBatch: Record<string, AlbumColorCacheEntry> = {};
 
-        const flush = () => {
+        const flush = (final = false) => {
           if (Object.keys(pendingBatch).length === 0) return;
           const chunk = pendingBatch;
           pendingBatch = {};
-          mutateWall((cur) => ({
-            ...cur,
-            colorCache: { ...cur.colorCache, ...chunk },
-          }));
+          mutateWall(
+            (cur) => ({
+              ...cur,
+              colorCache: { ...cur.colorCache, ...chunk },
+            }),
+            final ? 350 : 2500,
+          );
         };
 
         const worker = async () => {
@@ -996,7 +1028,7 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
         };
 
         await Promise.all([worker(), worker(), worker(), worker()]);
-        flush();
+        flush(true);
         if (colorExtractRunId === runId) {
           set({ colorExtractProgress: null });
         }

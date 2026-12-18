@@ -14,8 +14,10 @@ import type { LyricLineMouseEvent } from "@applemusic-like-lyrics/core";
 import { LyricPlayer, type LyricPlayerRef } from "@applemusic-like-lyrics/react";
 import { Loader2, X } from "lucide-react";
 import { useAmllLyricDriver } from "../hooks/useAmllLyricDriver";
+import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
+import { useVirtualQueueWindow } from "../hooks/useVirtualQueueWindow";
 import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
@@ -53,6 +55,11 @@ import { AudioQualityTrigger } from "./AudioQualityPopover";
 import { CoverStage } from "./CoverStage";
 import { DynamicBgTrigger } from "./DynamicBgPopover";
 import { FluidMeshBackdrop } from "./FluidMeshBackdrop";
+import { StaticCoverBackdrop } from "./StaticCoverBackdrop";
+import {
+  DEFAULT_FULLSCREEN_PALETTE,
+  type FullscreenCoverPalette,
+} from "../lib/fullscreenCoverPalette";
 import { LocalFormatBadge } from "./LocalFormatBadge";
 
 type StageMode = "lyrics" | "queue" | "artwork";
@@ -94,6 +101,9 @@ const IMMERSIVE_WIDE_COLUMN_GAP = "clamp(24px, 3vw, 56px)";
 // One hairline definition shared by every section break in the up-next list
 // (history → queue, manual 下一首 block → rest), so the two never drift apart.
 const QUEUE_DIVIDER_CLASS = "mx-2 my-1.5 h-px bg-white/12";
+const IMMERSIVE_ROW_HEIGHT = 64;
+const IMMERSIVE_ROW_STRIDE = 68; // 64px row + 4px gap (space-y-1)
+const IMMERSIVE_DIVIDER_OFFSET = 17; // 1px line + 12px vertical margin + 4px gap
 
 const IMMERSIVE_LYRIC_PLAYER_STYLE = {
   "--amll-lp-color": "#ffffff",
@@ -107,12 +117,14 @@ function ImmersiveScrubber({
   localTrack,
   buffering,
   isArtworkOnly,
+  fullContrast = false,
   onScrubPreviewChange,
 }: {
   track: Track;
   localTrack: boolean;
   buffering: boolean;
   isArtworkOnly: boolean;
+  fullContrast?: boolean;
   onScrubPreviewChange: (value: number | null) => void;
 }) {
   const { t } = useI18n();
@@ -138,7 +150,7 @@ function ImmersiveScrubber({
         step={0.25}
         ariaLabel={t("player.progress")}
         variant="overlay"
-        fillOpacityScale={0.8}
+        fillOpacityScale={fullContrast ? 1 : 0.8}
         commitOnRelease
         resetKey={track.id}
         buffering={buffering}
@@ -154,6 +166,390 @@ function ImmersiveScrubber({
           <AudioQualityTrigger variant="overlay" />
         )}
         <span>-{formatSeconds(Math.max(0, duration - displayTime))}</span>
+      </div>
+    </div>
+  );
+}
+
+function ImmersiveQueuePanel({
+  visible,
+  queueVerticalInset,
+  scrollTopRef,
+  positionedForRef,
+  lastNonceRef,
+  dragCancelRef,
+}: {
+  visible: boolean;
+  queueVerticalInset: string;
+  scrollTopRef: React.MutableRefObject<number | null>;
+  positionedForRef: React.MutableRefObject<number | null>;
+  lastNonceRef: React.MutableRefObject<number>;
+  dragCancelRef: React.MutableRefObject<(() => boolean) | null>;
+}) {
+  const { t } = useI18n();
+  const queue = usePlayerStore((s) => s.queue);
+  const queueHistory = usePlayerStore((s) => s.history);
+  const insertedNextIds = usePlayerStore((s) => s.insertedNextIds);
+  const queueOrderNonce = usePlayerStore((s) => s.queueOrderNonce);
+  const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const selectQueueIndex = usePlayerStore((s) => s.selectQueueIndex);
+  const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
+  const playTrackNow = usePlayerStore((s) => s.playTrackNow);
+  const reorderQueue = usePlayerStore((s) => s.reorderQueue);
+
+  const activeQueueRowRef = useRef<HTMLButtonElement | null>(null);
+  const queueScrollRef = useRef<HTMLDivElement | null>(null);
+  const upcomingListRef = useRef<HTMLDivElement | null>(null);
+
+  // Restore saved scrollTop immediately on mount (switching back from lyrics)
+  // before the first paint so there is no flash at scrollTop = 0.
+  useLayoutEffect(() => {
+    const container = queueScrollRef.current;
+    if (
+      container &&
+      positionedForRef.current === currentIndex &&
+      scrollTopRef.current !== null
+    ) {
+      container.scrollTop = scrollTopRef.current;
+    }
+  }, [currentIndex, positionedForRef, scrollTopRef]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const reordered = lastNonceRef.current !== queueOrderNonce;
+    lastNonceRef.current = queueOrderNonce;
+    const raf = requestAnimationFrame(() => {
+      const container = queueScrollRef.current;
+      if (!container) return;
+      if (reordered) {
+        positionedForRef.current = currentIndex;
+        if (scrollTopRef.current !== null) {
+          container.scrollTop = scrollTopRef.current;
+        }
+        return;
+      }
+      if (positionedForRef.current !== currentIndex) {
+        const row = activeQueueRowRef.current;
+        if (row) {
+          container.scrollTo({
+            top: queueAnchorScrollTop(container, row),
+            behavior: "smooth",
+          });
+        }
+        positionedForRef.current = currentIndex;
+      } else if (scrollTopRef.current !== null) {
+        container.scrollTop = scrollTopRef.current;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [
+    currentIndex,
+    queue.length,
+    queueOrderNonce,
+    visible,
+    lastNonceRef,
+    positionedForRef,
+    scrollTopRef,
+  ]);
+
+  const { currentRow, upcomingRows, reorderItems } = useMemo(() => {
+    const idOccurrences = new Map<number, number>();
+    const rows = queue.slice(currentIndex).map((item, offset) => {
+      const idx = currentIndex + offset;
+      const occurrence = idOccurrences.get(item.id) ?? 0;
+      idOccurrences.set(item.id, occurrence + 1);
+      return { item, idx, flipKey: `${item.id}#${occurrence}` };
+    });
+    const upcoming = rows.slice(1);
+    return {
+      currentRow: rows[0] ?? null,
+      upcomingRows: upcoming,
+      reorderItems: upcoming.map(({ idx, flipKey }) => ({
+        key: flipKey,
+        index: idx,
+      })),
+    };
+  }, [queue, currentIndex]);
+
+  const historyRows = useMemo(() => {
+    const historyOccurrences = new Map<number, number>();
+    return queueHistory
+      .slice(0, 15)
+      .reverse()
+      .map((item) => {
+        const occurrence = historyOccurrences.get(item.id) ?? 0;
+        historyOccurrences.set(item.id, occurrence + 1);
+        return { item, flipKey: `history-${item.id}#${occurrence}` };
+      });
+  }, [queueHistory]);
+
+  const remainingCount = Math.max(queue.length - currentIndex, 0);
+  const manualBlockCount = useMemo(
+    () => manualNextBlockLength(queue, currentIndex, insertedNextIds),
+    [queue, currentIndex, insertedNextIds],
+  );
+
+  const virtualLayout = useMemo(
+    () => ({
+      listRef: upcomingListRef,
+      rowHeight: IMMERSIVE_ROW_HEIGHT,
+      rowStride: IMMERSIVE_ROW_STRIDE,
+      dividerAfterCount: manualBlockCount,
+      dividerOffset: IMMERSIVE_DIVIDER_OFFSET,
+    }),
+    [manualBlockCount],
+  );
+
+  const queueReorder = useLongPressReorder({
+    items: reorderItems,
+    containerRef: queueScrollRef,
+    enabled: visible && upcomingRows.length > 1,
+    onReorder: reorderQueue,
+    virtualLayout,
+  });
+
+  useEffect(() => {
+    dragCancelRef.current = queueReorder.cancelDrag;
+    return () => {
+      if (dragCancelRef.current === queueReorder.cancelDrag) {
+        dragCancelRef.current = null;
+      }
+    };
+  }, [dragCancelRef, queueReorder.cancelDrag]);
+
+  const visibleUpcomingRows = useMemo(() => {
+    if (!queueReorder.orderedKeys) return upcomingRows;
+    const byKey = new Map(upcomingRows.map((row) => [row.flipKey, row]));
+    return queueReorder.orderedKeys.flatMap((key) => {
+      const row = byKey.get(key);
+      return row ? [row] : [];
+    });
+  }, [upcomingRows, queueReorder.orderedKeys]);
+
+  const virtualWindow = useVirtualQueueWindow({
+    scrollerRef: queueScrollRef,
+    listRef: upcomingListRef,
+    totalCount: visibleUpcomingRows.length,
+    rowHeight: IMMERSIVE_ROW_HEIGHT,
+    rowStride: IMMERSIVE_ROW_STRIDE,
+    dividerAfterCount: manualBlockCount,
+    dividerOffset: IMMERSIVE_DIVIDER_OFFSET,
+    enabled: queue.length > 0,
+  });
+
+  useFlipReorder(
+    queueScrollRef,
+    `${queueOrderNonce}:${queueReorder.previewNonce}`,
+    visible,
+    queue.length,
+    queueReorder.activeKey,
+    queueReorder.activeKey ? MOTION_MS.base : MOTION_MS.flip,
+  );
+
+  const queueEdges = useScrollEdges(
+    queueScrollRef,
+    `${queue.length}-${currentIndex}`,
+  );
+
+  const renderQueueRow = (
+    row: { item: Track; idx: number; flipKey: string },
+    reorderable = false,
+    topPx?: number,
+  ) => {
+    const { item, idx, flipKey } = row;
+    const isCur = idx === currentIndex;
+    const isReordering =
+      reorderable && queueReorder.activeKey === flipKey;
+    return (
+      <div
+        key={flipKey}
+        data-flip-key={flipKey}
+        data-reorder-key={reorderable ? flipKey : undefined}
+        data-reordering={isReordering ? "true" : undefined}
+        onPointerDown={
+          reorderable
+            ? (event) => queueReorder.onPointerDown(flipKey, event)
+            : undefined
+        }
+        className={`am-queue-immersive-row group/queue relative rounded-[14px] ${
+          isReordering ? "am-queue-drag-placeholder" : ""
+        }`}
+        style={
+          topPx !== undefined
+            ? {
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: `${topPx}px`,
+                height: `${IMMERSIVE_ROW_HEIGHT}px`,
+              }
+            : undefined
+        }
+      >
+        <button
+          type="button"
+          ref={isCur ? activeQueueRowRef : undefined}
+          aria-current={isCur ? "true" : undefined}
+          onClick={() => (isCur ? togglePlay() : selectQueueIndex(idx))}
+          className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${
+            isCur
+              ? "bg-white/[0.06]"
+              : "group-hover/queue:bg-white/[0.04]"
+          } ${reorderable ? "cursor-grab" : ""}`}
+        >
+          <div className="am-cover-hairline relative w-11 h-11 rounded-[8px] overflow-hidden shrink-0 bg-white/10">
+            <img
+              src={resizeCover(item.album.picUrl, 120)}
+              alt=""
+              draggable={false}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+              {isCur && isPlaying ? (
+                <AmPauseIcon className="w-4 h-4" />
+              ) : (
+                <AmPlayIcon className="w-4 h-4 ml-0.5" />
+              )}
+            </div>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[14.5px] leading-[20px] font-semibold text-white truncate">
+              {item.name}
+            </div>
+            <div className="text-[12.5px] leading-[17px] text-white/62 truncate mt-0.5">
+              {item.artists.map((a) => a.name).join(" / ")}
+            </div>
+          </div>
+          {isCur && (
+            <span className="text-[11px] font-semibold text-white/50 shrink-0 transition-opacity duration-150 group-hover/queue:opacity-0">
+              {t("immersive.nowPlaying")}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          data-reorder-ignore="true"
+          onClick={() => removeFromQueue(idx)}
+          aria-label={t("queue.removeTrack", { name: item.name })}
+          data-tooltip={t("queue.removeTrack", { name: item.name })}
+          className="am-pressable absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover/queue:opacity-100 hover:bg-white/10 transition-opacity duration-150 cursor-pointer"
+          style={{ color: "rgba(255, 255, 255, 0.42)" }}
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className="absolute inset-0 flex justify-center items-center am-stage-fade-in"
+      style={{
+        paddingTop: queueVerticalInset,
+        paddingBottom: queueVerticalInset,
+      }}
+    >
+      <div className="w-full h-[102.5%] max-h-[775px] flex flex-col">
+        <div className="flex items-baseline justify-between px-3 pb-3 shrink-0">
+          <h2 className="text-[19px] font-bold tracking-[-0.02em] text-white">
+            {t("player.queue")}
+          </h2>
+          <div className="flex items-baseline gap-3 shrink-0">
+            <span className="text-[12.5px] text-white/55 tabular-nums">
+              {t("queue.remainingShort", { count: remainingCount })}
+            </span>
+          </div>
+        </div>
+        <div
+          ref={queueScrollRef}
+          onScroll={(e) => {
+            scrollTopRef.current = e.currentTarget.scrollTop;
+          }}
+          data-at-top={queueEdges.atTop ? "true" : "false"}
+          data-at-bottom={queueEdges.atBottom ? "true" : "false"}
+          className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-hide-native-scrollbar py-3 pr-2 space-y-1 ${
+            queueReorder.activeKey ? "am-queue-drag-list" : ""
+          }`}
+        >
+          {historyRows.length > 0 && (
+            <Fragment>
+              {historyRows.map(({ item, flipKey }) => (
+                <button
+                  key={flipKey}
+                  data-flip-key={flipKey}
+                  type="button"
+                  onClick={() => playTrackNow(item)}
+                  className={`am-queue-history-row am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-white/[0.04]`}
+                >
+                  <div className="am-cover-hairline relative w-9 h-9 rounded-[7px] overflow-hidden shrink-0 bg-white/10">
+                    <img
+                      src={resizeCover(item.album.picUrl, 96)}
+                      alt=""
+                      draggable={false}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+                      <AmPlayIcon className="w-3.5 h-3.5 ml-0.5" />
+                    </div>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] leading-[18px] font-medium text-white/90 truncate">
+                      {item.name}
+                    </div>
+                    <div className="text-[11.5px] leading-[16px] text-white/55 truncate mt-0.5">
+                      {item.artists.map((a) => a.name).join(" / ")}
+                    </div>
+                  </div>
+                </button>
+              ))}
+              <div
+                aria-hidden
+                className={QUEUE_DIVIDER_CLASS}
+                data-queue-divider="history"
+              />
+            </Fragment>
+          )}
+          {currentRow && renderQueueRow(currentRow)}
+          {visibleUpcomingRows.length > 0 && (
+            <div
+              ref={upcomingListRef}
+              className="relative"
+              style={{ height: `${virtualWindow.totalHeight}px` }}
+            >
+              {visibleUpcomingRows
+                .slice(virtualWindow.start, virtualWindow.end)
+                .map((row, offset) => {
+                  const position = virtualWindow.start + offset;
+                  return renderQueueRow(
+                    row,
+                    upcomingRows.length > 1,
+                    virtualWindow.slotTop(position),
+                  );
+                })}
+              {virtualWindow.hasDivider &&
+                manualBlockCount >= virtualWindow.start &&
+                manualBlockCount <= virtualWindow.end && (
+                  <div
+                    aria-hidden
+                    className="mx-2 h-px bg-white/12"
+                    data-queue-divider="inserted"
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${virtualWindow.dividerTop + 6}px`,
+                    }}
+                  />
+                )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -204,6 +600,48 @@ function LyricsOverlayContent({
   const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
   const dynamicBgSpeed = useUiStore((s) => s.settings.dynamicBgSpeed);
   const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
+  const staticBgStyle = useUiStore((s) => s.settings.staticBgStyle);
+  const staticBgScroll = useUiStore((s) => s.settings.staticBgScroll);
+  const staticBgHideCover = useUiStore((s) => s.settings.staticBgHideCover);
+  const isFullscreenCover =
+    !dynamicBackground && staticBgStyle === "fullscreen";
+  const hideForegroundCover = isFullscreenCover && staticBgHideCover;
+  const [coverPalette, setCoverPalette] = useState<FullscreenCoverPalette>(
+    DEFAULT_FULLSCREEN_PALETTE,
+  );
+  const effectivePalette = isFullscreenCover
+    ? coverPalette
+    : DEFAULT_FULLSCREEN_PALETTE;
+  const lyricsZoneInk = effectivePalette.lyrics.ink;
+  const lyricPlayerStyle = useMemo<CSSProperties>(() => {
+    if (!isFullscreenCover) return IMMERSIVE_LYRIC_PLAYER_STYLE;
+    const isDark = lyricsZoneInk === "dark";
+    const rgb = isDark
+      ? effectivePalette.inkDarkRgb
+      : effectivePalette.inkLightRgb;
+    return {
+      "--amll-lp-color": `rgb(${rgb})`,
+      "--amll-lp-font-size": "30px",
+      "--amll-lp-hover-bg-color": `rgba(${rgb}, ${isDark ? 0.08 : 0.09})`,
+      "--amll-lp-line-padding-x": "0.65em",
+    } as CSSProperties;
+  }, [
+    isFullscreenCover,
+    lyricsZoneInk,
+    effectivePalette.inkDarkRgb,
+    effectivePalette.inkLightRgb,
+  ]);
+  const fullscreenPaletteVars = useMemo<CSSProperties | undefined>(() => {
+    if (!isFullscreenCover) return undefined;
+    return {
+      "--fc-ink-dark-rgb": effectivePalette.inkDarkRgb,
+      "--fc-ink-dark-muted-rgb": effectivePalette.inkDarkMutedRgb,
+      "--fc-ink-light-rgb": effectivePalette.inkLightRgb,
+      "--fc-light-halo-rgb": effectivePalette.lightHaloRgb,
+      "--fc-glass-light-rgb": effectivePalette.glassLightRgb,
+      "--fc-deep-rgb": effectivePalette.deepToneRgb,
+    } as CSSProperties;
+  }, [isFullscreenCover, effectivePalette]);
   const immersiveMarginMode = useUiStore(
     (s) => s.settings.immersiveMarginMode,
   );
@@ -212,11 +650,15 @@ function LyricsOverlayContent({
   );
   const updateSettings = useUiStore((s) => s.updateSettings);
 
-  const queue = usePlayerStore((s) => s.queue);
-  const queueHistory = usePlayerStore((s) => s.history);
-  const insertedNextIds = usePlayerStore((s) => s.insertedNextIds);
-  const queueOrderNonce = usePlayerStore((s) => s.queueOrderNonce);
-  const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const track = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
+  const prevQueueTrack = usePlayerStore((s) =>
+    s.queue.length > 1
+      ? s.queue[(s.currentIndex - 1 + s.queue.length) % s.queue.length]
+      : null,
+  );
+  const nextQueueTrack = usePlayerStore((s) =>
+    s.queue.length > 1 ? s.queue[(s.currentIndex + 1) % s.queue.length] : null,
+  );
   const trackNonce = usePlayerStore((s) => s.trackNonce);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isBuffering = usePlayerStore((s) => s.isBuffering);
@@ -243,17 +685,11 @@ function LyricsOverlayContent({
   const toggleMute = usePlayerStore((s) => s.toggleMute);
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
   const toggleLoopOne = usePlayerStore((s) => s.toggleLoopOne);
-  const selectQueueIndex = usePlayerStore((s) => s.selectQueueIndex);
-  const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
-  const playTrackNow = usePlayerStore((s) => s.playTrackNow);
-  const reorderQueue = usePlayerStore((s) => s.reorderQueue);
   const toggleKaraoke = usePlayerStore((s) => s.toggleKaraoke);
   const setKaraokeVocalLevel = usePlayerStore((s) => s.setKaraokeVocalLevel);
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const toggleLike = useAuthStore((s) => s.toggleLike);
-
-  const track = queue[currentIndex] ?? null;
 
   const windowVisible = useWindowVisible();
   const [detectedBpm, setDetectedBpm] = useState<number | null>(null);
@@ -268,11 +704,9 @@ function LyricsOverlayContent({
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const lyricViewportRef = useRef<HTMLDivElement | null>(null);
-  const activeQueueRowRef = useRef<HTMLButtonElement | null>(null);
-  const queueScrollRef = useRef<HTMLDivElement | null>(null);
   const queueScrollTopRef = useRef<number | null>(null);
   const queuePositionedForRef = useRef<number | null>(null);
-  const queueLastNonceRef = useRef(queueOrderNonce);
+  const queueLastNonceRef = useRef(usePlayerStore.getState().queueOrderNonce);
   const queueDragCancelRef = useRef<(() => boolean) | null>(null);
   const dockPillRef = useRef<HTMLDivElement | null>(null);
   const coverFlipRef = useRef<HTMLDivElement | null>(null);
@@ -307,16 +741,25 @@ function LyricsOverlayContent({
     return structuredClone(lyrics);
   }, [lyrics]);
 
+  // Seed AMLL's initial mount/track-load time with the live playhead so
+  // LyricPlayer never initializes lines at t=0 before useAmllLyricDriver snaps.
+  const initialLyricTimeMs = useMemo(
+    () => Math.max(0, Math.round(getLiveAudioTime() * 1000)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [displayLyrics],
+  );
+
   const { playing: lyricPlaying, wakeLyrics } = useAmllLyricDriver({
     playerRef: lyricPlayerRef,
     viewportRef: lyricViewportRef,
-    active: mounted && visible && stageMode === "lyrics" && Boolean(track),
+    active: mounted && lyricsOpen && stageMode === "lyrics" && Boolean(track),
     windowVisible,
     isPlaying,
     hasLyrics: displayLyrics.length > 0,
     trackId: track ? trackNonce : null,
     seekNonce,
     scrubPreview,
+    lyricsKey: displayLyrics,
   });
 
   // Pressing the active lyrics/queue button again closes it back to the pure
@@ -559,44 +1002,6 @@ function LyricsOverlayContent({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [mounted, setLyricsOpen]);
 
-  // Anchor the current row only once per track / immersive entry. When the
-  // user switches back from lyrics, restore the cached scrollTop instead so
-  // toggling panels never replays the long smooth scroll.
-  useEffect(() => {
-    if (!mounted || !visible || stageMode !== "queue") return;
-    const reordered = queueLastNonceRef.current !== queueOrderNonce;
-    queueLastNonceRef.current = queueOrderNonce;
-    const raf = requestAnimationFrame(() => {
-      const container = queueScrollRef.current;
-      if (!container) return;
-      // A shuffle reorder already animates every row into place. Keep the
-      // current scroll offset instead of also smooth-scrolling to the current
-      // row, which would fight the position animation.
-      if (reordered) {
-        queuePositionedForRef.current = currentIndex;
-        if (queueScrollTopRef.current !== null) {
-          container.scrollTop = queueScrollTopRef.current;
-        }
-        return;
-      }
-      if (queuePositionedForRef.current !== currentIndex) {
-        const row = activeQueueRowRef.current;
-        if (row) {
-          // Park the row at a fixed ratio of the viewport height instead of
-          // centring it, so the history block above only shows its last entry.
-          container.scrollTo({
-            top: queueAnchorScrollTop(container, row),
-            behavior: "smooth",
-          });
-        }
-        queuePositionedForRef.current = currentIndex;
-      } else if (queueScrollTopRef.current !== null) {
-        container.scrollTop = queueScrollTopRef.current;
-      }
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [currentIndex, mounted, queue.length, queueOrderNonce, visible, stageMode]);
-
   const handleLyricLineClick = useCallback(
     (e: LyricLineMouseEvent) => {
       const targetMs = e.line.getLine()?.startTime;
@@ -619,70 +1024,10 @@ function LyricsOverlayContent({
     [seekTo, setIsPlaying],
   );
 
-  // Up-next lists the current track and everything after it; earlier queue
-  // entries are represented by the read-only recent-history block instead.
-  const idOccurrences = new Map<number, number>();
-  const queueRows = queue.slice(currentIndex).map((item, offset) => {
-    const idx = currentIndex + offset;
-    const occurrence = idOccurrences.get(item.id) ?? 0;
-    idOccurrences.set(item.id, occurrence + 1);
-    return { item, idx, flipKey: `${item.id}#${occurrence}` };
-  });
-  const currentRow = queueRows[0] ?? null;
-  const upcomingRows = queueRows.slice(1);
-
-  // Songs the user queued with "下一首播放" form a block directly above the
-  // current song; everything after it is the playlist in its original order, so
-  // a hairline is drawn between the two blocks. The count keeps that boundary
-  // steady while a row is dragged across it.
-  const manualBlockCount = manualNextBlockLength(
-    queue,
-    currentIndex,
-    insertedNextIds,
-  );
-  const userBlockDivider = (offset: number) =>
-    manualBlockCount > 0 &&
-    offset === manualBlockCount &&
-    offset < queueRows.length - 1;
-
-  const queueReorder = useLongPressReorder({
-    items: upcomingRows.map(({ idx, flipKey }) => ({
-      key: flipKey,
-      index: idx,
-    })),
-    containerRef: queueScrollRef,
-    enabled:
-      mounted &&
-      visible &&
-      stageMode === "queue" &&
-      upcomingRows.length > 1,
-    onReorder: reorderQueue,
-  });
-  queueDragCancelRef.current = queueReorder.cancelDrag;
-  useFlipReorder(
-    queueScrollRef,
-    `${queueOrderNonce}:${queueReorder.previewNonce}`,
-    mounted && visible && stageMode === "queue",
-    queue.length,
-    queueReorder.activeKey,
-    queueReorder.activeKey ? MOTION_MS.base : MOTION_MS.flip,
-  );
-
-  const queueEdges = useScrollEdges(
-    queueScrollRef,
-    `${queue.length}-${currentIndex}-${stageMode}-${mounted}`,
-  );
-
   if (!mounted || !track) return null;
 
   const localTrack = isLocalTrack(track);
   const liked = !localTrack && likedIds.has(track.id);
-  const prevQueueTrack =
-    queue.length > 1
-      ? queue[(currentIndex - 1 + queue.length) % queue.length]
-      : null;
-  const nextQueueTrack =
-    queue.length > 1 ? queue[(currentIndex + 1) % queue.length] : null;
   const isArtworkOnly = stageMode === "artwork";
   const isBalancedMargin = immersiveMarginMode === "balanced";
   const stageSideMargin = isBalancedMargin
@@ -698,25 +1043,6 @@ function LyricsOverlayContent({
     ? `max(0px, calc(${stageSideMargin} - 8px))`
     : "16px";
 
-  // The history block is a pure log: every entry the store recorded keeps its
-  // place, duplicates included, even when the same song is also queued below or
-  // is the one playing right now. Filtering it against the up-next rows made
-  // entries appear and disappear as the queue moved.
-  // Store keeps history newest-first as a plain log (duplicates allowed, capped
-  // at 15). The list renders it oldest-first so the track that just finished
-  // sits directly above the current song, matching the up-next list below.
-  // Duplicates are allowed in the log, so keys need an occurrence suffix.
-  const historyOccurrences = new Map<number, number>();
-  const historyRows = queueHistory
-    .slice(0, 15)
-    .reverse()
-    .map((item) => {
-      const occurrence = historyOccurrences.get(item.id) ?? 0;
-      historyOccurrences.set(item.id, occurrence + 1);
-      return { item, flipKey: `history-${item.id}#${occurrence}` };
-    });
-  const remainingCount = Math.max(queue.length - currentIndex, 0);
-
   const handleOpenMore = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     const rect = e.currentTarget.getBoundingClientRect();
@@ -724,97 +1050,8 @@ function LyricsOverlayContent({
       x: rect.right,
       y: rect.bottom + 8,
       track,
-      queueIndex: currentIndex,
+      queueIndex: usePlayerStore.getState().currentIndex,
     });
-  };
-  const upcomingRowByKey = new Map(
-    upcomingRows.map((row) => [row.flipKey, row]),
-  );
-  const visibleUpcomingRows = queueReorder.orderedKeys.flatMap((key) => {
-    const row = upcomingRowByKey.get(key);
-    return row ? [row] : [];
-  });
-
-  const renderQueueRow = (
-    row: (typeof queueRows)[number],
-    reorderable = false,
-  ) => {
-    const { item, idx, flipKey } = row;
-    const isCur = idx === currentIndex;
-    const isReordering =
-      reorderable && queueReorder.activeKey === flipKey;
-    // The row is a `<button>` and so is the remove affordance, so the two cannot nest: the copy
-    // that carries the flip/reorder keys is a wrapper around both, exactly like the drawer's rows.
-    return (
-      <div
-        key={flipKey}
-        data-flip-key={flipKey}
-        data-reorder-key={reorderable ? flipKey : undefined}
-        data-reordering={isReordering ? "true" : undefined}
-        onPointerDown={
-          reorderable
-            ? (event) => queueReorder.onPointerDown(flipKey, event)
-            : undefined
-        }
-        className={`am-queue-immersive-row group/queue relative rounded-[14px] ${
-          isReordering ? "am-queue-drag-placeholder" : ""
-        }`}
-      >
-        <button
-          type="button"
-          ref={isCur ? activeQueueRowRef : undefined}
-          aria-current={isCur ? "true" : undefined}
-          onClick={() => (isCur ? togglePlay() : selectQueueIndex(idx))}
-          className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${
-            isCur
-              ? "bg-white/[0.06]"
-              : "group-hover/queue:bg-white/[0.04]"
-          } ${reorderable ? "cursor-grab" : ""}`}
-        >
-          <div className="am-cover-hairline relative w-11 h-11 rounded-[8px] overflow-hidden shrink-0 bg-white/10">
-            <img
-              src={resizeCover(item.album.picUrl, 120)}
-              alt=""
-              draggable={false}
-              loading="lazy"
-              decoding="async"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
-              {isCur && isPlaying ? (
-                <AmPauseIcon className="w-4 h-4" />
-              ) : (
-                <AmPlayIcon className="w-4 h-4 ml-0.5" />
-              )}
-            </div>
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[14.5px] leading-[20px] font-semibold text-white truncate">
-              {item.name}
-            </div>
-            <div className="text-[12.5px] leading-[17px] text-white/62 truncate mt-0.5">
-              {item.artists.map((a) => a.name).join(" / ")}
-            </div>
-          </div>
-          {isCur && (
-            <span className="text-[11px] font-semibold text-white/50 shrink-0 transition-opacity duration-150 group-hover/queue:opacity-0">
-              {t("immersive.nowPlaying")}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          data-reorder-ignore="true"
-          onClick={() => removeFromQueue(idx)}
-          aria-label={t("queue.removeTrack", { name: item.name })}
-          data-tooltip={t("queue.removeTrack", { name: item.name })}
-          className="am-pressable absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover/queue:opacity-100 hover:bg-white/10 transition-opacity duration-150 cursor-pointer"
-          style={{ color: "rgba(255, 255, 255, 0.42)" }}
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    );
   };
 
   // 伴奏胶囊的三态：仅在真正分离完成时为 active（图标 + 人声控制条），
@@ -843,10 +1080,12 @@ function LyricsOverlayContent({
       role="dialog"
       aria-modal="true"
       aria-label={t("immersive.aria")}
+      data-fullscreen-cover={isFullscreenCover ? "true" : undefined}
       className="absolute inset-0 z-50 overflow-hidden bg-[#101014] text-white select-none flex flex-col transition-[opacity,transform]"
       onPointerMove={handleImmersivePointerMove}
       onPointerLeave={handleImmersivePointerLeave}
       style={{
+        ...fullscreenPaletteVars,
         colorScheme: "dark",
         opacity: visible ? 1 : 0,
         transform: visible
@@ -856,26 +1095,39 @@ function LyricsOverlayContent({
         transitionTimingFunction: "var(--ease-standard)",
       }}
     >
-      {/* Multi-style WebGL dynamic backdrop (Styles 1-5 + Speed 1-3 + instant Rust BPM sync) */}
-      <FluidMeshBackdrop
-        coverUrl={track.album.picUrl}
-        trackId={track.id}
-        isLocal={localTrack}
-        audioLevel={audioLevel}
-        isPlaying={isPlaying}
-        hasLyric={lyrics.length > 0}
-        active={visible}
-        dynamicBackground={dynamicBackground}
-        style={dynamicBgStyle}
-        speed={dynamicBgSpeed}
-        bpmSync={dynamicBgBpmSync}
-        windowVisible={windowVisible}
-        onBpmChange={setDetectedBpm}
-      />
+      {/* Playback backdrop: WebGL dynamic mesh OR unblurred full-bleed static cover */}
+      {dynamicBackground ? (
+        <FluidMeshBackdrop
+          coverUrl={track.album.picUrl}
+          trackId={track.id}
+          isLocal={localTrack}
+          audioLevel={audioLevel}
+          isPlaying={isPlaying}
+          hasLyric={lyrics.length > 0}
+          active={visible}
+          dynamicBackground
+          style={dynamicBgStyle}
+          speed={dynamicBgSpeed}
+          bpmSync={dynamicBgBpmSync}
+          windowVisible={windowVisible}
+          onBpmChange={setDetectedBpm}
+        />
+      ) : (
+        <StaticCoverBackdrop
+          coverUrl={track.album.picUrl}
+          styleMode={staticBgStyle}
+          isPlaying={isPlaying}
+          scroll={staticBgScroll}
+          active={visible}
+          windowVisible={windowVisible}
+          onPaletteChange={setCoverPalette}
+        />
+      )}
 
       {/* Top Drag Bar + Center Collapse Bar */}
       <div
         data-tauri-drag-region
+        data-fc-zone-ink={isFullscreenCover ? effectivePalette.top.ink : undefined}
         className={`${
           isBalancedMargin ? "absolute inset-x-0 top-0" : "relative"
         } z-20 h-14 shrink-0`}
@@ -888,7 +1140,7 @@ function LyricsOverlayContent({
           data-tooltip={t("immersive.closeTitle")}
           className="group absolute left-1/2 -translate-x-1/2 top-2.5 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full focus-visible:outline-white"
         >
-          <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-[0.97] transition-[width,background-color,transform] duration-150" />
+          <span className="am-immersive-grabber block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-[0.97] transition-[width,background-color,transform] duration-150" />
         </button>
       </div>
 
@@ -913,6 +1165,9 @@ function LyricsOverlayContent({
       >
         {/* Artwork + Native Apple Music Player Controls */}
         <div
+          data-fc-zone-ink={
+            isFullscreenCover ? effectivePalette.controls.ink : undefined
+          }
           className={`shrink-0 ${
             isArtworkOnly
               ? "flex items-center justify-center"
@@ -925,40 +1180,45 @@ function LyricsOverlayContent({
               ? undefined
               : `min(${IMMERSIVE_PLAYER_WIDTH}, calc(100vw - 64px))`,
             gap: isArtworkOnly ? "clamp(44px, 5.2vw, 84px)" : undefined,
-            zoom: isArtworkOnly ? undefined : IMMERSIVE_PLAYER_ZOOM,
+            zoom:
+              isArtworkOnly || hideForegroundCover
+                ? undefined
+                : IMMERSIVE_PLAYER_ZOOM,
           }}
         >
-          <div
-            ref={coverFlipRef}
-            className={isArtworkOnly ? "shrink-0" : "flex justify-center mb-7"}
-            style={
-              isArtworkOnly
-                ? { width: "clamp(360px, min(60vh, 36vw), 560px)" }
-                : undefined
-            }
-          >
-            <CoverStage
-              coverUrl={track.album.picUrl}
-              trackId={track.id}
-              trackName={track.name}
-              previousCoverUrl={prevQueueTrack?.album.picUrl}
-              nextCoverUrl={nextQueueTrack?.album.picUrl}
-              isPlaying={isPlaying}
-              sizeClass="w-full aspect-square"
-              onPrevious={() => {
-                setPrevAnimKey((k) => k + 1);
-                prevTrack();
-              }}
-              onNext={() => {
-                setNextAnimKey((k) => k + 1);
-                void nextTrack(false);
-              }}
-              onTogglePlay={() => {
-                setPlayBounceKey((k) => k + 1);
-                togglePlay();
-              }}
-            />
-          </div>
+          {!hideForegroundCover && (
+            <div
+              ref={coverFlipRef}
+              className={isArtworkOnly ? "shrink-0" : "flex justify-center mb-7"}
+              style={
+                isArtworkOnly
+                  ? { width: "clamp(360px, min(60vh, 36vw), 560px)" }
+                  : undefined
+              }
+            >
+              <CoverStage
+                coverUrl={track.album.picUrl}
+                trackId={track.id}
+                trackName={track.name}
+                previousCoverUrl={prevQueueTrack?.album.picUrl}
+                nextCoverUrl={nextQueueTrack?.album.picUrl}
+                isPlaying={isPlaying}
+                sizeClass="w-full aspect-square"
+                onPrevious={() => {
+                  setPrevAnimKey((k) => k + 1);
+                  prevTrack();
+                }}
+                onNext={() => {
+                  setNextAnimKey((k) => k + 1);
+                  void nextTrack(false);
+                }}
+                onTogglePlay={() => {
+                  setPlayBounceKey((k) => k + 1);
+                  togglePlay();
+                }}
+              />
+            </div>
+          )}
 
           <div
             ref={detailsFlipRef}
@@ -1045,6 +1305,7 @@ function LyricsOverlayContent({
               localTrack={localTrack}
               buffering={isBuffering && isPlaying}
               isArtworkOnly={isArtworkOnly}
+              fullContrast={isFullscreenCover}
               onScrubPreviewChange={setScrubPreview}
             />
 
@@ -1213,7 +1474,7 @@ function LyricsOverlayContent({
                 step={0.005}
                 ariaLabel={t("player.volume")}
                 variant="overlay"
-                fillOpacityScale={0.8}
+                fillOpacityScale={isFullscreenCover ? 1 : 0.8}
                 onChange={(val) => setVolume(val)}
                 onEdgeHit={(edge) => {
                   if (edge === "min") setVolMinBumpKey((k) => k + 1);
@@ -1245,7 +1506,12 @@ function LyricsOverlayContent({
         {/* Right panel: both panels stay mounted across stage switches so their
             scroll offsets are preserved; only visibility + fade-in changes. */}
         {!isArtworkOnly && (
-          <div className="relative min-w-0 w-full h-full">
+          <div
+            data-fc-zone-ink={
+              isFullscreenCover ? effectivePalette.lyrics.ink : undefined
+            }
+            className="relative min-w-0 w-full h-full"
+          >
             {/* AMLL Spring-Physics Word-by-Word Lyrics */}
             <div
               className={`absolute inset-0 flex justify-center ${
@@ -1289,8 +1555,10 @@ function LyricsOverlayContent({
                   <LyricPlayer
                     ref={lyricPlayerRef}
                     className="w-full h-full am-amll-lyrics"
-                    style={IMMERSIVE_LYRIC_PLAYER_STYLE}
+                    style={lyricPlayerStyle}
                     lyricLines={displayLyrics}
+                    currentTime={initialLyricTimeMs}
+                    isSeeking
                     playing={lyricPlaying}
                     disabled
                     alignPosition={0.35}
@@ -1306,97 +1574,18 @@ function LyricsOverlayContent({
             </div>
             </div>
 
-            {/* Embedded Immersive Up Next Queue */}
-            <div
-              className={`absolute inset-0 flex justify-center items-center ${
-                stageMode === "queue"
-                  ? "am-stage-fade-in"
-                  : "invisible pointer-events-none"
-              }`}
-              style={{
-                paddingTop: queueVerticalInset,
-                paddingBottom: queueVerticalInset,
-              }}
-            >
-              <div className="w-full h-[102.5%] max-h-[775px] flex flex-col">
-            <div className="flex items-baseline justify-between px-3 pb-3 shrink-0">
-              <h2 className="text-[19px] font-bold tracking-[-0.02em] text-white">
-                {t("player.queue")}
-              </h2>
-              <div className="flex items-baseline gap-3 shrink-0">
-                <span className="text-[12.5px] text-white/55 tabular-nums">
-                  {t("queue.remainingShort", { count: remainingCount })}
-                </span>
-              </div>
-            </div>
-            <div
-              ref={queueScrollRef}
-              onScroll={(e) => {
-                queueScrollTopRef.current = e.currentTarget.scrollTop;
-              }}
-              data-at-top={queueEdges.atTop ? "true" : "false"}
-              data-at-bottom={queueEdges.atBottom ? "true" : "false"}
-              className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-hide-native-scrollbar py-3 pr-2 space-y-1 ${
-                queueReorder.activeKey ? "am-queue-drag-list" : ""
-              }`}
-            >
-              {historyRows.length > 0 && (
-                <Fragment>
-                  {historyRows.map(({ item, flipKey }) => (
-                    <button
-                      key={flipKey}
-                      data-flip-key={flipKey}
-                      type="button"
-                      onClick={() => playTrackNow(item)}
-                      className={`am-queue-history-row am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-white/[0.04]`}
-                    >
-                      <div className="am-cover-hairline relative w-9 h-9 rounded-[7px] overflow-hidden shrink-0 bg-white/10">
-                        <img
-                          src={resizeCover(item.album.picUrl, 96)}
-                          alt=""
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
-                          <AmPlayIcon className="w-3.5 h-3.5 ml-0.5" />
-                        </div>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        {/* Explicit leading keeps the row on a whole pixel: the
-                            two lines add up to the 36px cover height, so the row
-                            is 52px and the divider below it lands on the pixel
-                            grid instead of being smeared across two rows. */}
-                        <div className="text-[13px] leading-[18px] font-medium text-white/90 truncate">
-                          {item.name}
-                        </div>
-                        <div className="text-[11.5px] leading-[16px] text-white/55 truncate mt-0.5">
-                          {item.artists.map((a) => a.name).join(" / ")}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                  <div
-                    aria-hidden
-                    className={QUEUE_DIVIDER_CLASS}
-                    data-queue-divider="history"
-                  />
-                </Fragment>
-              )}
-              {currentRow && renderQueueRow(currentRow)}
-              {visibleUpcomingRows.map((row, position) => (
-                <Fragment key={row.flipKey}>
-                  {renderQueueRow(row, upcomingRows.length > 1)}
-                  {userBlockDivider(position + 1) && (
-                    <div
-                      aria-hidden
-                      className={QUEUE_DIVIDER_CLASS}
-                      data-queue-divider="inserted"
-                    />
-                  )}
-                </Fragment>
-              ))}
-              </div>
-            </div>
-            </div>
+            {/* Embedded Immersive Up Next Queue (mounted only when active; scroll
+                position is preserved via refs across Lyrics ⇄ Queue switches) */}
+            {stageMode === "queue" && (
+              <ImmersiveQueuePanel
+                visible={visible}
+                queueVerticalInset={queueVerticalInset}
+                scrollTopRef={queueScrollTopRef}
+                positionedForRef={queuePositionedForRef}
+                lastNonceRef={queueLastNonceRef}
+                dragCancelRef={queueDragCancelRef}
+              />
+            )}
           </div>
         )}
       </div>
@@ -1407,19 +1596,25 @@ function LyricsOverlayContent({
         aria-hidden={dockVisible || undefined}
         tabIndex={dockVisible ? -1 : 0}
         aria-label={t("immersive.showDock")}
+        data-fc-zone-ink={
+          isFullscreenCover ? effectivePalette.dock.ink : undefined
+        }
         onPointerEnter={handleDockGuidePointerEnter}
         onFocus={revealDock}
         className={`group absolute left-1/2 -translate-x-1/2 bottom-3.5 z-20 h-8 px-8 flex items-center justify-center cursor-pointer rounded-full transition-opacity duration-[var(--dur-base)] ease-[var(--ease-standard)] focus-visible:outline-white ${
           dockVisible ? "opacity-0 pointer-events-none" : "opacity-100"
         }`}
       >
-        <span className="block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-[0.97] transition-[width,background-color,transform] duration-150" />
+        <span className="am-immersive-grabber block w-12 h-[5px] rounded-full bg-white/35 group-hover:bg-white/72 group-hover:w-14 group-active:scale-[0.97] transition-[width,background-color,transform] duration-150" />
       </button>
 
       {/* Bottom Apple Music Immersive Mode Dock (Lyrics / Queue / Pure Cover / Translation) */}
       <div
         aria-hidden={!dockVisible || undefined}
         data-dock-mode={immersiveDockMode}
+        data-fc-zone-ink={
+          isFullscreenCover ? effectivePalette.dock.ink : undefined
+        }
         className="am-dock-row relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0 transition-[transform,opacity]"
         style={{
           transform: dockVisible
@@ -1435,7 +1630,7 @@ function LyricsOverlayContent({
       >
         <div
           ref={dockPillRef}
-          className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.11] border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.35)]"
+          className="am-immersive-dock-pill inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.11] border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.35)]"
           onPointerEnter={handleDockPointerEnter}
           onPointerLeave={handleDockPointerLeave}
         >
@@ -1482,7 +1677,7 @@ function LyricsOverlayContent({
 
           <div
             aria-hidden="true"
-            className="w-px h-4 bg-white/18 mx-0.5 shrink-0"
+            className="am-immersive-dock-sep w-px h-4 bg-white/18 mx-0.5 shrink-0"
           />
 
           <DynamicBgTrigger

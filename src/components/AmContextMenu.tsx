@@ -7,6 +7,8 @@ export interface AmContextMenuState {
   x: number;
   y: number;
   hold?: boolean;
+  /** Optional trigger button element so a second click on the same button toggles the menu closed. */
+  triggerEl?: HTMLElement | null;
 }
 
 interface AmContextMenuProps {
@@ -91,10 +93,30 @@ export function AmContextMenu({
   }, [menu]);
 
   useEffect(() => {
-    if (!menu) return;
+    if (!menu || closing) return;
 
     const handlePointerDown = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node | null;
+      if (menuRef.current && (!target || !menuRef.current.contains(target))) {
+        const triggerEl = menu.triggerEl;
+        if (triggerEl && target && triggerEl.contains(target)) {
+          // Clicking the same trigger button while the menu is open must toggle
+          // it closed instead of closing on pointerdown and immediately
+          // reopening on the button's click handler.
+          const suppressClick = (clickEvent: MouseEvent) => {
+            window.removeEventListener("click", suppressClick, true);
+            window.clearTimeout(cleanupTimer);
+            const clickTarget = clickEvent.target as Node | null;
+            if (clickTarget && triggerEl.contains(clickTarget)) {
+              clickEvent.stopPropagation();
+              clickEvent.preventDefault();
+            }
+          };
+          const cleanupTimer = window.setTimeout(() => {
+            window.removeEventListener("click", suppressClick, true);
+          }, 400);
+          window.addEventListener("click", suppressClick, true);
+        }
         onClose();
       }
     };
@@ -135,7 +157,7 @@ export function AmContextMenu({
       window.removeEventListener("scroll", handleDismiss, true);
       window.removeEventListener("blur", handleDismiss);
     };
-  }, [menu, onClose]);
+  }, [menu, closing, onClose]);
 
   // Press-and-hold gesture: the row opened this menu while the right button was
   // still down. Dragging over an item and releasing the button activates it.

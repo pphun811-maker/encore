@@ -68,12 +68,11 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
   const localLoaded = useLocalStore((s) => s.loaded);
   const bootstrapLocal = useLocalStore((s) => s.bootstrap);
 
-  // Subscribe to wall store so the "Add to Wall / On Album Wall" button updates reactively
-  const wall = useAlbumWallStore((s) => s.wall);
+  // Narrow wall selectors so background metaCache/colorCache writes never re-render AlbumView.
+  const wallNcmSyncedAt = useAlbumWallStore((s) => s.wall.ncmSyncedAt);
+  const wallNcmSyncedUserId = useAlbumWallStore((s) => s.wall.ncmSyncedUserId);
   const bootstrapWall = useAlbumWallStore((s) => s.bootstrap);
   const syncNcm = useAlbumWallStore((s) => s.syncNcm);
-  const isNcmAlbumSaved = useAlbumWallStore((s) => s.isNcmAlbumSaved);
-  const isLocalAlbumOnWall = useAlbumWallStore((s) => s.isLocalAlbumOnWall);
   const toggleNcmAlbumSaved = useAlbumWallStore((s) => s.toggleNcmAlbumSaved);
   const toggleLocalAlbumOnWall = useAlbumWallStore((s) => s.toggleLocalAlbumOnWall);
   const recordAlbumMeta = useAlbumWallStore((s) => s.recordAlbumMeta);
@@ -156,15 +155,15 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
   // 打开网易云专辑页时轻量校验收藏状态（未登录或无变化时不会重新拉取）
   useEffect(() => {
     if (isLocalMode || !albumId || !authUser) return;
-    const elapsed = Date.now() - wall.ncmSyncedAt;
+    const elapsed = Date.now() - wallNcmSyncedAt;
     if (
-      wall.ncmSyncedUserId !== authUser.userId ||
+      wallNcmSyncedUserId !== authUser.userId ||
       elapsed > 60_000
     ) {
       void syncNcm(authUser.userId, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLocalMode, albumId, authUser?.userId, wall.ncmSyncedUserId, wall.ncmSyncedAt, syncNcm]);
+  }, [isLocalMode, albumId, authUser?.userId, wallNcmSyncedUserId, wallNcmSyncedAt, syncNcm]);
 
   const detail = isLocalMode ? (localResolved?.detail ?? null) : ncmDetail;
   const localSummary = localResolved?.summary ?? null;
@@ -173,8 +172,16 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
     : detail && detail.id > 0
       ? `ncm:${detail.id}`
       : "";
-  const displayAlbumName =
-    (wallKey && wall.customTitles?.[wallKey]?.trim()) || detail?.name || "";
+  const customAlbumTitle = useAlbumWallStore((s) =>
+    wallKey ? s.wall.customTitles?.[wallKey] ?? "" : "",
+  );
+  const onAlbumWall = useAlbumWallStore((s) => {
+    if (isLocalMode) {
+      return localAlbumKey ? s.isLocalAlbumOnWall(localAlbumKey) : false;
+    }
+    return detail && detail.id > 0 ? s.isNcmAlbumSaved(detail.id) : false;
+  });
+  const displayAlbumName = customAlbumTitle.trim() || detail?.name || "";
 
   useEffect(() => {
     if (!detail?.picUrl) return;
@@ -221,10 +228,6 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
       </div>
     );
   }
-
-  const onAlbumWall = isLocalMode
-    ? Boolean(localAlbumKey && wall && isLocalAlbumOnWall(localAlbumKey))
-    : Boolean(detail.id > 0 && wall && isNcmAlbumSaved(detail.id));
 
   const cover = resizeCover(detail.picUrl, 500);
   const ambientThumb = resizeCover(detail.picUrl, 64);

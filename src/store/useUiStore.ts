@@ -20,6 +20,7 @@ import type {
   ArtistHeroStyle,
   PlaylistHeroStyle,
   PlaylistSortMode,
+  StaticBgStyle,
   ThemeMode,
   Track,
   TrackContextMenuState,
@@ -137,6 +138,7 @@ interface UiState {
   reducedTransparency: boolean;
   gaussianGlass: boolean;
   sidebarCollapsed: boolean;
+  dockCollapsed: boolean;
   queueOpen: boolean;
   queuePanelView: QueuePanelView;
   lyricsOpen: boolean;
@@ -166,6 +168,8 @@ interface UiState {
   setGaussianGlass: (enabled: boolean) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
+  setDockCollapsed: (collapsed: boolean) => void;
+  toggleDockCollapsed: () => void;
   setQueueOpen: (open: boolean) => void;
   toggleQueuePanel: (view: QueuePanelView) => void;
   setLyricsOpen: (open: boolean) => void;
@@ -206,6 +210,10 @@ function normalizeDynamicBgSpeed(value: unknown): DynamicBgSpeed {
   return 2;
 }
 
+function normalizeStaticBgStyle(value: unknown): StaticBgStyle {
+  return value === "fullscreen" ? "fullscreen" : "normal";
+}
+
 function normalizeImmersiveMarginMode(value: unknown): ImmersiveMarginMode {
   return value === "wide" ? "wide" : "balanced";
 }
@@ -240,6 +248,13 @@ function normalizeSettings(raw: AppSettings): AppSettings {
     dynamicBgSpeed: normalizeDynamicBgSpeed(raw.dynamicBgSpeed),
     dynamicBgBpmSync:
       typeof raw.dynamicBgBpmSync === "boolean" ? raw.dynamicBgBpmSync : true,
+    staticBgStyle: normalizeStaticBgStyle(raw.staticBgStyle),
+    staticBgScroll:
+      typeof raw.staticBgScroll === "boolean" ? raw.staticBgScroll : false,
+    staticBgHideCover:
+      typeof raw.staticBgHideCover === "boolean"
+        ? raw.staticBgHideCover
+        : false,
     showLyricRomaji:
       typeof raw.showLyricRomaji === "boolean" ? raw.showLyricRomaji : true,
     keyboardMode:
@@ -289,6 +304,9 @@ export const useUiStore = create<UiState>((set, get) => ({
     dynamicBgStyle: 1,
     dynamicBgSpeed: 2,
     dynamicBgBpmSync: true,
+    staticBgStyle: "normal",
+    staticBgScroll: false,
+    staticBgHideCover: false,
     immersiveMarginMode: "balanced",
     immersiveDockMode: "dynamic",
     playlistHeroStyle: "full",
@@ -301,6 +319,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   reducedTransparency: readReducedTransparency(),
   gaussianGlass: readGaussianGlass(),
   sidebarCollapsed: false,
+  dockCollapsed: false,
   queueOpen: false,
   queuePanelView: "queue",
   lyricsOpen: false,
@@ -464,6 +483,9 @@ export const useUiStore = create<UiState>((set, get) => ({
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   toggleSidebarCollapsed: () =>
     set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  setDockCollapsed: (dockCollapsed) => set({ dockCollapsed }),
+  toggleDockCollapsed: () =>
+    set((s) => ({ dockCollapsed: !s.dockCollapsed })),
   setQueueOpen: (queueOpen) => set({ queueOpen }),
   toggleQueuePanel: (view) =>
     set((s) =>

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../i18n";
 import { useUiStore } from "../store/useUiStore";
-import type { DynamicBgSpeed, DynamicBgStyle } from "../types/music";
+import type { DynamicBgSpeed, DynamicBgStyle, StaticBgStyle } from "../types/music";
 import { GLASS_FADE_MS } from "../lib/motion";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { AmDynamicBgIcon } from "./AppleMusicIcons";
@@ -12,6 +12,27 @@ import { LiquidGlass } from "./LiquidGlass";
 const BG_STYLES: DynamicBgStyle[] = [1, 2, 3, 4, 5];
 const BG_SPEEDS: DynamicBgSpeed[] = [1, 2, 3];
 
+function ModeRadioDot({ selected }: { selected: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="w-[18px] h-[18px] rounded-full flex items-center justify-center shrink-0 transition-colors duration-150"
+      style={{
+        backgroundColor: selected ? "var(--accent)" : "transparent",
+        border: selected
+          ? "1.5px solid var(--accent)"
+          : "1.5px solid var(--text-tertiary)",
+      }}
+    >
+      <span
+        className={`w-[7px] h-[7px] rounded-full bg-white transition-transform duration-150 ${
+          selected ? "scale-100" : "scale-0"
+        }`}
+      />
+    </span>
+  );
+}
+
 interface DynamicBgTriggerProps {
   detectedBpm: number | null;
   isPlaying: boolean;
@@ -19,8 +40,9 @@ interface DynamicBgTriggerProps {
 }
 
 /**
- * Floating dynamic-background control popover anchored to the immersive Dock.
- * Allows real-time switching between Styles 1–5, Speeds 1–3, and live BPM sync.
+ * Floating playback-background control popover anchored to the immersive Dock.
+ * Mutually exclusive radio selection between Dynamic Background (Styles 1-5,
+ * BPM sync, Speed 1-3) and Static Background (unblurred cover + optional vertical pan).
  */
 export function DynamicBgTrigger({
   detectedBpm,
@@ -32,9 +54,6 @@ export function DynamicBgTrigger({
   const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
   const dynamicBgSpeed = useUiStore((s) => s.settings.dynamicBgSpeed);
   const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
-  const updateSettings = useUiStore((s) => s.updateSettings);
-  const reducedTransparency = useUiStore((s) => s.reducedTransparency);
-  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
 
   const [open, setOpen] = useState(false);
   // Same enter/exit as the home lyrics/queue glass panels: keep the portal mounted through
@@ -104,13 +123,7 @@ export function DynamicBgTrigger({
     };
   }, [open]);
 
-  const bpmStatusText = !dynamicBackground
-    ? t("dynbg.bpmOff")
-    : detectedBpm !== null
-      ? `${detectedBpm} BPM`
-      : !isPlaying
-        ? t("dynbg.bpmPaused")
-        : t("dynbg.bpmDetecting");
+  const isStaticMode = !dynamicBackground;
 
   return (
     <>
@@ -120,20 +133,22 @@ export function DynamicBgTrigger({
         data-dock-item="dynbg"
         onClick={() => setOpen((v) => !v)}
         data-tooltip={
-          dynamicBgBpmSync
-            ? t("dynbg.tooltipBpm", { style: dynamicBgStyle })
-            : t("dynbg.tooltipSpeed", {
-                style: dynamicBgStyle,
-                speed: dynamicBgSpeed,
-              })
+          isStaticMode
+            ? t("dynbg.tooltipStatic")
+            : dynamicBgBpmSync
+              ? t("dynbg.tooltipBpm", { style: dynamicBgStyle })
+              : t("dynbg.tooltipSpeed", {
+                  style: dynamicBgStyle,
+                  speed: dynamicBgSpeed,
+                })
         }
         aria-label={t("dynbg.settingsAria")}
         aria-haspopup="dialog"
         aria-expanded={open}
         className={`am-dock-btn h-8 rounded-full inline-flex items-center text-[12.5px] font-semibold cursor-pointer ${
-          dynamicBackground || open
+          open
             ? "bg-white/24 text-white"
-            : "text-white/55 hover:bg-white/12 hover:text-white/90"
+            : "bg-white/14 text-white/90 hover:bg-white/22 hover:text-white"
         }`}
       >
         <AmDynamicBgIcon className="w-4 h-4 shrink-0" />
@@ -144,20 +159,71 @@ export function DynamicBgTrigger({
 
       {presence.mounted &&
         createPortal(
-          <div
-            ref={popRef}
-            className="fixed z-[70] w-[340px]"
-            style={{
-              left: `${pos.left}px`,
-              bottom: `${pos.bottom}px`,
-              pointerEvents: presence.visible ? "auto" : "none",
-            }}
-          >
-            <div
-              className={`am-glass-fade am-glass-fade--from-below ${
-                presence.visible ? "is-shown" : ""
-              }`}
-            >
+          <DynamicBgPopoverContent
+            popRef={popRef}
+            pos={pos}
+            visible={presence.visible}
+            detectedBpm={detectedBpm}
+            isPlaying={isPlaying}
+          />,
+          document.body,
+        )}
+    </>
+  );
+}
+
+function DynamicBgPopoverContent({
+  popRef,
+  pos,
+  visible,
+  detectedBpm,
+  isPlaying,
+}: {
+  popRef: React.RefObject<HTMLDivElement | null>;
+  pos: { left: number; bottom: number };
+  visible: boolean;
+  detectedBpm: number | null;
+  isPlaying: boolean;
+}) {
+  const { t } = useI18n();
+  const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
+  const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
+  const dynamicBgSpeed = useUiStore((s) => s.settings.dynamicBgSpeed);
+  const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
+  const staticBgStyle = useUiStore((s) => s.settings.staticBgStyle);
+  const staticBgScroll = useUiStore((s) => s.settings.staticBgScroll);
+  const staticBgHideCover = useUiStore((s) => s.settings.staticBgHideCover);
+  const updateSettings = useUiStore((s) => s.updateSettings);
+  const reducedTransparency = useUiStore((s) => s.reducedTransparency);
+  const gaussianGlass = useUiStore((s) => s.gaussianGlass);
+
+  const isDynamicMode = dynamicBackground;
+  const isStaticMode = !dynamicBackground;
+  const isFullscreenStatic = isStaticMode && staticBgStyle === "fullscreen";
+
+  const bpmStatusText = !isDynamicMode
+    ? t("dynbg.bpmOff")
+    : detectedBpm !== null
+      ? `${detectedBpm} BPM`
+      : !isPlaying
+        ? t("dynbg.bpmPaused")
+        : t("dynbg.bpmDetecting");
+
+  return (
+    <div
+      ref={popRef}
+      className="fixed z-[70] w-[340px]"
+      style={{
+        left: `${pos.left}px`,
+        bottom: `${pos.bottom}px`,
+        pointerEvents: visible ? "auto" : "none",
+      }}
+    >
+      <div
+        className={`am-glass-fade am-glass-fade--from-below ${
+          visible ? "is-shown" : ""
+        }`}
+      >
               {/* Reuses the exact LiquidGlass variant/radius of the home lyrics/queue panel. */}
               <LiquidGlass
                 variant="drawer"
@@ -169,33 +235,34 @@ export function DynamicBgTrigger({
                 <div
                   role="dialog"
                   aria-label={t("dynbg.settingsAria")}
-                  className="rounded-[20px] p-3.5 space-y-3.5 select-none"
+                  className="rounded-[20px] p-3.5 space-y-3 select-none max-h-[calc(100vh-88px)] overflow-y-auto am-hide-native-scrollbar"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  {/* Master toggle */}
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="text-[13px] font-semibold tracking-tight">
-                      {t("dynbg.title")}
-                    </div>
-                    <CapsuleSwitch
-                      checked={dynamicBackground}
-                      onChange={(next) =>
-                        void updateSettings({ dynamicBackground: next })
+                  {/* Section 1: Dynamic Background (radio master selector) */}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={isDynamicMode}
+                    aria-label={t("dynbg.enableAria")}
+                    onClick={() => {
+                      if (!isDynamicMode) {
+                        void updateSettings({ dynamicBackground: true });
                       }
-                      label={t("dynbg.enableAria")}
-                    />
-                  </div>
+                    }}
+                    className="w-full flex items-center justify-between gap-3 py-0.5 rounded-[10px] text-left cursor-pointer hover:opacity-90 transition-opacity"
+                  >
+                    <span className="text-[13px] font-semibold tracking-tight">
+                      {t("dynbg.title")}
+                    </span>
+                    <ModeRadioDot selected={isDynamicMode} />
+                  </button>
 
                   <div
-                    className="h-px"
-                    style={{ backgroundColor: "var(--border-subtle)" }}
-                  />
-
-                  <div
-                    className={`space-y-3.5 transition-opacity duration-150 ${
-                      dynamicBackground
+                    inert={!isDynamicMode || undefined}
+                    className={`space-y-3 transition-opacity duration-150 ${
+                      isDynamicMode
                         ? "opacity-100"
-                        : "opacity-45 pointer-events-none"
+                        : "opacity-40 pointer-events-none"
                     }`}
                   >
                     {/* Style 1..5 */}
@@ -216,14 +283,17 @@ export function DynamicBgTrigger({
                             <button
                               key={s}
                               type="button"
+                              disabled={!isDynamicMode}
                               aria-pressed={active}
                               onClick={() =>
                                 void updateSettings({ dynamicBgStyle: s })
                               }
-                              className={`py-1.5 rounded-[8px] text-[11.5px] font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
-                                active
-                                  ? "bg-[var(--lg-inset-bg-hover)] text-[var(--text-primary)] shadow-sm"
-                                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                              className={`py-1.5 rounded-[8px] text-[11.5px] font-semibold transition-colors duration-150 whitespace-nowrap ${
+                                !isDynamicMode
+                                  ? "cursor-not-allowed text-[var(--text-tertiary)]"
+                                  : active
+                                    ? "bg-[var(--bg-segment-active)] text-[var(--text-primary)] shadow-sm cursor-pointer"
+                                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                               }`}
                             >
                               {t("dynbg.styleItem", { n: s })}
@@ -240,7 +310,7 @@ export function DynamicBgTrigger({
                           <span className="text-[12.5px] font-medium">
                             {t("dynbg.bpmSync")}
                           </span>
-                          {dynamicBgBpmSync && (
+                          {isDynamicMode && dynamicBgBpmSync && (
                             <span
                               className="px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums"
                               style={{
@@ -261,6 +331,7 @@ export function DynamicBgTrigger({
                       </div>
                       <CapsuleSwitch
                         checked={dynamicBgBpmSync}
+                        disabled={!isDynamicMode}
                         onChange={(next) =>
                           void updateSettings({ dynamicBgBpmSync: next })
                         }
@@ -299,16 +370,16 @@ export function DynamicBgTrigger({
                             <button
                               key={sp}
                               type="button"
-                              disabled={dynamicBgBpmSync}
+                              disabled={!isDynamicMode || dynamicBgBpmSync}
                               aria-pressed={active}
                               onClick={() =>
                                 void updateSettings({ dynamicBgSpeed: sp })
                               }
                               className={`py-1.5 rounded-[8px] text-[12px] font-semibold transition-colors duration-150 ${
-                                dynamicBgBpmSync
+                                !isDynamicMode || dynamicBgBpmSync
                                   ? "cursor-not-allowed text-[var(--text-tertiary)]"
                                   : active
-                                    ? "bg-[var(--lg-inset-bg-hover)] text-[var(--text-primary)] shadow-sm cursor-pointer"
+                                    ? "bg-[var(--bg-segment-active)] text-[var(--text-primary)] shadow-sm cursor-pointer"
                                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                               }`}
                             >
@@ -319,12 +390,138 @@ export function DynamicBgTrigger({
                       </div>
                     </div>
                   </div>
+
+                  <div
+                    className="h-px"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                  />
+
+                  {/* Section 2: Static Background (radio master selector) */}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={isStaticMode}
+                    aria-label={t("dynbg.staticEnableAria")}
+                    onClick={() => {
+                      if (!isStaticMode) {
+                        void updateSettings({ dynamicBackground: false });
+                      }
+                    }}
+                    className="w-full flex items-center justify-between gap-3 py-0.5 rounded-[10px] text-left cursor-pointer hover:opacity-90 transition-opacity"
+                  >
+                    <span className="text-[13px] font-semibold tracking-tight">
+                      {t("dynbg.staticTitle")}
+                    </span>
+                    <ModeRadioDot selected={isStaticMode} />
+                  </button>
+
+                  <div
+                    inert={!isStaticMode || undefined}
+                    className={`space-y-3 transition-opacity duration-150 ${
+                      isStaticMode
+                        ? "opacity-100"
+                        : "opacity-40 pointer-events-none"
+                    }`}
+                  >
+                    {/* Static style: Normal (ultra-blurred) vs Full-Bleed Cover (Experimental) */}
+                    <div className="space-y-1.5">
+                      <div
+                        className="text-[11.5px] font-medium"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {t("dynbg.staticStyle")}
+                      </div>
+                      <div
+                        className="grid grid-cols-2 gap-1 p-0.5 rounded-[10px]"
+                        style={{ backgroundColor: "var(--bg-input)" }}
+                      >
+                        {(["normal", "fullscreen"] as StaticBgStyle[]).map(
+                          (mode) => {
+                            const active = staticBgStyle === mode;
+                            return (
+                              <button
+                                key={mode}
+                                type="button"
+                                disabled={!isStaticMode}
+                                aria-pressed={active}
+                                onClick={() =>
+                                  void updateSettings({ staticBgStyle: mode })
+                                }
+                                className={`py-1.5 px-2 rounded-[8px] text-[11.5px] font-semibold transition-colors duration-150 whitespace-nowrap truncate ${
+                                  !isStaticMode
+                                    ? "cursor-not-allowed text-[var(--text-tertiary)]"
+                                    : active
+                                      ? "bg-[var(--bg-segment-active)] text-[var(--text-primary)] shadow-sm cursor-pointer"
+                                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                                }`}
+                              >
+                                {mode === "normal"
+                                  ? t("dynbg.staticStyleNormal")
+                                  : t("dynbg.staticStyleFullscreen")}
+                              </button>
+                            );
+                          },
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Full-bleed cover sub-options (disabled in Normal blur mode) */}
+                    <div
+                      inert={!isFullscreenStatic || undefined}
+                      className={`space-y-3 transition-opacity duration-150 ${
+                        isFullscreenStatic
+                          ? "opacity-100"
+                          : "opacity-40 pointer-events-none"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-medium">
+                            {t("dynbg.staticScroll")}
+                          </div>
+                          <div
+                            className="text-[11px] mt-0.5"
+                            style={{ color: "var(--text-tertiary)" }}
+                          >
+                            {t("dynbg.staticScrollDesc")}
+                          </div>
+                        </div>
+                        <CapsuleSwitch
+                          checked={staticBgScroll}
+                          disabled={!isFullscreenStatic}
+                          onChange={(next) =>
+                            void updateSettings({ staticBgScroll: next })
+                          }
+                          label={t("dynbg.staticScrollAria")}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-medium">
+                            {t("dynbg.staticHideCover")}
+                          </div>
+                          <div
+                            className="text-[11px] mt-0.5"
+                            style={{ color: "var(--text-tertiary)" }}
+                          >
+                            {t("dynbg.staticHideCoverDesc")}
+                          </div>
+                        </div>
+                        <CapsuleSwitch
+                          checked={staticBgHideCover}
+                          disabled={!isFullscreenStatic}
+                          onChange={(next) =>
+                            void updateSettings({ staticBgHideCover: next })
+                          }
+                          label={t("dynbg.staticHideCoverAria")}
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </LiquidGlass>
-            </div>
-          </div>,
-          document.body,
-        )}
-    </>
+      </div>
+    </div>
   );
 }

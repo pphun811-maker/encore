@@ -366,6 +366,7 @@ export function useAudioEngine() {
   const karaokePreRenderNext = useUiStore(
     (s) => s.settings.karaokePreRenderNext,
   );
+  const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
   const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
 
   const currentTrack = queue[currentIndex] ?? null;
@@ -375,7 +376,7 @@ export function useAudioEngine() {
 
   // Prefetch track BPM via Rust Symphonia on track change so opening immersive view is instant (0ms)
   useEffect(() => {
-    if (!trackId || !dynamicBgBpmSync || !nativeMode) return;
+    if (!trackId || !dynamicBackground || !dynamicBgBpmSync || !nativeMode) return;
     if (getCachedTrackBpm(trackId) !== null) return;
     let cancelled = false;
     void api
@@ -389,7 +390,7 @@ export function useAudioEngine() {
     return () => {
       cancelled = true;
     };
-  }, [trackId, isLocal, audioLevel, dynamicBgBpmSync, nativeMode]);
+  }, [trackId, isLocal, audioLevel, dynamicBackground, dynamicBgBpmSync, nativeMode]);
 
   // Flush the previous playback slot's real listening time when switching away manually.
   // Gapless/natural end marks `settledNonceRef.current = fromTrackNonce` before advancing

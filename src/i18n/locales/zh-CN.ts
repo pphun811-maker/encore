@@ -89,6 +89,8 @@ export const zhCN = {
   "player.lyrics": "歌词",
   "player.queue": "待播列表",
   "player.queueShort": "待播",
+  "player.collapseDock": "收起播放栏",
+  "player.expandDock": "展开播放栏",
 
   // Audio Quality
   "quality.title": "播放音质",
@@ -174,13 +176,14 @@ export const zhCN = {
   "karaoke.separateFailedFallback": "伴奏分离失败，已保持原声播放",
   "karaoke.startFailed": "启动伴奏分离失败",
 
-  // Dynamic Background Popover
+  // Playback Background Popover
   "dynbg.title": "动态背景",
-  "dynbg.settingsAria": "动态背景设置",
-  "dynbg.short": "动态",
-  "dynbg.enableAria": "开启动态背景",
-  "dynbg.tooltipBpm": "动态背景",
-  "dynbg.tooltipSpeed": "动态背景",
+  "dynbg.settingsAria": "背景设置",
+  "dynbg.short": "背景",
+  "dynbg.enableAria": "选择动态背景",
+  "dynbg.tooltipBpm": "背景",
+  "dynbg.tooltipSpeed": "背景",
+  "dynbg.tooltipStatic": "背景",
   "dynbg.style": "样式",
   "dynbg.styleItem": "样式 {n}",
   "dynbg.bpmSync": "随 BPM 变化",
@@ -192,6 +195,17 @@ export const zhCN = {
   "dynbg.speed": "速度",
   "dynbg.speedItem": "速度 {n}",
   "dynbg.bpmManaged": "已由 BPM 接管",
+  "dynbg.staticTitle": "静态背景",
+  "dynbg.staticEnableAria": "选择静态背景",
+  "dynbg.staticStyle": "样式",
+  "dynbg.staticStyleNormal": "普通",
+  "dynbg.staticStyleFullscreen": "全屏封面 (实验功能)",
+  "dynbg.staticScroll": "上下滚动",
+  "dynbg.staticScrollDesc": "开启后封面背景将缓慢上下漂移",
+  "dynbg.staticScrollAria": "开启静态背景上下滚动",
+  "dynbg.staticHideCover": "不显示专辑封面",
+  "dynbg.staticHideCoverDesc": "隐藏左侧独立封面，以背景完整展示封面",
+  "dynbg.staticHideCoverAria": "静态背景下不显示专辑封面",
 
   // Track Context Menu & Track List
   "menu.aria": "歌曲操作菜单",
@@ -568,7 +582,7 @@ export const zhCN = {
   "search.noArtists": "未找到相关歌手",
   "search.artistStats": "{albums} 张专辑 / {songs} 首单曲",
   "search.noPlaylists": "未找到相关歌单",
-  "search.heading": "搜索「{keyword}」",
+  "search.heading": "搜索：{keyword}",
   "search.tabSongs": "单曲",
   "search.tabArtists": "歌手",
   "search.tabPlaylists": "歌单",

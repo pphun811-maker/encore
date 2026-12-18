@@ -17,6 +17,7 @@ export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
 export type PlayMode = "order" | "shuffle" | "loop-one";
 export type DynamicBgStyle = 1 | 2 | 3 | 4 | 5;
 export type DynamicBgSpeed = 1 | 2 | 3;
+export type StaticBgStyle = "normal" | "fullscreen";
 export type ImmersiveMarginMode = "balanced" | "wide";
 export type ImmersiveDockMode = "always-text" | "dynamic" | "icon-only";
 export type PlaylistHeroStyle = "full" | "classic";
@@ -195,6 +196,9 @@ export interface AppSettings {
   dynamicBgStyle: DynamicBgStyle;
   dynamicBgSpeed: DynamicBgSpeed;
   dynamicBgBpmSync: boolean;
+  staticBgStyle: StaticBgStyle;
+  staticBgScroll: boolean;
+  staticBgHideCover: boolean;
   immersiveMarginMode: ImmersiveMarginMode;
   immersiveDockMode: ImmersiveDockMode;
   playlistHeroStyle: PlaylistHeroStyle;
@@ -415,6 +419,8 @@ export interface AlbumContextMenuState {
   /** Where the menu was triggered: on the wall vs outside (e.g. ArtistView) */
   surface: "wall" | "catalog";
   hold?: boolean;
+  /** Optional trigger button element so clicking the same button again closes the menu. */
+  triggerEl?: HTMLElement | null;
 }
 
 export interface ListenStats {

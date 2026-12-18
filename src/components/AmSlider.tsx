@@ -403,7 +403,7 @@ export function AmSlider({
       {/* Zero-reflow clip-path capsule track (zero circular thumb dot) */}
       <div
         ref={innerRef}
-        className="relative w-full overflow-hidden"
+        className="am-slider-track relative w-full overflow-hidden"
         style={{
           height: `${maxH}px`,
           backgroundColor: trackBg,
@@ -412,7 +412,7 @@ export function AmSlider({
       >
         <div
           ref={fillRef}
-          className="w-full h-full origin-left group-hover:brightness-110"
+          className="am-slider-fill w-full h-full origin-left group-hover:brightness-110"
           style={{
             backgroundColor: fillBg,
             transform: `scaleX(${Math.max(0, Math.min(1, displayRatio))})`,

@@ -43,7 +43,6 @@ import { LocalMusicView } from "./components/views/LocalMusicView";
 import { useAudioEngine } from "./hooks/useAudioEngine";
 import { useWindowVisible } from "./hooks/useWindowActivity";
 import { getLocale, syncNativeLocale, useI18n } from "./i18n";
-import { resizeCover } from "./lib/format";
 import { installGlobalTooltip } from "./lib/globalTooltip";
 import { requestGlassResync } from "./lib/glassResync";
 import { installScrollActivity } from "./lib/scrollActivity";
@@ -110,6 +109,7 @@ export function App() {
   const loadSettings = useUiStore((s) => s.loadSettings);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const dockCollapsed = useUiStore((s) => s.dockCollapsed);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const routeAmbient = useUiStore((s) => s.routeAmbient);
   const keyboardMode = useUiStore((s) => s.settings.keyboardMode);
@@ -464,11 +464,73 @@ export function App() {
     return () => window.removeEventListener("dragstart", onDragStart, true);
   }, []);
 
+  // Keyboard focus hygiene:
+  // - Mouse clicks on buttons/cards must not leave residual DOM focus behind,
+  //   otherwise any later keypress (Space, shortcuts, screenshots) triggers
+  //   Chromium's `:focus-visible` ring on the last-clicked button or hijacks Space.
+  // - Focus rings only appear when Keyboard Mode is enabled and the user
+  //   explicitly engages keyboard traversal with Tab.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.focusRing = "off";
+
+    const blurNonTextFocus = () => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        !isTextEntryElement(active) &&
+        active.tagName !== "SELECT"
+      ) {
+        active.blur();
+      }
+    };
+
+    const onPointerDown = () => {
+      root.dataset.focusRing = "off";
+    };
+
+    const onMouseClick = (e: MouseEvent) => {
+      // Real pointer clicks have e.detail > 0; keyboard-synthesized clicks
+      // (Enter/Space on a Tab-focused button) have e.detail === 0.
+      if (e.detail <= 0) return;
+      root.dataset.focusRing = "off";
+      blurNonTextFocus();
+    };
+
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      const kbOn = useUiStore.getState().settings.keyboardMode;
+      if (e.key === "Tab") {
+        if (kbOn) {
+          root.dataset.focusRing = "on";
+        }
+        return;
+      }
+      if (root.dataset.focusRing === "on") return;
+      // Outside active Tab traversal, clear stale non-text button focus before
+      // Chromium paints `:focus-visible` or routes Space/Enter to an old button.
+      blurNonTextFocus();
+    };
+
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("click", onMouseClick);
+    window.addEventListener("keydown", onKeyDownCapture, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("click", onMouseClick);
+      window.removeEventListener("keydown", onKeyDownCapture, true);
+    };
+  }, []);
+
   // Keyboard mode: when off, Tab cannot move focus and Space/Enter cannot activate
   // focused controls (typing in text fields and global shortcuts keep working).
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.keyboardMode = keyboardMode ? "on" : "off";
+    if (!keyboardMode) {
+      root.dataset.focusRing = "off";
+    }
     if (keyboardMode) return;
     if (
       document.activeElement instanceof HTMLElement &&
@@ -645,9 +707,7 @@ export function App() {
                     ? t("nav.searchTitle", { keyword: route.keyword })
                     : t("nav.playlist");
 
-  const auraCover = currentTrack?.album.picUrl
-    ? resizeCover(currentTrack.album.picUrl, 48)
-    : "";
+  const auraCover = currentTrack?.album.picUrl ?? "";
 
   // Only pause ambient loops when minimized / hidden to tray; being covered by
   // another app on the desktop must keep animations running.
@@ -719,10 +779,11 @@ export function App() {
             workspace's margin-left animation so the two halves always meet at the same x. */}
         <div
           aria-hidden="true"
-          className={`am-bottom-veil pointer-events-none absolute left-0 bottom-0 h-[104px] z-[15] transition-[width] ${
+          className={`am-bottom-veil pointer-events-none absolute left-0 bottom-0 h-[104px] z-[15] transition-[width,opacity] ${
             sidebarCollapsed ? "w-0" : "w-[264px]"
           }`}
           style={{
+            opacity: dockCollapsed ? 0 : 1,
             transitionDuration: "var(--dur-slower)",
             transitionTimingFunction: "var(--ease-standard)",
           }}
@@ -761,11 +822,13 @@ export function App() {
             data-app-scroll="true"
             onScroll={handleMainScroll}
             className={`h-full w-full overflow-y-auto am-hide-native-scrollbar pt-[58px] scroll-pt-[64px] ${
-              route.kind === "albums" ||
-              route.kind === "playlist" ||
-              route.kind === "search"
-                ? "pb-[88px] scroll-pb-[88px]"
-                : "pb-[126px] scroll-pb-[126px]"
+              dockCollapsed
+                ? "pb-8 scroll-pb-8"
+                : route.kind === "albums" ||
+                    route.kind === "playlist" ||
+                    route.kind === "search"
+                  ? "pb-[88px] scroll-pb-[88px]"
+                  : "pb-[126px] scroll-pb-[126px]"
             }`}
           >
             {routeContent}
@@ -774,13 +837,20 @@ export function App() {
           <NativeAutoHideScrollbar
             key={routeKey}
             scrollRef={mainScrollRef}
-            className="right-0 top-[58px] bottom-[104px] z-30"
+            className={`right-0 top-[58px] ${
+              dockCollapsed ? "bottom-3" : "bottom-[104px]"
+            } z-30`}
           />
 
           {/* Soft bottom contrast veil behind the floating dock (zero backdrop-filter) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-20 am-bottom-veil"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-20 am-bottom-veil transition-opacity"
+            style={{
+              opacity: dockCollapsed ? 0 : 1,
+              transitionDuration: "var(--dur-slow)",
+              transitionTimingFunction: "var(--ease-fade)",
+            }}
           />
 
           {/* Bottom Floating Liquid Glass Player Dock (centered in right main area) */}
