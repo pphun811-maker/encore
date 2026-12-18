@@ -4,7 +4,6 @@ import {
   Loader2,
   Music2,
   RefreshCw,
-  Search,
   Shuffle,
 } from "lucide-react";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
@@ -20,6 +19,7 @@ import { useLocalStore } from "../../store/useLocalStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import { AmPlayIcon } from "../AppleMusicIcons";
+import { ListSearchBox } from "../ListSearchBox";
 import { TrackList } from "../TrackList";
 
 export function LocalMusicView() {
@@ -339,35 +339,12 @@ export function LocalMusicView() {
         ) : (
           <>
             <div className="flex items-center justify-between gap-4 px-3.5 pb-3">
-              <div
-                className="relative flex items-center h-[34px] w-[300px] rounded-full px-3"
-                style={{
-                  backgroundColor: "var(--lg-inset-bg)",
-                  border: "1px solid var(--lg-inset-border)",
-                }}
-              >
-                <Search
-                  className="w-3.5 h-3.5 shrink-0 mr-2"
-                  style={{ color: "var(--text-tertiary)" }}
-                />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t("local.filterPlaceholder")}
-                  aria-label={t("local.filterPlaceholder")}
-                  className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
-                  style={{ color: "var(--text-primary)" }}
-                />
-              </div>
-              <span
-                className="text-[12px] tabular-nums"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                {query
-                  ? t("common.resultsCount", { count: filteredTracks.length })
-                  : t("local.sortedByAlbum")}
-              </span>
+              <ListSearchBox
+                value={query}
+                onChange={setQuery}
+                placeholder={t("local.filterPlaceholder")}
+                ariaLabel={t("local.filterPlaceholder")}
+              />
             </div>
             <TrackList tracks={filteredTracks} mode="local" />
           </>

@@ -1,9 +1,12 @@
 import {
   memo,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import {
   GripVertical,
@@ -13,7 +16,15 @@ import {
   Plus,
 } from "lucide-react";
 import { useI18n } from "../i18n";
+import {
+  DRAG_GHOST_DRAG_SCALE,
+  DRAG_GHOST_SETTLED_SHADOW,
+  DRAG_GHOST_SETTLE_MS,
+  DRAG_GHOST_SHADOW,
+  createDragGhost,
+} from "../lib/dragGhost";
 import { formatDuration, resizeCover } from "../lib/format";
+import { MOTION_EASE, prefersReducedMotion } from "../lib/motion";
 import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
@@ -49,25 +60,26 @@ interface DragSession {
   startY: number;
   lastY: number;
   moved: boolean;
-  /** Insertion point, 0..rows.length, recomputed on every pointer sample. */
+  /** Insertion point, 0..tracks.length, recomputed on every pointer sample. */
   slot: number;
-  /** Row geometry cached at pointer-down (viewport coordinates, unscrolled). */
-  rows: { top: number; height: number }[];
-  /** Uniform row pitch: row height plus the 2px `space-y-0.5` gap. */
-  stride: number;
-  /** Row elements, so the empty slot can be moved without re-rendering the list. */
-  els: HTMLElement[];
   /** Index the rows are currently displaced for (-1 = still in their real order). */
   displaced: number;
+  /** Fixed row pitch cached at pointer-down (56+2 playlist / 48+2 album). */
+  rowHeight: number;
+  stride: number;
+  /** List container top in viewport coordinates at pointer-down. */
+  listTop: number;
   scroller: HTMLElement | null;
   scrollTop: number;
   raf: number;
   /** Floating copy of the row that the gesture carries under the pointer. */
   ghost: HTMLElement | null;
-  /** Viewport position the ghost was lifted from, kept as the origin of its transform. */
-  ghostX: number;
-  ghostY: number;
+  /** Viewport top the ghost was lifted from; its left/top are already fixed at the row rect. */
+  ghostTop: number;
 }
+
+const ROW_GAP = 2;
+const ROW_OVERSCAN = 24;
 
 export const TrackList = memo(function TrackList({
   tracks,
@@ -81,7 +93,7 @@ export const TrackList = memo(function TrackList({
   onReorder,
   onRemoveFromPlaylist,
 }: TrackListProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const activeTrackId = usePlayerStore(
     (s) => s.queue[s.currentIndex]?.id ?? null,
   );
@@ -104,7 +116,26 @@ export const TrackList = memo(function TrackList({
    *  session is dropped the moment the pointer is released. */
   const settleRef = useRef<number | null>(null);
   const flyingRef = useRef<HTMLElement | null>(null);
+  const settleAnimRef = useRef<Animation | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+
+  const isAlbumMode = variant === "album";
+  const rowHeight = isAlbumMode ? 48 : 56;
+  const rowStride = rowHeight + ROW_GAP;
+  const tracksLengthRef = useRef(tracks.length);
+  tracksLengthRef.current = tracks.length;
+  /** Mounted row elements by logical index — windowed rendering keeps this tiny (≈30). */
+  const rowElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const scrollerRef = useRef<HTMLElement | null>(null);
+  const [rowRange, setRowRange] = useState(() => ({
+    start: 0,
+    end: Math.min(tracks.length, 24),
+  }));
+  const rowRangeRef = useRef(rowRange);
+  /** Exact React elements for rendered rows, reused while only the scroll window
+   *  changes so React skips reconciling/render work for rows that stay mounted. */
+  const rowCacheRef = useRef<Map<number, ReactNode>>(new Map());
+  const rowDepsRef = useRef<unknown[] | null>(null);
 
   const playTrackAt = (index: number) => {
     if (playbackMode === "insert-next") {
@@ -114,18 +145,6 @@ export const TrackList = memo(function TrackList({
     }
   };
 
-  if (tracks.length === 0) {
-    return (
-      <div
-        className="py-16 text-center text-[14px]"
-        style={{ color: "var(--text-tertiary)" }}
-      >
-        {t("tracklist.empty")}
-      </div>
-    );
-  }
-
-  const isAlbumMode = variant === "album";
   const effectiveHideAlbum = hideAlbum || isAlbumMode;
   const gridCols = effectiveHideAlbum
     ? "grid-cols-[40px_minmax(0,1fr)_148px]"
@@ -142,30 +161,9 @@ export const TrackList = memo(function TrackList({
    * preview, and let us decide the drop target from the pointer itself instead of from
    * `dataTransfer` bookkeeping.
    *
-   * The session caches every row's rect once, at pointer-down. Rows never move while dragging
-   * (no live reorder), so the only thing that can change their positions is the list scrolling —
-   * which is folded back in as `scrollTop - scrollTopAtStart`. That keeps the hit test O(rows)
-   * arithmetic per pointermove instead of O(rows) layout reads. */
-
-  const measureRows = (): {
-    rows: { top: number; height: number }[];
-    els: HTMLElement[];
-    stride: number;
-  } => {
-    const list = listRef.current;
-    if (!list) return { rows: [], els: [], stride: 58 };
-    const els = Array.from(list.children) as HTMLElement[];
-    const rows = els.map((child) => {
-      const rect = child.getBoundingClientRect();
-      return { top: rect.top, height: rect.height };
-    });
-    const stride =
-      rows.length > 1
-        ? Math.round(rows[1].top - rows[0].top)
-        : (rows[0]?.height ?? 56) + 2;
-    return { rows, els, stride };
-  };
-
+   * Rows are a fixed pitch and only the visible slice is in the DOM, so the insertion
+   * slot is derived arithmetically from the pointer's content-space Y: no per-row
+   * hit test and no full-list DOM to measure. */
   const findScroller = (start: HTMLElement | null) => {
     let el: HTMLElement | null = start?.parentElement ?? null;
     while (el && el !== document.body) {
@@ -187,84 +185,60 @@ export const TrackList = memo(function TrackList({
    *
    *  Only the rows *between* the origin and the target move, which keeps the operation to one
    *  transform per row and no re-render — the DOM order stays put until the drop is committed. */
+  const applySlotTransforms = (session: DragSession) => {
+    const target = session.displaced;
+    for (const [i, el] of rowElsRef.current) {
+      let delta = 0;
+      // The grabbed row becomes the hollow placeholder in the destination slot, exactly like the
+      // queue drag: the neighbours slide over the box it left behind.
+      if (i === session.index) delta = target - session.index;
+      else if (i < session.index && i >= target) delta = 1;
+      else if (i > session.index && i <= target) delta = -1;
+      el.style.transform =
+        delta === 0 ? "" : `translateY(${delta * session.stride}px)`;
+    }
+  };
+
   const placeSlot = (session: DragSession, slot: number) => {
     // The grabbed row is still in the list, so a downward slot loses one position.
     const target = slot > session.index ? slot - 1 : slot;
     if (target === session.displaced) return;
     session.displaced = target;
-    session.els.forEach((el, i) => {
-      let delta = 0;
-      if (i < session.index && i >= target) delta = 1;
-      else if (i > session.index && i <= target) delta = -1;
-      el.style.transform =
-        delta === 0 ? "" : `translateY(${delta * session.stride}px)`;
-    });
+    applySlotTransforms(session);
   };
 
   /** Insertion slot from the pointer's Y: the number of row midpoints above it. */
   const resolveSlot = (session: DragSession) => {
-    // Rows were measured before the drag; scrolling up (scrollTop grows) lifts them on screen.
+    // Rows stay at a fixed pitch; scrolling up (scrollTop grows) lifts them on screen.
     const scrolled = session.scroller
       ? session.scroller.scrollTop - session.scrollTop
       : 0;
-    let slot = 0;
-    for (const row of session.rows) {
-      if (session.lastY > row.top - scrolled + row.height / 2) slot += 1;
-    }
+    const localY = session.lastY - (session.listTop - scrolled);
+    const slot = Math.max(
+      0,
+      Math.min(
+        tracksLengthRef.current,
+        Math.ceil((localY - session.rowHeight / 2) / session.stride),
+      ),
+    );
     session.slot = slot;
     placeSlot(session, slot);
   };
 
-  /** Lift a copy of the row so the gesture carries the whole row, exactly as it reads in the
-   *  list, instead of a floating caret. Cloning the node keeps that fidelity for free — the
-   *  copy is inert (no pointer events, hidden from assistive tech) and is thrown away on drop.
-   *
-   *  The copy is painted with the *hover* of the row it came from, not with a card colour: a
-   *  lifted row that is a different shade from the one the pointer was over reads as another
-   *  object being dragged around. Those hover tints are translucent (`--bg-hover`, and the
-   *  accent wash `--bg-active` on the playing row), so they are layered over the window colour
-   *  the list itself sits on — otherwise the rows underneath would show through the copy. */
+  /** Lift the row into the shared frosted copy used by the queue drag (see `createDragGhost`). */
   const liftRow = (el: HTMLElement, isCurrent: boolean) => {
     const rect = el.getBoundingClientRect();
-    const radius = getComputedStyle(el).borderRadius || "14px";
-    const tint = isCurrent ? "var(--bg-active)" : "var(--bg-hover)";
-    const ghost = el.cloneNode(true) as HTMLElement;
-    ghost.setAttribute("data-reorder-ghost", "true");
-    ghost.setAttribute("aria-hidden", "true");
-    // `inert` keeps the copy out of the tab order and off the click path entirely.
-    ghost.setAttribute("inert", "");
-    ghost.removeAttribute("data-dragging");
-    ghost.style.cssText = [
-      "position:fixed",
-      "left:0",
-      "top:0",
-      "margin:0",
-      `width:${rect.width}px`,
-      `height:${rect.height}px`,
-      "pointer-events:none",
-      // Below the floating dock and side panels, above the list and bottom veil.
-      "z-index:20",
-      `border-radius:${radius}`,
-      "background-color:var(--bg-window)",
-      `background-image:linear-gradient(${tint},${tint})`,
-      "box-shadow:0 18px 38px -14px rgba(0,0,0,0.46), 0 4px 12px -5px rgba(0,0,0,0.3)",
-      "will-change:transform",
-      `transform:translate3d(${rect.left}px, ${rect.top}px, 0) scale(1.012)`,
-    ].join(";");
-    // **The copy mounts inside the app's workspace, not on `<body>`.**
-    //
-    //  The root app div carries `isolate`, i.e. `isolation: isolate`, which makes it a stacking
-    //  context. A copy parented to `<body>` is a *sibling* of that context, so any positive
-    //  `z-index` on it outranks the whole app — the queue drawer (`z-40`) and the immersive
-    //  overlay (`z-50`) are all trapped one level down and can never paint over it, which is
-    //  exactly the "dragged song floats on top of the panel" bug. Mounting the copy inside the
-    //  workspace puts it back in the same context as those panels, where the numbers mean what
-    //  they say and the copy can slide under them.
+    // The copy mounts inside the app's workspace, not on `<body>`: the root is an isolated
+    // stacking context, so a body child would outrank the queue drawer and immersive overlay.
     const host =
       listRef.current?.closest<HTMLElement>("[data-app-workspace]") ??
       document.body;
-    host.appendChild(ghost);
-    return ghost;
+    return createDragGhost(el, rect, {
+      host,
+      zIndex: 20,
+      isCurrent,
+      stripAttributes: ["data-row-index"],
+    });
   };
 
   /** Keeps a long list reachable: scrolling while the pointer parks near either edge. */
@@ -315,39 +289,81 @@ export const TrackList = memo(function TrackList({
       ? session.scroller.scrollTop - session.scrollTop
       : 0;
     const landingY =
-      (session.rows[index]?.top ?? session.ghostY) -
+      session.listTop +
+      index * session.stride -
       scrolled +
       (reorder ? (target - index) * session.stride : 0);
 
     const finish = () => {
-      settleRef.current = null;
+      if (settleRef.current !== null) {
+        window.clearTimeout(settleRef.current);
+        settleRef.current = null;
+      }
+      settleAnimRef.current = null;
       flyingRef.current = null;
       ghost?.remove();
+      document.body.classList.remove("am-queue-dragging");
       // Drop the slot transition together with the transforms: if the rows were allowed to glide
       // back while React re-orders them, the committed list would visibly travel twice.
       listRef.current?.removeAttribute("data-reordering");
-      for (const el of session.els) el.style.transform = "";
+      for (const el of rowElsRef.current.values()) el.style.transform = "";
       setDragIndex(null);
       if (reorder) onReorder?.(index, target);
     };
 
-    if (!ghost) {
+    if (!ghost || prefersReducedMotion()) {
       finish();
       return;
     }
-    // Shrinking back to true size on the way in is what makes it read as the row being seated in
-    // the slot rather than as a card dropped on top of the list; the shadow drops with it so the
-    // elevation ends exactly where the resting row's does (i.e. none). Both layers have to be
-    // zeroed rather than set to `none` — a shadow list only interpolates against a matching one.
-    ghost.style.transition =
-      "transform 180ms var(--ease-standard), box-shadow 180ms var(--ease-standard)";
-    ghost.style.transform = `translate3d(${session.ghostX}px, ${landingY}px, 0) scale(1)`;
-    ghost.style.boxShadow =
-      "0 0 0 0 rgba(0,0,0,0), 0 0 0 0 rgba(0,0,0,0)";
-    // A timer, not `transitionend`: a cancel that lands back on the exact pixel it started from
-    // produces no transition at all, and the session would then never be torn down.
+    // Same drop glide as the queue drag: the copy seats itself in the slot, its shadow hands off
+    // to the resting row's, then the copy fades out as the real row is committed underneath.
+    const dx = 0;
+    const dy = landingY - session.ghostTop;
+    const fromTransform =
+      ghost.style.transform ||
+      `translate3d(0, 0, 0) scale(${DRAG_GHOST_DRAG_SCALE})`;
+    ghost.style.transition = "none";
+    const animation = ghost.animate(
+      [
+        {
+          transform: fromTransform,
+          boxShadow: DRAG_GHOST_SHADOW,
+          opacity: 0.98,
+          offset: 0,
+          easing: MOTION_EASE.emphasized,
+        },
+        {
+          transform: `translate3d(${dx}px, ${dy}px, 0) scale(1)`,
+          boxShadow: DRAG_GHOST_SETTLED_SHADOW,
+          opacity: 0.98,
+          offset: 0.72,
+          easing: "linear",
+        },
+        {
+          transform: `translate3d(${dx}px, ${dy}px, 0) scale(1)`,
+          boxShadow: DRAG_GHOST_SETTLED_SHADOW,
+          opacity: 0,
+          offset: 1,
+        },
+      ],
+      {
+        duration: DRAG_GHOST_SETTLE_MS,
+        easing: MOTION_EASE.emphasized,
+      },
+    );
+    settleAnimRef.current = animation;
+    let completed = false;
+    const complete = () => {
+      if (completed) return;
+      completed = true;
+      finish();
+    };
+    animation.addEventListener("finish", complete, { once: true });
     flyingRef.current = ghost;
-    settleRef.current = window.setTimeout(finish, 190);
+    settleRef.current = window.setTimeout(
+      complete,
+      DRAG_GHOST_SETTLE_MS + 80,
+    );
   };
 
   const beginDrag = (
@@ -359,12 +375,13 @@ export const TrackList = memo(function TrackList({
     if (!canReorder || event.button !== 0 || settleRef.current !== null) return;
     const list = listRef.current;
     if (!list) return;
-    const { rows, els, stride } = measureRows();
-    if (rows.length === 0) return;
+    if (tracksLengthRef.current === 0) return;
     // Also stops text selection and the native image/link drag from taking over.
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    const scroller = findScroller(list);
+    const scroller =
+      scrollerRef.current ?? findScroller(list) ?? list.closest<HTMLElement>("[data-app-scroll]");
+    const listRect = list.getBoundingClientRect();
     dragRef.current = {
       index,
       pointerId: event.pointerId,
@@ -372,16 +389,15 @@ export const TrackList = memo(function TrackList({
       lastY: event.clientY,
       moved: false,
       slot: index,
-      rows,
-      stride,
-      els,
       displaced: index,
+      rowHeight,
+      stride: rowStride,
+      listTop: listRect.top,
       scroller,
       scrollTop: scroller?.scrollTop ?? 0,
       raf: requestAnimationFrame(autoScrollTick),
       ghost: null,
-      ghostX: 0,
-      ghostY: 0,
+      ghostTop: 0,
     };
   };
 
@@ -393,23 +409,29 @@ export const TrackList = memo(function TrackList({
       // A click on the handle must stay a click, not a one-row jump.
       if (Math.abs(event.clientY - session.startY) < 4) return;
       session.moved = true;
-      const el = session.els[session.index];
+      const el =
+        rowElsRef.current.get(session.index) ??
+        listRef.current?.querySelector<HTMLElement>(
+          `[data-row-index="${session.index}"]`,
+        );
       if (el) {
         const rect = el.getBoundingClientRect();
         session.ghost = liftRow(
           el,
           tracks[session.index]?.id === activeTrackId,
         );
-        session.ghostX = rect.left;
-        session.ghostY = rect.top;
+        session.ghostTop = rect.top;
       }
+      document.body.classList.add("am-queue-dragging");
+      // Set the reorder attribute synchronously so the neighbours' transform transition is already
+      // active when the very first slot displacement is written below.
+      listRef.current?.setAttribute("data-reordering", "true");
       setDragIndex(session.index);
     }
     if (session.ghost) {
+      session.ghost.style.transition = "none";
       const dy = event.clientY - session.startY;
-      session.ghost.style.transform = `translate3d(${session.ghostX}px, ${
-        session.ghostY + dy
-      }px, 0) scale(1.012)`;
+      session.ghost.style.transform = `translate3d(0, ${dy}px, 0) scale(${DRAG_GHOST_DRAG_SCALE})`;
     }
     resolveSlot(session);
   };
@@ -440,15 +462,174 @@ export const TrackList = memo(function TrackList({
   // where nothing else would ever take it down.
   useEffect(
     () => () => {
+      const active = dragRef.current;
+      if (active) {
+        dragRef.current = null;
+        if (active.raf) cancelAnimationFrame(active.raf);
+        active.ghost?.remove();
+      }
       if (settleRef.current !== null) {
         window.clearTimeout(settleRef.current);
         settleRef.current = null;
       }
+      settleAnimRef.current?.cancel();
+      settleAnimRef.current = null;
       flyingRef.current?.remove();
       flyingRef.current = null;
+      document.body.classList.remove("am-queue-dragging");
     },
     [],
   );
+
+  // ---- Windowed rows ---------------------------------------------------------
+  // A 1–2k row playlist used to mount every row in the DOM; even with
+  // content-visibility:auto the browser still paid IntersectionObserver, style,
+  // hit-test and layerize work for all of them on every scroll frame. Rows are a
+  // fixed pitch, so only the visible slice (plus overscan) is mounted now.
+  const updateRowRange = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const scroller =
+      scrollerRef.current ??
+      findScroller(list) ??
+      list.closest<HTMLElement>("[data-app-scroll]");
+    scrollerRef.current = scroller;
+    const n = tracksLengthRef.current;
+    if (n === 0) {
+      const prev = rowRangeRef.current;
+      if (prev.start !== 0 || prev.end !== 0) {
+        const next = { start: 0, end: 0 };
+        rowRangeRef.current = next;
+        setRowRange(next);
+      }
+      return;
+    }
+    const listRect = list.getBoundingClientRect();
+    let viewTop: number;
+    let viewportH: number;
+    if (scroller) {
+      const scrollerRect = scroller.getBoundingClientRect();
+      viewTop = scrollerRect.top - listRect.top;
+      viewportH = scroller.clientHeight;
+    } else {
+      viewTop = -listRect.top;
+      viewportH = window.innerHeight;
+    }
+    // Only re-window once the visible span comes within a couple of rows of the
+    // mounted slice's edge; recomputing every row would re-render React on every
+    // ~58px of scroll (~20 commits/s), which showed up as 60ms frame spikes.
+    const firstVisible = Math.max(0, Math.floor(viewTop / rowStride));
+    const lastVisible = Math.min(
+      n,
+      Math.ceil((viewTop + viewportH) / rowStride),
+    );
+    const prev = rowRangeRef.current;
+    if (
+      (prev.start === 0 && prev.end === n) ||
+      (prev.end > prev.start &&
+        firstVisible >= prev.start + 3 &&
+        lastVisible <= prev.end - 3)
+    ) {
+      return;
+    }
+    const start = Math.max(0, firstVisible - ROW_OVERSCAN);
+    const end = Math.min(n, lastVisible + ROW_OVERSCAN);
+    if (prev.start !== start || prev.end !== end) {
+      const next = { start, end };
+      rowRangeRef.current = next;
+      setRowRange(next);
+    }
+  }, [rowStride]);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const scroller =
+      scrollerRef.current ??
+      findScroller(list) ??
+      list.closest<HTMLElement>("[data-app-scroll]");
+    scrollerRef.current = scroller;
+    updateRowRange();
+    const raf = requestAnimationFrame(updateRowRange);
+    const onScroll = () => updateRowRange();
+    if (scroller) scroller.addEventListener("scroll", onScroll, { passive: true });
+    const onResize = () => updateRowRange();
+    window.addEventListener("resize", onResize);
+    window.addEventListener("am:scroll-restored", onResize);
+    const ro = new ResizeObserver(onResize);
+    if (scroller) ro.observe(scroller);
+    const content = scroller?.firstElementChild;
+    if (content) ro.observe(content);
+    ro.observe(list);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (scroller) scroller.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("am:scroll-restored", onResize);
+      ro.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updateRowRange, tracks.length, rowStride]);
+
+  // Rows that mount mid-drag (auto-scroll) need the slot displacement applied to
+  // their fresh DOM node; mounted rows keep their imperative transform otherwise.
+  useLayoutEffect(() => {
+    const session = dragRef.current;
+    if (session) applySlotTransforms(session);
+  }, [rowRange.start, rowRange.end]);
+
+  // Any state that a row's JSX closes over invalidates the element cache; a pure
+  // scroll-window shift keeps every already-mounted row's element identical.
+  const rowDeps = [
+    tracks,
+    activeTrackId,
+    isPlaying,
+    likedIds,
+    canReorder,
+    dragIndex,
+    onReorder,
+    onRemoveFromPlaylist,
+    playbackMode,
+    mode,
+    variant,
+    hideAlbum,
+    showReason,
+    sourcePlaylistId,
+    rowStride,
+    locale,
+    playTrackList,
+    togglePlay,
+    playNextInQueue,
+    playTrackAfterCurrent,
+    setAddToPlaylistTrack,
+    setRoute,
+    openTrackMenu,
+    toggleLike,
+  ];
+  const prevRowDeps = rowDepsRef.current;
+  if (
+    prevRowDeps === null ||
+    prevRowDeps.length !== rowDeps.length ||
+    rowDeps.some((value, index) => value !== prevRowDeps[index])
+  ) {
+    rowDepsRef.current = rowDeps;
+    rowCacheRef.current.clear();
+  }
+
+  if (tracks.length === 0) {
+    return (
+      <div
+        className="py-16 text-center text-[14px]"
+        style={{ color: "var(--text-tertiary)" }}
+      >
+        {t("tracklist.empty")}
+      </div>
+    );
+  }
+
+  const sliceStart = Math.max(0, Math.min(rowRange.start, tracks.length));
+  const sliceEnd = Math.max(sliceStart, Math.min(rowRange.end, tracks.length));
+  const visibleTracks = tracks.slice(sliceStart, sliceEnd);
 
   return (
     <div className="w-full select-none">
@@ -468,13 +649,18 @@ export const TrackList = memo(function TrackList({
         <div className="text-right pr-2">{t("tracklist.colDuration")}</div>
       </div>
 
-      {/* Apple Music Zebra Rows (no heavy dividers, artwork hover play mask) */}
+      {/* Apple Music Zebra Rows (no heavy dividers, artwork hover play mask).
+          Only the visible slice is mounted; absolute rows keep the same fixed pitch. */}
       <div
-        className="space-y-0.5"
+        className="relative w-full"
         ref={listRef}
         data-reordering={dragIndex !== null ? "true" : undefined}
+        style={{ height: Math.max(0, tracks.length * rowStride - ROW_GAP) }}
       >
-        {tracks.map((track, idx) => {
+        {visibleTracks.map((track, offset) => {
+          const idx = sliceStart + offset;
+          const cached = rowCacheRef.current.get(idx);
+          if (cached) return cached;
           const isCurrent = track.id === activeTrackId;
           const local = mode === "local" || isLocalTrack(track);
           const liked = !local && likedIds.has(track.id);
@@ -487,9 +673,21 @@ export const TrackList = memo(function TrackList({
             }
           };
 
-          return (
+          const element = (
             <div
               key={`${track.id}-${idx}`}
+              ref={(el) => {
+                if (el) rowElsRef.current.set(idx, el);
+                else rowElsRef.current.delete(idx);
+              }}
+              data-row-index={idx}
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: idx * rowStride,
+                height: rowHeight,
+              }}
               onDoubleClick={() => playTrackAt(idx)}
               onPointerDown={(e) => {
                 // Press-and-hold: open while the right button is held so the
@@ -513,13 +711,15 @@ export const TrackList = memo(function TrackList({
               onContextMenu={(e) => e.preventDefault()}
               data-compact={isAlbumMode ? "true" : undefined}
               data-dragging={dragIndex === idx ? "true" : undefined}
-              className={`am-track-row group relative grid ${gridCols} gap-3 items-center px-3.5 ${
+              className={`am-track-row group grid ${gridCols} gap-3 items-center px-3.5 ${
                 isAlbumMode ? "h-[48px]" : "h-[56px]"
               } rounded-[14px] transition-colors duration-150 ${
                 isCurrent
                   ? "bg-[var(--bg-active)]"
-                  : "even:bg-[var(--bg-zebra)] hover:bg-[var(--bg-hover)]"
-              }`}
+                  : `${
+                      idx % 2 === 1 ? "bg-[var(--bg-zebra)]" : ""
+                    } hover:bg-[var(--bg-hover)]`
+              } ${dragIndex === idx ? "am-queue-drag-placeholder" : ""}`}
             >
               {/* Track Index (in Album mode: swaps to Apple Music play button on hover or rose-red equalizer when playing) */}
               <div className="relative flex items-center justify-center h-8">
@@ -652,6 +852,7 @@ export const TrackList = memo(function TrackList({
                       src={resizeCover(track.album.picUrl, 100)}
                       alt=""
                       loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
 
@@ -833,6 +1034,8 @@ export const TrackList = memo(function TrackList({
               </div>
             </div>
           );
+          rowCacheRef.current.set(idx, element);
+          return element;
         })}
       </div>
     </div>

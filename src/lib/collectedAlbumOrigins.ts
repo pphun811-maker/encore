@@ -33,6 +33,11 @@ export interface PlaylistOriginsLookup {
 
 const accountCaches = new Map<number, PersistentOriginsCache>();
 const inflight = new Map<string, Promise<CollectedAlbumOrigin[]>>();
+// Chunked playlist loading can finish several batches in quick succession.
+// Coalesce the (potentially large) localStorage JSON write into one trailing
+// persist so each completed chunk does not block the main thread.
+const PERSIST_DEBOUNCE_MS = 350;
+const persistTimers = new Map<number, number>();
 
 function cacheStorageKey(userId: number): string {
   return `${CACHE_STORAGE_PREFIX}${userId}`;
@@ -96,7 +101,20 @@ function readAccountCache(userId: number): PersistentOriginsCache {
   return valid;
 }
 
-function persistAccountCache(
+function cancelPendingPersist(userId?: number): void {
+  if (userId === undefined) {
+    for (const timer of persistTimers.values()) window.clearTimeout(timer);
+    persistTimers.clear();
+    return;
+  }
+  const timer = persistTimers.get(userId);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    persistTimers.delete(userId);
+  }
+}
+
+function writeAccountCache(
   userId: number,
   cache: PersistentOriginsCache,
 ): void {
@@ -106,6 +124,43 @@ function persistAccountCache(
   } catch {
     // 超限或存储被禁用时，本次会话仍可使用内存缓存
   }
+}
+
+function persistAccountCache(
+  userId: number,
+  cache: PersistentOriginsCache,
+): void {
+  cancelPendingPersist(userId);
+  writeAccountCache(userId, cache);
+}
+
+function schedulePersistAccountCache(
+  userId: number,
+  cache: PersistentOriginsCache,
+): void {
+  accountCaches.set(userId, cache);
+  const existing = persistTimers.get(userId);
+  if (existing !== undefined) window.clearTimeout(existing);
+  persistTimers.set(
+    userId,
+    window.setTimeout(() => {
+      persistTimers.delete(userId);
+      const latest = accountCaches.get(userId);
+      if (latest) writeAccountCache(userId, latest);
+    }, PERSIST_DEBOUNCE_MS),
+  );
+}
+
+// Make sure a debounced write is not lost if the app closes mid-gesture.
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => {
+    const pending = Array.from(persistTimers.keys());
+    cancelPendingPersist();
+    for (const userId of pending) {
+      const cache = accountCaches.get(userId);
+      if (cache) writeAccountCache(userId, cache);
+    }
+  });
 }
 
 /**
@@ -257,7 +312,7 @@ export function fetchCollectedAlbumOrigins(
           albumIds: contribution.albums.map((album) => album.id),
         };
       }
-      persistAccountCache(userId, cache);
+      schedulePersistAccountCache(userId, cache);
       return mergeContributions(filterOriginPlaylists(playlists), cache);
     })
     .finally(() => {
@@ -269,6 +324,7 @@ export function fetchCollectedAlbumOrigins(
 
 export function clearCachedCollectedAlbums(userId?: number): void {
   pruneLegacyCollectedAlbumOriginsCaches();
+  cancelPendingPersist(userId);
   if (userId === undefined) {
     accountCaches.clear();
     try {

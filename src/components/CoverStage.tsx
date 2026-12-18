@@ -21,12 +21,23 @@ interface CoverStageProps {
   nextCoverUrl?: string;
   isPlaying: boolean;
   sizeClass: string;
+  /** "halo" is the immersive stage's blurred squircle backdrop; "ambient"
+   *  reuses the original Personal FM glow (blur-xl, rounded 20px, translate-y-4,
+   *  scale-0.92) while keeping the play/pause depth change. */
+  backdrop?: "halo" | "ambient";
   onPrevious?: () => void;
   onNext?: () => void;
   onTogglePlay?: () => void;
 }
 
 type Side = "previous" | "next" | null;
+
+// Peek covers and the promoted main cover must request the exact same URL
+// (same resize size) so the artwork already shown peeking is served from cache
+// the instant a click promotes it — otherwise the main cover starts a new
+// request and flashes blank while loading.
+const COVER_PX = 640;
+const HALO_PX = 64;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
@@ -49,6 +60,7 @@ export function CoverStage({
   nextCoverUrl,
   isPlaying,
   sizeClass,
+  backdrop = "halo",
   onPrevious,
   onNext,
   onTogglePlay,
@@ -60,6 +72,10 @@ export function CoverStage({
   const [hovered, setHovered] = useState(false);
   const [side, setSide] = useState<Side>(null);
   const [frameWidth, setFrameWidth] = useState(336);
+  // Last known pointer position (client coordinates). A track swap re-renders
+  // this stage without firing pointermove, so hover side/peek has to be
+  // re-derived from the last known point instead of being dropped.
+  const pointerRef = useRef<{ x: number; y: number } | null>(null);
 
   // Track swap state: keep outgoing cover alive for 340ms with delayed opacity fade
   const [swapState, setSwapState] = useState<{
@@ -68,13 +84,45 @@ export function CoverStage({
     dir: 1 | -1;
     seq: number;
   }>(() => ({
-    current: { id: trackId, src: resizeCover(coverUrl, 640), name: trackName },
+    current: { id: trackId, src: resizeCover(coverUrl, COVER_PX), name: trackName },
     exiting: null,
     dir: 1,
     seq: 0,
   }));
 
   const { t } = useI18n();
+
+  // Warm the browser image cache (and decoded bitmaps) for the current and
+  // adjacent covers + their ambient halos so a left/right switch paints the
+  // new cover on its first frame instead of fetching/decoding mid-animation.
+  const preloadedRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  useEffect(() => {
+    const urls = new Set<string>();
+    for (const url of [coverUrl, previousCoverUrl, nextCoverUrl]) {
+      if (!url) continue;
+      urls.add(resizeCover(url, COVER_PX));
+      urls.add(resizeCover(url, HALO_PX));
+    }
+    const cache = preloadedRef.current;
+    for (const src of urls) {
+      if (cache.has(src)) continue;
+      const img = new Image();
+      img.decoding = "async";
+      img.src = src;
+      if (typeof img.decode === "function") {
+        void img.decode().catch(() => {});
+      }
+      cache.set(src, img);
+    }
+    if (cache.size > 24) {
+      const keep = new Set(urls);
+      for (const key of cache.keys()) {
+        if (cache.size <= 24) break;
+        if (keep.has(key)) continue;
+        cache.delete(key);
+      }
+    }
+  }, [coverUrl, previousCoverUrl, nextCoverUrl]);
 
   // The store records the direction of the last navigation, so the dock / media keys / tray
   // (not only these click zones) slide the artwork in from the right side.
@@ -260,8 +308,27 @@ export function CoverStage({
 
   // Trigger 3D directional swap when track changes
   useEffect(() => {
-    const nextSrc = resizeCover(coverUrl, 640);
-    setSide(null);
+    const nextSrc = resizeCover(coverUrl, COVER_PX);
+    // Keep the hover peek alive at the same cursor position after switching:
+    // re-evaluate the side from the stored point (pointers don't emit a move
+    // while resting over the hotzone).
+    const pointer = pointerRef.current;
+    const frame = frameRef.current;
+    if (pointer && frame) {
+      const rect = frame.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const nx = (pointer.x - rect.left) / rect.width;
+        const ny = (pointer.y - rect.top) / rect.height;
+        const inside = nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1;
+        setSide(
+          inside ? (nx < 0.25 ? "previous" : nx > 0.75 ? "next" : null) : null,
+        );
+      } else {
+        setSide(null);
+      }
+    } else {
+      setSide(null);
+    }
     setSwapState((prev) => {
       if (prev.current.id === trackId && prev.current.src === nextSrc) {
         return prev;
@@ -291,6 +358,7 @@ export function CoverStage({
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+    pointerRef.current = { x: evt.clientX, y: evt.clientY };
     const nx = (evt.clientX - rect.left) / rect.width;
     const ny = (evt.clientY - rect.top) / rect.height;
 
@@ -304,15 +372,16 @@ export function CoverStage({
   };
 
   const resetPointer = () => {
+    pointerRef.current = null;
     setHovered(false);
     setSide(null);
     springsRef.current?.x.set(0);
     springsRef.current?.y.set(0);
   };
 
-  const prevSrc = previousCoverUrl ? resizeCover(previousCoverUrl, 360) : "";
-  const nextSrc = nextCoverUrl ? resizeCover(nextCoverUrl, 360) : "";
-  const haloSrc = coverUrl ? resizeCover(coverUrl, 64) : "";
+  const prevSrc = previousCoverUrl ? resizeCover(previousCoverUrl, COVER_PX) : "";
+  const nextSrc = nextCoverUrl ? resizeCover(nextCoverUrl, COVER_PX) : "";
+  const haloSrc = coverUrl ? resizeCover(coverUrl, HALO_PX) : "";
   // Continuous curvature reads much tighter than a circular arc at the same radius — the corner
   // flattens out and the curve only starts to bite later — so the number has to sit well above the
   // plain `rounded-[16px]` it replaced, and a bump of a few px is barely visible at all.
@@ -332,35 +401,93 @@ export function CoverStage({
   return (
     <div
       ref={frameRef}
-      onPointerEnter={() => setHovered(true)}
+      onPointerEnter={(evt) => {
+        setHovered(true);
+        handlePointerMove(evt);
+      }}
       onPointerMove={handlePointerMove}
       onPointerLeave={resetPointer}
       className={`relative select-none ${sizeClass}`}
     >
-      {/* Breathing colored ambient cover halo behind assembly */}
-      {haloSrc && (
-        <img
-          key={`halo-${trackId}`}
-          src={haloSrc}
-          alt=""
+      {/* Breathing colored ambient cover backdrop behind the assembly.
+          The fade uses --ease-fade (no fast attack) so pausing reads as a
+          smooth dimming instead of a sudden drop. */}
+      {haloSrc &&
+        (backdrop === "ambient" ? (
+          <img
+            src={haloSrc}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover rounded-[20px] blur-xl pointer-events-none transition-opacity"
+            style={{
+              transform: "translateY(16px) scale(0.92)",
+              opacity: isPlaying ? 0.48 : 0.2,
+              transitionDuration: "var(--dur-slower)",
+              transitionTimingFunction: "var(--ease-fade)",
+            }}
+          />
+        ) : (
+          <img
+            src={haloSrc}
+            alt=""
+            aria-hidden="true"
+            className="am-squircle absolute inset-0 w-full h-full object-cover blur-3xl pointer-events-none transition-[transform,opacity]"
+            style={{
+              borderRadius: `${cornerRadius}px`,
+              transform: isPlaying
+                ? "translateY(18px) scale(0.96)"
+                : "translateY(8px) scale(0.76)",
+              opacity: isPlaying ? 0.52 : 0.2,
+              transitionDuration: "var(--dur-slower)",
+              transitionTimingFunction: "var(--ease-fade)",
+            }}
+          />
+        ))}
+
+      {/* Stationary shadow layers. Kept outside the spring/3D assembly and
+          cross-faded with opacity instead of tweening box-shadow geometry:
+          repainting a 76px blur every frame (and re-rasterising when the
+          promoted layer toggled) made the pause dark→light change snap. */}
+      {backdrop === "ambient" ? (
+        <div
           aria-hidden="true"
-          className="am-squircle absolute inset-0 w-full h-full object-cover blur-3xl pointer-events-none transition-[transform,opacity]"
+          className="am-squircle absolute inset-0 z-[1] pointer-events-none"
           style={{
-            borderRadius: `${cornerRadius}px`,
-            transform: isPlaying
-              ? "translateY(18px) scale(0.96)"
-              : "translateY(8px) scale(0.76)",
-            opacity: isPlaying ? 0.52 : 0.2,
-            transitionDuration: "var(--dur-base)",
-            transitionTimingFunction: "var(--ease-standard)",
+            borderRadius: `${Math.round(cornerRadius * 1.15)}px`,
+            boxShadow: "0 14px 34px -12px rgba(0,0,0,0.42)",
           }}
         />
+      ) : (
+        <>
+          <div
+            aria-hidden="true"
+            className="am-squircle absolute inset-0 z-[1] pointer-events-none transition-opacity"
+            style={{
+              borderRadius: `${Math.round(cornerRadius * 1.15)}px`,
+              boxShadow: "0 34px 76px -16px rgba(0,0,0,0.72)",
+              opacity: isPlaying ? 1 : 0,
+              transitionDuration: "var(--dur-slower)",
+              transitionTimingFunction: "var(--ease-fade)",
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="am-squircle absolute inset-0 z-[1] pointer-events-none transition-opacity"
+            style={{
+              borderRadius: `${Math.round(cornerRadius * 1.15)}px`,
+              boxShadow: "0 16px 36px -12px rgba(0,0,0,0.48)",
+              opacity: isPlaying ? 0 : 1,
+              transitionDuration: "var(--dur-slower)",
+              transitionTimingFunction: "var(--ease-fade)",
+            }}
+          />
+        </>
       )}
 
       {/* Spring-driven assembly: magnetic follow + pause shrink + hover wake */}
       <div
         ref={assemblyRef}
-        className="absolute inset-0"
+        className="absolute inset-0 z-[2]"
         style={{ perspective: "1200px" }}
       >
         {/* Previous Track Peek Cover (slides out left when cursor enters left 25%) */}
@@ -407,18 +534,6 @@ export function CoverStage({
           className="absolute inset-0 z-[2]"
           style={{ perspective: "1200px" }}
         >
-          {/* Stationary Shadow Layer (decoupled from 3D swap to avoid Retina contentsScale bugs) */}
-          <div
-            aria-hidden="true"
-            className="am-squircle absolute inset-0 z-0 pointer-events-none transition-shadow duration-500"
-            style={{
-              borderRadius: `${Math.round(cornerRadius * 1.15)}px`,
-              boxShadow: isPlaying
-                ? "0 34px 76px -16px rgba(0,0,0,0.72)"
-                : "0 16px 36px -12px rgba(0,0,0,0.48)",
-            }}
-          />
-
           {/* Outgoing Cover (underneath incoming, opacity delayed 0.16s to eliminate alpha flash) */}
           {swapState.exiting && (
             <div
@@ -458,6 +573,7 @@ export function CoverStage({
                   src={swapState.current.src}
                   alt={swapState.current.name}
                   className="w-full h-full object-cover"
+                  decoding="async"
                   draggable={false}
                 />
               )}

@@ -73,9 +73,16 @@ windows = { version = "0.62", features = [
     "Win32_System_WinRT",
 ] }
 
+[profile.dev]
+# Debug builds run the whole Rust audio engine (decoding, resampling, DSP,
+# karaoke) plus command handlers. Unoptimized dev code keeps CPU cores busy
+# and makes the whole UI feel sluggish while playing, so give dev builds
+# real optimization. Compile-time dependencies still build once.
+opt-level = 2
+
 [profile.release]
 panic = "abort"
 codegen-units = 1
 lto = true
-opt-level = "s"
+opt-level = 3
 strip = true

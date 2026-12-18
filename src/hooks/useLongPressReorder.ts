@@ -10,6 +10,12 @@ import {
   MOTION_MS,
   prefersReducedMotion,
 } from "../lib/motion";
+import {
+  DRAG_GHOST_DRAG_SCALE,
+  DRAG_GHOST_SETTLED_SHADOW,
+  DRAG_GHOST_SHADOW,
+  createDragGhost,
+} from "../lib/dragGhost";
 
 interface ReorderableItem {
   key: string;
@@ -65,21 +71,6 @@ const AUTO_SCROLL_EDGE = 48;
 const AUTO_SCROLL_MAX_PX = 12;
 const SETTLE_MS = MOTION_MS.quick;
 
-const GHOST_SHADOW =
-  "0 18px 42px -12px rgba(0, 0, 0, 0.46), 0 4px 12px -4px rgba(0, 0, 0, 0.22)";
-
-/** One frosted sheet for both queue surfaces.
- *
- *  The copy is painted with the row's own *hover* — a faint veil over whatever sits behind the
- *  list — and then blurs that backdrop. The blur is what keeps the rows underneath from reading
- *  through the copy as doubled text while still letting the artwork show through, which is why the
- *  drawer and the immersive queue share one declaration instead of each inventing a plate. The tint
- *  is `light-dark()` so it stays correct in both themes; mixing own colours here would have the two
- *  surfaces drift apart again the moment either is retouched. */
-const GHOST_FROST_TINT = "light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.1))";
-const GHOST_FROST_FILTER = "blur(18px) saturate(150%)";
-const GHOST_SETTLED_SHADOW =
-  "0 6px 18px -8px rgba(0, 0, 0, 0.28)";
 
 function isIgnoredTarget(target: EventTarget | null): boolean {
   return (
@@ -252,7 +243,7 @@ export function useLongPressReorder({
     gesture.ghostEl.style.transition = "none";
     gesture.ghostEl.style.transform = `translate3d(0, ${
       clientY - gesture.startY
-    }px, 0) scale(1.018)`;
+    }px, 0) scale(${DRAG_GHOST_DRAG_SCALE})`;
     updateTarget(gesture);
   };
 
@@ -340,27 +331,27 @@ export function useLongPressReorder({
     const dy = targetRect.top - gesture.startTop;
     const fromTransform =
       gesture.ghostEl.style.transform ||
-      "translate3d(0, 0, 0) scale(1.018)";
+      `translate3d(0, 0, 0) scale(${DRAG_GHOST_DRAG_SCALE})`;
     gesture.ghostEl.style.transition = "none";
     const animation = gesture.ghostEl.animate(
       [
         {
           transform: fromTransform,
-          boxShadow: GHOST_SHADOW,
+          boxShadow: DRAG_GHOST_SHADOW,
           opacity: 0.98,
           offset: 0,
           easing: MOTION_EASE.emphasized,
         },
         {
           transform: `translate3d(${dx}px, ${dy}px, 0) scale(1)`,
-          boxShadow: GHOST_SETTLED_SHADOW,
+          boxShadow: DRAG_GHOST_SETTLED_SHADOW,
           opacity: 0.98,
           offset: 0.72,
           easing: "linear",
         },
         {
           transform: `translate3d(${dx}px, ${dy}px, 0) scale(1)`,
-          boxShadow: GHOST_SETTLED_SHADOW,
+          boxShadow: DRAG_GHOST_SETTLED_SHADOW,
           opacity: 0,
           offset: 1,
         },
@@ -551,77 +542,17 @@ export function useLongPressReorder({
     }
   };
 
-  const createGhost = (
-    row: HTMLElement,
-    rect: DOMRect,
-  ): HTMLElement => {
-    const ghost = row.cloneNode(true) as HTMLElement;
-    ghost.classList.add("am-queue-drag-ghost");
-    ghost.removeAttribute("id");
-    ghost.removeAttribute("data-flip-key");
-    ghost.removeAttribute("data-reorder-key");
-    ghost.removeAttribute("data-reordering");
-    ghost.removeAttribute("aria-current");
-    ghost.setAttribute("aria-hidden", "true");
-    ghost.setAttribute("inert", "");
-    ghost.tabIndex = -1;
-    ghost
-      .querySelectorAll("[id]")
-      .forEach((node) => node.removeAttribute("id"));
-    ghost
-      .querySelectorAll<HTMLElement>("[tabindex], button, a, input")
-      .forEach((node) => node.setAttribute("tabindex", "-1"));
-
-    const computed = window.getComputedStyle(row);
+  const createGhost = (row: HTMLElement, rect: DOMRect): HTMLElement => {
     // `aria-current` is set on the playing row by both queue surfaces. Read it from the source row
-    // (the copy dropped its own above): that row's resting paint is not a hover paint.
+    // (the copy drops its own inside `createDragGhost`): that row's resting paint is not a hover paint.
     const isCurrent =
       row.getAttribute("aria-current") === "true" ||
       row.querySelector('[aria-current="true"]') !== null;
-    // The copy is painted with the row's own *hover* plus a blur of what is behind it (see
-    // `GHOST_FROST_TINT`): the old opaque near-black box in the immersive queue made the dragged row
-    // look like a different object than the one the pointer was over, and both surfaces now lift the
-    // row the same way instead of each keeping a plate of its own.
-    Object.assign(ghost.style, {
-      position: "fixed",
-      left: `${rect.left}px`,
-      top: `${rect.top}px`,
-      width: `${rect.width}px`,
-      height: `${rect.height}px`,
-      margin: "0",
-      zIndex: "1000",
-      pointerEvents: "none",
-      willChange: "transform",
-      transformOrigin: "center center",
-      transform: "translate3d(0, 0, 0) scale(1)",
-      boxSizing: "border-box",
-      color: computed.color,
-      fontFamily: computed.fontFamily,
-      fontSize: computed.fontSize,
-      lineHeight: computed.lineHeight,
-      borderRadius: computed.borderRadius,
-      colorScheme: computed.colorScheme,
-      backgroundColor: GHOST_FROST_TINT,
-      border: isCurrent
-        ? "1px solid var(--lg-sidebar-active-border)"
-        : "0",
-      boxShadow: "0 0 0 rgba(0, 0, 0, 0)",
+    return createDragGhost(row, rect, {
+      isCurrent,
+      host: document.body,
+      zIndex: 1000,
     });
-    ghost.style.setProperty("backdrop-filter", GHOST_FROST_FILTER);
-    ghost.style.setProperty("-webkit-backdrop-filter", GHOST_FROST_FILTER);
-
-    document.body.appendChild(ghost);
-
-    if (!prefersReducedMotion()) {
-      void ghost.offsetWidth;
-      ghost.style.transition = `transform ${MOTION_MS.instant}ms ${MOTION_EASE.emphasized}, box-shadow ${MOTION_MS.instant}ms ${MOTION_EASE.emphasized}`;
-      ghost.style.transform = "translate3d(0, 0, 0) scale(1.018)";
-      ghost.style.boxShadow = GHOST_SHADOW;
-    } else {
-      ghost.style.transform = "translate3d(0, 0, 0) scale(1.012)";
-      ghost.style.boxShadow = GHOST_SHADOW;
-    }
-    return ghost;
   };
 
   const activatePending = (

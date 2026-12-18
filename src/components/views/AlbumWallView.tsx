@@ -514,7 +514,6 @@ export function AlbumWallView() {
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(measure);
     };
-
     measure();
     mainEl.addEventListener("scroll", onScroll, { passive: true });
     const mainObserver = new ResizeObserver(onScroll);

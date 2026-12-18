@@ -79,6 +79,15 @@ const DOCK_FALLBACK_PILL_WIDTH = 190;
 const DOCK_FALLBACK_PILL_HEIGHT = 42;
 const DOCK_FALLBACK_BOTTOM_GAP = 13;
 const IMMERSIVE_PLAYER_WIDTH = "clamp(344px, 44vh, 404px)";
+// Below ~748px viewport height the width clamp bottoms out at 344px and stops
+// shrinking, which made the left player taller than the stage at the minimum
+// window height. Scale the whole player (cover, controls, typography and
+// spacing) proportionally with viewport height instead; 604px is its layout
+// height at the 344px design width and 144px is the surrounding chrome budget
+// (top bar + bottom dock + stage padding). Above 748px this is clamped to 1,
+// keeping the existing 344–404px width scaling unchanged.
+const IMMERSIVE_PLAYER_ZOOM =
+  "min(1, max(0.55, calc((100vh - 144px) / 604px)))";
 const IMMERSIVE_EQUAL_MARGIN = "clamp(48px, 8.5vh, 76px)";
 const IMMERSIVE_WIDE_SIDE_MARGIN = "clamp(32px, 5vw, 96px)";
 const IMMERSIVE_WIDE_COLUMN_GAP = "clamp(24px, 3vw, 56px)";
@@ -747,7 +756,7 @@ function LyricsOverlayContent({
             ? (event) => queueReorder.onPointerDown(flipKey, event)
             : undefined
         }
-        className={`group/queue relative rounded-[14px] ${
+        className={`am-queue-immersive-row group/queue relative rounded-[14px] ${
           isReordering ? "am-queue-drag-placeholder" : ""
         }`}
       >
@@ -767,6 +776,8 @@ function LyricsOverlayContent({
               src={resizeCover(item.album.picUrl, 120)}
               alt=""
               draggable={false}
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover"
             />
             <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
@@ -914,6 +925,7 @@ function LyricsOverlayContent({
               ? undefined
               : `min(${IMMERSIVE_PLAYER_WIDTH}, calc(100vw - 64px))`,
             gap: isArtworkOnly ? "clamp(44px, 5.2vw, 84px)" : undefined,
+            zoom: isArtworkOnly ? undefined : IMMERSIVE_PLAYER_ZOOM,
           }}
         >
           <div
@@ -1336,7 +1348,7 @@ function LyricsOverlayContent({
                       data-flip-key={flipKey}
                       type="button"
                       onClick={() => playTrackNow(item)}
-                      className={`am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-white/[0.04]`}
+                      className={`am-queue-history-row am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-white/[0.04]`}
                     >
                       <div className="am-cover-hairline relative w-9 h-9 rounded-[7px] overflow-hidden shrink-0 bg-white/10">
                         <img

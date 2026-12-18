@@ -20,6 +20,7 @@ import { useLocalStore } from "../store/useLocalStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import type { AlbumContextMenuState, Track } from "../types/music";
+import { useContextMenuPresence } from "../hooks/useContextMenuPresence";
 import { AmContextMenu } from "./AmContextMenu";
 import { AmPlayIcon } from "./AppleMusicIcons";
 
@@ -49,15 +50,18 @@ async function resolveAlbumTracks(menu: AlbumContextMenuState): Promise<Track[]>
  * 支持按住右键拖动松手激活手势。
  */
 export function AlbumContextMenu() {
-  const menu = useUiStore((s) => s.albumMenu);
+  const rawMenu = useUiStore((s) => s.albumMenu);
+  const { menu, closing } = useContextMenuPresence(rawMenu);
   if (!menu) return null;
-  return <AlbumContextMenuContent menu={menu} />;
+  return <AlbumContextMenuContent menu={menu} closing={closing} />;
 }
 
 function AlbumContextMenuContent({
   menu,
+  closing,
 }: {
   menu: NonNullable<ReturnType<typeof useUiStore.getState>["albumMenu"]>;
+  closing: boolean;
 }) {
   const { t } = useI18n();
   const closeMenu = useUiStore((s) => s.closeAlbumMenu);
@@ -370,6 +374,7 @@ function AlbumContextMenuContent({
       ariaLabel={t("albumWall.menuAria")}
       rows={rows}
       onClose={closeMenu}
+      closing={closing}
     />
   );
 }

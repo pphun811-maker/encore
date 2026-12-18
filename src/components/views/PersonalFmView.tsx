@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { Loader2, ThumbsDown } from "lucide-react";
 import { useI18n } from "../../i18n";
-import { resizeCover } from "../../lib/format";
 import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useAuthStore } from "../../store/useAuthStore";
 import {
@@ -18,6 +17,7 @@ import {
   AmRadioIcon,
 } from "../AppleMusicIcons";
 import { ArtistLinks } from "../ArtistLinks";
+import { CoverStage } from "../CoverStage";
 
 export function PersonalFmView() {
   const { t } = useI18n();
@@ -27,10 +27,12 @@ export function PersonalFmView() {
 
   const fmMode = usePlayerStore((s) => s.fmMode);
   const fmLoading = usePlayerStore((s) => s.fmLoading);
-  const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
+  const queue = usePlayerStore((s) => s.queue);
+  const currentIndex = usePlayerStore((s) => s.currentIndex);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const startPersonalFm = usePlayerStore((s) => s.startPersonalFm);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const prevTrack = usePlayerStore((s) => s.prevTrack);
   const nextTrack = usePlayerStore((s) => s.nextTrack);
   const trashCurrentFm = usePlayerStore((s) => s.trashCurrentFm);
 
@@ -67,7 +69,7 @@ export function PersonalFmView() {
     );
   }
 
-  const track = fmMode ? currentTrack : null;
+  const track = fmMode ? (queue[currentIndex] ?? null) : null;
   const liked = track ? likedIds.has(track.id) : false;
 
   if (fmLoading && !track) {
@@ -110,39 +112,34 @@ export function PersonalFmView() {
     );
   }
 
-  const cover = resizeCover(track.album.picUrl, 640);
-  const ambientThumb = resizeCover(track.album.picUrl, 64);
+  // Same prev/next peek sources as the immersive stage.
+  const prevQueueTrack =
+    queue.length > 1
+      ? queue[(currentIndex - 1 + queue.length) % queue.length]
+      : null;
+  const nextQueueTrack =
+    queue.length > 1 ? queue[(currentIndex + 1) % queue.length] : null;
 
   return (
-    <div className="min-h-[calc(100vh-176px)] flex items-center justify-center px-8 py-8">
+    <div className="min-h-[calc(100vh-184px)] flex items-center justify-center px-8 py-8">
       <div className="max-w-[820px] w-full flex flex-col md:flex-row items-center gap-12">
-        {/* Artwork Stage with Colored Ambient Halo */}
-        <button
-          type="button"
-          onClick={() => setLyricsOpen(true)}
-          aria-label={t("player.openFullscreenLyrics")}
-          data-tooltip={t("player.openFullscreenLyrics")}
-          data-tooltip-anchor="cursor"
-          className="am-pressable shrink-0 group relative w-[308px] h-[308px] cursor-pointer"
-        >
-          <div className="relative w-full h-full">
-            {ambientThumb && (
-              <img
-                src={ambientThumb}
-                alt=""
-                aria-hidden="true"
-                className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
-              />
-            )}
-            <div className="am-cover-hairline relative z-10 w-full h-full rounded-[18px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
-              <img
-                src={cover}
-                alt={track.name}
-                className="w-full h-full object-cover"
-              />
-            </div>
-          </div>
-        </button>
+        {/* Artwork Stage: reuses the immersive CoverStage, with the original
+            Personal FM ambient glow as its backdrop. */}
+        <div className="shrink-0 w-[308px] max-w-full">
+          <CoverStage
+            coverUrl={track.album.picUrl}
+            trackId={track.id}
+            trackName={track.name}
+            previousCoverUrl={prevQueueTrack?.album.picUrl}
+            nextCoverUrl={nextQueueTrack?.album.picUrl}
+            isPlaying={isPlaying}
+            sizeClass="w-full aspect-square"
+            backdrop="ambient"
+            onPrevious={() => prevTrack()}
+            onNext={() => void nextTrack(false)}
+            onTogglePlay={() => togglePlay()}
+          />
+        </div>
 
         <div className="flex-1 min-w-0 text-center md:text-left space-y-3">
           <h1 className="text-[30px] font-bold tracking-[-0.03em] leading-snug select-text cursor-text">
@@ -158,7 +155,6 @@ export function PersonalFmView() {
             className="text-[13.5px]"
             style={{ color: "var(--text-tertiary)" }}
           >
-            {t("fm.albumPrefix")}
             {track.album.id > 0 ? (
               <button
                 type="button"

@@ -48,9 +48,11 @@ interface StyleConfig {
 
 const STYLE_CONFIG: Record<DynamicBgStyle, StyleConfig> = {
   // Style 1: AMLL MeshGradientRenderer (fluid warped cover mesh)
+  // The mesh warps the cover into broad curved colour fields; at 0.28 those curves were
+  // upscaled ~3.6x and showed a stair-stepped edge, so keep it closer to the renderers below.
   1: {
     baseFlowSpeed: 3.2,
-    renderScale: 0.28,
+    renderScale: 0.6,
     supportsLowFreq: false,
     needsReadabilityScrim: false,
   },
@@ -659,7 +661,7 @@ export function FluidMeshBackdrop({
       {/* Static blurred cover base visible before WebGL first frame or when WebGL is unavailable */}
       {fallbackCover && fallbackMounted && (
         <div
-          className="absolute -inset-12 bg-cover bg-center transition-opacity duration-500"
+          className="am-fluid-fallback-blur absolute -inset-12 bg-cover bg-center transition-opacity duration-500"
           style={{
             backgroundImage: `url(${fallbackCover})`,
             opacity: showFallback ? 0.72 : 0,

@@ -409,12 +409,13 @@ export function buildWallAlbums(
   }
 
   // 2. NetEase albums
-  //    - 仅显示收藏专辑：网易云真实收藏（已订阅/已购）的专辑
-  //    - 全部专辑：当前所有歌单曲目（不含「最近听过」历史）涉及到的专辑，不混入收藏里
-  //      但已不在任何歌单中的旧专辑
+  //    - Only collected albums: albums genuinely favorited on NetEase (subscribed/purchased)
+  //    - All albums: albums referenced by tracks in any current playlist (excluding "recently
+  //      played" history), without mixing in old favorites that are no longer in a playlist
   const ncmMap = new Map<number, WallAlbumItem>();
   const syncedById = new Map(wall.ncmSyncedAlbums.map((sub) => [sub.id, sub]));
-  // 歌单专辑没有收藏时间，使用其在「管理专辑墙」列表中的原始顺序作为「最近添加」的依据
+  // Playlist albums have no favorite timestamp, so their original order in the
+  // "Manage Album Wall" list is used as the basis for "recently added".
   const originRank = new Map<string, number>();
   (options.originAlbums ?? []).forEach((origin, index) => {
     const key = ncmAlbumWallKey(origin.id);
@@ -456,7 +457,8 @@ export function buildWallAlbums(
     }
   }
 
-  // 全专辑模式：歌单曲目中出现的专辑直接显示在墙上，但不改变它们的「收藏」状态
+  // All-albums mode: albums appearing in playlist tracks are shown on the wall directly,
+  // without changing their collected status.
   if (!wall.onlyCollectedAlbums) {
     for (const origin of options.originAlbums ?? []) {
       if (ncmMap.has(origin.id)) continue;
@@ -621,7 +623,7 @@ export function buildWallAlbums(
           : a.name.localeCompare(b.name, "zh-CN") * dir;
       }
       case "added": {
-        // 全部专辑模式：歌单专辑按「管理专辑墙」中完全一致的顺序排列
+        // All-albums mode: playlist albums use the exact same order as "Manage Album Wall".
         const aRank = originRank.get(a.key);
         const bRank = originRank.get(b.key);
         if (

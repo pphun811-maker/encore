@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Heart, MoreVertical, Search, Shuffle, X } from "lucide-react";
+import { Heart, MoreVertical, Shuffle } from "lucide-react";
 import { t as i18nT, useI18n } from "../../i18n";
 import {
   extractCoverPalette,
@@ -25,6 +25,7 @@ import { useUiStore } from "../../store/useUiStore";
 import type { PlaylistDetail } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
 import { HeroCenterTitle } from "../HeroCenterTitle";
+import { ListSearchBox } from "../ListSearchBox";
 import { TrackList } from "../TrackList";
 
 interface PlaylistViewProps {
@@ -756,41 +757,12 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       <div className="px-6 max-w-[1360px] mx-auto">
         {detail.tracks.length > 0 && (
           <div className="flex items-center justify-between gap-4 px-3.5 pb-3">
-            <div
-              className="relative flex items-center h-[34px] w-[300px] px-3"
-              style={{
-                borderLeft: "1px solid var(--lg-inset-border)",
-              }}
-            >
-              <Search
-                className="w-3.5 h-3.5 shrink-0 mr-2"
-                style={{ color: "var(--text-tertiary)" }}
-              />
-              <input
-                type="text"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setQuery("");
-                }}
-                placeholder={t("playlist.searchPlaceholder")}
-                aria-label={t("playlist.searchAria")}
-                className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
-                style={{ color: "var(--text-primary)" }}
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery("")}
-                  aria-label={t("nav.clearSearch")}
-                  data-tooltip={t("nav.clearSearch")}
-                  className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
-                  style={{ color: "var(--text-tertiary)" }}
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
+            <ListSearchBox
+              value={query}
+              onChange={setQuery}
+              placeholder={t("playlist.searchPlaceholder")}
+              ariaLabel={t("playlist.searchAria")}
+            />
             <span
               className="text-[12px] tabular-nums"
               style={{

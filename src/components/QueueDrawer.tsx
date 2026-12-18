@@ -590,7 +590,7 @@ function QueueDrawerContent({
             queueIndex: idx,
           });
         }}
-        className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-[14px] transition-colors duration-150 ${
+        className={`am-queue-drawer-row group flex items-center gap-2.5 px-2.5 py-2 rounded-[14px] transition-colors duration-150 ${
           active ? "" : "hover:bg-[var(--lg-inset-bg)]"
         } ${reorderable ? "cursor-grab" : ""} ${
           isReordering ? "am-queue-drag-placeholder" : ""
@@ -624,6 +624,8 @@ function QueueDrawerContent({
               src={resizeCover(track.album.picUrl, 96)}
               alt=""
               draggable={false}
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover"
             />
             <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">

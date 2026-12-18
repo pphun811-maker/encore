@@ -4,6 +4,7 @@ import { useI18n } from "../i18n";
 import { api } from "../lib/tauri";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
+import { useContextMenuPresence } from "../hooks/useContextMenuPresence";
 import { AmContextMenu } from "./AmContextMenu";
 
 /**
@@ -12,7 +13,8 @@ import { AmContextMenu } from "./AmContextMenu";
  */
 export function PlaylistContextMenu() {
   const { t } = useI18n();
-  const menu = useUiStore((s) => s.playlistMenu);
+  const rawMenu = useUiStore((s) => s.playlistMenu);
+  const { menu, closing } = useContextMenuPresence(rawMenu);
   const closeMenu = useUiStore((s) => s.closePlaylistMenu);
   const setRoute = useUiStore((s) => s.setRoute);
   const setPlaylistEditTarget = useUiStore((s) => s.setPlaylistEditTarget);
@@ -127,6 +129,7 @@ export function PlaylistContextMenu() {
       ariaLabel={t("menu.playlistAria")}
       rows={rows}
       onClose={closeMenu}
+      closing={closing}
     />
   );
 }

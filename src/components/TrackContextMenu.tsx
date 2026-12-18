@@ -15,18 +15,22 @@ import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
+import { useContextMenuPresence } from "../hooks/useContextMenuPresence";
 import { AmContextMenu } from "./AmContextMenu";
 
 export function TrackContextMenu() {
-  const menu = useUiStore((s) => s.contextMenu);
+  const rawMenu = useUiStore((s) => s.contextMenu);
+  const { menu, closing } = useContextMenuPresence(rawMenu);
   if (!menu) return null;
-  return <TrackContextMenuContent menu={menu} />;
+  return <TrackContextMenuContent menu={menu} closing={closing} />;
 }
 
 function TrackContextMenuContent({
   menu,
+  closing,
 }: {
   menu: NonNullable<ReturnType<typeof useUiStore.getState>["contextMenu"]>;
+  closing: boolean;
 }) {
   const { t } = useI18n();
   const closeTrackMenu = useUiStore((s) => s.closeTrackMenu);
@@ -252,6 +256,7 @@ function TrackContextMenuContent({
       ariaLabel={t("menu.aria")}
       rows={rows}
       onClose={closeTrackMenu}
+      closing={closing}
     />
   );
 }

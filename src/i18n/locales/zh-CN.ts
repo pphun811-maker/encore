@@ -400,7 +400,6 @@ export const zhCN = {
   "fm.signInPrompt": "登录网易云音乐账号以收听你的专属私人 FM",
   "fm.tuning": "正在为你调频私人 FM…",
   "fm.startListening": "开始收听",
-  "fm.albumPrefix": "专辑：",
   "fm.viewLyrics": "查看沉浸歌词",
   "fm.noTracks": "未获取到私人 FM 推荐歌曲",
   "fm.startFailed": "启动私人 FM 失败: {error}",
@@ -589,7 +588,6 @@ export const zhCN = {
   "local.emptyDesc":
     "会递归扫描子文件夹，读取音频标签、内嵌封面和同名 lrc 歌词。文件夹路径会保存在本机。",
   "local.filterPlaceholder": "筛选本地歌曲",
-  "local.sortedByAlbum": "按专辑与曲序排列",
   "local.importedToast": "已导入 {count} 首本地歌曲",
   "local.noAudioFound": "未在所选文件夹中找到支持的音频文件",
   "local.scanFailed": "扫描本地音乐失败: {error}",

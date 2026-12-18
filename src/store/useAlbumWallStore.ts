@@ -122,7 +122,7 @@ function normalizeWallState(
       coverOnly: Boolean(raw.coverOnly),
       sortBy,
       sortDir,
-      // v7：默认改为「仅显示收藏专辑」；旧版本状态一次性迁移为开启。
+      // v7: default changed to "only show collected albums"; older state is migrated to on once.
       onlyCollectedAlbums:
         rawVersion < 7
           ? true

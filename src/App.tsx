@@ -27,6 +27,7 @@ import { QueueDrawer } from "./components/QueueDrawer";
 import { RouteAmbient } from "./components/RouteAmbient";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
+import { SidebarAura } from "./components/SidebarAura";
 import { TitleBar } from "./components/TitleBar";
 import { Toast } from "./components/Toast";
 import { TrackContextMenu } from "./components/TrackContextMenu";
@@ -40,12 +41,12 @@ import { PlaylistView } from "./components/views/PlaylistView";
 import { SearchView } from "./components/views/SearchView";
 import { LocalMusicView } from "./components/views/LocalMusicView";
 import { useAudioEngine } from "./hooks/useAudioEngine";
-import { useEqualizerFrameCap } from "./hooks/useEqualizerFrameCap";
 import { useWindowVisible } from "./hooks/useWindowActivity";
 import { getLocale, syncNativeLocale, useI18n } from "./i18n";
 import { resizeCover } from "./lib/format";
 import { installGlobalTooltip } from "./lib/globalTooltip";
 import { requestGlassResync } from "./lib/glassResync";
+import { installScrollActivity } from "./lib/scrollActivity";
 import { useTaskbarCover } from "./lib/taskbarCover";
 import { isTauriRuntime } from "./lib/tauri";
 import { useAlbumWallStore } from "./store/useAlbumWallStore";
@@ -117,7 +118,6 @@ export function App() {
   const bootstrapAlbumWall = useAlbumWallStore((s) => s.bootstrap);
   const syncAlbumWallNcm = useAlbumWallStore((s) => s.syncNcm);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
-  const isPlaying = usePlayerStore((s) => s.isPlaying);
 
   const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
   useTaskbarCover();
@@ -127,12 +127,17 @@ export function App() {
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const [mainScrolled, setMainScrolled] = useState(false);
   const [heroScrolled, setHeroScrolled] = useState(false);
+  // Mirrors the two scroll-threshold booleans. `scroll` fires every frame; committing
+  // an App re-render per event (even with an unchanged value) re-rendered the entire
+  // shell during scrolling, so only cross the state boundary on an actual change.
+  const mainScrolledRef = useRef(false);
+  const heroScrolledRef = useRef(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [windowFullscreen, setWindowFullscreen] = useState(false);
   const [lyricsCovering, setLyricsCovering] = useState(false);
 
-  useEqualizerFrameCap(isPlaying && windowVisible && !lyricsCovering);
   useEffect(() => installGlobalTooltip(), []);
+  useEffect(() => installScrollActivity(), []);
 
   // F11 true-fullscreen (covers the OS dock/taskbar) is managed here so
   // leaving immersive always restores the pre-immersive window state.
@@ -334,15 +339,26 @@ export function App() {
     const maxScrollable = () => Math.max(0, el.scrollHeight - el.clientHeight);
     const applyTarget = () => {
       const next = Math.min(target, maxScrollable());
-      if (Math.abs(el.scrollTop - next) > 1) {
+      if (Math.abs(el.scrollTop - next) > 0.5) {
         el.scrollTop = next;
+        // Windowed lists (TrackList) mount after this child layout effect but before
+        // the parent one runs; tell them the scroll jumped so they mount the right slice.
+        window.dispatchEvent(new Event("am:scroll-restored"));
       }
     };
 
     applyTarget();
     const top = el.scrollTop;
-    setMainScrolled(top > 20);
-    setHeroScrolled(top > 210);
+    const nextMain = top > 20;
+    const nextHero = top > 210;
+    if (mainScrolledRef.current !== nextMain) {
+      mainScrolledRef.current = nextMain;
+      setMainScrolled(nextMain);
+    }
+    if (heroScrolledRef.current !== nextHero) {
+      heroScrolledRef.current = nextHero;
+      setHeroScrolled(nextHero);
+    }
 
     let observer: ResizeObserver | null = null;
     let stopped = false;
@@ -592,8 +608,14 @@ export function App() {
     }
     const next = top > 20;
     const nextHero = top > 210;
-    setMainScrolled((prev) => (prev === next ? prev : next));
-    setHeroScrolled((prev) => (prev === nextHero ? prev : nextHero));
+    if (mainScrolledRef.current !== next) {
+      mainScrolledRef.current = next;
+      setMainScrolled(next);
+    }
+    if (heroScrolledRef.current !== nextHero) {
+      heroScrolledRef.current = nextHero;
+      setHeroScrolled(nextHero);
+    }
   }, []);
 
   // Forward wheel events from transparent top drag bar to the main scroll container
@@ -623,7 +645,7 @@ export function App() {
                     ? t("nav.searchTitle", { keyword: route.keyword })
                     : t("nav.playlist");
 
-  const auraCover = !routeAmbient && currentTrack?.album.picUrl
+  const auraCover = currentTrack?.album.picUrl
     ? resizeCover(currentTrack.album.picUrl, 48)
     : "";
 
@@ -674,36 +696,20 @@ export function App() {
         />
 
         {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar.
-            It exists *for* the sidebar, so it retracts with it — collapsed, it
-            used to keep painting a full 340px cover band over the workspace,
-            which read as a leftover. Same 400ms / ease-standard as the sidebar's
-            own width morph, so the two move as one. */}
-        {!routeAmbient && !reducedTransparency && auraCover && (
-          <div
-            aria-hidden="true"
-            className="absolute left-0 top-0 bottom-0 w-[340px] pointer-events-none z-0 overflow-hidden transition-[opacity,transform]"
-            style={{
-              opacity: sidebarCollapsed ? 0 : "var(--ambient-aura-opacity)",
-              transform: sidebarCollapsed ? "translateX(-28px)" : "none",
-              transitionDuration: "var(--dur-slower)",
-              transitionTimingFunction: "var(--ease-standard)",
-              maskImage:
-                "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
-              WebkitMaskImage:
-                "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
-            }}
-          >
-            <div
-              className="absolute -inset-12 bg-cover bg-center transition-[background-image] duration-700"
-              style={{
-                backgroundImage: `url(${auraCover})`,
-                filter: "blur(28px) saturate(180%)",
-                transform: "translateZ(0) scale(1.15)",
-                contain: "strict",
-              }}
-            />
-          </div>
-        )}
+            Fades in/out with presence so route changes never snap the cover away. */}
+        <SidebarAura
+          coverUrl={auraCover}
+          suppressed={
+            Boolean(routeAmbient) ||
+            // Detail routes paint their own full-window ambient only once their
+            // request resolves; start the sidebar fade right when the route
+            // changes instead of holding the old cover until then.
+            route.kind === "playlist" ||
+            route.kind === "artist" ||
+            route.kind === "album" ||
+            reducedTransparency
+          }
+        />
 
         {/* Bottom contrast veil continuation under the expanded sidebar. The workspace's own
             `.am-bottom-veil` is clipped to the workspace box, so with artwork dimming behind the

@@ -353,6 +353,7 @@ export function useFullBleedHeroExpand(enabled: boolean) {
     const syncViewport = () => {
       viewportHeightRef.current = main.clientHeight || 780;
       apply();
+      applyCoverGeometry();
     };
     syncViewport();
     const observer = new ResizeObserver(syncViewport);

@@ -1401,6 +1401,18 @@ dialog.am-dialog.is-closing {
   }
 }
 
+/*
+ * Right-click menu enter/exit. The wrapper only ever animates transform; the fade lives on the
+ * glass layers and content themselves (`.lg-body-*` / `.lg-content`), same as `.am-glass-fade` and
+ * the glass dialogs: an `opacity < 1` on an *ancestor* of `.lg-body-glass` would create a Backdrop
+ * Root and kill the blur mid-animation (guardrail 1), whereas each layer's own opacity composites
+ * after its backdrop-filter so the blur strength fades along with it.
+ *
+ * Exit mirrors the enter but with `--ease-fade` on both scale and opacity: `--ease-standard` front-
+ * loads almost all of the scale travel into the first frames and then holds, which read as the
+ * menu collapsing a little and vanishing. `--ease-fade` keeps shrinking and fading evenly until
+ * the last frame (opacity 0), so unmounting after the animation is imperceptible.
+ */
 @keyframes am-glass-menu-pop {
   from {
     transform: scale(0.97);
@@ -1410,8 +1422,54 @@ dialog.am-dialog.is-closing {
   }
 }
 
+@keyframes am-glass-menu-pop-out {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(0.95);
+  }
+}
+
+@keyframes am-glass-menu-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes am-glass-menu-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 .am-glass-menu-pop {
   animation: am-glass-menu-pop var(--dur-instant) var(--ease-standard) both;
+}
+
+.am-glass-menu-pop .lg-body-shadow,
+.am-glass-menu-pop .lg-body-glass,
+.am-glass-menu-pop .lg-body-tint,
+.am-glass-menu-pop .lg-content {
+  animation: am-glass-menu-fade-in var(--dur-instant) var(--ease-fade) both;
+}
+
+.am-glass-menu-close {
+  animation: am-glass-menu-pop-out var(--dur-instant) var(--ease-fade) both;
+  pointer-events: none;
+}
+
+.am-glass-menu-close .lg-body-shadow,
+.am-glass-menu-close .lg-body-glass,
+.am-glass-menu-close .lg-body-tint,
+.am-glass-menu-close .lg-content {
+  animation: am-glass-menu-fade-out var(--dur-instant) var(--ease-fade) both;
 }
 
 /*
@@ -1724,8 +1782,14 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 
 .am-eq-bar {
   transform-origin: bottom;
-  animation: am-eq 0.9s ease-in-out infinite;
-  animation-play-state: paused;
+  /* Stepped instead of continuously eased: a smooth infinite animation keeps the
+   * compositor producing a frame at display refresh (165Hz here), and every new
+   * frame re-composites the full-window Liquid Glass backdrops, capping idle at
+   * ~80fps and stealing GPU time from scrolling. Four discrete steps per half
+   * cycle only change on a handful of frames (reads as the same tiny pulsing
+   * bars) and lets Chromium skip drawing between them, restoring full refresh
+   * rate while playing. */
+  animation: am-eq 0.9s steps(4, end) infinite;
 }
 
 /*
@@ -1758,10 +1822,15 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   corner-shape: superellipse(1.25);
 }
 
-/* Apple Music physical album cover 1px specular hairline border */
+/* Apple Music physical album cover 1px specular hairline border.
+ * No transform promotion here: every cover in the app carries this class
+ * (sidebar playlists, player dock, search results, dialogs, hero), so a
+ * `translateZ(0)` promoted each one into its own composited GPU layer and made
+ * PaintArtifactCompositor / Layerize and every animated frame pay for dozens
+ * (or hundreds) of tiny layers. The inset hairline paints crisply in the
+ * surrounding layer exactly the same way; dense rows already opted out before. */
 .am-cover-hairline {
   position: relative;
-  transform: translateZ(0);
 }
 .am-cover-hairline::after {
   content: "";
@@ -1796,8 +1865,35 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 }
 
 .am-track-row {
+  /* Rows are windowed by TrackList itself (only the visible slice is in the
+   * DOM), so no content-visibility:auto IntersectionObserver work is needed.
+   * Containment keeps hover/paint invalidation inside a single row. */
+  contain: layout paint style;
+}
+
+/* Large queue lists (drawer / immersive queue) keep their DOM for reorder drag,
+ * but offscreen rows skip layout/paint so opening a 1–2k track queue does not
+ * lay out and rasterise every row up front. */
+.am-queue-drawer-row {
   content-visibility: auto;
-  contain-intrinsic-size: auto 56px;
+  contain-intrinsic-size: auto 60px;
+}
+
+.am-queue-immersive-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
+.am-queue-history-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 52px;
+}
+
+/* Reorder gestures measure every row's rect and move them with transforms; keep
+ * rows fully laid out while a queue drag is active. */
+.am-queue-drag-list .am-queue-drawer-row,
+.am-queue-drag-list .am-queue-immersive-row {
+  content-visibility: visible;
 }
 
 /* Playlist reorder: the pointer is captured by the row handle for the whole gesture, so any
@@ -1807,22 +1903,16 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   pointer-events: none;
 }
 
-/* Reorder: the grabbed row is lifted out as a floating copy (a plain DOM clone, so it keeps the
- * row's own look) and its box in the list is emptied — the destination is shown by the gap the
- * rest of the list opens up, not by a line drawn across it. Rows are moved with a transform on
- * the same inline style the gesture writes, so the transition has to live here.
- * The grabbed row itself is only emptied visually: its box stays in flow, which is what gives
- * `placeSlot` a fixed pitch to shift the neighbours by. */
+/* Reorder: the grabbed row is lifted out as the same frosted floating copy used by the queue
+ * drag (see `createDragGhost`), and its original box becomes the quiet placeholder that snaps to
+ * the destination slot while its neighbours FLIP around it. Rows are moved with a transform on
+ * the same inline style the gesture writes, so the transition has to live here. */
 [data-reordering="true"] .am-track-row {
-  transition: transform 180ms var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-standard);
 }
 
 [data-reordering="true"] .am-track-row[data-dragging="true"] {
-  opacity: 0;
-}
-
-.am-track-row[data-compact="true"] {
-  contain-intrinsic-size: auto 48px;
+  transition: none;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1973,7 +2063,9 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 }
 
 .am-cover-fade {
-  animation: am-cover-fade 320ms var(--ease-apple) both;
+  /* `backwards`, not `both`: after the enter finishes the filled final
+   * `transform: scale(1)` must not linger as a permanent composited layer. */
+  animation: am-cover-fade 320ms var(--ease-apple) backwards;
 }
 
 /* Subtle cinema grain over FluidMeshBackdrop to prevent 8-bit dark banding */
@@ -2288,6 +2380,12 @@ img {
   user-select: none;
   -webkit-user-select: none;
   -webkit-user-drag: none;
+  transition: filter var(--dur-slower) var(--ease-standard);
+}
+
+/* Pulled-up fullscreen hero: soften the full-bleed cover behind the centre title. */
+.am-hero-expand[data-expanded="true"] .am-hero-cover {
+  filter: blur(8px);
 }
 
 .am-hero-cover-clear {
@@ -2443,4 +2541,26 @@ img {
     transform: scale(1.015);
     filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.32));
   }
+}
+
+
+/* ============================================================================
+ * Active-scroll pointer suspension (driven by src/lib/scrollActivity.ts)
+ *
+ * Once a scroller is moving, rows slide under a stationary cursor every frame.
+ * Chromium then re-hit-tests the new row, moves `:hover` + fires pointerover/out,
+ * and starts each row's background/colour/action-button transitions while the
+ * previous ones are still running — measured as the single largest scroll-frame
+ * cost on a long track list (roughly halved scrolling FPS). While the gesture is
+ * active, the scrolling container's content is pointer-inert; hovering and clicking
+ * work again as soon as scrolling stops.
+ * ========================================================================== */
+[data-scrolling="true"] > * {
+  pointer-events: none !important;
+}
+/* A reorder drag may auto-scroll its own list while the pointer is captured;
+ * keep that row's subtree interactive so the captured gesture is never dropped. */
+[data-scrolling="true"] [data-reordering="true"],
+[data-scrolling="true"] [data-reordering="true"] * {
+  pointer-events: auto !important;
 }

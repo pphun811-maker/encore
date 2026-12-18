@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Search, Shuffle, X } from "lucide-react";
+import { Loader2, Shuffle } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { getDensityPreset, ncmAlbumWallKey } from "../../lib/albumWall";
 import {
@@ -18,6 +18,7 @@ import { AlbumWallCard } from "../AlbumWallCard";
 import { CapsuleTabs } from "../CapsuleTabs";
 import { AmPlayIcon } from "../AppleMusicIcons";
 import { HeroCenterTitle } from "../HeroCenterTitle";
+import { ListSearchBox } from "../ListSearchBox";
 import { TrackList } from "../TrackList";
 
 interface ArtistViewProps {
@@ -620,42 +621,15 @@ export function ArtistView({ artistId }: ArtistViewProps) {
         {activeTab === "songs" && (
           <section className="px-6 space-y-3 pt-7">
             <div className="flex items-center justify-start gap-4 px-2">
-              <div
-                className="relative flex items-center h-[34px] w-[300px] px-3"
-                style={{ borderLeft: "1px solid var(--lg-inset-border)" }}
-              >
-                <Search
-                  className="w-3.5 h-3.5 shrink-0 mr-2"
-                  style={{ color: "var(--text-tertiary)" }}
-                />
-                <input
-                  type="text"
-                  value={songQuery}
-                  onChange={(event) => {
-                    setSongQuery(event.target.value);
-                    if (allSongsError) setAllSongsError("");
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") setSongQuery("");
-                  }}
-                  placeholder={t("artist.searchPlaceholder")}
-                  aria-label={t("artist.searchAria")}
-                  className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
-                  style={{ color: "var(--text-primary)" }}
-                />
-                {songQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSongQuery("")}
-                    aria-label={t("nav.clearSearch")}
-                    data-tooltip={t("nav.clearSearch")}
-                    className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
-                    style={{ color: "var(--text-tertiary)" }}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
+              <ListSearchBox
+                value={songQuery}
+                onChange={(value) => {
+                  setSongQuery(value);
+                  if (allSongsError) setAllSongsError("");
+                }}
+                placeholder={t("artist.searchPlaceholder")}
+                ariaLabel={t("artist.searchAria")}
+              />
             </div>
             {hasSongQuery && allSongsLoading ? (
               <div

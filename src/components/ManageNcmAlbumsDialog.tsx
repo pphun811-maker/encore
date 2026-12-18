@@ -111,8 +111,9 @@ function ManageNcmAlbumsDialogContent() {
   const syncedAlbums = wall.ncmSyncedAlbums;
   const localAlbums = localSnapshot?.albums ?? [];
 
-  // 全部专辑模式只列当前歌单曲目涉及的专辑（不再混入已不在歌单中的旧收藏专辑）；
-  // 已同步到的收藏元数据只用于补齐封面/曲目数/已购标记，不额外增加行。
+  // All-albums mode lists only albums referenced by current playlist tracks (no stale
+  // favorites that are no longer in any playlist); synced favorite metadata only fills in
+  // artwork, track count and purchased flags rather than adding extra rows.
   const sourceNcmAlbums = useMemo<NcmSubAlbum[]>(() => {
     if (wall.onlyCollectedAlbums) return syncedAlbums;
     const syncedById = new Map(syncedAlbums.map((al) => [al.id, al]));
@@ -306,8 +307,9 @@ function ManageNcmAlbumsDialogContent() {
     void syncNcm(user.userId, true);
   };
 
-  // 关闭「仅显示收藏专辑」切到全部专辑模式时：只轻量刷新歌单摘要，
-  // 曲目出处列表命中缓存就直接复用，只增量补拉变化的歌单。
+  // Turning off "only show collected albums" to enter all-albums mode only lightly
+  // refreshes playlist summaries; the collected-origins list is reused from cache when
+  // available, incrementally fetching only changed playlists.
   const handleToggleOnlyCollected = (onlyCollected: boolean) => {
     setOnlyCollectedAlbums(onlyCollected);
     if (!onlyCollected && user) {

@@ -20,7 +20,7 @@ export function RouteAmbient() {
     <div key={ambient.coverUrl} aria-hidden="true" className="am-route-ambient">
       {thumb && (
         <div
-          className="absolute -inset-24 bg-cover bg-center opacity-20"
+          className="am-route-ambient-blur absolute -inset-24 bg-cover bg-center opacity-20"
           style={{
             backgroundImage: `url(${thumb})`,
             filter: "blur(30px) saturate(180%)",

@@ -15,6 +15,8 @@ interface AmContextMenuProps {
   /** Rows in reading order; the shell mirrors them when it has to open upwards. */
   rows: ReactNode[];
   onClose: () => void;
+  /** True while the menu is playing its reverse-pop exit before unmount. */
+  closing?: boolean;
 }
 
 /**
@@ -27,6 +29,7 @@ export function AmContextMenu({
   ariaLabel,
   rows,
   onClose,
+  closing = false,
 }: AmContextMenuProps) {
   const { t } = useI18n();
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
@@ -186,7 +189,10 @@ export function AmContextMenu({
       role="menu"
       aria-label={ariaLabel || t("menu.aria")}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[70] min-w-[232px] max-w-[272px] select-none am-glass-menu-pop"
+      aria-hidden={closing || undefined}
+      className={`fixed z-[70] min-w-[232px] max-w-[272px] select-none ${
+        closing ? "am-glass-menu-close" : "am-glass-menu-pop"
+      }`}
       style={{
         left: pos.left,
         top: pos.top,

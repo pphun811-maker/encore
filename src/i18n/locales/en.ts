@@ -412,7 +412,6 @@ export const en: Record<MessageKey, string> = {
     "Sign in to NetEase Cloud Music to listen to your Personal FM",
   "fm.tuning": "Tuning your Personal FM…",
   "fm.startListening": "Start Listening",
-  "fm.albumPrefix": "Album: ",
   "fm.viewLyrics": "Open immersive lyrics",
   "fm.noTracks": "No Personal FM tracks available",
   "fm.startFailed": "Failed to start Personal FM: {error}",
@@ -601,7 +600,6 @@ export const en: Record<MessageKey, string> = {
   "local.emptyDesc":
     "Recursively scans subfolders for audio tags, embedded covers, and matching .lrc lyrics. Your folder path is stored locally.",
   "local.filterPlaceholder": "Filter local songs",
-  "local.sortedByAlbum": "Sorted by album and track number",
   "local.importedToast": "Imported {count} local songs",
   "local.noAudioFound": "No supported audio files found in the selected folder",
   "local.scanFailed": "Failed to scan local music: {error}",

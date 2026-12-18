@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -141,34 +142,40 @@ export function Sidebar() {
     return () => window.removeEventListener("am:focus-search", onFocusSearch);
   }, []);
 
-  const likedPlaylist = user
-    ? playlists.find(
-        (p) =>
-          p.specialType === 5 || (!p.subscribed && p.creatorId === user.userId),
-      )
-    : undefined;
-
   // 歌单列表统一遵循设置：保留网易云默认顺序，或按创建时间从新到旧排列。
-  const createdPlaylists = user
-    ? sortPlaylists(
+  // Memoized so unrelated Sidebar re-renders (playback state, morphs, etc.) do
+  // not re-filter and re-sort every playlist on every commit.
+  const { likedPlaylist, createdPlaylists, subscribedPlaylists } = useMemo(() => {
+    if (!user) {
+      return {
+        likedPlaylist: undefined,
+        createdPlaylists: [] as PlaylistSummary[],
+        subscribedPlaylists: [] as PlaylistSummary[],
+      };
+    }
+    const liked = playlists.find(
+      (p) =>
+        p.specialType === 5 || (!p.subscribed && p.creatorId === user.userId),
+    );
+    return {
+      likedPlaylist: liked,
+      createdPlaylists: sortPlaylists(
         playlists.filter(
           (p) =>
             !p.subscribed &&
             p.creatorId === user.userId &&
-            p.id !== likedPlaylist?.id,
+            p.id !== liked?.id,
         ),
         playlistSortMode,
-      )
-    : [];
-
-  const subscribedPlaylists = user
-    ? sortPlaylists(
+      ),
+      subscribedPlaylists: sortPlaylists(
         playlists.filter(
           (p) => p.subscribed || p.creatorId !== user.userId,
         ),
         playlistSortMode,
-      )
-    : [];
+      ),
+    };
+  }, [playlists, user, playlistSortMode]);
 
   // Same edge-driven fade as the queue drawer (`.am-queue-mask`), not a second
   // gradient of our own. The revision has to carry every change the observed
@@ -768,7 +775,7 @@ export function Sidebar() {
     <aside
       aria-label={t("nav.sidebarAria")}
       ref={asideRef}
-      className="absolute z-30 select-none transition-[width,height,left,top]"
+      className="am-sidebar absolute z-30 select-none transition-[width,height,left,top]"
       style={{
         // One inset for both states: the collapsed pill keeps the same 8px gap to the window
         // edge as the expanded sidebar (it used to be 12/11, which read as 4px/3px looser than
