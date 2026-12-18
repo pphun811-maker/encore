@@ -330,10 +330,6 @@ export const zhCN = {
   "settings.playlistSortNetease": "网易云默认顺序",
   "settings.playlistSortCreateTime": "按创建时间",
   "settings.playlistSortUpdateTime": "按更新时间",
-  "settings.sectionLibrary": "专辑墙与歌单",
-  "settings.readPlaylistTracks": "读取歌单内歌曲",
-  "settings.readPlaylistTracksDesc":
-    "开启后，专辑墙会补充歌单中出现的专辑；歌单数据按单份缓存并在后台增量更新",
   "settings.sectionPlayback": "播放与默认音质",
   "settings.karaokeQuality": "伴奏分离策略",
   "settings.karaokeQualityDesc":
@@ -531,7 +527,6 @@ export const zhCN = {
   "albumWall.menuAria": "专辑操作菜单",
   "albumWall.manageTitle": "管理专辑墙",
   "albumWall.manageOnlyCollected": "仅显示收藏专辑",
-  "albumWall.manageReadPlaylistTracks": "读取歌单内歌曲",
   "albumWall.readingPlaylistAlbums": "正在补充歌单专辑…",
   "albumWall.manageCollectedLoading": "正在读取歌单中的专辑…",
   "albumWall.manageCollectedEmpty": "歌单中尚未找到可显示的专辑",

@@ -22,7 +22,6 @@ import {
 } from "../lib/format";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useScrollEdges } from "../lib/useScrollEdges";
-import { useAlbumWallStore } from "../store/useAlbumWallStore";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
 import type {
@@ -108,12 +107,6 @@ function SettingsDialogContent({
 
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
-  const readPlaylistTracks = useAlbumWallStore(
-    (s) => s.wall.readPlaylistTracks,
-  );
-  const setReadPlaylistTracks = useAlbumWallStore(
-    (s) => s.setReadPlaylistTracks,
-  );
 
   // Closing is animated: the sheet fades out (same curve as the confirm sheet)
   // and only then is the dialog actually taken down.
@@ -938,43 +931,6 @@ function SettingsDialogContent({
 
           {activeCategory === "playback" && (
           <>
-          {/* Library Sources */}
-          <section className="space-y-2">
-            <h2
-              className="px-1 text-[12px] font-semibold tracking-tight"
-              style={{ color: "var(--text-tertiary)" }}
-            >
-              {t("settings.sectionLibrary")}
-            </h2>
-            <div
-              className="rounded-[18px] overflow-hidden"
-              style={{
-                backgroundColor: "var(--bg-input)",
-                border: "1px solid var(--border-subtle)",
-              }}
-            >
-              <div className="px-4 py-3 flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="text-[13.5px] font-medium">
-                    {t("settings.readPlaylistTracks")}
-                  </div>
-                  <div
-                    className="text-[11.5px] mt-0.5 leading-relaxed"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.readPlaylistTracksDesc")}
-                  </div>
-                </div>
-                <CapsuleSwitch
-                  checked={readPlaylistTracks}
-                  onChange={setReadPlaylistTracks}
-                  label={t("settings.readPlaylistTracks")}
-                  size="md"
-                />
-              </div>
-            </div>
-          </section>
-
           {/* Playback & Audio Quality (2x2 compact Apple cards + Lyrics Toggle) */}
           <section className="space-y-2">
             <h2

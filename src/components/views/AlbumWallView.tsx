@@ -83,7 +83,7 @@ export function AlbumWallView() {
     albums: originAlbumList,
     loading: originsLoading,
   } = useCollectedAlbumOrigins(
-    hydrated && !wall.onlyCollectedAlbums && wall.readPlaylistTracks,
+    hydrated && !wall.onlyCollectedAlbums,
   );
 
   const bootstrapWall = useAlbumWallStore((s) => s.bootstrap);
@@ -179,7 +179,7 @@ export function AlbumWallView() {
   // and always keep the lightweight NetEase collection badge in sync.
   useEffect(() => {
     if (!hydrated || !user) return;
-    if (!wall.onlyCollectedAlbums && wall.readPlaylistTracks) {
+    if (!wall.onlyCollectedAlbums) {
       void refreshPlaylists().catch(() => {});
     }
     const elapsed = Date.now() - wall.ncmSyncedAt;
@@ -191,7 +191,6 @@ export function AlbumWallView() {
     user?.userId,
     refreshPlaylists,
     wall.onlyCollectedAlbums,
-    wall.readPlaylistTracks,
   ]);
 
   useEffect(() => {
@@ -223,7 +222,6 @@ export function AlbumWallView() {
       wall.customOrder,
       wall.onlyCollectedAlbums,
       wall.showLocalAlbums,
-      wall.readPlaylistTracks,
       wall.ncmSyncedAlbums,
       wall.manualAlbums,
       wall.sortBy,
@@ -301,7 +299,7 @@ export function AlbumWallView() {
         : initialVisibleRows;
   const wallResetKey = `${sourceFilter}|${query.trim()}|${
     wall.onlyCollectedAlbums ? 1 : 0
-  }|${wall.showLocalAlbums ? 1 : 0}|${wall.readPlaylistTracks ? 1 : 0}`;
+  }|${wall.showLocalAlbums ? 1 : 0}`;
 
   // Live preview-reordered items during drag-and-drop
   const displayItems = useMemo(() => {

@@ -53,7 +53,7 @@ export interface AlbumWallDensityPreset {
  * Levels 5–11 scale typography sub-linearly so titles stay crisp and legible.
  * Default level is 8 (~176px cards).
  */
-export const CURRENT_WALL_SCHEMA_VERSION = 6;
+export const CURRENT_WALL_SCHEMA_VERSION = 7;
 export const DEFAULT_DENSITY_LEVEL = 8;
 
 export const ALBUM_WALL_DENSITIES: readonly AlbumWallDensityPreset[] = [
@@ -409,47 +409,55 @@ export function buildWallAlbums(
   }
 
   // 2. NetEase albums
-  //    - 收藏/已购专辑始终进入基础集合
-  //    - 全专辑模式开启「读取歌单内歌曲」时，再追加歌单曲目涉及的专辑
+  //    - 仅显示收藏专辑：网易云真实收藏（已订阅/已购）的专辑
+  //    - 全部专辑：当前所有歌单曲目（不含「最近听过」历史）涉及到的专辑，不混入收藏里
+  //      但已不在任何歌单中的旧专辑
   const ncmMap = new Map<number, WallAlbumItem>();
   const syncedById = new Map(wall.ncmSyncedAlbums.map((sub) => [sub.id, sub]));
+  // 歌单专辑没有收藏时间，使用其在「管理专辑墙」列表中的原始顺序作为「最近添加」的依据
+  const originRank = new Map<string, number>();
+  (options.originAlbums ?? []).forEach((origin, index) => {
+    const key = ncmAlbumWallKey(origin.id);
+    if (!originRank.has(key)) originRank.set(key, index);
+  });
 
-  for (const sub of wall.ncmSyncedAlbums) {
-    const key = ncmAlbumWallKey(sub.id);
-    if (hiddenSet.has(key)) continue;
-    const cachedMeta = wall.metaCache[String(sub.id)];
-    const publishTime =
-      (sub.publishTime && sub.publishTime > 0 ? sub.publishTime : null) ??
-      (cachedMeta?.publishTime && cachedMeta.publishTime > 0
-        ? cachedMeta.publishTime
-        : null);
-    const trackCount = sub.size > 0 ? sub.size : (cachedMeta?.size ?? 0);
-    const artistText = formatArtistNames(sub.artists);
-    const customName = customTitles[key]?.trim();
-    ncmMap.set(sub.id, {
-      key,
-      source: "ncm",
-      ncmId: sub.id,
-      name: customName || sub.name,
-      originalName: sub.name,
-      artists: sub.artists,
-      artistText,
-      picUrl: sub.picUrl,
-      trackCount,
-      addedAt: sub.subTime || 0,
-      year: yearFromPublishTime(publishTime),
-      publishTime,
-      aliases: sub.aliases ?? [],
-      pinned: pinnedOrder.has(key),
-      isManual: false,
-      isNcmSubscribed: sub.isSubscribed,
-      isPurchased: sub.isPurchased,
-    });
+  if (wall.onlyCollectedAlbums) {
+    for (const sub of wall.ncmSyncedAlbums) {
+      const key = ncmAlbumWallKey(sub.id);
+      if (hiddenSet.has(key)) continue;
+      const cachedMeta = wall.metaCache[String(sub.id)];
+      const publishTime =
+        (sub.publishTime && sub.publishTime > 0 ? sub.publishTime : null) ??
+        (cachedMeta?.publishTime && cachedMeta.publishTime > 0
+          ? cachedMeta.publishTime
+          : null);
+      const trackCount = sub.size > 0 ? sub.size : (cachedMeta?.size ?? 0);
+      const artistText = formatArtistNames(sub.artists);
+      const customName = customTitles[key]?.trim();
+      ncmMap.set(sub.id, {
+        key,
+        source: "ncm",
+        ncmId: sub.id,
+        name: customName || sub.name,
+        originalName: sub.name,
+        artists: sub.artists,
+        artistText,
+        picUrl: sub.picUrl,
+        trackCount,
+        addedAt: sub.subTime || 0,
+        year: yearFromPublishTime(publishTime),
+        publishTime,
+        aliases: sub.aliases ?? [],
+        pinned: pinnedOrder.has(key),
+        isManual: false,
+        isNcmSubscribed: sub.isSubscribed,
+        isPurchased: sub.isPurchased,
+      });
+    }
   }
 
-  // 全专辑模式开启「读取歌单内歌曲」后，再追加歌单出处专辑；
-  // 已有收藏记录时保留收藏元数据，不改变收藏状态。
-  if (!wall.onlyCollectedAlbums && wall.readPlaylistTracks) {
+  // 全专辑模式：歌单曲目中出现的专辑直接显示在墙上，但不改变它们的「收藏」状态
+  if (!wall.onlyCollectedAlbums) {
     for (const origin of options.originAlbums ?? []) {
       if (ncmMap.has(origin.id)) continue;
       const key = ncmAlbumWallKey(origin.id);
@@ -613,6 +621,16 @@ export function buildWallAlbums(
           : a.name.localeCompare(b.name, "zh-CN") * dir;
       }
       case "added": {
+        // 全部专辑模式：歌单专辑按「管理专辑墙」中完全一致的顺序排列
+        const aRank = originRank.get(a.key);
+        const bRank = originRank.get(b.key);
+        if (
+          !wall.onlyCollectedAlbums &&
+          aRank !== undefined &&
+          bRank !== undefined
+        ) {
+          return (aRank - bRank) * dir;
+        }
         // 「最近添加」按“越新越靠前”为升序方向
         const cmp = (b.addedAt - a.addedAt) * dir;
         return cmp !== 0

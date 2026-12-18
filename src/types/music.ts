@@ -372,7 +372,6 @@ export interface AlbumWallState {
   sortBy: AlbumWallSortBy;
   sortDir: AlbumWallSortDir;
   onlyCollectedAlbums: boolean;
-  readPlaylistTracks: boolean;
 }
 
 export interface WallAlbumItem {

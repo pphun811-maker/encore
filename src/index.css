@@ -1713,7 +1713,7 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   [data-amll-role="translation"]:not(:empty),
 .am-lyrics-mask[data-show-romaji="true"]
   [data-amll-role="romanization"]:not(:empty) {
-  animation: am-lyrics-subline-fade-in 180ms var(--ease-apple) both;
+  animation: am-lyrics-subline-fade-in var(--dur-slower) var(--ease-fade) both;
 }
 
 /* Playing mini equalizer bars */

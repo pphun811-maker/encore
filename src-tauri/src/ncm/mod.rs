@@ -614,7 +614,7 @@ impl NcmClient {
                     (request, albums)
                 }
             })
-            .buffered(4)
+            .buffered(6)
             .collect()
             .await;
 

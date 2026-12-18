@@ -46,8 +46,7 @@ const DEFAULT_WALL_STATE: AlbumWallState = {
   coverOnly: false,
   sortBy: "added",
   sortDir: "desc",
-  onlyCollectedAlbums: false,
-  readPlaylistTracks: false,
+  onlyCollectedAlbums: true,
 };
 
 function normalizeWallState(
@@ -123,13 +122,13 @@ function normalizeWallState(
       coverOnly: Boolean(raw.coverOnly),
       sortBy,
       sortDir,
+      // v7：默认改为「仅显示收藏专辑」；旧版本状态一次性迁移为开启。
       onlyCollectedAlbums:
-        rawVersion < 4
-          ? false
+        rawVersion < 7
+          ? true
           : typeof raw.onlyCollectedAlbums === "boolean"
             ? raw.onlyCollectedAlbums
-            : false,
-      readPlaylistTracks: raw.readPlaylistTracks === true,
+            : true,
     },
   };
 }
@@ -189,7 +188,6 @@ interface AlbumWallStore {
   stepDensity: (delta: number) => boolean;
   setCoverOnly: (coverOnly: boolean) => void;
   setOnlyCollectedAlbums: (onlyCollectedAlbums: boolean) => void;
-  setReadPlaylistTracks: (enabled: boolean) => void;
   setSort: (sortBy: AlbumWallSortBy, sortDir?: AlbumWallSortDir) => void;
 
   isNcmAlbumSaved: (albumId: number) => boolean;
@@ -390,10 +388,6 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
           ? cur.hiddenKeys
           : cur.hiddenKeys.filter((key) => !key.startsWith("ncm:")),
       }));
-    },
-
-    setReadPlaylistTracks: (readPlaylistTracks) => {
-      mutateWall((cur) => ({ ...cur, readPlaylistTracks }));
     },
 
     setSort: (sortBy, sortDir) => {

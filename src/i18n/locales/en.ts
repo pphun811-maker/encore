@@ -337,10 +337,6 @@ export const en: Record<MessageKey, string> = {
   "settings.playlistSortNetease": "NetEase Default",
   "settings.playlistSortCreateTime": "Creation Time",
   "settings.playlistSortUpdateTime": "Update Time",
-  "settings.sectionLibrary": "Album Wall & Playlists",
-  "settings.readPlaylistTracks": "Read songs from playlists",
-  "settings.readPlaylistTracksDesc":
-    "Adds albums found in your playlists to the album wall. Playlist results are cached individually and refreshed incrementally in the background.",
   "settings.sectionPlayback": "Playback & Audio Quality",
   "settings.karaokeQuality": "Vocal Separation Quality",
   "settings.karaokeQualityDesc":
@@ -543,7 +539,6 @@ export const en: Record<MessageKey, string> = {
   "albumWall.menuAria": "Album actions menu",
   "albumWall.manageTitle": "Manage Album Wall",
   "albumWall.manageOnlyCollected": "Only show collected albums",
-  "albumWall.manageReadPlaylistTracks": "Read songs from playlists",
   "albumWall.readingPlaylistAlbums": "Adding playlist albums…",
   "albumWall.manageCollectedLoading": "Reading albums from your playlists…",
   "albumWall.manageCollectedEmpty": "No albums found in your playlists yet",

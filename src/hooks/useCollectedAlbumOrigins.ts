@@ -18,6 +18,10 @@ const EMPTY_LOOKUP: PlaylistOriginsLookup = {
   signature: "",
 };
 
+// Fetch dirty playlists in small batches so albums from cached/finished
+// playlists can appear progressively instead of waiting for every playlist.
+const DIRTY_FETCH_CHUNK_SIZE = 6;
+
 /**
  * Shared hook for "all albums referenced by playlist tracks" (used by both the
  * album wall and the manage dialog). Cached playlist entries are returned
@@ -66,26 +70,29 @@ export function useCollectedAlbumOrigins(enabled: boolean) {
     }
 
     let cancelled = false;
+    const userId = user.userId;
+    const dirty = lookup.dirty;
     setFetched(null);
     setLoading(true);
     setError(null);
-    void fetchCollectedAlbumOrigins(
-      user.userId,
-      originPlaylists,
-      lookup.dirty,
-      forceRefresh,
-    )
-      .then((albums) => {
-        if (!cancelled) {
-          setFetched({ userId: user.userId, signature, albums });
+    void (async () => {
+      try {
+        for (let i = 0; i < dirty.length; i += DIRTY_FETCH_CHUNK_SIZE) {
+          const albums = await fetchCollectedAlbumOrigins(
+            userId,
+            originPlaylists,
+            dirty.slice(i, i + DIRTY_FETCH_CHUNK_SIZE),
+            forceRefresh,
+          );
+          if (cancelled) return;
+          setFetched({ userId, signature, albums });
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         if (!cancelled) setError(String(err));
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };

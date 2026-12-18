@@ -532,7 +532,9 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                 )}
 
                 <div className="am-hero-details">
-                  <div className="min-h-0 overflow-hidden">{heroButtons}</div>
+                  <div className="min-h-0 overflow-hidden px-6 pb-5 -mx-6 -mb-5">
+                    {heroButtons}
+                  </div>
                 </div>
               </div>
             </div>

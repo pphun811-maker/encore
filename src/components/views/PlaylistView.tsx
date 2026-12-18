@@ -672,7 +672,11 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
               </div>
 
               <div className="am-hero-details">
-                <div className="min-h-0 overflow-hidden">{heroActions}</div>
+                {/* Extra padding keeps the Play button's glow (all sides) from
+                    being clipped by the collapse wrapper; negative margins keep layout. */}
+                <div className="min-h-0 overflow-hidden px-6 pb-5 -mx-6 -mb-5">
+                  {heroActions}
+                </div>
               </div>
             </div>
           </div>

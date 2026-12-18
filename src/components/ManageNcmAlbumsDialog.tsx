@@ -46,9 +46,6 @@ function ManageNcmAlbumsDialogContent() {
   const setCoverOnly = useAlbumWallStore((s) => s.setCoverOnly);
   const setShowLocalAlbums = useAlbumWallStore((s) => s.setShowLocalAlbums);
   const setOnlyCollectedAlbums = useAlbumWallStore((s) => s.setOnlyCollectedAlbums);
-  const setReadPlaylistTracks = useAlbumWallStore(
-    (s) => s.setReadPlaylistTracks,
-  );
   const setAlbumHidden = useAlbumWallStore((s) => s.setAlbumHidden);
   const setHiddenKeysBatch = useAlbumWallStore((s) => s.setHiddenKeysBatch);
   const toggleLocalAlbumSilent = useAlbumWallStore((s) => s.toggleLocalAlbumSilent);
@@ -71,10 +68,7 @@ function ManageNcmAlbumsDialogContent() {
     loading: originsLoading,
     refresh: refreshOrigins,
   } = useCollectedAlbumOrigins(
-    open &&
-      tab === "ncm" &&
-      !wall.onlyCollectedAlbums &&
-      wall.readPlaylistTracks,
+    open && tab === "ncm" && !wall.onlyCollectedAlbums,
   );
 
   const { dialogProps, requestClose } = useDialogTransition(open, () => {
@@ -86,7 +80,7 @@ function ManageNcmAlbumsDialogContent() {
   // 同时轻量刷新歌单列表与收藏变动（命中缓存时不会重新拉取全曲专辑）。
   useEffect(() => {
     if (!open || tab !== "ncm" || !user) return;
-    if (!wall.onlyCollectedAlbums && wall.readPlaylistTracks) {
+    if (!wall.onlyCollectedAlbums) {
       void refreshPlaylists().catch(() => {});
     }
     const elapsed = Date.now() - wall.ncmSyncedAt;
@@ -102,7 +96,6 @@ function ManageNcmAlbumsDialogContent() {
     tab,
     user?.userId,
     wall.onlyCollectedAlbums,
-    wall.readPlaylistTracks,
   ]);
 
   // 全曲模式（关闭「仅显示收藏专辑」）的歌单专辑出处列表由 useCollectedAlbumOrigins
@@ -118,17 +111,15 @@ function ManageNcmAlbumsDialogContent() {
   const syncedAlbums = wall.ncmSyncedAlbums;
   const localAlbums = localSnapshot?.albums ?? [];
 
-  // 收藏/已购专辑始终是基础集合；开启「读取歌单内歌曲」后再并入歌单出处，
-  // 并优先使用已同步收藏的元数据补齐封面、曲目数与已购标记。
+  // 全部专辑模式只列当前歌单曲目涉及的专辑（不再混入已不在歌单中的旧收藏专辑）；
+  // 已同步到的收藏元数据只用于补齐封面/曲目数/已购标记，不额外增加行。
   const sourceNcmAlbums = useMemo<NcmSubAlbum[]>(() => {
     if (wall.onlyCollectedAlbums) return syncedAlbums;
-    const merged = new Map<number, NcmSubAlbum>();
-    for (const album of syncedAlbums) merged.set(album.id, album);
-    if (!wall.readPlaylistTracks) return Array.from(merged.values());
-    for (const origin of originAlbums) {
-      const synced = merged.get(origin.id);
+    const syncedById = new Map(syncedAlbums.map((al) => [al.id, al]));
+    return originAlbums.map((origin) => {
+      const synced = syncedById.get(origin.id);
       if (!synced) {
-        merged.set(origin.id, {
+        return {
           id: origin.id,
           name: origin.name,
           picUrl: origin.picUrl,
@@ -140,23 +131,16 @@ function ManageNcmAlbumsDialogContent() {
           albumType: null,
           isPurchased: false,
           isSubscribed: false,
-        });
-      } else {
-        merged.set(origin.id, {
-          ...synced,
-          name: synced.name || origin.name,
-          picUrl: synced.picUrl || origin.picUrl,
-          artists: synced.artists.length > 0 ? synced.artists : origin.artists,
-        });
+        };
       }
-    }
-    return Array.from(merged.values());
-  }, [
-    wall.onlyCollectedAlbums,
-    wall.readPlaylistTracks,
-    originAlbums,
-    syncedAlbums,
-  ]);
+      return {
+        ...synced,
+        name: synced.name || origin.name,
+        picUrl: synced.picUrl || origin.picUrl,
+        artists: synced.artists.length > 0 ? synced.artists : origin.artists,
+      };
+    });
+  }, [wall.onlyCollectedAlbums, originAlbums, syncedAlbums]);
 
   const filteredNcm = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -248,7 +232,7 @@ function ManageNcmAlbumsDialogContent() {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       el.removeEventListener("scroll", onScroll);
     };
-  }, [tab, filteredNcm.length, query, wall.onlyCollectedAlbums, wall.readPlaylistTracks]);
+  }, [tab, filteredNcm.length, query, wall.onlyCollectedAlbums]);
 
   const ncmTotalHeight = Math.max(
     0,
@@ -263,7 +247,7 @@ function ManageNcmAlbumsDialogContent() {
 
   const listEdges = useScrollEdges(
     listRef,
-    `${open ? 1 : 0}-${tab}-${activeFilteredLen}-${wall.onlyCollectedAlbums ? 1 : 0}-${wall.showLocalAlbums ? 1 : 0}-${wall.readPlaylistTracks ? 1 : 0}`,
+    `${open ? 1 : 0}-${tab}-${activeFilteredLen}-${wall.onlyCollectedAlbums ? 1 : 0}-${wall.showLocalAlbums ? 1 : 0}`,
   );
 
   const handleSelectAllFiltered = () => {
@@ -315,7 +299,7 @@ function ManageNcmAlbumsDialogContent() {
 
   const handleSyncNcm = () => {
     if (!user) return;
-    if (!wall.onlyCollectedAlbums && wall.readPlaylistTracks) {
+    if (!wall.onlyCollectedAlbums) {
       refreshOrigins();
       void refreshPlaylists().catch(() => {});
     }
@@ -323,10 +307,10 @@ function ManageNcmAlbumsDialogContent() {
   };
 
   // 关闭「仅显示收藏专辑」切到全部专辑模式时：只轻量刷新歌单摘要，
-  // 曲目出处列表命中缓存就直接复用，不整表重载。
+  // 曲目出处列表命中缓存就直接复用，只增量补拉变化的歌单。
   const handleToggleOnlyCollected = (onlyCollected: boolean) => {
     setOnlyCollectedAlbums(onlyCollected);
-    if (!onlyCollected && wall.readPlaylistTracks && user) {
+    if (!onlyCollected && user) {
       void refreshPlaylists().catch(() => {});
     }
   };
@@ -426,32 +410,6 @@ function ManageNcmAlbumsDialogContent() {
               </div>
             )}
 
-            {tab === "ncm" && (
-              <>
-                <div
-                  className="h-px"
-                  style={{ backgroundColor: "var(--border-subtle)" }}
-                />
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[13.5px] font-medium">
-                      {t("albumWall.manageReadPlaylistTracks")}
-                    </div>
-                    <div
-                      className="text-[11px] mt-0.5 leading-relaxed"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      {t("settings.readPlaylistTracksDesc")}
-                    </div>
-                  </div>
-                  <CapsuleSwitch
-                    checked={wall.readPlaylistTracks}
-                    onChange={setReadPlaylistTracks}
-                    label={t("albumWall.manageReadPlaylistTracks")}
-                  />
-                </div>
-              </>
-            )}
           </div>
 
           {/* Source tab switch (NetEase / Local) */}
@@ -657,7 +615,6 @@ function ManageNcmAlbumsDialogContent() {
                 </button>
               </div>
             ) : !wall.onlyCollectedAlbums &&
-              wall.readPlaylistTracks &&
               originsLoading &&
               sourceNcmAlbums.length === 0 ? (
               <div className="py-10 flex items-center justify-center gap-2 text-[13.5px]">

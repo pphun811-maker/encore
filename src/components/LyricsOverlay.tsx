@@ -1574,29 +1574,31 @@ function LyricsOverlayContent({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              wakeLyrics(2000);
-              void updateSettings({
-                showLyricTranslation: !showLyricTranslation,
-              });
-            }}
-            data-tooltip={
-              showLyricTranslation
-                ? t("lyrics.hideTranslation")
-                : t("lyrics.showTranslation")
-            }
-            aria-label={t("lyrics.translation")}
-            aria-pressed={showLyricTranslation}
-            className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer shrink-0 ${
-              showLyricTranslation
-                ? "bg-white/24 text-white"
-                : "text-white/55 hover:bg-white/12 hover:text-white/90"
-            } ${!hasTranslation ? "opacity-45" : ""}`}
-          >
-            {t("lyrics.translationBadge")}
-          </button>
+          {hasTranslation && (
+            <button
+              type="button"
+              onClick={() => {
+                wakeLyrics(2000);
+                void updateSettings({
+                  showLyricTranslation: !showLyricTranslation,
+                });
+              }}
+              data-tooltip={
+                showLyricTranslation
+                  ? t("lyrics.hideTranslation")
+                  : t("lyrics.showTranslation")
+              }
+              aria-label={t("lyrics.translation")}
+              aria-pressed={showLyricTranslation}
+              className={`am-pressable w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-semibold cursor-pointer shrink-0 ${
+                showLyricTranslation
+                  ? "bg-white/24 text-white"
+                  : "text-white/55 hover:bg-white/12 hover:text-white/90"
+              }`}
+            >
+              {t("lyrics.translationBadge")}
+            </button>
+          )}
 
           {hasRomaji && (
             <button

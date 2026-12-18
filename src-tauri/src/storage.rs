@@ -258,16 +258,14 @@ pub struct AlbumWallState {
     pub sort_by: String,
     #[serde(default = "default_wall_sort_dir")]
     pub sort_dir: String,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub only_collected_albums: bool,
-    #[serde(default)]
-    pub read_playlist_tracks: bool,
 }
 
 impl Default for AlbumWallState {
     fn default() -> Self {
         Self {
-            schema_version: 6,
+            schema_version: 7,
             show_local_albums: true,
             picked_local_keys: Vec::new(),
             custom_titles: HashMap::new(),
@@ -288,8 +286,7 @@ impl Default for AlbumWallState {
             cover_only: false,
             sort_by: default_wall_sort_by(),
             sort_dir: default_wall_sort_dir(),
-            only_collected_albums: false,
-            read_playlist_tracks: false,
+            only_collected_albums: true,
         }
     }
 }
@@ -534,18 +531,18 @@ mod tests {
     }
 
     #[test]
-    fn legacy_album_wall_keeps_playlist_reading_disabled() {
+    fn album_wall_defaults_to_collected_only() {
         let parsed: AlbumWallState = serde_json::from_str(
-            r#"{"schemaVersion":5,"onlyCollectedAlbums":false}"#,
+            r#"{"schemaVersion":7,"onlyCollectedAlbums":false}"#,
         )
         .unwrap();
-        assert_eq!(parsed.schema_version, 5);
-        assert!(!parsed.read_playlist_tracks);
+        assert_eq!(parsed.schema_version, 7);
+        assert!(!parsed.only_collected_albums);
         let serialized = serde_json::to_value(&parsed).unwrap();
-        assert_eq!(serialized["readPlaylistTracks"], false);
+        assert!(serialized.get("readPlaylistTracks").is_none());
 
         let defaults = AlbumWallState::default();
-        assert_eq!(defaults.schema_version, 6);
-        assert!(!defaults.read_playlist_tracks);
+        assert_eq!(defaults.schema_version, 7);
+        assert!(defaults.only_collected_albums);
     }
 }
