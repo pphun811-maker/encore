@@ -1792,6 +1792,23 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   animation: am-eq 0.9s steps(4, end) infinite;
 }
 
+/* Paused rows keep their equalizer layer mounted (opacity 0) so toggling play/pause
+ * can cross-fade it; pause the bar animation too so a hidden layer costs no frames. */
+.am-eq-idle .am-eq-bar,
+.group:hover .am-cover-eq .am-eq-bar {
+  animation-play-state: paused;
+}
+
+/* Keyboard focus reveals the play overlay and hides the equalizer. A mouse click
+ * keeps :focus on the button but not :focus-visible, so the overlay no longer
+ * sticks over the equalizer after the pointer leaves the row. */
+.am-cover-btn:focus-visible .am-cover-play {
+  opacity: 1;
+}
+.am-cover-btn:focus-visible .am-cover-eq {
+  opacity: 0;
+}
+
 /*
  * Apple continuous-curvature corners for artwork, natively.
  *

@@ -846,7 +846,7 @@ export const TrackList = memo(function TrackList({
                         ? t("common.pauseTrack", { name: track.name })
                         : t("common.playTrack", { name: track.name })
                     }
-                    className="am-pressable am-cover-hairline relative w-[42px] h-[42px] rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.22)] cursor-pointer"
+                    className="am-pressable am-cover-btn am-cover-hairline relative w-[42px] h-[42px] rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.22)] cursor-pointer"
                   >
                     <img
                       src={resizeCover(track.album.picUrl, 100)}
@@ -856,9 +856,15 @@ export const TrackList = memo(function TrackList({
                       className="w-full h-full object-cover"
                     />
 
-                    {/* Playing equalizer mask (visible when active & not hovered) */}
-                    {isCurrent && isPlaying && (
-                      <div className="absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150">
+                    {/* Playing equalizer mask (visible when active & not hovered).
+                        Kept mounted while this row is current so play/pause fades the
+                        layer in and out instead of popping it in abruptly. */}
+                    {isCurrent && (
+                      <div
+                        className={`am-cover-eq absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150 ${
+                          isPlaying ? "opacity-100" : "opacity-0 am-eq-idle"
+                        }`}
+                      >
                         <div className="flex items-end gap-[2.5px] h-3.5">
                           <span
                             className="w-[3px] h-full rounded-full bg-white am-eq-bar"
@@ -876,8 +882,12 @@ export const TrackList = memo(function TrackList({
                       </div>
                     )}
 
-                    {/* Hover play/pause overlay directly over artwork (Apple Music signature) */}
-                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+                    {/* Hover play/pause overlay directly over artwork (Apple Music signature).
+                        Keyboard focus is handled by `.am-cover-btn:focus-visible` rather
+                        than group-focus-within: a mouse click leaves :focus on the button,
+                        which kept this overlay pinned over the equalizer after the pointer
+                        left the row. */}
+                    <div className="am-cover-play absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
                       {isCurrent && isPlaying ? (
                         <AmPauseIcon className="w-4 h-4" />
                       ) : (

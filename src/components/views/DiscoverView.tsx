@@ -475,7 +475,7 @@ export function DiscoverView() {
                         ? t("common.pauseTrack", { name: track.name })
                         : t("common.playTrack", { name: track.name })
                     }
-                    className="am-pressable am-cover-hairline relative w-[52px] h-[52px] rounded-[12px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
+                    className="am-pressable am-cover-btn am-cover-hairline relative w-[52px] h-[52px] rounded-[12px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                   >
                     <img
                       src={resizeCover(track.album.picUrl, 120)}
@@ -483,8 +483,12 @@ export function DiscoverView() {
                       loading="lazy"
                       className="w-full h-full object-cover"
                     />
-                    {isCurrent && isPlaying && (
-                      <div className="absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150">
+                    {isCurrent && (
+                      <div
+                        className={`am-cover-eq absolute inset-0 bg-black/45 flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150 ${
+                          isPlaying ? "opacity-100" : "opacity-0 am-eq-idle"
+                        }`}
+                      >
                         <div className="flex items-end gap-[2.5px] h-3.5">
                           <span
                             className="w-[3px] h-full rounded-full bg-white am-eq-bar"
@@ -501,7 +505,7 @@ export function DiscoverView() {
                         </div>
                       </div>
                     )}
-                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
+                    <div className="am-cover-play absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
                       {isCurrent && isPlaying ? (
                         <AmPauseIcon className="w-4 h-4" />
                       ) : (

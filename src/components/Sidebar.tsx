@@ -41,6 +41,36 @@ import { LiquidGlass } from "./LiquidGlass";
 /** Must match --dur-slower in index.css (the geometry transition below). */
 const SIDEBAR_MORPH_MS = 400;
 
+/**
+ * Sidebar equalizer bars. Kept mounted so play/pause cross-fades the layer with
+ * the same opacity transition as list cover artwork; the bars pause while idle
+ * (am-eq-idle) so a hidden indicator costs no animation frames.
+ */
+function NavEqBars({ active, label }: { active: boolean; label: string }) {
+  return (
+    <span
+      aria-label={active ? label : undefined}
+      aria-hidden={!active}
+      className={`flex items-end gap-[2px] h-3 shrink-0 transition-opacity duration-150 ${
+        active ? "opacity-100" : "opacity-0 am-eq-idle pointer-events-none"
+      }`}
+    >
+      <span
+        className="w-[2px] h-full rounded-full am-eq-bar"
+        style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
+      />
+      <span
+        className="w-[2px] h-full rounded-full am-eq-bar"
+        style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
+      />
+      <span
+        className="w-[2px] h-full rounded-full am-eq-bar"
+        style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
+      />
+    </span>
+  );
+}
+
 export function Sidebar() {
   const { t } = useI18n();
   const user = useAuthStore((s) => s.user);
@@ -433,34 +463,7 @@ export function Sidebar() {
               style={{ color: "var(--accent)" }}
             />
             <span className="truncate flex-1">{t("nav.local")}</span>
-            {localPlaying && (
-              <span
-                aria-label={t("nav.playingLocal")}
-                className="flex items-end gap-[2px] h-3 shrink-0"
-              >
-                <span
-                  className="w-[2px] h-full rounded-full am-eq-bar"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    animationDelay: "0ms",
-                  }}
-                />
-                <span
-                  className="w-[2px] h-full rounded-full am-eq-bar"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    animationDelay: "200ms",
-                  }}
-                />
-                <span
-                  className="w-[2px] h-full rounded-full am-eq-bar"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    animationDelay: "380ms",
-                  }}
-                />
-              </span>
-            )}
+            <NavEqBars active={localPlaying} label={t("nav.playingLocal")} />
           </button>
           {likedPlaylist && (
             <button
@@ -481,25 +484,10 @@ export function Sidebar() {
                 style={{ color: "var(--accent)" }}
               />
               <span className="truncate flex-1">{t("nav.likedSongs")}</span>
-              {isPlaying && sourcePlaylistId === likedPlaylist.id && (
-                <span
-                  aria-label={t("common.playing")}
-                  className="flex items-end gap-[2px] h-3 shrink-0"
-                >
-                  <span
-                    className="w-[2px] h-full rounded-full am-eq-bar"
-                    style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
-                  />
-                  <span
-                    className="w-[2px] h-full rounded-full am-eq-bar"
-                    style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
-                  />
-                  <span
-                    className="w-[2px] h-full rounded-full am-eq-bar"
-                    style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
-                  />
-                </span>
-              )}
+              <NavEqBars
+                active={isPlaying && sourcePlaylistId === likedPlaylist.id}
+                label={t("common.playing")}
+              />
             </button>
           )}
         </div>
@@ -600,25 +588,10 @@ export function Sidebar() {
                           {t("common.songsCount", { count: pl.trackCount })}
                         </div>
                       </div>
-                      {playingThis && (
-                        <span
-                          aria-label={t("common.playing")}
-                          className="flex items-end gap-[2px] h-3 shrink-0"
-                        >
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
-                          />
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
-                          />
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
-                          />
-                        </span>
-                      )}
+                      <NavEqBars
+                        active={playingThis}
+                        label={t("common.playing")}
+                      />
                     </button>
                   );
                 })}
@@ -693,25 +666,10 @@ export function Sidebar() {
                           {t("common.songsCount", { count: pl.trackCount })}
                         </div>
                       </div>
-                      {playingThis && (
-                        <span
-                          aria-label={t("common.playing")}
-                          className="flex items-end gap-[2px] h-3 shrink-0"
-                        >
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
-                          />
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
-                          />
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
-                          />
-                        </span>
-                      )}
+                      <NavEqBars
+                        active={playingThis}
+                        label={t("common.playing")}
+                      />
                     </button>
                   );
                 })}
