@@ -2531,9 +2531,9 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   transition: background-color 320ms ease;
 }
 
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white,
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/90,
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/92,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/90:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/92:not(button),
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-marquee-track,
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] h2,
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] h3,
@@ -2543,13 +2543,13 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   transition: color 320ms ease;
 }
 
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/72,
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/78,
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/65,
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/62,
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/58,
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/55,
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/45,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/72:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/78:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/65:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/62:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/58:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/55:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/45:not(button),
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .tabular-nums {
   color: rgba(var(--fc-ink-dark-muted-rgb, 74, 80, 94), 0.86) !important;
   text-shadow: 0 1px 8px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.42);
@@ -2574,17 +2574,12 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   [data-fc-zone-ink="dark"]
   button:not([style*="var(--accent)"]) {
   color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.84) !important;
-  transition: color 320ms ease, background-color 180ms ease;
 }
 
 [data-fullscreen-cover="true"]
   [data-fc-zone-ink="dark"]
   button:not([style*="var(--accent)"]):hover {
   color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
-}
-
-[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-transport-btn:hover {
-  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.09) !important;
 }
 
 [data-fullscreen-cover="true"]
