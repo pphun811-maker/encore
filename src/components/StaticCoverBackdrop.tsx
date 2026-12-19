@@ -8,21 +8,26 @@ import { buildProxiedCoverUrl, resizeCover } from "../lib/format";
 import { createCoverPanController } from "../lib/coverPan";
 import { reducedMotion } from "../lib/liquid-glass.js";
 import { usePreblurredCover } from "../lib/preblurredCover";
+import { resolveStaticBgAlbumEffect } from "../lib/staticBgAlbum";
 import { usePlayerStore } from "../store/usePlayerStore";
+import { useUiStore } from "../store/useUiStore";
 import type { StaticBgStyle } from "../types/music";
 
-// Matches the playlist / artist full-bleed hero blur (`.am-hero-expand[data-expanded="true"] .am-hero-cover`)
-const BLUR_PX = 12;
-const BLUR_SCALE = 1.06;
+const BLUR_SCALE_PER_PX = 0.004;
 
 interface StaticCoverBackdropProps {
   coverUrl?: string;
+  albumKey?: string;
   styleMode: StaticBgStyle;
   isPlaying: boolean;
   scroll: boolean;
-  blur: boolean;
+  blurFallback: boolean;
   /** 1 = untouched artwork, down to 0.45 = dimmed (never fully black). */
   brightness?: number;
+  /** Anchor palette sampling & left reading cushion to the bottom-left corner. */
+  compactControls?: boolean;
+  /** Anchor lyrics palette sampling & right cushion to the bottom-right corner. */
+  cornerLyrics?: boolean;
   active?: boolean;
   windowVisible?: boolean;
   onPaletteChange?: (palette: FullscreenCoverPalette) => void;
@@ -32,21 +37,31 @@ interface StaticCoverBackdropProps {
  * Static playback backdrop for the immersive player overlay.
  * - `normal`: classic ultra-blurred album cover wash (zero WebGL, zero rAF,
  *   standard white foreground typography).
- * - `fullscreen`: unblurred full-bleed album cover with optional smooth
- *   vertical pan and automatic light/dark foreground ink detection.
+ * - `fullscreen`: full-bleed album cover with per-album blur/vertical
+ *   position, optional smooth pan, and automatic foreground ink detection.
  */
 export function StaticCoverBackdrop({
   coverUrl,
+  albumKey = "",
   styleMode,
   isPlaying,
   scroll,
-  blur,
+  blurFallback,
   brightness = 1,
+  compactControls = false,
+  cornerLyrics = false,
   active = true,
   windowVisible = true,
   onPaletteChange,
 }: StaticCoverBackdropProps) {
   const proxyPort = usePlayerStore((s) => s.proxyPort);
+  const albumOverride = useUiStore((s) =>
+    albumKey ? s.staticBgAlbumOverrides[albumKey] : undefined,
+  );
+  const { blurPx, positionY } = resolveStaticBgAlbumEffect(
+    albumOverride,
+    blurFallback,
+  );
   const isFullscreen = styleMode === "fullscreen";
   // Always mounted so the dim fade animates in both directions (including the
   // last step back to full brightness). A black veil over the artwork is used
@@ -83,11 +98,17 @@ export function StaticCoverBackdrop({
   const [palette, setPalette] = useState<FullscreenCoverPalette>(
     DEFAULT_FULLSCREEN_PALETTE,
   );
+  const [palettePositionY, setPalettePositionY] =
+    useState(positionY);
   const onPaletteChangeRef = useRef(onPaletteChange);
   onPaletteChangeRef.current = onPaletteChange;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const positionYRef = useRef(positionY);
+  positionYRef.current = positionY;
+  const scrollRef = useRef(scroll);
+  scrollRef.current = scroll;
   const panCanRef = useRef(false);
   const panMeasureRef = useRef<() => number | null>(() => null);
   const panApplyRef = useRef<(pct: number) => void>(() => {});
@@ -96,8 +117,23 @@ export function StaticCoverBackdrop({
       measureExcess: () => panMeasureRef.current(),
       applyPct: (pct) => panApplyRef.current(pct),
       canPan: () => panCanRef.current,
+      getOriginPct: () => positionYRef.current,
     }),
   );
+
+  useEffect(() => {
+    if (
+      !isFullscreen ||
+      scroll ||
+      Math.abs(palettePositionY - positionY) < 0.5
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPalettePositionY(positionY);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [isFullscreen, palettePositionY, positionY, scroll]);
 
   useEffect(() => {
     if (!isFullscreen || !sampleCoverUrl) {
@@ -116,6 +152,9 @@ export function StaticCoverBackdrop({
     void analyzeFullscreenCoverPalette(sampleCoverUrl, {
       scroll,
       viewportAspect,
+      positionY: palettePositionY,
+      controlsLayout: compactControls ? "corner" : "default",
+      lyricsLayout: cornerLyrics ? "corner" : "default",
     }).then((next) => {
       if (cancelled) return;
       setPalette(next);
@@ -124,7 +163,14 @@ export function StaticCoverBackdrop({
     return () => {
       cancelled = true;
     };
-  }, [isFullscreen, sampleCoverUrl, scroll]);
+  }, [
+    isFullscreen,
+    sampleCoverUrl,
+    scroll,
+    palettePositionY,
+    compactControls,
+    cornerLyrics,
+  ]);
 
   // Cross-fade between tracks so switching artwork never flashes dark.
   const [shownCover, setShownCover] = useState(targetCover);
@@ -173,6 +219,11 @@ export function StaticCoverBackdrop({
   useEffect(() => {
     panController.snapToOrigin();
   }, [shownCover, isFullscreen, panController]);
+
+  useEffect(() => {
+    if (!isFullscreen || scrollRef.current) return;
+    panController.snapToOrigin();
+  }, [isFullscreen, positionY, panController]);
 
   useEffect(() => () => panController.dispose(), [panController]);
 
@@ -358,10 +409,14 @@ export function StaticCoverBackdrop({
   const cushionBackground = hasCushion
     ? [
         leftCushion > 0.01
-          ? `radial-gradient(ellipse 56% 78% at 25% 54%, rgba(${palette.deepToneRgb}, ${leftCushion.toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(leftCushion * 0.42).toFixed(3)}) 58%, rgba(${palette.deepToneRgb}, 0) 100%)`
+          ? compactControls
+            ? `radial-gradient(ellipse 48% 42% at 16% 88%, rgba(${palette.deepToneRgb}, ${Math.min(0.44, leftCushion * 1.12).toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(leftCushion * 0.44).toFixed(3)}) 58%, rgba(${palette.deepToneRgb}, 0) 100%)`
+            : `radial-gradient(ellipse 56% 78% at 25% 54%, rgba(${palette.deepToneRgb}, ${leftCushion.toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(leftCushion * 0.42).toFixed(3)}) 58%, rgba(${palette.deepToneRgb}, 0) 100%)`
           : null,
         rightCushion > 0.01
-          ? `radial-gradient(ellipse 62% 84% at 72% 50%, rgba(${palette.deepToneRgb}, ${rightCushion.toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(rightCushion * 0.44).toFixed(3)}) 60%, rgba(${palette.deepToneRgb}, 0) 100%)`
+          ? cornerLyrics
+            ? `radial-gradient(ellipse 48% 42% at 84% 88%, rgba(${palette.deepToneRgb}, ${Math.min(0.44, rightCushion * 1.12).toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(rightCushion * 0.44).toFixed(3)}) 58%, rgba(${palette.deepToneRgb}, 0) 100%)`
+            : `radial-gradient(ellipse 62% 84% at 72% 50%, rgba(${palette.deepToneRgb}, ${rightCushion.toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(rightCushion * 0.44).toFixed(3)}) 60%, rgba(${palette.deepToneRgb}, 0) 100%)`
           : null,
       ]
         .filter(Boolean)
@@ -370,10 +425,10 @@ export function StaticCoverBackdrop({
 
   // Keep the same filter function list (blur + saturate) in both states so the
   // CSS filter transition interpolates smoothly instead of snapping.
-  const blurFilter = `blur(${blur ? BLUR_PX : 0}px)`;
+  const blurFilter = `blur(${blurPx}px)`;
   const saturateAmount = palette.coverSaturation > 1 ? palette.coverSaturation : 1;
   const coverFilter = `${blurFilter} saturate(${saturateAmount})`;
-  const coverScale = blur ? BLUR_SCALE : 1;
+  const coverScale = 1 + blurPx * BLUR_SCALE_PER_PX;
 
   return (
     <div
@@ -389,7 +444,7 @@ export function StaticCoverBackdrop({
           draggable={false}
           className="absolute inset-0 w-full h-full object-cover object-center"
           style={{
-            filter: blur ? blurFilter : undefined,
+            filter: blurPx > 0 ? blurFilter : undefined,
             scale: coverScale,
           }}
         />

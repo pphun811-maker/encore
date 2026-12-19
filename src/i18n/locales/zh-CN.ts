@@ -204,11 +204,17 @@ export const zhCN = {
   "dynbg.staticScroll": "上下滚动",
   "dynbg.staticScrollAria": "开启静态背景上下滚动",
   "dynbg.staticBlur": "背景模糊",
-  "dynbg.staticBlurAria": "开启静态背景模糊",
+  "dynbg.staticBlurAria": "调节专辑背景模糊程度",
+  "dynbg.staticPosition": "封面上下位置",
+  "dynbg.staticPositionAria": "调节专辑封面上下位置",
   "dynbg.staticBrightness": "背景亮度",
   "dynbg.staticBrightnessAria": "调节静态背景亮度",
   "dynbg.staticHideCover": "不显示专辑封面",
   "dynbg.staticHideCoverAria": "沉浸页不显示专辑封面（动态与静态背景通用）",
+  "dynbg.staticCompactControls": "左下角收缩控件",
+  "dynbg.staticCompactControlsAria": "全屏封面模式下将播放控件收束至左下角自动隐藏药丸",
+  "dynbg.staticCornerLyrics": "右下角单句歌词",
+  "dynbg.staticCornerLyricsAria": "全屏封面模式下在右下角一次仅显示当前一句歌词",
 
   // Track Context Menu & Track List
   "menu.aria": "歌曲操作菜单",

@@ -29,6 +29,7 @@ import { useFlipReorder } from "../lib/useFlipReorder";
 import { useScrollEdges } from "../lib/useScrollEdges";
 import { isLocalTrack } from "../lib/track";
 import { reducedMotion } from "../lib/liquid-glass.js";
+import { staticBgAlbumKey } from "../lib/staticBgAlbum";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -52,6 +53,8 @@ import {
 } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
 import { AudioQualityTrigger } from "./AudioQualityPopover";
+import { CompactCornerControls } from "./CompactCornerControls";
+import { CornerSingleLyric } from "./CornerSingleLyric";
 import { CoverStage } from "./CoverStage";
 import { DynamicBgTrigger } from "./DynamicBgPopover";
 import { FluidMeshBackdrop } from "./FluidMeshBackdrop";
@@ -615,16 +618,29 @@ function LyricsOverlayContent({
   const staticBgBlur = useUiStore((s) => s.settings.staticBgBlur);
   const staticBgBrightness = useUiStore((s) => s.settings.staticBgBrightness);
   const staticBgHideCover = useUiStore((s) => s.settings.staticBgHideCover);
+  const staticBgCompactControls = useUiStore(
+    (s) => s.settings.staticBgCompactControls,
+  );
+  const staticBgCornerLyrics = useUiStore(
+    (s) => s.settings.staticBgCornerLyrics,
+  );
   const isFullscreenCover =
     !dynamicBackground && staticBgStyle === "fullscreen";
-  // Shared by dynamic and static backgrounds: hiding the foreground cover
-  // works regardless of which backdrop is active.
-  const hideForegroundCover = staticBgHideCover;
-  // The special "player only" typography/width needs BOTH conditions: lyrics
-  // and Up Next closed (artwork stage) AND the foreground cover hidden. With
-  // lyrics/queue open the normal two-column stage stays completely unchanged.
+  const isNormalStatic = !dynamicBackground && staticBgStyle === "normal";
+  const isCompactCornerControls = isFullscreenCover && staticBgCompactControls;
+  const isCornerLyrics = isFullscreenCover && staticBgCornerLyrics;
+  // Hiding the foreground cover applies to dynamic and full-bleed static
+  // backgrounds, never to Normal static blur mode.
+  const hideForegroundCover =
+    (!isNormalStatic && staticBgHideCover) || isCompactCornerControls;
+  // The special "player only" typography/width needs BOTH conditions: no right
+  // column (artwork stage or bottom-right corner lyrics) AND the foreground
+  // cover hidden. With two-column lyrics/queue open, the stage stays unchanged.
   const isArtworkStage = stageMode === "artwork";
-  const isPlayerOnlyStage = isArtworkStage && hideForegroundCover;
+  const showCornerLyrics = isCornerLyrics && stageMode === "lyrics";
+  const isSingleColumnStage = isArtworkStage || showCornerLyrics;
+  const isPlayerOnlyStage =
+    isSingleColumnStage && hideForegroundCover && !isCompactCornerControls;
   const allowTitleWrap = isPlayerOnlyStage;
   const [coverPalette, setCoverPalette] = useState<FullscreenCoverPalette>(
     DEFAULT_FULLSCREEN_PALETTE,
@@ -807,18 +823,24 @@ function LyricsOverlayContent({
     return structuredClone(lyrics);
   }, [lyrics]);
 
-  // Seed AMLL's initial mount/track-load time with the live playhead so
-  // LyricPlayer never initializes lines at t=0 before useAmllLyricDriver snaps.
+  // Seed AMLL's initial mount/remount time with the live playhead whenever
+  // lyrics load or the right-side LyricPlayer remounts (e.g. leaving corner
+  // lyrics or pure-artwork stage) so it never initializes at a stale timestamp.
   const initialLyricTimeMs = useMemo(
     () => Math.max(0, Math.round(getLiveAudioTime() * 1000)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [displayLyrics],
+    [displayLyrics, isSingleColumnStage],
   );
 
   const { playing: lyricPlaying, wakeLyrics } = useAmllLyricDriver({
     playerRef: lyricPlayerRef,
     viewportRef: lyricViewportRef,
-    active: mounted && lyricsOpen && stageMode === "lyrics" && Boolean(track),
+    active:
+      mounted &&
+      lyricsOpen &&
+      stageMode === "lyrics" &&
+      !isCornerLyrics &&
+      Boolean(track),
     windowVisible,
     isPlaying,
     hasLyrics: displayLyrics.length > 0,
@@ -1384,7 +1406,7 @@ function LyricsOverlayContent({
 
   const localTrack = isLocalTrack(track);
   const liked = !localTrack && likedIds.has(track.id);
-  const isArtworkOnly = isArtworkStage;
+  const isArtworkOnly = isSingleColumnStage;
   const isBalancedMargin = immersiveMarginMode === "balanced";
   const stageSideMargin = isBalancedMargin
     ? IMMERSIVE_EQUAL_MARGIN
@@ -1504,11 +1526,14 @@ function LyricsOverlayContent({
       >
         <StaticCoverBackdrop
           coverUrl={track.album.picUrl}
+          albumKey={staticBgAlbumKey(track)}
           styleMode={staticBgStyle}
           isPlaying={isPlaying}
           scroll={staticBgScroll}
-          blur={staticBgBlur}
+          blurFallback={staticBgBlur}
           brightness={staticBgBrightness}
+          compactControls={isCompactCornerControls}
+          cornerLyrics={isCornerLyrics}
           active={visible}
           windowVisible={windowVisible}
           onPaletteChange={setCoverPalette}
@@ -1540,23 +1565,42 @@ function LyricsOverlayContent({
           keeps the whole player vertically centered as it grows. */}
       <div
         className={`relative z-10 flex-1 min-h-0 w-full grid ${
-          isBalancedMargin && !isArtworkOnly ? "items-start" : "items-center"
+          isBalancedMargin && !isArtworkOnly && !isCompactCornerControls
+            ? "items-start"
+            : "items-center"
         } ${
           isArtworkOnly
             ? "grid-cols-1"
-            : isBalancedMargin
-              ? "grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]"
-              : "grid-cols-2 grid-rows-[minmax(0,1fr)] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]"
+            : isCompactCornerControls
+              ? "grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] grid-rows-[minmax(0,1fr)] max-[760px]:grid-cols-1"
+              : isBalancedMargin
+                ? "grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]"
+                : "grid-cols-2 grid-rows-[minmax(0,1fr)] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)]"
         }`}
         style={{
           paddingLeft: stageSideMargin,
           paddingRight: stageSideMargin,
           paddingTop: isBalancedMargin ? stageSideMargin : 0,
-          paddingBottom: isBalancedMargin ? stageSideMargin : 24,
-          columnGap: isArtworkOnly ? undefined : stageColumnGap,
+          paddingBottom: isCompactCornerControls
+            ? isArtworkOnly
+              ? 24
+              : 72
+            : isBalancedMargin
+              ? stageSideMargin
+              : 24,
+          columnGap:
+            isArtworkOnly || isCompactCornerControls
+              ? undefined
+              : stageColumnGap,
         }}
       >
-        {/* Artwork + Native Apple Music Player Controls */}
+        {/* Artwork + Native Apple Music Player Controls (omitted in compact
+            bottom-left corner mode, where CompactCornerControls takes over). */}
+        {isCompactCornerControls ? (
+          !isArtworkOnly ? (
+            <div aria-hidden="true" className="max-[760px]:hidden" />
+          ) : null
+        ) : (
         <div
           data-fc-zone-ink={
             isFullscreenCover ? effectivePalette.controls.ink : undefined
@@ -1911,6 +1955,7 @@ function LyricsOverlayContent({
             </div>
           </div>
         </div>
+        )}
 
         {/* Right panel: both panels stay mounted across stage switches so their
             scroll offsets are preserved; only visibility + fade-in changes. */}
@@ -1998,6 +2043,42 @@ function LyricsOverlayContent({
           </div>
         )}
       </div>
+
+      {/* Bottom-left compact corner controls (Full-bleed Cover option);
+          unmounted whenever the overlay itself is closed. */}
+      {isCompactCornerControls && mounted && (
+        <CompactCornerControls
+          track={track}
+          controlsZoneInk={effectivePalette.controls.ink}
+          dockZoneInk={effectivePalette.dock.ink}
+          visible={visible}
+          windowVisible={windowVisible}
+          isArtworkOnly={isArtworkOnly}
+          onScrubPreviewChange={setScrubPreview}
+        />
+      )}
+
+      {/* Bottom-right single-line lyric (Full-bleed Cover option);
+          unmounted whenever closed, pure-cover, or viewing Up Next queue. */}
+      {showCornerLyrics && mounted && !lyricsLoading && (
+        <CornerSingleLyric
+          lyrics={lyrics}
+          zoneInk={effectivePalette.lyrics.ink}
+          glowRgb={
+            effectivePalette.lyrics.ink === "dark"
+              ? effectivePalette.inkDarkRgb
+              : effectivePalette.inkLightRgb
+          }
+          visible={visible}
+          windowVisible={windowVisible}
+          isPlaying={isPlaying}
+          trackNonce={trackNonce}
+          seekNonce={seekNonce}
+          scrubPreview={scrubPreview}
+          showTranslation={showLyricTranslation}
+          showRomaji={showLyricRomaji}
+        />
+      )}
 
       {/* Bottom guide bar reveals the immersive Dock on hover */}
       <button

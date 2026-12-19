@@ -18,6 +18,12 @@ export type PlayMode = "order" | "shuffle" | "loop-one";
 export type DynamicBgStyle = 1 | 2 | 3 | 4 | 5;
 export type DynamicBgSpeed = 1 | 2 | 3;
 export type StaticBgStyle = "normal" | "fullscreen";
+export interface StaticBgAlbumOverride {
+  /** 0..60 px blur; omitted means inherit the legacy global default. */
+  blur?: number;
+  /** 0..100 vertical crop position; omitted means centered (50). */
+  positionY?: number;
+}
 export type ImmersiveMarginMode = "balanced" | "wide";
 export type ImmersiveDockMode = "always-text" | "dynamic" | "icon-only";
 export type PlaylistHeroStyle = "full" | "classic";
@@ -204,6 +210,12 @@ export interface AppSettings {
   /** Hide the foreground album cover in the immersive player — applies to both
       dynamic and static backgrounds. Key kept for settings-file compatibility. */
   staticBgHideCover: boolean;
+  /** Full-bleed cover mode only: anchor frameless track info + auto-hiding
+      control pill in the bottom-left corner without a foreground cover card. */
+  staticBgCompactControls: boolean;
+  /** Full-bleed cover mode only: render only the active lyric line in the
+      bottom-right corner instead of the full right-side lyrics column. */
+  staticBgCornerLyrics: boolean;
   immersiveMarginMode: ImmersiveMarginMode;
   immersiveDockMode: ImmersiveDockMode;
   playlistHeroStyle: PlaylistHeroStyle;

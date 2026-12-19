@@ -2103,12 +2103,18 @@ fn decoder_thread_main(core: Arc<EngineCore>) {
                 );
             }
             Err(err) => {
-                tracing::warn!("decode packet error: {err}");
-                core.sink.emit_state(EngineStateEvent {
-                    track_nonce: st.track_nonce,
-                    buffering: false,
-                    error: Some(err.to_string()),
-                });
+                if st.active_cancel.load(Ordering::Acquire) {
+                    // A newer Load/Stop cancelled this decoder; let the main loop
+                    // drain that command instead of reporting an error for it.
+                    tracing::debug!("decoder stopped after cancellation");
+                } else {
+                    tracing::warn!("decode packet error: {err}");
+                    core.sink.emit_state(EngineStateEvent {
+                        track_nonce: st.track_nonce,
+                        buffering: false,
+                        error: Some(err.to_string()),
+                    });
+                }
                 st.eos_signalled = true;
             }
         }

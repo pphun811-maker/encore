@@ -43,6 +43,10 @@ pub struct AppSettings {
     pub static_bg_brightness: f64,
     #[serde(default)]
     pub static_bg_hide_cover: bool,
+    #[serde(default)]
+    pub static_bg_compact_controls: bool,
+    #[serde(default)]
+    pub static_bg_corner_lyrics: bool,
     #[serde(default = "default_immersive_margin_mode")]
     pub immersive_margin_mode: String,
     #[serde(default = "default_immersive_dock_mode")]
@@ -128,6 +132,8 @@ impl Default for AppSettings {
             static_bg_blur: false,
             static_bg_brightness: default_static_bg_brightness(),
             static_bg_hide_cover: false,
+            static_bg_compact_controls: false,
+            static_bg_corner_lyrics: false,
             immersive_margin_mode: default_immersive_margin_mode(),
             immersive_dock_mode: default_immersive_dock_mode(),
             playlist_hero_style: default_playlist_hero_style(),

@@ -66,6 +66,10 @@ interface InternalLyricPlayer {
   scrollState?: {
     isAutoAlignSuspended?: boolean;
   };
+  seekDetector?: {
+    reset?: () => void;
+  };
+  resetScroll?: () => void;
   getElement?: () => HTMLElement;
   onResize?: () => void;
   timelineController?: {
@@ -355,10 +359,19 @@ function snapPlayerLayout(
     }
   }
 
+  // Clear any lingering scroll suspension and prime playing state BEFORE
+  // snapping so `setCurrentTime` and `calcLayout(ContinuousScroll)` evaluate
+  // the real playing layout and stay snapped cleanly.
+  internal.resetScroll?.();
+  if (isPlaying) {
+    player.resume();
+  }
+
   // Align timeline to `targetMs` and snap all springs directly to target Y
   // (LayoutReason.ContinuousScroll sets snapPosY=true without altering scroll
   // suspension state), bypassing AMLL's default `window.innerHeight * 2` seed.
   player.setCurrentTime(targetMs, true);
+  internal.seekDetector?.reset?.();
   player.calcLayout(LayoutReason.ContinuousScroll);
   player.update(0);
 
@@ -394,9 +407,6 @@ function snapPlayerLayout(
     }
   }
 
-  if (isPlaying) {
-    player.resume();
-  }
   syncEnabledLineAnimations(player, targetMs, true);
 }
 
@@ -461,6 +471,7 @@ export function useAmllLyricDriver({
   const wakeTimerRef = useRef<number | null>(null);
   const positionedTrackRef = useRef<number | null>(null);
   const positionedLyricsKeyRef = useRef<unknown>(undefined);
+  const snappedPlayerRef = useRef<unknown>(null);
   const lastEntryRevRef = useRef(entryRevision);
   const wasSuspendedRef = useRef(true);
   const lastPushedMsRef = useRef<number>(-1);
@@ -503,6 +514,7 @@ export function useAmllLyricDriver({
       lastEntryRevRef.current = entryRevision;
       positionedTrackRef.current = null;
       positionedLyricsKeyRef.current = undefined;
+      snappedPlayerRef.current = null;
       wasSuspendedRef.current = true;
       lastPrunedLineRef.current = null;
       snapGuardUntilRef.current = 0;
@@ -516,6 +528,7 @@ export function useAmllLyricDriver({
   useEffect(() => {
     if (!isForeground) {
       wasSuspendedRef.current = true;
+      snappedPlayerRef.current = null;
       clearWakeTimer();
       setWakeActive(false);
       const player = playerRef.current?.lyricPlayer;
@@ -565,7 +578,9 @@ export function useAmllLyricDriver({
     }
     lastExplicitSeekRef.current = { nonce: seekNonce, preview: scrubPreview };
     const player = playerRef.current?.lyricPlayer;
-    if (!player) return;
+    if (!player || wasSuspendedRef.current || snappedPlayerRef.current !== player) {
+      return;
+    }
     const targetSec = scrubPreview ?? getLiveAudioTime();
     const targetMs = Math.max(0, Math.round(targetSec * 1000));
     snapGuardUntilRef.current = 0;
@@ -586,11 +601,13 @@ export function useAmllLyricDriver({
     const trackChanged = positionedTrackRef.current !== trackId;
     const lyricsChanged =
       lyricsKey !== undefined && positionedLyricsKeyRef.current !== lyricsKey;
+    const playerChanged = snappedPlayerRef.current !== player;
     const resumedFromSuspend = wasSuspendedRef.current;
     const largeGap =
       lastPushedMsRef.current >= 0 &&
       Math.abs(targetMs - lastPushedMsRef.current) > 800;
-    const shouldSnap = trackChanged || lyricsChanged || resumedFromSuspend;
+    const shouldSnap =
+      trackChanged || lyricsChanged || playerChanged || resumedFromSuspend;
 
     if (shouldSnap) {
       lastPrunedLineRef.current = null;
@@ -608,6 +625,7 @@ export function useAmllLyricDriver({
 
     positionedTrackRef.current = trackId;
     positionedLyricsKeyRef.current = lyricsKey;
+    snappedPlayerRef.current = player;
     wasSuspendedRef.current = false;
     lastPushedMsRef.current = targetMs;
     return true;
@@ -657,6 +675,11 @@ export function useAmllLyricDriver({
 
       const player = playerRef.current?.lyricPlayer;
       if (player) {
+        // Catch remounted / StrictMode-replaced LyricPlayer instances immediately
+        // so the fresh core instance is always snapped and resumed.
+        if (snappedPlayerRef.current !== player) {
+          syncInitial();
+        }
         const focalBefore = getFocalLineIndex(player);
         if (
           snapGuardUntilRef.current > 0 &&

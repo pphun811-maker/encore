@@ -16,6 +16,10 @@ interface AmSliderProps {
   ariaLabel: string;
   /** "overlay" renders translucent white Apple Music lyrics-style bar; "theme" uses app theme tokens */
   variant?: "theme" | "overlay";
+  /** Slimmer 4px -> 10px capsule track for compact pills (even in overlay variant). */
+  compact?: boolean;
+  /** Show a round thumb for settings sliders; transport bars stay pure capsules. */
+  showThumb?: boolean;
   /** Use accent fill (progress bar in light/dark shell) vs neutral fill (volume bar) */
   tone?: "accent" | "neutral";
   /** Multiplies the fill's resting opacity (e.g. 0.8 dims it by 20%) without changing its hue */
@@ -55,6 +59,8 @@ export function AmSlider({
   disabled = false,
   ariaLabel,
   variant = "theme",
+  compact = false,
+  showThumb = false,
   tone = "accent",
   fillOpacityScale = 1,
   commitOnRelease = false,
@@ -72,8 +78,8 @@ export function AmSlider({
   const fillRef = useRef<HTMLDivElement | null>(null);
   const dragRectRef = useRef<DOMRect | null>(null);
 
-  const maxH = variant === "overlay" ? 14 : 10;
-  const minH = variant === "overlay" ? 6 : 4;
+  const maxH = variant === "overlay" && !compact ? 14 : 10;
+  const minH = variant === "overlay" && !compact ? 6 : 4;
   const initialInset = (maxH - minH) / 2;
 
   const [dragging, setDragging] = useState(false);
@@ -437,6 +443,21 @@ export function AmSlider({
         />
         {buffering && <div className="am-buffering-sheen" />}
       </div>
+      {showThumb && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 z-20 rounded-full"
+          style={{
+            left: `clamp(6px, ${pct}%, calc(100% - 6px))`,
+            width: 12,
+            height: 12,
+            transform: "translate(-50%, -50%)",
+            backgroundColor: "rgba(255, 255, 255, 0.96)",
+            boxShadow:
+              "0 1px 4px rgba(0, 0, 0, 0.32), 0 0 0 0.5px rgba(0, 0, 0, 0.12)",
+          }}
+        />
+      )}
     </div>
   );
 }

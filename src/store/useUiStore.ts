@@ -7,6 +7,12 @@ import {
   storeAccentColor,
 } from "../lib/accentColors";
 import type { Rgb } from "../lib/coverPalette";
+import {
+  normalizeStaticBgAlbumOverride,
+  readStaticBgAlbumOverrides,
+  writeStaticBgAlbumOverrides,
+  type StaticBgAlbumOverrides,
+} from "../lib/staticBgAlbum";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type {
   ActiveRoute,
@@ -20,6 +26,7 @@ import type {
   ArtistHeroStyle,
   PlaylistHeroStyle,
   PlaylistSortMode,
+  StaticBgAlbumOverride,
   StaticBgStyle,
   ThemeMode,
   Track,
@@ -135,6 +142,7 @@ interface UiState {
    *  query — otherwise a failed or stale result set can never be retried with Enter. */
   searchNonce: number;
   settings: AppSettings;
+  staticBgAlbumOverrides: StaticBgAlbumOverrides;
   reducedTransparency: boolean;
   gaussianGlass: boolean;
   sidebarCollapsed: boolean;
@@ -164,6 +172,11 @@ interface UiState {
   submitSearch: (keyword: string) => void;
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  setStaticBgAlbumOverride: (
+    albumKey: string,
+    patch: StaticBgAlbumOverride,
+    persist?: boolean,
+  ) => void;
   setReducedTransparency: (enabled: boolean) => void;
   setGaussianGlass: (enabled: boolean) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
@@ -265,6 +278,14 @@ function normalizeSettings(raw: AppSettings): AppSettings {
       typeof raw.staticBgHideCover === "boolean"
         ? raw.staticBgHideCover
         : false,
+    staticBgCompactControls:
+      typeof raw.staticBgCompactControls === "boolean"
+        ? raw.staticBgCompactControls
+        : false,
+    staticBgCornerLyrics:
+      typeof raw.staticBgCornerLyrics === "boolean"
+        ? raw.staticBgCornerLyrics
+        : false,
     showLyricRomaji:
       typeof raw.showLyricRomaji === "boolean" ? raw.showLyricRomaji : true,
     keyboardMode:
@@ -319,6 +340,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     staticBgBlur: false,
     staticBgBrightness: 1,
     staticBgHideCover: false,
+    staticBgCompactControls: false,
+    staticBgCornerLyrics: false,
     immersiveMarginMode: "balanced",
     immersiveDockMode: "dynamic",
     playlistHeroStyle: "full",
@@ -328,6 +351,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     karaokePreRenderNext: false,
     karaokeModelDir: "",
   },
+  staticBgAlbumOverrides: readStaticBgAlbumOverrides(),
   reducedTransparency: readReducedTransparency(),
   gaussianGlass: readGaussianGlass(),
   sidebarCollapsed: false,
@@ -465,6 +489,33 @@ export const useUiStore = create<UiState>((set, get) => ({
       } catch (err) {
         get().showToast(t("settings.saveFailed", { error: String(err) }));
       }
+    }
+  },
+
+  setStaticBgAlbumOverride: (albumKey, patch, persist = true) => {
+    if (!albumKey) return;
+    set((state) => {
+      const previous = state.staticBgAlbumOverrides[albumKey];
+      const next = normalizeStaticBgAlbumOverride({
+        ...(previous ?? {}),
+        ...patch,
+      });
+      if (!next) return state;
+      if (
+        previous?.blur === next.blur &&
+        previous?.positionY === next.positionY
+      ) {
+        return state;
+      }
+      return {
+        staticBgAlbumOverrides: {
+          ...state.staticBgAlbumOverrides,
+          [albumKey]: next,
+        },
+      };
+    });
+    if (persist) {
+      writeStaticBgAlbumOverrides(get().staticBgAlbumOverrides);
     }
   },
 

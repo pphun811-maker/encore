@@ -25,6 +25,8 @@ export interface CoverPanHost {
   measureExcess: () => number | null;
   /** Apply the pan position (0–100 vertical crop percentage). */
   applyPct: (pct: number) => void;
+  /** Resting crop position used on reset/first frame; defaults to 50. */
+  getOriginPct?: () => number;
   /** Whether panning is currently allowed (playing / visible / not reduced-motion…). */
   canPan: () => boolean;
 }
@@ -60,6 +62,14 @@ export function createCoverPanController(
   let endPct: 0 | 100 = 100;
   let startedAt = 0;
   let legMs = 1000;
+
+  const originPct = () => {
+    const raw = host.getOriginPct?.();
+    if (raw === undefined || !Number.isFinite(raw)) {
+      return COVER_PAN_ORIGIN_PCT;
+    }
+    return Math.max(0, Math.min(100, raw));
+  };
 
   const cancelPan = () => {
     if (panRaf) {
@@ -124,8 +134,9 @@ export function createCoverPanController(
     cancelPan();
     cancelReset();
     const fromY = pct;
-    if (immediate || Math.abs(fromY - COVER_PAN_ORIGIN_PCT) < 0.05) {
-      pct = COVER_PAN_ORIGIN_PCT;
+    const targetPct = originPct();
+    if (immediate || Math.abs(fromY - targetPct) < 0.05) {
+      pct = targetPct;
       dir = 100;
       host.applyPct(pct);
       return;
@@ -135,13 +146,13 @@ export function createCoverPanController(
       const t = Math.min(1, (now - started) / COVER_PAN_RESET_MS);
       pct =
         fromY +
-        (COVER_PAN_ORIGIN_PCT - fromY) * coverPanEaseOutCubic(t);
+        (targetPct - fromY) * coverPanEaseOutCubic(t);
       host.applyPct(pct);
       if (t < 1) {
         resetRaf = window.requestAnimationFrame(frame);
       } else {
         resetRaf = 0;
-        pct = COVER_PAN_ORIGIN_PCT;
+        pct = targetPct;
         dir = 100;
         host.applyPct(pct);
       }
@@ -152,7 +163,7 @@ export function createCoverPanController(
   const snapToOrigin = () => {
     cancelPan();
     cancelReset();
-    pct = COVER_PAN_ORIGIN_PCT;
+    pct = originPct();
     dir = 100;
     host.applyPct(pct);
   };

@@ -224,12 +224,25 @@ function measureZone(
  */
 export function analyzeFullscreenCoverPalette(
   proxiedUrl: string,
-  options: { scroll: boolean; viewportAspect?: number },
+  options: {
+    scroll: boolean;
+    viewportAspect?: number;
+    positionY?: number;
+    controlsLayout?: "default" | "corner";
+    lyricsLayout?: "default" | "corner";
+  },
 ): Promise<FullscreenCoverPalette> {
+  const layoutKey = options.controlsLayout === "corner" ? "corner" : "default";
+  const lyricsLayoutKey =
+    options.lyricsLayout === "corner" ? "corner" : "default";
+  const positionPct =
+    Math.round(clamp(options.positionY ?? 50, 0, 100) / 5) * 5;
   const aspectBucket = options.scroll
     ? "full"
     : (Math.round(clamp(options.viewportAspect ?? 1.6, 1.0, 2.4) * 5) / 5).toFixed(1);
-  const cacheKey = `${proxiedUrl}::${aspectBucket}`;
+  const cacheKey = options.scroll
+    ? `${proxiedUrl}::full::${layoutKey}::${lyricsLayoutKey}`
+    : `${proxiedUrl}::${aspectBucket}::${positionPct}::${layoutKey}::${lyricsLayoutKey}`;
   const cached = paletteCache.get(cacheKey);
   if (cached) return Promise.resolve(cached);
 
@@ -281,7 +294,7 @@ export function analyzeFullscreenCoverPalette(
             sx = (nw - sw) / 2;
           } else if (imgAspect < targetAspect) {
             sh = nw / targetAspect;
-            sy = (nh - sh) / 2;
+            sy = (nh - sh) * (positionPct / 100);
           }
         }
         ctx.drawImage(img, sx, sy, sw, sh, 0, 0, size, size);
@@ -363,18 +376,20 @@ export function analyzeFullscreenCoverPalette(
           ? 0.006
           : clamp(domChroma * 0.65, 0.026, 0.068);
 
-        let controls = measureZone(lGrid, size, {
-          x0: 0.06,
-          x1: 0.44,
-          y0: 0.18,
-          y1: 0.86,
-        });
-        let lyrics = measureZone(lGrid, size, {
-          x0: 0.46,
-          x1: 0.94,
-          y0: 0.12,
-          y1: 0.88,
-        });
+        let controls = measureZone(
+          lGrid,
+          size,
+          layoutKey === "corner"
+            ? { x0: 0.02, x1: 0.38, y0: 0.72, y1: 0.97 }
+            : { x0: 0.06, x1: 0.44, y0: 0.18, y1: 0.86 },
+        );
+        let lyrics = measureZone(
+          lGrid,
+          size,
+          lyricsLayoutKey === "corner"
+            ? { x0: 0.58, x1: 0.98, y0: 0.72, y1: 0.97 }
+            : { x0: 0.46, x1: 0.94, y0: 0.12, y1: 0.88 },
+        );
         const dock = measureZone(
           lGrid,
           size,

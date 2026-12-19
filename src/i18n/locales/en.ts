@@ -209,11 +209,17 @@ export const en: Record<MessageKey, string> = {
   "dynbg.staticScroll": "Vertical Pan",
   "dynbg.staticScrollAria": "Enable vertical pan for static background",
   "dynbg.staticBlur": "Background Blur",
-  "dynbg.staticBlurAria": "Enable blur for static background",
+  "dynbg.staticBlurAria": "Adjust album background blur",
+  "dynbg.staticPosition": "Cover Vertical Position",
+  "dynbg.staticPositionAria": "Adjust album cover vertical position",
   "dynbg.staticBrightness": "Background Brightness",
   "dynbg.staticBrightnessAria": "Adjust static background brightness",
   "dynbg.staticHideCover": "Hide Album Cover",
   "dynbg.staticHideCoverAria": "Hide the album cover card in the immersive player for both dynamic and static backgrounds",
+  "dynbg.staticCompactControls": "Compact Corner Controls",
+  "dynbg.staticCompactControlsAria": "Move playback controls into an auto-hiding bottom-left pill in full-bleed cover mode",
+  "dynbg.staticCornerLyrics": "Corner Lyrics",
+  "dynbg.staticCornerLyricsAria": "Show only the active lyric sentence in the bottom-right corner in full-bleed cover mode",
 
   // Track Context Menu & Track List
   "menu.aria": "Track actions menu",

@@ -430,7 +430,13 @@ impl Read for ProgressiveCacheSource {
 
         loop {
             if self.state.cancelled.load(Ordering::Acquire) {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                // Symphonia retries Interrupted reads forever; cancellation must
+                // be a terminal error so a superseded decoder can exit and the
+                // pending Load/Stop command can run.
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "cancelled",
+                ));
             }
 
             let downloaded = self.state.downloaded_bytes.load(Ordering::Acquire);
@@ -1154,7 +1160,7 @@ mod tests {
             src.read_exact(&mut first).unwrap();
             let mut next = vec![0u8; 4096];
             let err = src.read(&mut next).expect_err("cancelled read must error");
-            assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+            assert_eq!(err.kind(), io::ErrorKind::ConnectionAborted);
             drop(src);
         });
 

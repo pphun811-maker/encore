@@ -4,14 +4,14 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { Disc3, Loader2, MoreHorizontal, Pin } from "lucide-react";
+import { Disc3, MoreHorizontal, Pin } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { AlbumWallDensityPreset } from "../lib/albumWall";
 import { resizeCover } from "../lib/format";
 import { useUiStore } from "../store/useUiStore";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
-import { AmPlayIcon } from "./AppleMusicIcons";
+import { AlbumWallPlayButton } from "./AlbumWallPlayButton";
 import { LiquidGlass } from "./LiquidGlass";
 
 interface AlbumWallCardProps {
@@ -219,38 +219,14 @@ export const AlbumWallCard = memo(function AlbumWallCard({
                       : `items-end justify-between ${padSize}`
                   } ${hoverControls.visible ? "" : "pointer-events-none"}`}
                 >
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onQuickPlay(cardKey);
-                    }}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    aria-label={t("artist.playAlbumAria", { name })}
-                    data-tooltip={t("artist.playAlbumTitle")}
-                    className={`am-pressable group/ctrl ${btnSize} relative rounded-full flex items-center justify-center text-white cursor-pointer z-10`}
-                  >
-                    <LiquidGlass
-                      variant="dock"
-                      radius={999}
-                      reducedTransparency={reducedTransparency}
-                      gaussianGlass={gaussianGlass}
-                      className="am-album-wall-control-glass pointer-events-none"
-                      style={{ position: "absolute", inset: 0 }}
-                    >
-                      <span className="flex h-full w-full items-center justify-center">
-                        {quickPlaying ? (
-                          <Loader2 className={`${iconSize} animate-spin`} />
-                        ) : (
-                          <AmPlayIcon className={iconSize} />
-                        )}
-                      </span>
-                    </LiquidGlass>
-                    <span
-                      aria-hidden="true"
-                      className="am-album-wall-control-highlight pointer-events-none absolute inset-0 z-20 rounded-full bg-white/0 group-hover/ctrl:bg-white/15"
-                    />
-                  </button>
+                  <AlbumWallPlayButton
+                    ariaLabel={t("artist.playAlbumAria", { name })}
+                    tooltip={t("artist.playAlbumTitle")}
+                    loading={quickPlaying}
+                    sizeClassName={btnSize}
+                    iconClassName={iconSize}
+                    onClick={() => onQuickPlay(cardKey)}
+                  />
 
                   {!isMini && onMore && (
                     <button

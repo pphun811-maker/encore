@@ -11,7 +11,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useI18n } from "../../i18n";
+import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
 import { resizeCover } from "../../lib/format";
+import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../../lib/motion";
 import { sortPlaylists } from "../../lib/playlistOrder";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { useAuthStore } from "../../store/useAuthStore";
@@ -22,6 +24,7 @@ import {
 import { useUiStore } from "../../store/useUiStore";
 import type { PlaylistSummary } from "../../types/music";
 import { AmPauseIcon, AmPlayIcon } from "../AppleMusicIcons";
+import { AlbumWallPlayButton } from "../AlbumWallPlayButton";
 import { ArtistLinks } from "../ArtistLinks";
 
 function HorizontalShelf({
@@ -101,12 +104,26 @@ function PlaylistShelfCard({
   quickPlaying: boolean;
 }) {
   const { t } = useI18n();
+  const [hovered, setHovered] = useState(false);
+  const hoverControls = useAnimatedPresence(
+    hovered,
+    MOTION_MS.quick + MOTION_EXIT_BUFFER_MS,
+  );
   return (
     <div
       role="button"
       tabIndex={0}
       onClick={onOpen}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setHovered(false);
+        }
+      }}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onOpen();
@@ -122,27 +139,25 @@ function PlaylistShelfCard({
           decoding="async"
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.035]"
         />
-        {/* Apple Music macOS bottom-left quick-play circle (plays directly without leaving page) */}
+        {/* Bottom-left quick-play control shares the album wall glass button. */}
         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-start p-2.5">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onQuickPlay();
-            }}
-            aria-label={t("discover.playPlaylistAria", { name: playlist.name })}
-            data-tooltip={t("discover.playPlaylistTitle")}
-            className="am-pressable w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10"
-            style={{
-              transitionTimingFunction: "var(--ease-apple)",
-            }}
-          >
-            {quickPlaying ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <AmPlayIcon className="w-4 h-4 ml-0.5" />
-            )}
-          </button>
+          {hoverControls.mounted && (
+            <div
+              data-visible={hoverControls.visible ? "true" : "false"}
+              className={`am-album-wall-hover-controls absolute inset-0 flex items-end justify-start p-2.5 ${
+                hoverControls.visible ? "" : "pointer-events-none"
+              }`}
+            >
+              <AlbumWallPlayButton
+                ariaLabel={t("discover.playPlaylistAria", {
+                  name: playlist.name,
+                })}
+                tooltip={t("discover.playPlaylistTitle")}
+                loading={quickPlaying}
+                onClick={onQuickPlay}
+              />
+            </div>
+          )}
         </div>
       </div>
       <div className="text-[13.5px] font-medium leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors duration-150">

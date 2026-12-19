@@ -15,6 +15,8 @@ const AUDIO_LEVELS: AudioLevel[] = ["hires", "lossless", "exhigh", "standard"];
 interface AudioQualityTriggerProps {
   /** "theme" for bottom PlayerBar; "overlay" for dark fullscreen LyricsOverlay */
   variant?: "theme" | "overlay";
+  /** Optional visibility callback so auto-hiding corner controls stay steady while open */
+  onOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -23,6 +25,7 @@ interface AudioQualityTriggerProps {
  */
 export function AudioQualityTrigger({
   variant = "theme",
+  onOpenChange,
 }: AudioQualityTriggerProps) {
   const { t } = useI18n();
   const audioLevel = useUiStore((s) => s.settings.audioLevel);
@@ -32,6 +35,14 @@ export function AudioQualityTrigger({
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
 
   const [open, setOpen] = useState(false);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  useEffect(() => {
+    onOpenChangeRef.current?.(open);
+    return () => {
+      if (open) onOpenChangeRef.current?.(false);
+    };
+  }, [open]);
   const presence = useAnimatedPresence(open, GLASS_FADE_MS);
   const [pos, setPos] = useState<{ left: number; bottom: number }>({
     left: 0,
