@@ -182,14 +182,15 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
       <footer
         aria-hidden={dockCollapsed || undefined}
         inert={dockCollapsed || undefined}
-        className={`absolute bottom-2 left-1/2 -translate-x-1/2 w-[min(calc(100%-16px),960px)] z-30 select-none transition-transform ${
-          dockCollapsed
-            ? "translate-y-[calc(100%+24px)] pointer-events-none"
-            : "translate-y-0"
+        className={`absolute left-1/2 -translate-x-1/2 w-[min(calc(100%-16px),960px)] z-30 select-none ${
+          dockCollapsed ? "pointer-events-none" : ""
         }`}
         style={{
-          transitionDuration: "var(--dur-slow)",
-          transitionTimingFunction: "var(--ease-standard)",
+          // Animate layout offset instead of transform: while a transformed
+          // ancestor is moving on the compositor, Chromium drops the dock
+          // glass layer's backdrop-filter until the motion settles.
+          bottom: dockCollapsed ? -88 : 8,
+          transition: "bottom var(--dur-slow) var(--ease-standard)",
         }}
       >
         <LiquidGlass

@@ -7,6 +7,7 @@ import { GLASS_FADE_MS } from "../lib/motion";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { AmDynamicBgIcon } from "./AppleMusicIcons";
 import { CapsuleSwitch } from "./CapsuleSwitch";
+import { AmSlider } from "./AmSlider";
 import { LiquidGlass } from "./LiquidGlass";
 
 const BG_STYLES: DynamicBgStyle[] = [1, 2, 3, 4, 5];
@@ -192,6 +193,8 @@ function DynamicBgPopoverContent({
   const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
   const staticBgStyle = useUiStore((s) => s.settings.staticBgStyle);
   const staticBgScroll = useUiStore((s) => s.settings.staticBgScroll);
+  const staticBgBlur = useUiStore((s) => s.settings.staticBgBlur);
+  const staticBgBrightness = useUiStore((s) => s.settings.staticBgBrightness);
   const staticBgHideCover = useUiStore((s) => s.settings.staticBgHideCover);
   const updateSettings = useUiStore((s) => s.updateSettings);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
@@ -465,6 +468,36 @@ function DynamicBgPopoverContent({
                       </div>
                     </div>
 
+                    {/* Background brightness: applies to both static styles.
+                        100% = untouched artwork, 45% is the dimmest allowed. */}
+                    <div className="space-y-1.5">
+                      <div
+                        className="flex items-center justify-between text-[11.5px] font-medium"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <span>{t("dynbg.staticBrightness")}</span>
+                        <span
+                          className="text-[10.5px] tabular-nums"
+                          style={{ color: "var(--text-tertiary)" }}
+                        >
+                          {Math.round(staticBgBrightness * 100)}%
+                        </span>
+                      </div>
+                      <AmSlider
+                        value={staticBgBrightness * 100}
+                        min={45}
+                        max={100}
+                        step={1}
+                        disabled={!isStaticMode}
+                        variant="theme"
+                        tone="accent"
+                        ariaLabel={t("dynbg.staticBrightnessAria")}
+                        onChange={(v) =>
+                          void updateSettings({ staticBgBrightness: Math.round(v) / 100 })
+                        }
+                      />
+                    </div>
+
                     {/* Full-bleed cover sub-options (disabled in Normal blur mode) */}
                     <div
                       inert={!isFullscreenStatic || undefined}
@@ -475,16 +508,8 @@ function DynamicBgPopoverContent({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="text-[12.5px] font-medium">
-                            {t("dynbg.staticScroll")}
-                          </div>
-                          <div
-                            className="text-[11px] mt-0.5"
-                            style={{ color: "var(--text-tertiary)" }}
-                          >
-                            {t("dynbg.staticScrollDesc")}
-                          </div>
+                        <div className="text-[12.5px] font-medium">
+                          {t("dynbg.staticScroll")}
                         </div>
                         <CapsuleSwitch
                           checked={staticBgScroll}
@@ -497,27 +522,38 @@ function DynamicBgPopoverContent({
                       </div>
 
                       <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="text-[12.5px] font-medium">
-                            {t("dynbg.staticHideCover")}
-                          </div>
-                          <div
-                            className="text-[11px] mt-0.5"
-                            style={{ color: "var(--text-tertiary)" }}
-                          >
-                            {t("dynbg.staticHideCoverDesc")}
-                          </div>
+                        <div className="text-[12.5px] font-medium">
+                          {t("dynbg.staticBlur")}
                         </div>
                         <CapsuleSwitch
-                          checked={staticBgHideCover}
+                          checked={staticBgBlur}
                           disabled={!isFullscreenStatic}
                           onChange={(next) =>
-                            void updateSettings({ staticBgHideCover: next })
+                            void updateSettings({ staticBgBlur: next })
                           }
-                          label={t("dynbg.staticHideCoverAria")}
+                          label={t("dynbg.staticBlurAria")}
                         />
                       </div>
                     </div>
+                  </div>
+
+                  {/* Shared section: hiding the foreground album cover applies to
+                      dynamic AND static backgrounds, leaving the player alone. */}
+                  <div
+                    className="h-px"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                  />
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="text-[12.5px] font-medium">
+                      {t("dynbg.staticHideCover")}
+                    </div>
+                    <CapsuleSwitch
+                      checked={staticBgHideCover}
+                      onChange={(next) =>
+                        void updateSettings({ staticBgHideCover: next })
+                      }
+                      label={t("dynbg.staticHideCoverAria")}
+                    />
                   </div>
                 </div>
               </LiquidGlass>

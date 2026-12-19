@@ -1,6 +1,14 @@
 import { type WheelEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ChevronLeft, ChevronRight, Copy, Minus, Square, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Minus,
+  Square,
+  X,
+} from "lucide-react";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
 import { GLASS_FADE_MS } from "../lib/motion";
@@ -16,6 +24,7 @@ interface TitleBarProps {
   heroScrolled?: boolean;
   maximized?: boolean;
   onHeaderWheel?: (e: WheelEvent<HTMLElement>) => void;
+  onScrollToTop: () => void;
 }
 
 export function TitleBar({
@@ -24,6 +33,7 @@ export function TitleBar({
   heroScrolled = false,
   maximized = false,
   onHeaderWheel,
+  onScrollToTop,
 }: TitleBarProps) {
   const { t } = useI18n();
 
@@ -38,6 +48,7 @@ export function TitleBar({
 
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < history.length - 1;
+  const canNavigateHistory = canGoBack || canGoForward;
 
   // The context pill is scroll-revealed, so it crosses its threshold many times per session.
   // `.am-glass-fade` + the presence machine give it the same enter/exit the bottom capsule uses.
@@ -83,8 +94,8 @@ export function TitleBar({
         className="absolute inset-0 pointer-events-auto"
       />
 
-      {/* Left: Floating Liquid Glass Back / Forward Navigation Pill */}
-      <div className="relative z-10 pointer-events-auto">
+      {/* Left: Navigation and scroll-to-top controls */}
+      <div className="relative z-10 pointer-events-auto flex items-center gap-2">
         <LiquidGlass
           variant="pill"
           radius={999}
@@ -123,6 +134,40 @@ export function TitleBar({
             </button>
           </div>
         </LiquidGlass>
+        {pillPresence.mounted && (
+          <div
+            aria-hidden={!pillPresence.visible}
+            className={`am-glass-fade ${
+              pillPresence.visible ? "is-shown" : "pointer-events-none"
+            }`}
+          >
+            <LiquidGlass
+              variant="pill"
+              radius={999}
+              pressSquish
+              reducedTransparency={reducedTransparency}
+              gaussianGlass={gaussianGlass}
+              className="w-[34px] h-[34px] shrink-0"
+            >
+              <div className="h-full w-full flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={onScrollToTop}
+                  disabled={!pillPresence.visible}
+                  aria-label={t("titlebar.backToTop")}
+                  data-tooltip={t("titlebar.backToTop")}
+                  className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:cursor-default cursor-pointer"
+                  style={{
+                    color: "var(--text-primary)",
+                    opacity: canNavigateHistory ? 1 : 0.3,
+                  }}
+                >
+                  <ChevronUp className="w-4 h-4" strokeWidth={2.2} />
+                </button>
+              </div>
+            </LiquidGlass>
+          </div>
+        )}
       </div>
 
       {/* Center: Scroll-revealed Liquid Glass Context Pill (truly centered regardless of asymmetric side pills) */}

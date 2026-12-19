@@ -24,7 +24,6 @@ const HOLD_MS = 30000;
 const LOOP_GAP_MS = 900;
 const LYRIC_EXIT_MS = 480;
 const LYRIC_POLL_CAP_MS = 220;
-const WORD_SWEEP_FRAME_MS = 15;
 
 interface HeroLyricWord {
   word: string;
@@ -152,10 +151,13 @@ export function HeroCenterTitle({
   text,
   active,
   showLiveLyric = false,
+  showName = false,
 }: {
   text: string;
   active: boolean;
   showLiveLyric?: boolean;
+  /** Force the playlist / artist name layer while the live-lyric mode is available. */
+  showName?: boolean;
 }) {
   const [stage, setStage] = useState<TitleStage>(active ? "visible" : "hidden");
   const [runId, setRunId] = useState(active ? 1 : 0);
@@ -190,7 +192,7 @@ export function HeroCenterTitle({
       aria-hidden="true"
     >
       {showLiveLyric ? (
-        <HeroPlaylistCenterContent runId={runId} text={text} />
+        <HeroPlaylistCenterContent runId={runId} text={text} showName={showName} />
       ) : (
         <HeroCenterTitleRun key={runId} text={text} />
       )}
@@ -201,9 +203,11 @@ export function HeroCenterTitle({
 function HeroPlaylistCenterContent({
   runId,
   text,
+  showName,
 }: {
   runId: number;
   text: string;
+  showName: boolean;
 }) {
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
@@ -226,8 +230,20 @@ function HeroPlaylistCenterContent({
     isPlaying &&
     Boolean(currentTrack) &&
     (normalizedLines.length > 0 || lyricsLoading);
-  const showTitle = !liveLyricActive;
+  const lyricActive = liveLyricActive && !showName;
+  const showTitle = !lyricActive;
   const titlePresence = useAnimatedPresence(showTitle, 340);
+
+  // `instant` controls the per-character intro animation of the title. Letting
+  // it flip to false at the moment we switch back to lyrics restarts that
+  // animation (the glyphs start at opacity 0), so the name disappears in one
+  // frame instead of fading out with the layer. Freeze it until the exit
+  // presence has fully unmounted.
+  const [titleInstant, setTitleInstant] = useState(showName);
+  useEffect(() => {
+    if (showName) setTitleInstant(true);
+    else if (!titlePresence.mounted) setTitleInstant(false);
+  }, [showName, titlePresence.mounted]);
 
   // Keep a clean title cycle whenever returning from lyric mode to paused state.
   const [titleRunId, setTitleRunId] = useState(runId);
@@ -247,17 +263,21 @@ function HeroPlaylistCenterContent({
             titlePresence.visible ? " is-visible" : " is-hidden"
           }`}
         >
-          <HeroCenterTitleRun key={`${runId}-${titleRunId}`} text={text} />
+          <HeroCenterTitleRun
+            key={`${runId}-${titleRunId}`}
+            text={text}
+            instant={titleInstant}
+          />
         </div>
       )}
 
       <div
         className={`am-hero-center-mode-layer${
-          liveLyricActive ? " is-visible" : " is-hidden"
+          lyricActive ? " is-visible" : " is-hidden"
         }`}
       >
         <HeroLiveLyric
-          active={liveLyricActive}
+          active={lyricActive}
           lines={normalizedLines}
           trackNonce={trackNonce}
           seekNonce={seekNonce}
@@ -397,10 +417,326 @@ function HeroLiveLyric({
   );
 }
 
+const EMPHASIS_FRAMES = 32;
+const EMPHASIS_MID = 0.5;
+const CJK_WORD_RE = /^[\p{Unified_Ideograph}\u0800-\u9FFC]+$/u;
+const SPLIT_WHITESPACE_RE = /(\s+)/;
+
+function isCjkWord(text: string): boolean {
+  return CJK_WORD_RE.test(text);
+}
+
+function shouldEmphasizeWord(word: HeroLyricWord): boolean {
+  const duration = word.endTime - word.startTime;
+  const trimmed = word.word.trim();
+  if (isCjkWord(word.word)) return duration >= 1000;
+  return duration >= 1000 && trimmed.length <= 7 && trimmed.length > 1;
+}
+
 /**
- * Renders the single active hero lyric line. For word-timed (YRC) lines, drives
- * each word's left-to-right sweep progress and subtle lift directly on DOM refs
- * at ~60fps (zero React re-renders, touching only the 1-2 actively singing words).
+ * Mirrors AMLL's `chunkAndSplitLyricWords` grouping for plain timed words so
+ * hero lyrics pick the exact same emphasized chunks as the immersive lyrics.
+ */
+function chunkHeroLyricWords(
+  words: readonly HeroLyricWord[],
+): Array<HeroLyricWord | HeroLyricWord[]> {
+  const result: Array<HeroLyricWord | HeroLyricWord[]> = [];
+  let currentGroup: HeroLyricWord[] = [];
+  const flushGroup = () => {
+    if (currentGroup.length > 0) {
+      result.push(
+        currentGroup.length === 1 ? currentGroup[0] : [...currentGroup],
+      );
+      currentGroup = [];
+    }
+  };
+  const processAtom = (atom: HeroLyricWord) => {
+    const isSpace = atom.word.trim().length === 0;
+    if (!isSpace && !isCjkWord(atom.word)) {
+      currentGroup.push(atom);
+    } else {
+      flushGroup();
+      result.push(atom);
+    }
+  };
+  for (const w of words) {
+    const content = w.word.trim();
+    if (!content.length) {
+      processAtom({ ...w });
+      continue;
+    }
+    const parts = w.word
+      .split(SPLIT_WHITESPACE_RE)
+      .filter((part) => part.length > 0);
+    const totalLength = w.word.replace(/\s/g, "").length || 1;
+    const timePerUnit = (w.endTime - w.startTime) / totalLength;
+    let currentOffset = 0;
+    for (const part of parts) {
+      if (!part.trim()) {
+        const startTime = w.startTime + currentOffset * timePerUnit;
+        processAtom({ word: part, startTime, endTime: startTime });
+        continue;
+      }
+      if (isCjkWord(part) && part.length > 1) {
+        for (const char of part.split("")) {
+          const startTime = w.startTime + currentOffset * timePerUnit;
+          processAtom({
+            word: char,
+            startTime,
+            endTime: startTime + timePerUnit,
+          });
+          currentOffset += 1;
+        }
+      } else {
+        const startTime = w.startTime + currentOffset * timePerUnit;
+        const duration = part.length * timePerUnit;
+        processAtom({
+          word: part,
+          startTime,
+          endTime: startTime + duration,
+        });
+        currentOffset += part.length;
+      }
+    }
+  }
+  flushGroup();
+  return result;
+}
+
+function splitGraphemes(text: string): string[] {
+  const SegmenterCtor = (
+    Intl as unknown as {
+      Segmenter?: new (
+        locale?: undefined,
+        options?: { granularity: "grapheme" },
+      ) => { segment(input: string): Iterable<{ segment: string }> };
+    }
+  ).Segmenter;
+  if (SegmenterCtor) {
+    try {
+      return Array.from(
+        new SegmenterCtor(undefined, { granularity: "grapheme" }).segment(
+          text,
+        ),
+        (part) => part.segment,
+      );
+    } catch {
+      // Fall through to code-point splitting.
+    }
+  }
+  return Array.from(text);
+}
+
+interface HeroEmphChunk {
+  type: "emph";
+  chars: string[];
+  startTime: number;
+  endTime: number;
+  isLast: boolean;
+}
+
+interface HeroPlainWordChunk {
+  type: "word";
+  word: HeroLyricWord;
+}
+
+interface HeroSpaceChunk {
+  type: "space";
+  text: string;
+}
+
+type HeroDisplayChunk = HeroEmphChunk | HeroPlainWordChunk | HeroSpaceChunk;
+
+function buildHeroDisplayChunks(line: NormalizedHeroLyric): HeroDisplayChunk[] {
+  const lastLineWord = line.words[line.words.length - 1]?.word ?? "";
+  const chunks: HeroDisplayChunk[] = [];
+  for (const rawChunk of chunkHeroLyricWords(line.words)) {
+    if (!Array.isArray(rawChunk) && rawChunk.word.trim().length === 0) {
+      chunks.push({ type: "space", text: rawChunk.word });
+      continue;
+    }
+    const group = Array.isArray(rawChunk) ? rawChunk : [rawChunk];
+    const merged = group.reduce(
+      (acc, word) => ({
+        word: acc.word + word.word,
+        startTime: Math.min(acc.startTime, word.startTime),
+        endTime: Math.max(acc.endTime, word.endTime),
+      }),
+      {
+        word: "",
+        startTime: Number.POSITIVE_INFINITY,
+        endTime: Number.NEGATIVE_INFINITY,
+      },
+    );
+    const emphasize = isCjkWord(merged.word)
+      ? group.some((word) => shouldEmphasizeWord(word))
+      : shouldEmphasizeWord(merged);
+    if (emphasize) {
+      const chars = group.flatMap((word) =>
+        splitGraphemes(word.word.trim()),
+      );
+      if (chars.length > 0) {
+        chunks.push({
+          type: "emph",
+          chars,
+          startTime: merged.startTime,
+          endTime: merged.endTime,
+          isLast:
+            lastLineWord.length > 0 && merged.word.includes(lastLineWord),
+        });
+      }
+      continue;
+    }
+    for (const word of group) {
+      chunks.push({ type: "word", word });
+    }
+  }
+  return chunks;
+}
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+function createCubicBezier(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): (x: number) => number {
+  const a = (p: number, q: number) => 1 - 3 * q + 3 * p;
+  const b = (p: number, q: number) => 3 * q - 6 * p;
+  const c = (p: number) => 3 * p;
+  const calc = (t: number, p: number, q: number) =>
+    ((a(p, q) * t + b(p, q)) * t + c(p)) * t;
+  const slope = (t: number, p: number, q: number) =>
+    3 * a(p, q) * t * t + 2 * b(p, q) * t + c(p);
+  return (x: number) => {
+    if (x1 === y1 && x2 === y2) return x;
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 8; i += 1) {
+      const current = calc(t, x1, x2) - x;
+      if (Math.abs(current) < 1e-6) break;
+      const d = slope(t, x1, x2);
+      if (Math.abs(d) < 1e-6) break;
+      t -= current / d;
+    }
+    if (t < 0 || t > 1) {
+      let lo = 0;
+      let hi = 1;
+      t = x;
+      for (let i = 0; i < 20; i += 1) {
+        const current = calc(t, x1, x2);
+        if (Math.abs(current - x) < 1e-6) break;
+        if (current < x) lo = t;
+        else hi = t;
+        t = (lo + hi) / 2;
+      }
+    }
+    return calc(t, y1, y2);
+  };
+}
+
+const emphBezIn = createCubicBezier(0.2, 0.4, 0.58, 1);
+const emphBezOut = createCubicBezier(0.3, 0, 0.58, 1);
+const emphBegin = (x: number) => clamp01(x / EMPHASIS_MID);
+const emphEnd = (x: number) => clamp01((x - EMPHASIS_MID) / (1 - EMPHASIS_MID));
+const emphEasing = (x: number) =>
+  x < EMPHASIS_MID ? emphBezIn(emphBegin(x)) : 1 - emphBezOut(emphEnd(x));
+
+interface EmphasizeParams {
+  amount: number;
+  blur: number;
+  du: number;
+  de: number;
+  anchorCharCount: number;
+  animateDu: number;
+}
+
+function calculateEmphasizeParams(
+  charCount: number,
+  duration: number,
+  delay: number,
+  isLastWord: boolean,
+): EmphasizeParams {
+  const de = Math.max(0, delay);
+  let du = Math.max(1000, duration);
+  const anchorCharCount = Math.max(1, charCount);
+  let amount = du / 2000;
+  amount = amount > 1 ? Math.sqrt(amount) : Math.pow(amount, 3);
+  let blur = du / 3000;
+  blur = blur > 1 ? Math.sqrt(blur) : Math.pow(blur, 3);
+  amount *= 0.6;
+  blur *= 0.5;
+  if (isLastWord) {
+    amount *= 1.6;
+    blur *= 1.5;
+    du *= 1.2;
+  }
+  amount = Math.min(1.2, amount);
+  blur = Math.min(0.8, blur);
+  return {
+    amount,
+    blur,
+    du,
+    de,
+    anchorCharCount,
+    animateDu: Number.isFinite(du) ? du : 0,
+  };
+}
+
+function matrix4ToCss(values: number[]): string {
+  return `matrix3d(${values.map((n) => n.toFixed(4)).join(", ")})`;
+}
+
+function generateGlowKeyframes(
+  charIndex: number,
+  totalChars: number,
+  amount: number,
+  blur: number,
+): Keyframe[] {
+  return Array.from({ length: EMPHASIS_FRAMES }, (_, j) => {
+    const x = (j + 1) / EMPHASIS_FRAMES;
+    const transX = emphEasing(x);
+    const glowLevel = transX * blur;
+    const scale = 1 + transX * 0.1 * amount;
+    const mat = [
+      scale, 0, 0, 0,
+      0, scale, 0, 0,
+      0, 0, scale, 0,
+      0, 0, 0, 1,
+    ];
+    const offsetX = -transX * 0.03 * amount * (totalChars / 2 - charIndex);
+    const offsetY = -transX * 0.025 * amount;
+    return {
+      offset: x,
+      transform: `${matrix4ToCss(mat)} translate(${offsetX}em, ${offsetY}em)`,
+      textShadow: `0 0 ${Math.min(0.3, blur * 0.3)}em rgba(255, 255, 255, ${glowLevel})`,
+    };
+  });
+}
+
+function generateFloatKeyframes(): Keyframe[] {
+  return Array.from({ length: EMPHASIS_FRAMES }, (_, j) => {
+    const x = (j + 1) / EMPHASIS_FRAMES;
+    const y = Math.sin(x * Math.PI);
+    const up = 0.05;
+    return {
+      offset: x,
+      transform: `translateY(${-(y * 0.05 + x * up)}em)`,
+    };
+  });
+}
+
+const EMPHASIS_FLOAT_KEYFRAMES = generateFloatKeyframes();
+
+/**
+ * Renders the single active hero lyric line. For word-timed (YRC) lines it
+ * mirrors the immersive AMLL LyricPlayer animations exactly: words fill left
+ * to right, every word floats up gently, and emphasized words (held ≥1s) get
+ * AMLL's per-character glow + lift WAAPI keyframes driven from the audio clock.
  */
 function HeroActiveLyricLine({
   entry,
@@ -410,103 +746,206 @@ function HeroActiveLyricLine({
   paused: boolean;
 }) {
   const { line, delayedEnter } = entry;
-  const wordRefs = useRef<Array<HTMLSpanElement | null>>([]);
-  const lastStateRef = useRef<Array<number>>([]);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const chunks = useMemo(() => buildHeroDisplayChunks(line), [line]);
 
   useLayoutEffect(() => {
-    if (!line.hasWordTiming || paused) return;
+    if (!line.hasWordTiming) return;
+    const root = rootRef.current;
+    if (!root) return;
 
-    const words = line.words;
-    const reduced = prefersReducedMotion();
-    let rafId = 0;
-    let lastFrameMs = 0;
+    const animations: Animation[] = [];
 
-    const applyAt = (nowMs: number): boolean => {
-      let allDone = true;
-      for (let i = 0; i < words.length; i += 1) {
-        const el = wordRefs.current[i];
-        if (!el) continue;
-        const w = words[i];
-        const dur = Math.max(1, w.endTime - w.startTime);
-        let p: number;
-        if (nowMs <= w.startTime) {
-          p = 0;
-          allDone = false;
-        } else if (nowMs >= w.endTime) {
-          p = 1;
-        } else {
-          p = (nowMs - w.startTime) / dur;
-          allDone = false;
-        }
-
-        // Quantize to 0.5% steps so idle words before/after their window do
-        // zero DOM writes.
-        const quantized = Math.round(p * 200);
-        if (lastStateRef.current[i] === quantized) continue;
-        lastStateRef.current[i] = quantized;
-
-        const sweepPct = -16 + p * 132;
-        el.style.setProperty("--hero-word-p", `${sweepPct.toFixed(1)}%`);
-        const singing = p > 0 && p < 1;
-        if (!reduced) {
-          const lift = singing ? -Math.sin(p * Math.PI) * 2.2 : 0;
-          el.style.setProperty("--hero-word-y", `${lift.toFixed(2)}px`);
-        }
-        el.dataset.active = singing ? "true" : "false";
-      }
-      return allDone;
-    };
-
-    if (applyAt(Math.max(0, Math.round(getLiveAudioTime() * 1000)))) {
-      return;
+    const emphGroups = Array.from(
+      root.querySelectorAll<HTMLElement>("[data-hero-emph-group]"),
+    );
+    for (const group of emphGroups) {
+      const chars = Array.from(
+        group.querySelectorAll<HTMLElement>("[data-hero-emph-char]"),
+      );
+      if (chars.length === 0) continue;
+      const startTime = Number(group.dataset.start);
+      const endTime = Number(group.dataset.end);
+      const params = calculateEmphasizeParams(
+        chars.length,
+        endTime - startTime,
+        Math.max(0, startTime - line.startTime),
+        group.dataset.isLast === "1",
+      );
+      chars.forEach((el, charIndex) => {
+        const wordDe =
+          params.de +
+          (params.du / 2.5 / params.anchorCharCount) * charIndex;
+        const glow = el.animate(
+          generateGlowKeyframes(
+            charIndex,
+            chars.length,
+            params.amount,
+            params.blur,
+          ),
+          {
+            duration: params.animateDu,
+            delay: wordDe,
+            fill: "both",
+            composite: "replace",
+          },
+        );
+        glow.pause();
+        animations.push(glow);
+        const float = el.animate(EMPHASIS_FLOAT_KEYFRAMES, {
+          duration: params.animateDu * 1.4,
+          delay: wordDe,
+          fill: "both",
+          composite: "add",
+        });
+        float.pause();
+        animations.push(float);
+      });
     }
 
-    const tick = (now: number) => {
-      if (lastFrameMs === 0 || now - lastFrameMs >= WORD_SWEEP_FRAME_MS) {
-        lastFrameMs = now;
-        if (applyAt(Math.max(0, Math.round(getLiveAudioTime() * 1000)))) {
-          rafId = 0;
-          return;
-        }
+    const floatWords = Array.from(
+      root.querySelectorAll<HTMLElement>("[data-hero-float]"),
+    );
+    for (const el of floatWords) {
+      const start = Number(el.dataset.start);
+      const end = Number(el.dataset.end);
+      const float = el.animate(
+        [
+          { transform: "translateY(0px)" },
+          { transform: "translateY(-0.05em)" },
+        ],
+        {
+          duration: Math.max(1000, end - start),
+          delay: start - line.startTime,
+          fill: "both",
+          easing: "ease-out",
+          composite: "add",
+        },
+      );
+      float.pause();
+      animations.push(float);
+    }
+
+    const fillEls = Array.from(
+      root.querySelectorAll<HTMLElement>("[data-hero-fill]"),
+    ).map((el) => ({
+      el,
+      start: Number(el.dataset.start),
+      end: Number(el.dataset.end),
+      charIndex: el.dataset.charIndex,
+      charCount: el.dataset.charCount,
+    }));
+
+    let rafId = 0;
+    const applyAt = (nowMs: number) => {
+      const relativeTime = Math.max(0, nowMs - line.startTime);
+      for (const animation of animations) {
+        animation.currentTime = relativeTime;
       }
-      rafId = window.requestAnimationFrame(tick);
+      for (const item of fillEls) {
+        const progress = clamp01(
+          (nowMs - item.start) / Math.max(1, item.end - item.start),
+        );
+        let localProgress = progress;
+        if (item.charIndex !== undefined && item.charCount !== undefined) {
+          localProgress = clamp01(
+            progress * Number(item.charCount) - Number(item.charIndex),
+          );
+        }
+        item.el.style.setProperty(
+          "--hero-word-p",
+          `${(-16 + localProgress * 132).toFixed(1)}%`,
+        );
+      }
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    applyAt(Math.max(0, Math.round(getLiveAudioTime() * 1000)));
+    if (!paused) {
+      const tick = () => {
+        applyAt(Math.max(0, Math.round(getLiveAudioTime() * 1000)));
+        rafId = window.requestAnimationFrame(tick);
+      };
+      rafId = window.requestAnimationFrame(tick);
+    }
+
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      for (const animation of animations) animation.cancel();
     };
   }, [line, paused]);
 
   return (
     <div
+      ref={rootRef}
       className={`am-hero-lyric-line am-hero-lyric-line--enter${
         delayedEnter ? " am-hero-lyric-line--enter-delayed" : ""
       }`}
       style={{ fontSize: getHeroLyricFontSize(line.text) }}
     >
-      {line.hasWordTiming
-        ? line.words.map((w, idx) =>
-            /^\s+$/.test(w.word) ? (
-              w.word
-            ) : (
+      {!line.hasWordTiming
+        ? line.text
+        : chunks.map((chunk, chunkIndex) => {
+            if (chunk.type === "space") {
+              return (
+                <span
+                  key={`s-${chunkIndex}`}
+                  className="am-hero-lyric-space"
+                >
+                  {chunk.text}
+                </span>
+              );
+            }
+            if (chunk.type === "word") {
+              return (
+                <span
+                  key={`w-${chunkIndex}`}
+                  className="am-hero-lyric-word"
+                  data-hero-float="true"
+                  data-hero-fill="true"
+                  data-start={chunk.word.startTime}
+                  data-end={chunk.word.endTime}
+                >
+                  {chunk.word.word}
+                </span>
+              );
+            }
+            return (
               <span
-                key={idx}
-                ref={(node) => {
-                  wordRefs.current[idx] = node;
-                }}
-                className="am-hero-lyric-word"
+                key={`e-${chunkIndex}`}
+                className="am-hero-lyric-emph-group"
+                data-hero-emph-group="true"
+                data-start={chunk.startTime}
+                data-end={chunk.endTime}
+                data-is-last={chunk.isLast ? "1" : "0"}
               >
-                {w.word}
+                {chunk.chars.map((char, charIndex) => (
+                  <span
+                    key={`c-${charIndex}`}
+                    className="am-hero-lyric-char"
+                    data-hero-emph-char="true"
+                    data-hero-fill="true"
+                    data-start={chunk.startTime}
+                    data-end={chunk.endTime}
+                    data-char-index={String(charIndex)}
+                    data-char-count={String(chunk.chars.length)}
+                  >
+                    {char}
+                  </span>
+                ))}
               </span>
-            ),
-          )
-        : line.text}
+            );
+          })}
     </div>
   );
 }
 
-function HeroCenterTitleRun({ text }: { text: string }) {
+function HeroCenterTitleRun({
+  text,
+  instant = false,
+}: {
+  text: string;
+  instant?: boolean;
+}) {
   const windowVisible = useWindowVisible();
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const paused = !windowVisible || lyricsOpen;
@@ -515,7 +954,7 @@ function HeroCenterTitleRun({ text }: { text: string }) {
   const [fontSize, setFontSize] = useState(64);
   const [cycle, setCycle] = useState(0);
   const chars = Array.from(text);
-  const introDelayMs = cycle === 0 ? INTRO_DELAY_MS : 0;
+  const introDelayMs = cycle === 0 && !instant ? INTRO_DELAY_MS : 0;
   const enterEndMs =
     Math.max(0, chars.length - 1) * CHAR_IN_STAGGER_MS + CHAR_IN_MS;
   const exitStartMs = enterEndMs + HOLD_MS;

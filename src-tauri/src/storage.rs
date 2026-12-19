@@ -38,6 +38,10 @@ pub struct AppSettings {
     #[serde(default)]
     pub static_bg_scroll: bool,
     #[serde(default)]
+    pub static_bg_blur: bool,
+    #[serde(default = "default_static_bg_brightness")]
+    pub static_bg_brightness: f64,
+    #[serde(default)]
     pub static_bg_hide_cover: bool,
     #[serde(default = "default_immersive_margin_mode")]
     pub immersive_margin_mode: String,
@@ -82,6 +86,9 @@ fn default_dynamic_bg_speed() -> u8 {
 fn default_static_bg_style() -> String {
     "normal".to_string()
 }
+fn default_static_bg_brightness() -> f64 {
+    1.0
+}
 fn default_immersive_margin_mode() -> String {
     "balanced".to_string()
 }
@@ -118,6 +125,8 @@ impl Default for AppSettings {
             dynamic_bg_bpm_sync: true,
             static_bg_style: default_static_bg_style(),
             static_bg_scroll: false,
+            static_bg_blur: false,
+            static_bg_brightness: default_static_bg_brightness(),
             static_bg_hide_cover: false,
             immersive_margin_mode: default_immersive_margin_mode(),
             immersive_dock_mode: default_immersive_dock_mode(),

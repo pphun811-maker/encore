@@ -165,7 +165,11 @@ export function FluidMeshBackdrop({
 
   const [webglReady, setWebglReady] = useState(true);
   const [albumReady, setAlbumReady] = useState(false);
-  const showFallback = !(webglReady && albumReady);
+  const [canvasReady, setCanvasReady] = useState(false);
+  // A new WebGL canvas is opaque black until its first album-textured frame.
+  // Keep both signals required so the blurred cover fallback stays underneath
+  // until there is actually something to reveal on the canvas.
+  const showFallback = !(webglReady && albumReady && canvasReady);
   const [fallbackMounted, setFallbackMounted] = useState(showFallback);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(
     () => reducedMotion.matches,
@@ -191,6 +195,48 @@ export function FluidMeshBackdrop({
   const shouldFlow =
     canRender && dynamicBackground && isPlaying && !prefersReducedMotion;
   const isStatic = !shouldFlow;
+
+  // A style swap creates a brand-new canvas, so its readiness must be re-earned
+  // instead of inheriting the previous renderer's painted frame.
+  useEffect(() => {
+    setAlbumReady(false);
+    setCanvasReady(false);
+  }, [style]);
+
+  // Wait for the cover to load, the overlay to become visible, and one renderer
+  // frame to land before fading the WebGL canvas in. The fallback stays at full
+  // strength during this window, eliminating the black frame on first open.
+  useEffect(() => {
+    if (!webglReady || !albumReady || !canRender) return;
+    let rafId = 0;
+    let settleTimer = 0;
+    let checks = 0;
+
+    // AMLL resizes the canvas from its 300x150 default on the first renderer
+    // frame; only then is there a non-black texture to reveal underneath.
+    const waitForFirstFrame = () => {
+      const canvas = hostRef.current?.querySelector("canvas");
+      const painted =
+        canvas instanceof HTMLCanvasElement &&
+        (canvas.width > 300 || canvas.height > 150);
+      if (painted) {
+        settleTimer = window.setTimeout(() => {
+          rafId = requestAnimationFrame(() => setCanvasReady(true));
+        }, 64);
+        return;
+      }
+      // Bounded poll (~2s at 60Hz) so a renderer that never resizes its canvas
+      // still falls back to the loaded cover instead of staying blurred forever.
+      if (++checks < 120) rafId = requestAnimationFrame(waitForFirstFrame);
+    };
+
+    rafId = requestAnimationFrame(waitForFirstFrame);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (settleTimer) window.clearTimeout(settleTimer);
+    };
+  }, [webglReady, albumReady, canRender, style]);
+
   // When BPM sync is enabled: default smoothly to Speed 1 while detecting, then let BPM
   // take full control once detected. When off, manual Speed 1/2/3 drives constant speed.
   const undetectedFallbackSpeed = styleConfig.baseFlowSpeed * SPEED_MULTIPLIER[1];

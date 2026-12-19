@@ -464,7 +464,7 @@ export function CoverStage({
             className="am-squircle absolute inset-0 z-[1] pointer-events-none transition-opacity"
             style={{
               borderRadius: `${Math.round(cornerRadius * 1.15)}px`,
-              boxShadow: "0 34px 76px -16px rgba(0,0,0,0.72)",
+              boxShadow: "0 26px 56px -16px rgba(0,0,0,0.56)",
               opacity: isPlaying ? 1 : 0,
               transitionDuration: "var(--dur-slower)",
               transitionTimingFunction: "var(--ease-fade)",
@@ -475,7 +475,7 @@ export function CoverStage({
             className="am-squircle absolute inset-0 z-[1] pointer-events-none transition-opacity"
             style={{
               borderRadius: `${Math.round(cornerRadius * 1.15)}px`,
-              boxShadow: "0 16px 36px -12px rgba(0,0,0,0.48)",
+              boxShadow: "0 12px 28px -12px rgba(0,0,0,0.36)",
               opacity: isPlaying ? 0 : 1,
               transitionDuration: "var(--dur-slower)",
               transitionTimingFunction: "var(--ease-fade)",

@@ -45,6 +45,7 @@ import { useWindowVisible } from "./hooks/useWindowActivity";
 import { getLocale, syncNativeLocale, useI18n } from "./i18n";
 import { installGlobalTooltip } from "./lib/globalTooltip";
 import { requestGlassResync } from "./lib/glassResync";
+import { prefersReducedMotion } from "./lib/motion";
 import { installScrollActivity } from "./lib/scrollActivity";
 import { useTaskbarCover } from "./lib/taskbarCover";
 import { isTauriRuntime } from "./lib/tauri";
@@ -147,8 +148,10 @@ export function App() {
   const immersiveWindowSessionRef = useRef(false);
   const preImmersiveMaximizedRef = useRef<boolean | null>(null);
 
-  // Once the opaque LyricsOverlay finishes entering (300ms), hide the underlying workspace
-  // so Chromium skips painting/compositing LiquidGlass SVG filters & blur layers behind it.
+  // Once the opaque LyricsOverlay finishes entering (300ms), hide the underlying
+  // workspace so Chromium skips painting/compositing LiquidGlass filters behind it.
+  // The dynamic backdrop stays warmed under a closed overlay, so entry timing is
+  // identical for static and dynamic backgrounds.
   useEffect(() => {
     if (lyricsOpen && currentTrack) {
       const timer = window.setTimeout(() => setLyricsCovering(true), 340);
@@ -680,6 +683,13 @@ export function App() {
     }
   }, []);
 
+  const handleScrollToTop = useCallback(() => {
+    mainScrollRef.current?.scrollTo({
+      top: 0,
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  }, []);
+
   // Forward wheel events from transparent top drag bar to the main scroll container
   const handleHeaderWheel = useCallback((e: WheelEvent<HTMLElement>) => {
     if (e.ctrlKey || e.metaKey) return;
@@ -800,6 +810,7 @@ export function App() {
           heroScrolled={heroScrolled}
           maximized={windowMaximized}
           onHeaderWheel={handleHeaderWheel}
+          onScrollToTop={handleScrollToTop}
         />
 
         {/* Floating Liquid Glass Sidebar (20px radius + 8px inset = 28px concentric with window) */}

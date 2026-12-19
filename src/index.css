@@ -936,6 +936,72 @@ html[data-hero-expanded="true"] [data-app-workspace="true"] .am-bottom-veil {
   transform: scale(0.994);
 }
 
+/* One frosted dock material shared by dynamic and static backgrounds. The
+   static bright-cover zone only retints it through these variables, so the
+   two modes never drift apart in blur, rim or elevation. */
+.am-immersive-dock-pill {
+  --fc-dock-tint: var(--fc-deep-rgb, 24, 26, 34);
+  --fc-dock-alpha: 0.36;
+  --fc-dock-rim: 0.22;
+  --fc-dock-shadow: 0.28;
+  --fc-dock-inset: 0.16;
+  --fc-dock-blur: 28px;
+  --fc-dock-saturate: 185%;
+  background-color: rgba(var(--fc-dock-tint), var(--fc-dock-alpha)) !important;
+  border-color: rgba(255, 255, 255, var(--fc-dock-rim)) !important;
+  box-shadow:
+    0 12px 32px rgba(var(--fc-deep-rgb, 24, 26, 34), var(--fc-dock-shadow)),
+    inset 0 1px 0 rgba(255, 255, 255, var(--fc-dock-inset)) !important;
+  backdrop-filter: blur(var(--fc-dock-blur)) saturate(var(--fc-dock-saturate));
+  -webkit-backdrop-filter: blur(var(--fc-dock-blur))
+    saturate(var(--fc-dock-saturate));
+  transition:
+    background-color 320ms ease,
+    border-color 320ms ease,
+    box-shadow 320ms ease;
+}
+
+/* Closing both lyrics and Up Next leaves the pure-artwork stage, where the
+   title/artist typography grows. Animate the real font metrics (the block FLIP
+   only moves/scales the container) and the player zoom so the whole player
+   eases into its larger layout instead of snapping. */
+.am-immersive-title,
+.am-immersive-artist {
+  transition:
+    font-size var(--dur-slower) var(--ease-standard),
+    letter-spacing var(--dur-slower) var(--ease-standard),
+    line-height var(--dur-slower) var(--ease-standard),
+    padding-bottom var(--dur-slower) var(--ease-standard);
+}
+
+.am-immersive-player-col {
+  transition:
+    zoom var(--dur-slower) var(--ease-standard),
+    gap var(--dur-slower) var(--ease-standard);
+}
+
+/* Player-only stage (lyrics/queue closed AND cover hidden): the details column
+   grows longer. Animate the real width alongside the block FLIP glide. */
+.am-immersive-details {
+  transition: width var(--dur-slower) var(--ease-standard);
+}
+
+/* Player-only stage: the title keeps its full-width box but wraps and centers
+   instead of scrolling. Fade the typography swap in so the change reads as a
+   style transition alongside the details column's width animation. */
+.am-immersive-title--wrap {
+  animation: am-immersive-wrap-in var(--dur-slower) var(--ease-fade) both;
+}
+
+@keyframes am-immersive-wrap-in {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 /* Immersive Dock controls: dynamic mode expands labels leftward from a right
    anchor while the outer capsule grows in lockstep; always-text and icon-only
    reuse the same buttons without the hover growth. */
@@ -1696,9 +1762,12 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
     #000 var(--am-queue-fade-bottom),
     transparent 100%
   );
+  /* Gentle start AND gentle finish: the front-loaded `--ease-standard` reached
+     ~90% of the stop within the first 60ms, so the fade read as an instant flip
+     even though the custom property was technically transitioning. */
   transition:
-    --am-queue-fade-top var(--dur-base) var(--ease-standard),
-    --am-queue-fade-bottom var(--dur-base) var(--ease-standard);
+    --am-queue-fade-top var(--dur-base) var(--ease-fade),
+    --am-queue-fade-bottom var(--dur-base) var(--ease-fade);
 }
 
 /* At the top the solid band starts at 0%, so the top fade collapses to nothing */
@@ -1853,6 +1922,29 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 .am-artist-album-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 240px;
+}
+
+/* Fade the material layers themselves so the glass host and every ancestor keep
+   opacity: 1 while Chromium composes their backdrop-filter. */
+.am-album-wall-control-glass .lg-body-shadow,
+.am-album-wall-control-glass .lg-body-glass,
+.am-album-wall-control-glass .lg-body-tint,
+.am-album-wall-control-glass .lg-content {
+  transition: opacity 200ms var(--ease-standard);
+}
+
+.am-album-wall-hover-controls .am-album-wall-control-highlight {
+  transition:
+    opacity 200ms var(--ease-standard),
+    background-color 150ms var(--ease-standard);
+}
+
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-highlight,
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-glass .lg-body-shadow,
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-glass .lg-body-glass,
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-glass .lg-body-tint,
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-glass .lg-content {
+  opacity: 0;
 }
 
 .am-manage-album-row {
@@ -2298,16 +2390,17 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 }
 
 /* --- Full-Bleed Cover Zone: LIGHT INK (dark / mid-clutter regions) --- */
+/* A small per-glyph blur extension keeps lyrics readable without creating
+   visible edges around AMLL's paint-contained sentence rows. */
 [data-fullscreen-cover="true"] [data-fc-zone-ink="light"] {
   color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
 }
 
 [data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-amll-lyrics .amll-lyric-player {
   color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
-  /* Diffuse cinematic shadow (no tight black outline) */
-  text-shadow:
-    0 2px 18px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.42),
-    0 1px 6px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.3);
+  /* AMLL paints each line inside a paint-contained box padded by only .2em;
+     keep the slightly wider glow close to each glyph to avoid row-edge halos. */
+  text-shadow: 0 1px 7px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.4) !important;
   transition: color 320ms ease;
 }
 
@@ -2367,17 +2460,6 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   background-color: rgba(255, 255, 255, 0.16) !important;
 }
 
-[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-immersive-dock-pill {
-  background-color: rgba(var(--fc-deep-rgb, 24, 26, 34), 0.36) !important;
-  border-color: rgba(255, 255, 255, 0.22) !important;
-  box-shadow:
-    0 12px 32px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
-  backdrop-filter: blur(28px) saturate(185%);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
-  transition: background-color 320ms ease, border-color 320ms ease;
-}
-
 [data-fullscreen-cover="true"]
   [data-fc-zone-ink="light"]
   .am-immersive-dock-pill
@@ -2397,8 +2479,8 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-amll-lyrics .amll-lyric-player {
   color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
-  /* Whisper-soft wide paper aura (zero tight outline) */
-  text-shadow: 0 1px 12px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.46);
+  /* Match the modest per-glyph glow used for light ink, without a row-edge halo. */
+  text-shadow: 0 1px 7px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.48) !important;
   transition: color 320ms ease;
 }
 
@@ -2450,6 +2532,7 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 }
 
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/90,
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/92,
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-marquee-track,
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] h2,
@@ -2471,6 +2554,20 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   color: rgba(var(--fc-ink-dark-muted-rgb, 74, 80, 94), 0.86) !important;
   text-shadow: 0 1px 8px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.42);
   transition: color 320ms ease;
+}
+
+/* The zone ink rules above restate `transition: color`, which would otherwise
+   override the title/artist size transition under the static full cover. */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-immersive-title,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-immersive-artist,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-title,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-artist {
+  transition:
+    color 320ms ease,
+    font-size var(--dur-slower) var(--ease-standard),
+    letter-spacing var(--dur-slower) var(--ease-standard),
+    line-height var(--dur-slower) var(--ease-standard),
+    padding-bottom var(--dur-slower) var(--ease-standard);
 }
 
 [data-fullscreen-cover="true"]
@@ -2529,16 +2626,15 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.14) !important;
 }
 
-/* Pearlescent cover-tinted frosted Liquid Glass Dock over bright artwork */
+/* Bright artwork only retints the shared frosted dock. */
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-dock-pill {
-  background-color: rgba(var(--fc-glass-light-rgb, 244, 246, 250), 0.44) !important;
-  border-color: rgba(255, 255, 255, 0.58) !important;
-  box-shadow:
-    0 10px 28px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
-  backdrop-filter: blur(30px) saturate(195%);
-  -webkit-backdrop-filter: blur(30px) saturate(195%);
-  transition: background-color 320ms ease, border-color 320ms ease;
+  --fc-dock-tint: var(--fc-glass-light-rgb, 244, 246, 250);
+  --fc-dock-alpha: 0.44;
+  --fc-dock-rim: 0.58;
+  --fc-dock-shadow: 0.12;
+  --fc-dock-inset: 0.5;
+  --fc-dock-blur: 30px;
+  --fc-dock-saturate: 195%;
 }
 
 [data-fullscreen-cover="true"]
@@ -2604,9 +2700,23 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
 }
 
+/* Keep queue-row hover fills tied to the active cover ink. The plain white
+   utility remains the dynamic-background fallback, not a static-cover frame. */
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-queue-immersive-row:hover > button:first-child,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-queue-history-row:hover {
+  background-color: rgba(var(--fc-ink-light-rgb, 252, 252, 254), 0.04) !important;
+}
+
 [data-fullscreen-cover="true"]
   [data-fc-zone-ink="dark"]
   .am-queue-immersive-row:hover,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-immersive-row:hover > button:first-child,
 [data-fullscreen-cover="true"]
   [data-fc-zone-ink="dark"]
   .am-queue-history-row:hover {
@@ -2622,6 +2732,18 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   .am-queue-history-row
   .text-white\/60 {
   color: rgba(var(--fc-ink-dark-muted-rgb, 74, 80, 94), 0.76) !important;
+}
+
+/* Queue list text stays flat on the full-bleed cover: the zone-ink rules above
+   add halo shadows to general text, but a dense list of titles reads cleaner
+   without a glow behind every glyph. */
+[data-fullscreen-cover="true"] .am-immersive-queue,
+[data-fullscreen-cover="true"] .am-immersive-queue * {
+  text-shadow: none !important;
+}
+
+[data-fullscreen-cover="true"] .am-immersive-queue svg {
+  filter: none !important;
 }
 
 /* Pause infinite decorative animations when window is hidden, unfocused, or covered by LyricsOverlay */
@@ -2688,11 +2810,25 @@ img {
   pointer-events: none;
 }
 
+/* Registered so the bottom fade can dissolve smoothly when the hero expands
+ * (the mask gradient stops read this factor; no unmasked duplicate layer). */
+@property --hero-bottom-fade {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
 .am-hero-cover-layer {
+  --hero-bottom-fade: 1;
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+  transition: --hero-bottom-fade var(--dur-slower) var(--ease-standard);
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-cover-layer {
+  --hero-bottom-fade: 0;
 }
 
 .am-hero-cover {
@@ -2700,9 +2836,10 @@ img {
   left: 0;
   top: 0;
   width: 100%;
+  max-width: none;
   height: 100%;
   object-fit: cover;
-  object-position: center 10%;
+  object-position: center 50%;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -2712,19 +2849,8 @@ img {
 
 /* Pulled-up fullscreen hero: soften the full-bleed cover behind the centre title. */
 .am-hero-expand[data-expanded="true"] .am-hero-cover {
-  filter: blur(8px);
+  filter: blur(12px);
   will-change: transform;
-}
-
-.am-hero-cover-clear {
-  z-index: 1;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--dur-slower) var(--ease-standard);
-}
-
-.am-hero-expand[data-expanded="true"] .am-hero-cover-clear {
-  opacity: 1;
 }
 
 .am-hero-details {
@@ -2909,41 +3035,48 @@ img {
   line-height: 1.32;
   padding: 0 0.5rem;
   transform-origin: center center;
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
 }
 
-.am-hero-lyric-word {
+.am-hero-lyric-space {
+  display: inline-block;
+  white-space: pre;
+}
+
+.am-hero-lyric-emph-group {
   display: inline-block;
   white-space: pre-wrap;
-  color: transparent;
-  text-shadow: none;
-  -webkit-background-clip: text;
-  background-clip: text;
-  background-image: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 1) calc(var(--hero-word-p, -16%) - 14%),
-    rgba(255, 255, 255, 0.36) calc(var(--hero-word-p, -16%) + 14%)
-  );
-  transform: translateY(var(--hero-word-y, 0px));
-  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
-  transition: filter 180ms ease-out;
 }
 
-.am-hero-lyric-word[data-active="true"] {
-  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.48))
-    drop-shadow(0 0 14px rgba(255, 255, 255, 0.42));
-}
-
-.am-hero-lyric-line--exit .am-hero-lyric-word {
-  background-image: none;
+.am-hero-lyric-word,
+.am-hero-lyric-char {
+  display: inline-block;
+  white-space: pre-wrap;
   color: #fff;
-  -webkit-background-clip: border-box;
-  background-clip: border-box;
-  transform: none;
-  filter: none;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 1) calc(var(--hero-word-p, -16%) - 14%),
+    rgba(0, 0, 0, 0.36) calc(var(--hero-word-p, -16%) + 14%)
+  );
+  mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 1) calc(var(--hero-word-p, -16%) - 14%),
+    rgba(0, 0, 0, 0.36) calc(var(--hero-word-p, -16%) + 14%)
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  will-change: transform;
+}
+
+.am-hero-lyric-line--exit .am-hero-lyric-word,
+.am-hero-lyric-line--exit .am-hero-lyric-char {
+  -webkit-mask-image: none;
+  mask-image: none;
+  color: #fff;
 }
 
 .am-hero-lyric-line--enter {
-  animation: am-hero-lyric-in 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: am-hero-lyric-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .am-hero-lyric-line--enter-delayed {
@@ -2955,48 +3088,31 @@ img {
 }
 
 @keyframes am-hero-lyric-in {
-  0% {
+  from {
     opacity: 0;
-    transform: translateY(20px) scale(0.96);
-    filter: blur(12px);
-    text-shadow:
-      0 2px 10px rgba(0, 0, 0, 0.4),
-      0 0 0 rgba(255, 255, 255, 0);
+    transform: translateY(14px);
+    /* Blur dissolves together with the opacity so a new sentence materialises
+       instead of just fading in. Keep the base drop-shadow in the same filter
+       list — a bare `filter: blur()` here would drop the glyph shadow. */
+    filter: blur(10px) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
   }
-  58% {
+  to {
     opacity: 1;
-    transform: translateY(-1px) scale(1.01);
-    filter: blur(0);
-    text-shadow:
-      0 2px 12px rgba(0, 0, 0, 0.48),
-      0 0 26px rgba(255, 255, 255, 0.42);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-    filter: blur(0);
-    text-shadow:
-      0 2px 14px rgba(0, 0, 0, 0.52),
-      0 0 18px rgba(255, 255, 255, 0.16);
+    transform: translateY(0);
+    filter: blur(0) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
   }
 }
 
 @keyframes am-hero-lyric-out {
-  0% {
+  from {
     opacity: 1;
-    transform: translateY(0) scale(1);
-    filter: blur(0);
-    text-shadow:
-      0 2px 14px rgba(0, 0, 0, 0.52),
-      0 0 18px rgba(255, 255, 255, 0.16);
+    transform: translateY(0);
+    filter: blur(0) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
   }
-  100% {
+  to {
     opacity: 0;
-    transform: translateY(-16px) scale(0.97);
-    filter: blur(10px);
-    text-shadow:
-      0 2px 8px rgba(0, 0, 0, 0.25),
-      0 0 0 rgba(255, 255, 255, 0);
+    transform: translateY(-12px);
+    filter: blur(9px) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
   }
 }
 

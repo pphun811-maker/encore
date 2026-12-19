@@ -198,6 +198,11 @@ export interface AppSettings {
   dynamicBgBpmSync: boolean;
   staticBgStyle: StaticBgStyle;
   staticBgScroll: boolean;
+  staticBgBlur: boolean;
+  /** 1 = original artwork, lower = dimmed (never fully black); 0.45..1 */
+  staticBgBrightness: number;
+  /** Hide the foreground album cover in the immersive player — applies to both
+      dynamic and static backgrounds. Key kept for settings-file compatibility. */
   staticBgHideCover: boolean;
   immersiveMarginMode: ImmersiveMarginMode;
   immersiveDockMode: ImmersiveDockMode;

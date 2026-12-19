@@ -86,6 +86,12 @@ const DOCK_FALLBACK_PILL_WIDTH = 190;
 const DOCK_FALLBACK_PILL_HEIGHT = 42;
 const DOCK_FALLBACK_BOTTOM_GAP = 13;
 const IMMERSIVE_PLAYER_WIDTH = "clamp(344px, 44vh, 404px)";
+// Artwork-only stage: the details column sits beside the large cover.
+const IMMERSIVE_DETAILS_WIDTH = "clamp(340px, 38vw, 500px)";
+// Only when lyrics/queue AND the cover are both closed does the stage become
+// "player only": give the title/controls a much longer line so a two-line
+// centered title still has room without shrinking the type.
+const IMMERSIVE_DETAILS_WIDTH_PLAYER_ONLY = "clamp(480px, 50vw, 760px)";
 // Below ~748px viewport height the width clamp bottoms out at 344px and stops
 // shrinking, which made the left player taller than the stage at the minimum
 // window height. Scale the whole player (cover, controls, typography and
@@ -447,7 +453,7 @@ function ImmersiveQueuePanel({
 
   return (
     <div
-      className="absolute inset-0 flex justify-center items-center am-stage-fade-in"
+      className="absolute inset-0 flex justify-center items-center am-stage-fade-in am-immersive-queue"
       style={{
         paddingTop: queueVerticalInset,
         paddingBottom: queueVerticalInset,
@@ -483,7 +489,7 @@ function ImmersiveQueuePanel({
                   data-flip-key={flipKey}
                   type="button"
                   onClick={() => playTrackNow(item)}
-                  className={`am-queue-history-row am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2 rounded-[14px] text-left cursor-pointer transition-colors duration-200 ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-white/[0.04]`}
+                  className={`am-queue-history-row am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2 rounded-[14px] text-left cursor-pointer transition-[color,background-color,opacity] duration-200 ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-white/[0.04]`}
                 >
                   <div className="am-cover-hairline relative w-9 h-9 rounded-[7px] overflow-hidden shrink-0 bg-white/10">
                     <img
@@ -563,7 +569,11 @@ export function LyricsOverlay() {
     lyricsOpen && hasTrack,
     MOTION_MS.base + MOTION_EXIT_BUFFER_MS,
   );
-  if (!mounted) return null;
+  // Keep the stage mounted (but hidden) while a track exists so the dynamic
+  // WebGL backdrop stays warm with a painted frame. This makes entering the
+  // immersive page instant — identical to the static cover path — instead of
+  // waiting for a cold WebGL init behind an invisible overlay.
+  if (!hasTrack) return null;
   return (
     <LyricsOverlayContent
       mounted={mounted}
@@ -602,10 +612,20 @@ function LyricsOverlayContent({
   const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
   const staticBgStyle = useUiStore((s) => s.settings.staticBgStyle);
   const staticBgScroll = useUiStore((s) => s.settings.staticBgScroll);
+  const staticBgBlur = useUiStore((s) => s.settings.staticBgBlur);
+  const staticBgBrightness = useUiStore((s) => s.settings.staticBgBrightness);
   const staticBgHideCover = useUiStore((s) => s.settings.staticBgHideCover);
   const isFullscreenCover =
     !dynamicBackground && staticBgStyle === "fullscreen";
-  const hideForegroundCover = isFullscreenCover && staticBgHideCover;
+  // Shared by dynamic and static backgrounds: hiding the foreground cover
+  // works regardless of which backdrop is active.
+  const hideForegroundCover = staticBgHideCover;
+  // The special "player only" typography/width needs BOTH conditions: lyrics
+  // and Up Next closed (artwork stage) AND the foreground cover hidden. With
+  // lyrics/queue open the normal two-column stage stays completely unchanged.
+  const isArtworkStage = stageMode === "artwork";
+  const isPlayerOnlyStage = isArtworkStage && hideForegroundCover;
+  const allowTitleWrap = isPlayerOnlyStage;
   const [coverPalette, setCoverPalette] = useState<FullscreenCoverPalette>(
     DEFAULT_FULLSCREEN_PALETTE,
   );
@@ -711,12 +731,58 @@ function LyricsOverlayContent({
   const dockPillRef = useRef<HTMLDivElement | null>(null);
   const coverFlipRef = useRef<HTMLDivElement | null>(null);
   const detailsFlipRef = useRef<HTMLDivElement | null>(null);
+  const titleTextRef = useRef<HTMLDivElement | null>(null);
+  const titleMoveRectRef = useRef<DOMRect | null>(null);
+  const titleMoveAnimRef = useRef<Animation | null>(null);
+  const previousPlayerOnlyStageRef = useRef(isPlayerOnlyStage);
+  const captureTitleTextRect = useCallback(() => {
+    const element = titleTextRef.current;
+    if (!element) return null;
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const rect = range.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 ? rect : null;
+  }, []);
   const stageFlipRef = useRef<
     Array<{ el: HTMLDivElement; rect: DOMRect }> | null
   >(null);
   // Live WAAPI animations, so a rapid mode switch cancels the in-flight glide before measuring
   // the "First" rect again (otherwise the new one starts from a half-animated position).
   const stageFlipAnimsRef = useRef<Map<HTMLElement, Animation>>(new Map());
+  const coverFadeAnimRef = useRef<Animation | null>(null);
+  const hiddenFlipRef = useRef<{
+    coverRect: DOMRect | null;
+    detailsRect: DOMRect | null;
+    toHidden: boolean;
+    hadCover: boolean;
+  } | null>(null);
+  const [exitCoverRect, setExitCoverRect] = useState<DOMRect | null>(null);
+
+  // The store notifies synchronously before React commits the new setting, so
+  // capture the old layout here instead of mutating refs during render. An
+  // interrupted render must not leave stale geometry for the next commit.
+  useLayoutEffect(() => {
+    return useUiStore.subscribe((state, previousState) => {
+      const nextHideCover = state.settings.staticBgHideCover;
+      if (previousState.settings.staticBgHideCover === nextHideCover) return;
+      titleMoveRectRef.current = captureTitleTextRect();
+      hiddenFlipRef.current = {
+        coverRect: coverFlipRef.current?.getBoundingClientRect() ?? null,
+        detailsRect: detailsFlipRef.current?.getBoundingClientRect() ?? null,
+        toHidden: nextHideCover,
+        hadCover: coverFlipRef.current !== null,
+      };
+    });
+  }, [captureTitleTextRect]);
+
+  const pendingHideFlip = hiddenFlipRef.current;
+  const ghostCoverRect = hideForegroundCover
+    ? exitCoverRect ??
+      (pendingHideFlip?.toHidden && !reducedMotion.matches
+        ? pendingHideFlip.coverRect
+        : null)
+    : null;
+  const showCoverDom = !hideForegroundCover || ghostCoverRect !== null;
   const dockHideTimerRef = useRef<number | null>(null);
   const dockHoveredRef = useRef(false);
   // Hover is ignored for a short window after entering so the click position
@@ -770,6 +836,7 @@ function LyricsOverlayContent({
       const els = [coverFlipRef.current, detailsFlipRef.current].filter(
         (el): el is HTMLDivElement => el !== null,
       );
+      titleMoveRectRef.current = captureTitleTextRect();
       stageFlipRef.current = els.map((el) => ({
         el,
         rect: el.getBoundingClientRect(),
@@ -779,7 +846,7 @@ function LyricsOverlayContent({
       }
       setStageMode((current) => (current === mode ? "artwork" : mode));
     },
-    [stageMode, wakeLyrics],
+    [captureTitleTextRect, stageMode, wakeLyrics],
   );
 
   // FLIP animation: when the stage mode changes, the cover and details blocks
@@ -831,13 +898,296 @@ function LyricsOverlayContent({
     }
   }, [stageMode]);
 
+  // Hide-cover toggle: glide the player block to its new spot (same WAAPI
+  // FLIP as closing lyrics/queue) while the foreground cover fades out and
+  // back in. During the exit fade the cover is pinned to its old rect
+  // (`position: fixed`, outside the zoomed column) so the layout reflows
+  // immediately underneath it.
+  useLayoutEffect(() => {
+    const pending = hiddenFlipRef.current;
+    if (!pending) return;
+    hiddenFlipRef.current = null;
+    // Capture the visual opacity before cancelling an in-flight fade so fast
+    // back-and-forth toggles reverse from the current frame instead of snapping.
+    const wrapperBefore = coverFlipRef.current;
+    const parsedOpacity = wrapperBefore
+      ? Number.parseFloat(getComputedStyle(wrapperBefore).opacity)
+      : 1;
+    const currentOpacity = Number.isFinite(parsedOpacity) ? parsedOpacity : 1;
+    if (coverFadeAnimRef.current) {
+      coverFadeAnimRef.current.cancel();
+      coverFadeAnimRef.current = null;
+    }
+
+    const glideDetails = () => {
+      const details = detailsFlipRef.current;
+      if (!details || !pending.detailsRect || reducedMotion.matches) return;
+      const anims = stageFlipAnimsRef.current;
+      const existing = anims.get(details);
+      if (existing) {
+        existing.cancel();
+        anims.delete(details);
+      }
+      if (!details.isConnected) return;
+      const to = details.getBoundingClientRect();
+      const dx = pending.detailsRect.left - to.left;
+      const dy = pending.detailsRect.top - to.top;
+      const sx = to.width > 0 ? pending.detailsRect.width / to.width : 1;
+      const sy = to.height > 0 ? pending.detailsRect.height / to.height : 1;
+      if (
+        Math.abs(dx) < 0.5 &&
+        Math.abs(dy) < 0.5 &&
+        Math.abs(sx - 1) < 0.005 &&
+        Math.abs(sy - 1) < 0.005
+      ) {
+        return;
+      }
+      const animation = details.animate(
+        [
+          {
+            transformOrigin: "top left",
+            transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+          },
+          { transformOrigin: "top left", transform: "none" },
+        ],
+        { duration: MOTION_MS.slower, easing: MOTION_EASE.standard },
+      );
+      anims.set(details, animation);
+      void animation.finished
+        .catch(() => {})
+        .then(() => {
+          if (anims.get(details) === animation) anims.delete(details);
+        });
+    };
+
+    if (pending.toHidden) {
+      if (!pending.coverRect || reducedMotion.matches) return;
+      setExitCoverRect(pending.coverRect);
+      glideDetails();
+      const wrapper = coverFlipRef.current;
+      if (!wrapper) {
+        setExitCoverRect(null);
+        return;
+      }
+      const fade = wrapper.animate(
+        [{ opacity: currentOpacity }, { opacity: 0 }],
+        {
+          duration: MOTION_MS.slower,
+          easing: MOTION_EASE.standard,
+          fill: "forwards",
+        },
+      );
+      coverFadeAnimRef.current = fade;
+      void fade.finished
+        .catch(() => {})
+        .then(() => {
+          if (coverFadeAnimRef.current !== fade) return;
+          coverFadeAnimRef.current = null;
+          setExitCoverRect(null);
+        });
+    } else {
+      setExitCoverRect(null);
+      if (reducedMotion.matches) return;
+      glideDetails();
+      const wrapper = coverFlipRef.current;
+      if (wrapper) {
+        const startOpacity = pending.hadCover ? currentOpacity : 0;
+        if (Math.abs(startOpacity - 1) > 0.001) {
+          const fade = wrapper.animate(
+            [{ opacity: startOpacity }, { opacity: 1 }],
+            {
+              duration: MOTION_MS.slower,
+              easing: MOTION_EASE.standard,
+            },
+          );
+          coverFadeAnimRef.current = fade;
+          void fade.finished
+            .catch(() => {})
+            .then(() => {
+              if (coverFadeAnimRef.current !== fade) return;
+              coverFadeAnimRef.current = null;
+            });
+        }
+      }
+    }
+  }, [hideForegroundCover]);
+
+  // Run after the details block FLIP starts so this local title glide measures
+  // its new alignment inside the block's starting visual position.
+  useLayoutEffect(() => {
+    const wasPlayerOnlyStage = previousPlayerOnlyStageRef.current;
+    previousPlayerOnlyStageRef.current = isPlayerOnlyStage;
+    if (wasPlayerOnlyStage === isPlayerOnlyStage) return;
+
+    titleMoveAnimRef.current?.cancel();
+    titleMoveAnimRef.current = null;
+    const from = titleMoveRectRef.current;
+    titleMoveRectRef.current = null;
+    const element = titleTextRef.current;
+    const to = captureTitleTextRect();
+    if (!from || !to || !element || reducedMotion.matches) return;
+
+    const dx = from.left - to.left;
+    if (Math.abs(dx) < 0.5) return;
+
+    const animation = element.animate(
+      [
+        { transform: `translate3d(${dx}px, 0, 0)` },
+        { transform: "translate3d(0, 0, 0)" },
+      ],
+      { duration: MOTION_MS.slower, easing: MOTION_EASE.standard },
+    );
+    titleMoveAnimRef.current = animation;
+    void animation.finished
+      .catch(() => {})
+      .then(() => {
+        if (titleMoveAnimRef.current === animation) {
+          titleMoveAnimRef.current = null;
+        }
+      });
+  }, [captureTitleTextRect, isPlayerOnlyStage]);
+
+  const prevBelowTitleTopRef = useRef<{
+    top: number;
+    offsetParent: Element | null;
+  } | null>(null);
+  const belowTitleAnimsRef = useRef<Map<HTMLElement, Animation>>(new Map());
+  const belowTitleSettleRafRef = useRef<number | null>(null);
+  const belowTitleSettlePendingRef = useRef(false);
+  const belowTitleSettleGenerationRef = useRef(0);
+
   useEffect(
     () => () => {
       for (const anim of stageFlipAnimsRef.current.values()) anim.cancel();
       stageFlipAnimsRef.current.clear();
+      for (const anim of belowTitleAnimsRef.current.values()) anim.cancel();
+      belowTitleAnimsRef.current.clear();
+      titleMoveAnimRef.current?.cancel();
+      titleMoveAnimRef.current = null;
+      belowTitleSettleGenerationRef.current += 1;
+      belowTitleSettlePendingRef.current = false;
+      if (belowTitleSettleRafRef.current !== null) {
+        cancelAnimationFrame(belowTitleSettleRafRef.current);
+        belowTitleSettleRafRef.current = null;
+      }
+      if (coverFadeAnimRef.current) {
+        coverFadeAnimRef.current.cancel();
+        coverFadeAnimRef.current = null;
+      }
     },
     [],
   );
+
+  const getBelowTitleAnimations = (
+    details: HTMLElement | null,
+    rows: HTMLElement[],
+  ) =>
+    [
+      ...(details?.getAnimations() ?? []),
+      ...rows.flatMap((row) => row.getAnimations()),
+    ].filter(
+      (animation) =>
+        animation.playState !== "finished" && animation.playState !== "idle",
+    );
+
+  const scheduleBelowTitleSettle = () => {
+    if (belowTitleSettlePendingRef.current) return;
+    belowTitleSettlePendingRef.current = true;
+    const generation = ++belowTitleSettleGenerationRef.current;
+
+    const waitForAnimations = () => {
+      if (generation !== belowTitleSettleGenerationRef.current) return;
+      const details = detailsFlipRef.current;
+      const rows = details
+        ? (Array.from(details.children).slice(1) as HTMLElement[])
+        : [];
+      const animations = getBelowTitleAnimations(details, rows);
+      if (animations.length > 0) {
+        void Promise.allSettled(animations.map((animation) => animation.finished))
+          .then(waitForAnimations);
+        return;
+      }
+
+      belowTitleSettleRafRef.current = requestAnimationFrame(() => {
+        belowTitleSettleRafRef.current = null;
+        if (generation !== belowTitleSettleGenerationRef.current) return;
+        const currentDetails = detailsFlipRef.current;
+        const currentRows = currentDetails
+          ? (Array.from(currentDetails.children).slice(1) as HTMLElement[])
+          : [];
+        if (getBelowTitleAnimations(currentDetails, currentRows).length > 0) {
+          waitForAnimations();
+          return;
+        }
+        if (currentRows.length > 0) {
+          prevBelowTitleTopRef.current = {
+            top: currentRows[0].offsetTop,
+            offsetParent: currentRows[0].offsetParent,
+          };
+        }
+        belowTitleSettlePendingRef.current = false;
+      });
+    };
+
+    waitForAnimations();
+  };
+
+  // When a wrapped title adds a line, the scrubber / transport / volume rows
+  // are pushed down. Glide them from their previous layout offset so the extra
+  // line eases in instead of snapping the whole lower half of the player.
+  useLayoutEffect(() => {
+    const details = detailsFlipRef.current;
+    const rows = details
+      ? (Array.from(details.children).slice(1) as HTMLElement[])
+      : [];
+    if (rows.length === 0) {
+      prevBelowTitleTopRef.current = null;
+      return;
+    }
+    // Only trust `offsetTop` while nothing is animating. A block FLIP makes the
+    // transformed details block the row's offsetParent (offsetTop then jumps by
+    // the whole stage offset when it ends), and the width transition changes
+    // the number of wrapped title lines, so offsetTop moves mid-glide. A React
+    // render during either used to fire a bogus FLIP on the lower rows — the
+    // intermittent "sudden jump" when settling into the player-only stage.
+    if (getBelowTitleAnimations(details, rows).length > 0) {
+      prevBelowTitleTopRef.current = null;
+      // Wait for the actual animations to finish. This remains safe if a stage
+      // transition is paused or extended; no deadline can sample an intermediate
+      // offsetTop, and no frame loop runs while an animation is idle.
+      scheduleBelowTitleSettle();
+      return;
+    }
+    const top = rows[0].offsetTop;
+    const offsetParent = rows[0].offsetParent;
+    const prev = prevBelowTitleTopRef.current;
+    prevBelowTitleTopRef.current = { top, offsetParent };
+    if (
+      !allowTitleWrap ||
+      prev === null ||
+      prev.offsetParent !== offsetParent ||
+      reducedMotion.matches
+    ) {
+      return;
+    }
+    const dy = prev.top - top;
+    if (Math.abs(dy) < 0.5 || Math.abs(dy) > 260) return;
+    const anims = belowTitleAnimsRef.current;
+    for (const row of rows) {
+      const existing = anims.get(row);
+      if (existing) existing.cancel();
+      const anim = row.animate(
+        [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
+        { duration: MOTION_MS.slower, easing: MOTION_EASE.standard },
+      );
+      anims.set(row, anim);
+      void anim.finished
+        .catch(() => {})
+        .then(() => {
+          if (anims.get(row) === anim) anims.delete(row);
+        });
+    }
+  });
 
   const clearDockHideTimer = useCallback(() => {
     if (dockHideTimerRef.current !== null) {
@@ -883,11 +1233,14 @@ function LyricsOverlayContent({
       const host = row?.offsetParent as HTMLElement | null;
       let inDockArea: boolean;
       if (pill && row && host) {
-        // Layout offsets ignore the slide transform, so the zone stays on the
-        // dock's resting capsule even while the dock is tucked away.
+        // Layout offsets ignore transforms, but the dock row's relative `top`
+        // slide is part of its layout offset; subtract the current `top` so the
+        // hover zone always matches the capsule's resting (visible) position.
         const hostRect = host.getBoundingClientRect();
+        const rowTop =
+          row.offsetTop - (Number.parseFloat(getComputedStyle(row).top) || 0);
         const left = hostRect.left + row.offsetLeft + pill.offsetLeft;
-        const top = hostRect.top + row.offsetTop + pill.offsetTop;
+        const top = hostRect.top + rowTop + pill.offsetTop;
         inDockArea = isPointInCapsule(
           event.clientX,
           event.clientY,
@@ -1024,11 +1377,14 @@ function LyricsOverlayContent({
     [seekTo, setIsPlaying],
   );
 
-  if (!mounted || !track) return null;
+  // The stage stays rendered while hidden (the wrapper gates on hasTrack) so the
+  // WebGL backdrop can keep a painted frame warm; `mounted`/`visible` gate the
+  // expensive lyric driver and dock animations instead.
+  if (!track) return null;
 
   const localTrack = isLocalTrack(track);
   const liked = !localTrack && likedIds.has(track.id);
-  const isArtworkOnly = stageMode === "artwork";
+  const isArtworkOnly = isArtworkStage;
   const isBalancedMargin = immersiveMarginMode === "balanced";
   const stageSideMargin = isBalancedMargin
     ? IMMERSIVE_EQUAL_MARGIN
@@ -1042,6 +1398,16 @@ function LyricsOverlayContent({
   const queueVerticalInset = isBalancedMargin
     ? `max(0px, calc(${stageSideMargin} - 8px))`
     : "16px";
+  // The two-column stage keeps its original width whether or not the cover is
+  // hidden; only the player-only stage widens (see the details width below).
+  const playerWidth = isArtworkOnly
+    ? undefined
+    : `min(${IMMERSIVE_PLAYER_WIDTH}, calc(100vw - 64px))`;
+  const detailsWidth = isArtworkOnly
+    ? isPlayerOnlyStage
+      ? IMMERSIVE_DETAILS_WIDTH_PLAYER_ONLY
+      : IMMERSIVE_DETAILS_WIDTH
+    : undefined;
 
   const handleOpenMore = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -1078,7 +1444,8 @@ function LyricsOverlayContent({
   return (
     <div
       role="dialog"
-      aria-modal="true"
+      aria-modal={visible ? "true" : undefined}
+      aria-hidden={visible ? undefined : true}
       aria-label={t("immersive.aria")}
       data-fullscreen-cover={isFullscreenCover ? "true" : undefined}
       className="absolute inset-0 z-50 overflow-hidden bg-[#101014] text-white select-none flex flex-col transition-[opacity,transform]"
@@ -1088,6 +1455,7 @@ function LyricsOverlayContent({
         ...fullscreenPaletteVars,
         colorScheme: "dark",
         opacity: visible ? 1 : 0,
+        pointerEvents: visible ? "auto" : "none",
         transform: visible
           ? "translateY(0) scale(1)"
           : "translateY(28px) scale(0.975)",
@@ -1095,34 +1463,57 @@ function LyricsOverlayContent({
         transitionTimingFunction: "var(--ease-standard)",
       }}
     >
-      {/* Playback backdrop: WebGL dynamic mesh OR unblurred full-bleed static cover */}
-      {dynamicBackground ? (
+      {/* Both backdrops stay mounted and cross-fade: the dynamic WebGL layer
+          keeps its album loaded and its last frame painted under the static
+          layer, so switching static → dynamic reveals it immediately with no
+          black flash. */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          opacity: dynamicBackground ? 1 : 0,
+          transition: "opacity 520ms var(--ease-standard)",
+        }}
+      >
         <FluidMeshBackdrop
           coverUrl={track.album.picUrl}
           trackId={track.id}
           isLocal={localTrack}
           audioLevel={audioLevel}
-          isPlaying={isPlaying}
+          // Render one frame while hidden, then settle to a paused canvas so
+          // entry reveals the dynamic style immediately (like the static path)
+          // without spinning the GPU behind a closed overlay.
+          isPlaying={isPlaying && visible}
           hasLyric={lyrics.length > 0}
-          active={visible}
-          dynamicBackground
+          active={windowVisible && dynamicBackground}
+          dynamicBackground={dynamicBackground}
           style={dynamicBgStyle}
           speed={dynamicBgSpeed}
           bpmSync={dynamicBgBpmSync}
           windowVisible={windowVisible}
           onBpmChange={setDetectedBpm}
         />
-      ) : (
+      </div>
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          opacity: dynamicBackground ? 0 : 1,
+          transition: "opacity 520ms var(--ease-standard)",
+        }}
+      >
         <StaticCoverBackdrop
           coverUrl={track.album.picUrl}
           styleMode={staticBgStyle}
           isPlaying={isPlaying}
           scroll={staticBgScroll}
+          blur={staticBgBlur}
+          brightness={staticBgBrightness}
           active={visible}
           windowVisible={windowVisible}
           onPaletteChange={setCoverPalette}
         />
-      )}
+      </div>
 
       {/* Top Drag Bar + Center Collapse Bar */}
       <div
@@ -1144,7 +1535,9 @@ function LyricsOverlayContent({
         </button>
       </div>
 
-      {/* Main Apple Music Stage (Two-Column Lyrics/Queue, Split Artwork / Details) */}
+      {/* Main Apple Music Stage (Two-Column Lyrics/Queue, Split Artwork / Details).
+          The single-column artwork stage is grid-centered, so a wrapped title
+          keeps the whole player vertically centered as it grows. */}
       <div
         className={`relative z-10 flex-1 min-h-0 w-full grid ${
           isBalancedMargin && !isArtworkOnly ? "items-start" : "items-center"
@@ -1168,7 +1561,7 @@ function LyricsOverlayContent({
           data-fc-zone-ink={
             isFullscreenCover ? effectivePalette.controls.ink : undefined
           }
-          className={`shrink-0 ${
+          className={`am-immersive-player-col shrink-0 ${
             isArtworkOnly
               ? "flex items-center justify-center"
               : isBalancedMargin
@@ -1176,24 +1569,29 @@ function LyricsOverlayContent({
                 : "flex flex-col justify-self-center"
           }`}
           style={{
-            width: isArtworkOnly
-              ? undefined
-              : `min(${IMMERSIVE_PLAYER_WIDTH}, calc(100vw - 64px))`,
+            width: playerWidth,
             gap: isArtworkOnly ? "clamp(44px, 5.2vw, 84px)" : undefined,
-            zoom:
-              isArtworkOnly || hideForegroundCover
-                ? undefined
-                : IMMERSIVE_PLAYER_ZOOM,
+            zoom: isArtworkOnly ? undefined : IMMERSIVE_PLAYER_ZOOM,
           }}
         >
-          {!hideForegroundCover && (
+          {showCoverDom && (
             <div
               ref={coverFlipRef}
               className={isArtworkOnly ? "shrink-0" : "flex justify-center mb-7"}
               style={
-                isArtworkOnly
-                  ? { width: "clamp(360px, min(60vh, 36vw), 560px)" }
-                  : undefined
+                ghostCoverRect
+                  ? {
+                      position: "fixed",
+                      left: `${ghostCoverRect.left}px`,
+                      top: `${ghostCoverRect.top}px`,
+                      width: `${ghostCoverRect.width}px`,
+                      height: `${ghostCoverRect.height}px`,
+                      margin: 0,
+                      pointerEvents: "none",
+                    }
+                  : isArtworkOnly
+                    ? { width: "clamp(360px, min(60vh, 36vw), 560px)" }
+                    : undefined
               }
             >
               <CoverStage
@@ -1222,80 +1620,91 @@ function LyricsOverlayContent({
 
           <div
             ref={detailsFlipRef}
-            className={`min-w-0 ${
+            className={`am-immersive-details min-w-0 ${
               isArtworkOnly
                 ? "flex shrink-0 flex-col justify-center"
                 : "w-full"
             }`}
-            style={
-              isArtworkOnly
-                ? { width: "clamp(340px, 38vw, 500px)" }
-                : undefined
-            }
+            style={detailsWidth ? { width: detailsWidth } : undefined}
           >
-            <div
-              className={`flex items-start justify-between gap-3 ${
-                isArtworkOnly ? "mb-7" : "mb-4"
-              }`}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="select-text cursor-text">
-                  <AmMarquee
-                    text={track.name}
-                    active={visible && windowVisible && isPlaying}
-                    className={
-                      isArtworkOnly
-                        ? "text-[clamp(37.5px,4.25vh,50px)] font-bold tracking-[-0.04em] leading-[1.2] pb-[0.1em]"
-                        : "text-[22px] font-bold tracking-[-0.025em] leading-snug"
-                    }
-                  />
-                </div>
-                <div
-                  className={`truncate mt-0.5 ${
+            {/* Same section gap the scrubber uses before the transport row:
+                16px in the ordinary stage, 28px in the artwork-only stage. */}
+            <div className={isArtworkOnly ? "mb-7" : "mb-4"}>
+              <div ref={titleTextRef} className="select-text cursor-text">
+                <AmMarquee
+                  text={track.name}
+                  active={visible && windowVisible && isPlaying && !allowTitleWrap}
+                  wrap={allowTitleWrap}
+                  // Player-only stage: the centered title gets 120% of the
+                  // player width, shifted -10% so it overhangs both sides by
+                  // 10% each while its centre stays aligned with the player.
+                  style={
+                    allowTitleWrap
+                      ? { width: "120%", marginLeft: "-10%" }
+                      : undefined
+                  }
+                  className={`am-immersive-title w-full ${
+                    allowTitleWrap ? "am-immersive-title--wrap" : ""
+                  } ${
                     isArtworkOnly
-                      ? "text-[clamp(16px,2.1vh,20px)] leading-[1.35] text-white/72"
-                      : "text-[15.5px] text-white/72"
+                      ? "text-[clamp(37.5px,4.25vh,50px)] font-bold tracking-[-0.04em] leading-[1.2] pb-[0.1em]"
+                      : "text-[22px] font-bold tracking-[-0.025em] leading-snug"
                   }`}
-                >
+                />
+              </div>
+              <div
+                className={`flex items-center justify-between gap-3 ${
+                  isArtworkOnly ? "mt-[6.86px]" : "mt-[3.92px]"
+                } ${
+                  isArtworkOnly
+                    ? "text-[clamp(16px,2.1vh,20px)] leading-[1.35] text-white/72"
+                    : "text-[15.5px] text-white/72"
+                }`}
+              >
+                <div className="am-immersive-artist min-w-0 truncate">
                   <ArtistLinks
                     artists={track.artists}
                     linkClassName="hover:text-white cursor-pointer transition-colors duration-150"
                   />
                 </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0 pt-1">
-                {!localTrack && (
+                <div
+                  className={`flex items-center gap-1 shrink-0 ${
+                    isArtworkOnly ? "-my-2" : "-my-1.5 translate-y-px"
+                  }`}
+                >
+                  {!localTrack && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeartPopKey((k) => k + 1);
+                        void toggleLike(track.id);
+                      }}
+                      aria-label={liked ? t("common.unlike") : t("common.like")}
+                      data-tooltip={liked ? t("common.unlike") : t("common.like")}
+                      className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 cursor-pointer"
+                      style={{
+                        color: liked
+                          ? "var(--accent)"
+                          : "rgba(255,255,255,0.78)",
+                      }}
+                    >
+                      <AmHeartIcon
+                        key={heartPopKey}
+                        filled={liked}
+                        className={`w-5 h-5 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
+                      />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setHeartPopKey((k) => k + 1);
-                      void toggleLike(track.id);
-                    }}
-                    aria-label={liked ? t("common.unlike") : t("common.like")}
-                    data-tooltip={liked ? t("common.unlike") : t("common.like")}
-                    className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 cursor-pointer"
-                    style={{
-                      color: liked
-                        ? "var(--accent)"
-                        : "rgba(255,255,255,0.78)",
-                    }}
+                    onClick={handleOpenMore}
+                    aria-label={t("common.moreActions")}
+                    data-tooltip={t("common.moreActions")}
+                    className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 text-white/78 cursor-pointer"
                   >
-                    <AmHeartIcon
-                      key={heartPopKey}
-                      filled={liked}
-                      className={`w-5 h-5 ${heartPopKey > 0 ? "am-heart-pop" : ""}`}
-                    />
+                    <AmMoreIcon className="w-5 h-5" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleOpenMore}
-                  aria-label={t("common.moreActions")}
-                  data-tooltip={t("common.moreActions")}
-                  className="am-pressable w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/14 text-white/78 cursor-pointer"
-                >
-                  <AmMoreIcon className="w-5 h-5" />
-                </button>
+                </div>
               </div>
             </div>
 
@@ -1596,8 +2005,11 @@ function LyricsOverlayContent({
         aria-hidden={dockVisible || undefined}
         tabIndex={dockVisible ? -1 : 0}
         aria-label={t("immersive.showDock")}
+        // The bottom guide is just another grabber: keep it on the top bar's
+        // ink zone so its colour always matches the top grabber, even when the
+        // dock region samples a different part of the cover.
         data-fc-zone-ink={
-          isFullscreenCover ? effectivePalette.dock.ink : undefined
+          isFullscreenCover ? effectivePalette.top.ink : undefined
         }
         onPointerEnter={handleDockGuidePointerEnter}
         onFocus={revealDock}
@@ -1615,15 +2027,16 @@ function LyricsOverlayContent({
         data-fc-zone-ink={
           isFullscreenCover ? effectivePalette.dock.ink : undefined
         }
-        className="am-dock-row relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0 transition-[transform,opacity]"
+        className="am-dock-row relative z-10 h-14 px-8 pb-3 flex items-center justify-center shrink-0"
         style={{
-          transform: dockVisible
-            ? "translate3d(0, 0, 0)"
-            : "translate3d(0, calc(100% + 18px), 0)",
-          opacity: dockVisible ? 1 : 0,
+          // Slide with relative `top` rather than transform/opacity: Chromium
+          // disables the pill's backdrop-filter while an ancestor is moving
+          // via compositor transform, and any ancestor `opacity < 1` creates a
+          // Backdrop Root, which made the blur snap in only once the reveal
+          // finished. Layout-offset animation repaints the glass every frame.
+          top: dockVisible ? "0px" : "calc(3.5rem + 18px)",
           pointerEvents: dockVisible ? "auto" : "none",
-          transitionDuration: "var(--dur-base)",
-          transitionTimingFunction: "var(--ease-standard)",
+          transition: "top var(--dur-base) var(--ease-standard)",
         }}
         onFocusCapture={revealDock}
         onBlurCapture={() => scheduleDockHide(600)}

@@ -214,6 +214,13 @@ function normalizeStaticBgStyle(value: unknown): StaticBgStyle {
   return value === "fullscreen" ? "fullscreen" : "normal";
 }
 
+/** 0.45 (dimmed but never black) .. 1 (untouched artwork). */
+export function normalizeStaticBgBrightness(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 1;
+  return Math.min(1, Math.max(0.45, num));
+}
+
 function normalizeImmersiveMarginMode(value: unknown): ImmersiveMarginMode {
   return value === "wide" ? "wide" : "balanced";
 }
@@ -251,6 +258,9 @@ function normalizeSettings(raw: AppSettings): AppSettings {
     staticBgStyle: normalizeStaticBgStyle(raw.staticBgStyle),
     staticBgScroll:
       typeof raw.staticBgScroll === "boolean" ? raw.staticBgScroll : false,
+    staticBgBlur:
+      typeof raw.staticBgBlur === "boolean" ? raw.staticBgBlur : false,
+    staticBgBrightness: normalizeStaticBgBrightness(raw.staticBgBrightness),
     staticBgHideCover:
       typeof raw.staticBgHideCover === "boolean"
         ? raw.staticBgHideCover
@@ -306,6 +316,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     dynamicBgBpmSync: true,
     staticBgStyle: "normal",
     staticBgScroll: false,
+    staticBgBlur: false,
+    staticBgBrightness: 1,
     staticBgHideCover: false,
     immersiveMarginMode: "balanced",
     immersiveDockMode: "dynamic",

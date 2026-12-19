@@ -9,6 +9,8 @@ import { useI18n } from "../i18n";
 import type { AlbumWallDensityPreset } from "../lib/albumWall";
 import { resizeCover } from "../lib/format";
 import { useUiStore } from "../store/useUiStore";
+import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { AmPlayIcon } from "./AppleMusicIcons";
 import { LiquidGlass } from "./LiquidGlass";
 
@@ -79,6 +81,11 @@ export const AlbumWallCard = memo(function AlbumWallCard({
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const [hovered, setHovered] = useState(false);
+  const showHoverControls = hovered && !suppressHoverOverlay && !isDraggedSlot;
+  const hoverControls = useAnimatedPresence(
+    showHoverControls,
+    MOTION_MS.quick + MOTION_EXIT_BUFFER_MS,
+  );
 
   const coverSrc = resizeCover(picUrl, preset.thumbSize);
   const isMini = preset.controlMode === "mini";
@@ -203,8 +210,15 @@ export const AlbumWallCard = memo(function AlbumWallCard({
                   : `items-end justify-between ${padSize}`
               }`}
             >
-              {hovered && (
-                <>
+              {hoverControls.mounted && (
+                <div
+                  data-visible={hoverControls.visible ? "true" : "false"}
+                  className={`am-album-wall-hover-controls absolute inset-0 flex ${
+                    isMini
+                      ? "items-center justify-center"
+                      : `items-end justify-between ${padSize}`
+                  } ${hoverControls.visible ? "" : "pointer-events-none"}`}
+                >
                   <button
                     type="button"
                     onClick={(e) => {
@@ -221,7 +235,7 @@ export const AlbumWallCard = memo(function AlbumWallCard({
                       radius={999}
                       reducedTransparency={reducedTransparency}
                       gaussianGlass={gaussianGlass}
-                      className="pointer-events-none"
+                      className="am-album-wall-control-glass pointer-events-none"
                       style={{ position: "absolute", inset: 0 }}
                     >
                       <span className="flex h-full w-full items-center justify-center">
@@ -234,7 +248,7 @@ export const AlbumWallCard = memo(function AlbumWallCard({
                     </LiquidGlass>
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 z-20 rounded-full bg-white/0 transition-colors duration-150 group-hover/ctrl:bg-white/15"
+                      className="am-album-wall-control-highlight pointer-events-none absolute inset-0 z-20 rounded-full bg-white/0 group-hover/ctrl:bg-white/15"
                     />
                   </button>
 
@@ -259,7 +273,7 @@ export const AlbumWallCard = memo(function AlbumWallCard({
                         radius={999}
                         reducedTransparency={reducedTransparency}
                         gaussianGlass={gaussianGlass}
-                        className="pointer-events-none"
+                        className="am-album-wall-control-glass pointer-events-none"
                         style={{ position: "absolute", inset: 0 }}
                       >
                         <span className="flex h-full w-full items-center justify-center">
@@ -268,11 +282,11 @@ export const AlbumWallCard = memo(function AlbumWallCard({
                       </LiquidGlass>
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 z-20 rounded-full bg-white/0 transition-colors duration-150 group-hover/ctrl:bg-white/15"
+                        className="am-album-wall-control-highlight pointer-events-none absolute inset-0 z-20 rounded-full bg-white/0 group-hover/ctrl:bg-white/15"
                       />
                     </button>
                   )}
-                </>
+                </div>
               )}
             </div>
           )}

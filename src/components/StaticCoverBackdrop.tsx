@@ -5,23 +5,24 @@ import {
   type FullscreenCoverPalette,
 } from "../lib/fullscreenCoverPalette";
 import { buildProxiedCoverUrl, resizeCover } from "../lib/format";
+import { createCoverPanController } from "../lib/coverPan";
 import { reducedMotion } from "../lib/liquid-glass.js";
 import { usePreblurredCover } from "../lib/preblurredCover";
 import { usePlayerStore } from "../store/usePlayerStore";
 import type { StaticBgStyle } from "../types/music";
 
-const PAN_SPEED_PX_PER_SEC = 11;
-const CENTER_ORIGIN_PCT = 50;
-
-function easeInOutSine(t: number): number {
-  return -(Math.cos(Math.PI * t) - 1) / 2;
-}
+// Matches the playlist / artist full-bleed hero blur (`.am-hero-expand[data-expanded="true"] .am-hero-cover`)
+const BLUR_PX = 12;
+const BLUR_SCALE = 1.06;
 
 interface StaticCoverBackdropProps {
   coverUrl?: string;
   styleMode: StaticBgStyle;
   isPlaying: boolean;
   scroll: boolean;
+  blur: boolean;
+  /** 1 = untouched artwork, down to 0.45 = dimmed (never fully black). */
+  brightness?: number;
   active?: boolean;
   windowVisible?: boolean;
   onPaletteChange?: (palette: FullscreenCoverPalette) => void;
@@ -39,12 +40,29 @@ export function StaticCoverBackdrop({
   styleMode,
   isPlaying,
   scroll,
+  blur,
+  brightness = 1,
   active = true,
   windowVisible = true,
   onPaletteChange,
 }: StaticCoverBackdropProps) {
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const isFullscreen = styleMode === "fullscreen";
+  // Always mounted so the dim fade animates in both directions (including the
+  // last step back to full brightness). A black veil over the artwork is used
+  // instead of `filter: brightness()` so the pre-baked Normal cover and the
+  // live-blurred Full Cover behave identically.
+  const dimOverlay = (
+    <div
+      aria-hidden="true"
+      className="absolute inset-0 pointer-events-none"
+      style={{
+        backgroundColor: "#000",
+        opacity: Math.min(0.55, Math.max(0, 1 - brightness)),
+        transition: "opacity var(--dur-base) var(--ease-fade)",
+      }}
+    />
+  );
   // Bake ultra-blurred Normal static cover once into a 128x128 offscreen bitmap
   // so WebView2 never runs a full-viewport live `blur(56px)` pass during resize
   // or AMLL lyrics animation.
@@ -70,6 +88,16 @@ export function StaticCoverBackdrop({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const panCanRef = useRef(false);
+  const panMeasureRef = useRef<() => number | null>(() => null);
+  const panApplyRef = useRef<(pct: number) => void>(() => {});
+  const [panController] = useState(() =>
+    createCoverPanController({
+      measureExcess: () => panMeasureRef.current(),
+      applyPct: (pct) => panApplyRef.current(pct),
+      canPan: () => panCanRef.current,
+    }),
+  );
 
   useEffect(() => {
     if (!isFullscreen || !sampleCoverUrl) {
@@ -133,8 +161,6 @@ export function StaticCoverBackdrop({
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  const posYPctRef = useRef(CENTER_ORIGIN_PCT);
-  const panDirRef = useRef<0 | 100>(100);
   const canPan =
     isFullscreen &&
     scroll &&
@@ -142,13 +168,23 @@ export function StaticCoverBackdrop({
     windowVisible &&
     isPlaying &&
     !prefersReduced;
-  const canPanRef = useRef(canPan);
-  canPanRef.current = canPan;
+  panCanRef.current = canPan;
 
   useEffect(() => {
-    posYPctRef.current = CENTER_ORIGIN_PCT;
-    panDirRef.current = 100;
-  }, [shownCover, scroll, isFullscreen]);
+    panController.snapToOrigin();
+  }, [shownCover, isFullscreen, panController]);
+
+  useEffect(() => () => panController.dispose(), [panController]);
+
+  // Turning the vertical pan off animates the cover back to its starting
+  // position (mirrors the full-bleed hero reset) instead of snapping mid-pan.
+  const scrollWasOnRef = useRef(scroll);
+  const resetOnDisableRef = useRef(false);
+  useEffect(() => {
+    resetOnDisableRef.current =
+      isFullscreen && scrollWasOnRef.current && !scroll;
+    scrollWasOnRef.current = scroll;
+  }, [isFullscreen, scroll]);
 
   useEffect(() => {
     if (!isFullscreen) return;
@@ -156,7 +192,6 @@ export function StaticCoverBackdrop({
     const img = imgRef.current;
     if (!stage || !img || !shownCover) return;
 
-    let panRaf = 0;
     let resizeRaf = 0;
     let layout: {
       width: number;
@@ -188,7 +223,7 @@ export function StaticCoverBackdrop({
       return layout;
     };
 
-    const applyTransform = () => {
+    const applyTransform = (pct: number) => {
       const box = layout ?? measure();
       if (!box) {
         img.style.width = "100%";
@@ -196,7 +231,7 @@ export function StaticCoverBackdrop({
         img.style.left = "0px";
         img.style.top = "0px";
         img.style.objectFit = "cover";
-        img.style.objectPosition = `center ${posYPctRef.current}%`;
+        img.style.objectPosition = `center ${pct}%`;
         img.style.transform = "translateZ(0)";
         return;
       }
@@ -207,83 +242,61 @@ export function StaticCoverBackdrop({
       img.style.objectFit = "fill";
       img.style.objectPosition = "center center";
       const x = ((box.width - box.scaledWidth) / 2).toFixed(3);
-      const y = (-(box.excess * posYPctRef.current) / 100).toFixed(3);
+      const y = (-(box.excess * pct) / 100).toFixed(3);
       img.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     };
 
-    let panStartY = posYPctRef.current;
-    let panEndY: 0 | 100 = panDirRef.current;
-    let panStartedAt = 0;
-    let panLegMs = 1000;
-
-    const legDurationMs = (fromY: number, toY: number, excess: number) => {
-      const distPx = (Math.abs(toY - fromY) / 100) * Math.max(1, excess);
-      return Math.max(600, (distPx / PAN_SPEED_PX_PER_SEC) * 1000);
-    };
-
-    const tick = (now: number) => {
-      if (!canPanRef.current) {
-        panRaf = 0;
-        return;
-      }
+    panMeasureRef.current = () => {
       const box = layout ?? measure();
-      if (!box || box.excess < 2) {
-        panRaf = 0;
-        applyTransform();
-        return;
-      }
-      const t = Math.min(1, (now - panStartedAt) / panLegMs);
-      posYPctRef.current = panStartY + (panEndY - panStartY) * easeInOutSine(t);
-      applyTransform();
-      if (t >= 1) {
-        panStartY = panEndY;
-        panEndY = panEndY === 100 ? 0 : 100;
-        panDirRef.current = panEndY;
-        panStartedAt = now;
-        panLegMs = legDurationMs(panStartY, panEndY, box.excess);
-      }
-      panRaf = window.requestAnimationFrame(tick);
+      return box ? box.excess : null;
     };
+    panApplyRef.current = applyTransform;
+    applyTransform(panController.getPct());
 
-    const startOrStopPan = () => {
-      if (panRaf) {
-        window.cancelAnimationFrame(panRaf);
-        panRaf = 0;
-      }
-      const box = measure();
-      applyTransform();
-      if (!canPanRef.current || !box || box.excess < 2) return;
-      panStartY = posYPctRef.current;
-      panEndY = panDirRef.current;
-      if (Math.abs(panStartY - panEndY) < 0.5) {
-        panEndY = panEndY === 100 ? 0 : 100;
-        panDirRef.current = panEndY;
-      }
-      panStartedAt = performance.now();
-      panLegMs = legDurationMs(panStartY, panEndY, box.excess);
-      panRaf = window.requestAnimationFrame(tick);
+    const onLoad = () => {
+      layout = null;
+      if (!panController.isResetting()) panController.start();
     };
-
-    const onLoad = () => startOrStopPan();
     const observer = new ResizeObserver(() => {
       if (resizeRaf) return;
       resizeRaf = window.requestAnimationFrame(() => {
         resizeRaf = 0;
-        startOrStopPan();
+        layout = null;
+        if (!panController.isResetting()) panController.start();
       });
     });
 
+    const shouldReset = resetOnDisableRef.current;
+    resetOnDisableRef.current = false;
+
     observer.observe(stage);
     img.addEventListener("load", onLoad);
-    startOrStopPan();
+    if (shouldReset && !scroll) {
+      panController.reset(
+        !active || !windowVisible || prefersReduced,
+      );
+    } else {
+      panController.start();
+    }
 
     return () => {
-      if (panRaf) window.cancelAnimationFrame(panRaf);
       if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
       img.removeEventListener("load", onLoad);
       observer.disconnect();
+      panController.cancel();
+      panMeasureRef.current = () => null;
+      panApplyRef.current = () => {};
     };
-  }, [isFullscreen, shownCover, scroll, canPan]);
+  }, [
+    isFullscreen,
+    shownCover,
+    scroll,
+    canPan,
+    active,
+    windowVisible,
+    prefersReduced,
+    panController,
+  ]);
 
   if (!isFullscreen) {
     // Classic ultra-blurred static cover wash (zero WebGL, zero rAF, zero live blur
@@ -334,6 +347,7 @@ export function StaticCoverBackdrop({
               "radial-gradient(ellipse 90% 85% at 50% 48%, rgba(10, 10, 14, 0.14) 0%, rgba(10, 10, 14, 0.42) 100%)",
           }}
         />
+        {dimOverlay}
       </div>
     );
   }
@@ -354,6 +368,13 @@ export function StaticCoverBackdrop({
         .join(", ")
     : undefined;
 
+  // Keep the same filter function list (blur + saturate) in both states so the
+  // CSS filter transition interpolates smoothly instead of snapping.
+  const blurFilter = `blur(${blur ? BLUR_PX : 0}px)`;
+  const saturateAmount = palette.coverSaturation > 1 ? palette.coverSaturation : 1;
+  const coverFilter = `${blurFilter} saturate(${saturateAmount})`;
+  const coverScale = blur ? BLUR_SCALE : 1;
+
   return (
     <div
       ref={stageRef}
@@ -367,6 +388,10 @@ export function StaticCoverBackdrop({
           alt=""
           draggable={false}
           className="absolute inset-0 w-full h-full object-cover object-center"
+          style={{
+            filter: blur ? blurFilter : undefined,
+            scale: coverScale,
+          }}
         />
       )}
 
@@ -381,10 +406,10 @@ export function StaticCoverBackdrop({
           className="absolute max-w-none transition-opacity duration-500"
           style={{
             opacity: incomingReady ? 1 : 0,
-            filter:
-              palette.coverSaturation > 1
-                ? `saturate(${palette.coverSaturation})`
-                : undefined,
+            filter: coverFilter,
+            scale: coverScale,
+            transition:
+              "opacity 500ms ease, filter var(--dur-slower) var(--ease-standard), scale var(--dur-slower) var(--ease-standard)",
             willChange: canPan ? "transform" : undefined,
           }}
         />
@@ -399,6 +424,7 @@ export function StaticCoverBackdrop({
           style={{ background: cushionBackground }}
         />
       )}
+      {dimOverlay}
     </div>
   );
 }

@@ -58,7 +58,7 @@ const HERO_LEFT_FADE_MASK =
 const HERO_LEFT_FADE_NONE =
   "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0%, rgba(0,0,0,0.104) 0%, rgba(0,0,0,0.216) 0%, rgba(0,0,0,0.352) 0%, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.648) 0%, rgba(0,0,0,0.784) 0%, rgba(0,0,0,0.896) 0%, rgba(0,0,0,0.972) 0%, black 0%)";
 const HERO_BOTTOM_FADE_MASK =
-  "linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,0.972) 73%, rgba(0,0,0,0.896) 76%, rgba(0,0,0,0.784) 79%, rgba(0,0,0,0.648) 82%, rgba(0,0,0,0.5) 85%, rgba(0,0,0,0.352) 88%, rgba(0,0,0,0.216) 91%, rgba(0,0,0,0.104) 94%, rgba(0,0,0,0.028) 97%, transparent 100%)";
+  "linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.028)) 73%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.104)) 76%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.216)) 79%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.352)) 82%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.5)) 85%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.648)) 88%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.784)) 91%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.896)) 94%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.972)) 97%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1))) 100%)";
 const HERO_LEFT_FADE_TRANSITION =
   "mask-image var(--dur-base) var(--ease-standard)";
 
@@ -155,6 +155,10 @@ export function ArtistView({ artistId }: ArtistViewProps) {
   const { heroRef, stickyRef, expanded } = useFullBleedHeroExpand(
     artistHeroStyle === "full" && !loading && !!detail,
   );
+  const [heroShowName, setHeroShowName] = useState(false);
+  useEffect(() => {
+    if (!expanded) setHeroShowName(false);
+  }, [expanded]);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const showToast = useUiStore((s) => s.showToast);
 
@@ -535,7 +539,12 @@ export function ArtistView({ artistId }: ArtistViewProps) {
         <>
           <div
             ref={heroRef}
-            className="relative overflow-hidden -mt-[58px] am-hero-expand"
+            className={`relative overflow-hidden -mt-[58px] am-hero-expand${
+              expanded ? " cursor-pointer" : ""
+            }`}
+            onClick={
+              expanded ? () => setHeroShowName((value) => !value) : undefined
+            }
             style={{ height: "570px" }}
           >
             <div
@@ -567,23 +576,14 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   className="am-hero-cover"
                 />
               </div>
-              <div
-                aria-hidden="true"
-                className="am-hero-cover-layer am-hero-cover-clear"
-                style={{ zIndex: 1 }}
-              >
-                <img
-                  src={avatar}
-                  alt=""
-                  aria-hidden="true"
-                  data-hero-cover="true"
-                  draggable={false}
-                  className="am-hero-cover"
-                />
-              </div>
             </div>
 
-            <HeroCenterTitle text={detail.name} active={expanded} />
+            <HeroCenterTitle
+              text={detail.name}
+              active={expanded}
+              showLiveLyric
+              showName={heroShowName}
+            />
 
             <div
               ref={stickyRef}
