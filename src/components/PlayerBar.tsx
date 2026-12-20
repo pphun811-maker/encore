@@ -61,8 +61,8 @@ function PlayerScrubber({
           with the "..." dots' right edge via a 7px outer margin (24px button insets
           the 14px glyph by ~7px) instead of inner padding. */}
       <span
-        className="text-[10px] font-medium tabular-nums shrink-0 opacity-80 leading-none"
-        style={{ color: "var(--text-tertiary)" }}
+        className="text-[10px] font-medium tabular-nums shrink-0 leading-none"
+        style={{ color: "var(--text-tertiary-strong)" }}
       >
         {formatSeconds(displayTime)}
       </span>
@@ -84,8 +84,8 @@ function PlayerScrubber({
         className="flex-1 !h-3.5"
       />
       <span
-        className="text-[10px] font-medium tabular-nums text-right mr-[7px] shrink-0 opacity-80 leading-none"
-        style={{ color: "var(--text-tertiary)" }}
+        className="text-[10px] font-medium tabular-nums text-right mr-[7px] shrink-0 leading-none"
+        style={{ color: "var(--text-tertiary-strong)" }}
       >
         -{formatSeconds(remaining)}
       </span>

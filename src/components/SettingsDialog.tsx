@@ -430,10 +430,7 @@ function SettingsDialogContent({
                     </div>
                   </div>
                 </div>
-                <div
-                  className="mx-4 h-px"
-                  style={{ backgroundColor: "var(--border-subtle)" }}
-                />
+                <div className="am-settings-divider" />
                 <div className="px-4 py-2.5 flex items-center justify-between gap-3">
                   <div
                     className="text-[11.5px] leading-relaxed"
@@ -516,10 +513,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <span className="text-[13.5px] font-medium">
@@ -552,10 +546,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -607,10 +598,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -632,10 +620,7 @@ function SettingsDialogContent({
                 />
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -684,12 +669,6 @@ function SettingsDialogContent({
                   <div className="text-[13.5px] font-medium">
                     {t("settings.immersiveMargin")}
                   </div>
-                  <div
-                    className="text-[11.5px] mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.immersiveMarginDesc")}
-                  </div>
                 </div>
                 <div
                   className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
@@ -721,10 +700,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -733,12 +709,6 @@ function SettingsDialogContent({
                     className="text-[13.5px] font-medium"
                   >
                     {t("settings.immersiveDockMode")}
-                  </div>
-                  <div
-                    className="text-[11.5px] mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.immersiveDockModeDesc")}
                   </div>
                 </div>
                 <div
@@ -783,10 +753,31 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.perTrackImmersiveStyle")}
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {t("settings.perTrackImmersiveStyleDesc")}
+                  </div>
+                </div>
+                <CapsuleSwitch
+                  checked={settings.perTrackImmersiveStyle}
+                  onChange={(next) =>
+                    void updateSettings({ perTrackImmersiveStyle: next })
+                  }
+                  label={t("settings.perTrackImmersiveStyle")}
+                  size="md"
+                />
+              </div>
+
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -822,10 +813,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -861,10 +849,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -873,12 +858,6 @@ function SettingsDialogContent({
                     className="text-[13.5px] font-medium"
                   >
                     {t("settings.playlistSortMode")}
-                  </div>
-                  <div
-                    className="text-[11.5px] mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.playlistSortModeDesc")}
                   </div>
                 </div>
                 <div
@@ -1045,10 +1024,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -1223,10 +1199,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 space-y-2">
                 <div className="flex items-center justify-between gap-3">
@@ -1294,21 +1267,12 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
                     {t("settings.closeToTray")}
-                  </div>
-                  <div
-                    className="text-[11.5px] mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.closeToTrayDesc")}
                   </div>
                 </div>
                 <CapsuleSwitch
@@ -1321,10 +1285,7 @@ function SettingsDialogContent({
                 />
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">

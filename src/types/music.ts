@@ -221,6 +221,9 @@ export interface AppSettings {
   /** Full-bleed cover mode only: render only the active lyric line in the
       bottom-right corner instead of the full right-side lyrics column. */
   staticBgCornerLyrics: boolean;
+  /** Save the immersive page's static cover effects (blur, position) per album
+      instead of one shared style for every track. */
+  perTrackImmersiveStyle: boolean;
   immersiveMarginMode: ImmersiveMarginMode;
   immersiveDockMode: ImmersiveDockMode;
   playlistHeroStyle: PlaylistHeroStyle;

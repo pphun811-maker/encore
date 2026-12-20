@@ -333,13 +333,12 @@ export const zhCN = {
   "settings.gaussianGlassDesc": "将液态玻璃替换为高斯模糊",
   "settings.sectionLayout": "界面布局",
   "settings.immersiveMargin": "沉浸播放页边距",
-  "settings.immersiveMarginDesc":
-    "等距边距让内容区距窗口上、下、左、右的留白保持一致",
   "settings.marginBalanced": "等距边距",
   "settings.marginWide": "宽幅边距",
   "settings.immersiveDockMode": "沉浸播放页 Dock 模式",
-  "settings.immersiveDockModeDesc":
-    "控制底部栏显示常驻文字、动态收放或仅图标",
+  "settings.perTrackImmersiveStyle": "独立沉浸页样式",
+  "settings.perTrackImmersiveStyleDesc":
+    "为不同歌曲保存各自独立的沉浸页样式",
   "settings.dockAlwaysText": "文字常显",
   "settings.dockDynamic": "动态收放",
   "settings.dockIconOnly": "纯图标",
@@ -348,8 +347,6 @@ export const zhCN = {
   "settings.heroClassic": "普通封面",
   "settings.artistCover": "歌手封面",
   "settings.playlistSortMode": "歌单排序",
-  "settings.playlistSortModeDesc":
-    "保留网易云顺序，或按创建、更新时间从新到旧排列",
   "settings.playlistSortNetease": "网易云默认顺序",
   "settings.playlistSortCreateTime": "按创建时间",
   "settings.playlistSortUpdateTime": "按更新时间",
@@ -384,7 +381,6 @@ export const zhCN = {
   "settings.showLyricTranslation": "显示歌词翻译",
   "settings.showLyricTranslationDesc": "在沉浸歌词页同步显示外语歌词中文翻译",
   "settings.closeToTray": "关闭窗口时最小化到系统托盘",
-  "settings.closeToTrayDesc": "保持后台流畅播放，右键托盘图标可切歌或退出",
   "settings.keyboardMode": "键盘模式",
   "settings.keyboardModeDesc": "通过Tab与空格/Enter与按键进行交互",
   "settings.saveFailed": "保存设置失败: {error}",
@@ -430,7 +426,7 @@ export const zhCN = {
 
   // Views: Playlist
   "playlist.reorderFailed": "保存歌单顺序失败：{error}",
-  "playlist.removedToast": "已从歌单移除《{name}》",
+  "playlist.removedToast": "已从歌单移除“{name}”",
   "playlist.removeFailed": "从歌单移除失败：{error}",
   "playlist.loadFailed": "未能加载歌单内容",
   "playlist.searchPlaceholder": "在歌单中搜索",
@@ -625,10 +621,10 @@ export const zhCN = {
   "auth.unliked": "已取消喜欢",
   "auth.actionFailed": "操作失败: {error}",
   "playback.clearManualTitle": "是否清除列表？",
-  "playback.addedNext": "已将 \"{name}\" 加入下一首播放",
-  "playback.addedLast": "已将 \"{name}\" 加入列表末尾",
-  "playback.localUnplayable": "\"{name}\" 无法播放，文件可能已移动或受 DRM 保护",
-  "playback.ncmUnplayable": "\"{name}\" 暂无可用音源，已自动跳过",
+  "playback.addedNext": "已将“{name}”加入下一首播放",
+  "playback.addedLast": "已将“{name}”加入列表末尾",
+  "playback.localUnplayable": "“{name}”无法播放，文件可能已移动或受 DRM 保护",
+  "playback.ncmUnplayable": "“{name}”暂无可用音源，已自动跳过",
   "playback.reportSyncFailed": "听歌记录同步失败，请检查网易云登录状态",
   "playback.reportSyncNetworkFailed": "听歌记录同步失败，请检查网络或登录状态",
 } as const;

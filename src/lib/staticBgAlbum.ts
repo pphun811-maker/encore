@@ -6,6 +6,10 @@ import type {
 export const STATIC_BG_BLUR_DEFAULT_PX = 12;
 export const STATIC_BG_BLUR_MAX_PX = 60;
 export const STATIC_BG_POSITION_DEFAULT = 50;
+// Reserved entry used while "per-track immersive style" is off: one style for
+// every album. The per-album entries are never touched, so turning it back on
+// resumes exactly where each album left off.
+export const STATIC_BG_SHARED_KEY = "shared";
 
 const STATIC_BG_ALBUM_STORAGE_KEY =
   "encore:static-bg-album-overrides:v1";
@@ -48,8 +52,12 @@ export function staticBgAlbumKey(
 function normalizeBlur(value: unknown): number | undefined {
   const num = Number(value);
   if (!Number.isFinite(num)) return undefined;
-  return Math.round(
-    Math.min(STATIC_BG_BLUR_MAX_PX, Math.max(0, num)),
+  return Number(
+    (
+      Math.round(
+        Math.min(STATIC_BG_BLUR_MAX_PX, Math.max(0, num)) * 10,
+      ) / 10
+    ).toFixed(1),
   );
 }
 

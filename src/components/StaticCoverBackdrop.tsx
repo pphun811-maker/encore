@@ -6,14 +6,85 @@ import {
 } from "../lib/fullscreenCoverPalette";
 import { buildProxiedCoverUrl, resizeCover } from "../lib/format";
 import { createCoverPanController } from "../lib/coverPan";
+import { MOTION_EASE, MOTION_MS, prefersReducedMotion } from "../lib/motion";
 import { reducedMotion } from "../lib/liquid-glass.js";
 import { usePreblurredCover } from "../lib/preblurredCover";
-import { resolveStaticBgAlbumEffect } from "../lib/staticBgAlbum";
+import {
+  resolveStaticBgAlbumEffect,
+  STATIC_BG_SHARED_KEY,
+} from "../lib/staticBgAlbum";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import type { StaticBgStyle } from "../types/music";
 
 const BLUR_SCALE_PER_PX = 0.004;
+// Corner Controls / Corner Lyrics re-run the (async) palette analysis with their
+// own sampling zones, so the cushions are shown as settled snapshots — a palette
+// plus the layout it was analysed for — cross-faded into one another.
+const CUSHION_FADE_MS = MOTION_MS.slower + 80;
+
+// The outgoing snapshot fades out beneath the incoming one (which fades in), so
+// the two darkenings blend instead of the old one being cut off under the new.
+// Stable module-level callback: the animation only starts when a group mounts.
+function fadeOutOnMount(element: HTMLDivElement | null) {
+  if (!element || prefersReducedMotion()) return;
+  element.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration: MOTION_MS.slower,
+    easing: MOTION_EASE.fade,
+    fill: "both",
+  });
+}
+
+interface CushionSnapshot {
+  palette: FullscreenCoverPalette;
+  compactControls: boolean;
+  cornerLyrics: boolean;
+}
+
+function cornerCushion(deep: string, alpha: number, at: string) {
+  return `radial-gradient(ellipse 48% 42% at ${at}, rgba(${deep}, ${Math.min(0.44, alpha * 1.12).toFixed(3)}) 0%, rgba(${deep}, ${(alpha * 0.44).toFixed(3)}) 58%, rgba(${deep}, 0) 100%)`;
+}
+
+function leftStageCushion(deep: string, alpha: number) {
+  return `radial-gradient(ellipse 56% 78% at 25% 54%, rgba(${deep}, ${alpha.toFixed(3)}) 0%, rgba(${deep}, ${(alpha * 0.42).toFixed(3)}) 58%, rgba(${deep}, 0) 100%)`;
+}
+
+function rightStageCushion(deep: string, alpha: number) {
+  return `radial-gradient(ellipse 62% 84% at 72% 50%, rgba(${deep}, ${alpha.toFixed(3)}) 0%, rgba(${deep}, ${(alpha * 0.44).toFixed(3)}) 60%, rgba(${deep}, 0) 100%)`;
+}
+
+function CushionLayers({ snapshot }: { snapshot: CushionSnapshot }) {
+  const { palette, compactControls, cornerLyrics } = snapshot;
+  const deep = palette.deepToneRgb;
+  const left = palette.controls.cushionAlpha;
+  const right = palette.lyrics.cushionAlpha;
+  return (
+    <>
+      {left > 0.01 && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: compactControls
+              ? cornerCushion(deep, left, "16% 88%")
+              : leftStageCushion(deep, left),
+          }}
+        />
+      )}
+      {right > 0.01 && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: cornerLyrics
+              ? cornerCushion(deep, right, "84% 88%")
+              : rightStageCushion(deep, right),
+          }}
+        />
+      )}
+    </>
+  );
+}
 
 interface StaticCoverBackdropProps {
   coverUrl?: string;
@@ -55,8 +126,15 @@ export function StaticCoverBackdrop({
   onPaletteChange,
 }: StaticCoverBackdropProps) {
   const proxyPort = usePlayerStore((s) => s.proxyPort);
+  const perTrackStyle = useUiStore(
+    (s) => s.settings.perTrackImmersiveStyle,
+  );
   const albumOverride = useUiStore((s) =>
-    albumKey ? s.staticBgAlbumOverrides[albumKey] : undefined,
+    perTrackStyle
+      ? albumKey
+        ? s.staticBgAlbumOverrides[albumKey]
+        : undefined
+      : s.staticBgAlbumOverrides[STATIC_BG_SHARED_KEY],
   );
   const { blurPx, positionY } = resolveStaticBgAlbumEffect(
     albumOverride,
@@ -349,6 +427,41 @@ export function StaticCoverBackdrop({
     panController,
   ]);
 
+
+  // A corner toggle changes the layout first and its re-analysed palette a few
+  // frames later. Only the palette swap is applied here, together with the layout
+  // it belongs to, so the whole change lands as one cross-fade instead of a cut.
+  const layoutRef = useRef({ compactControls, cornerLyrics });
+  layoutRef.current = { compactControls, cornerLyrics };
+  const [cushion, setCushion] = useState<CushionSnapshot>(() => ({
+    palette,
+    compactControls,
+    cornerLyrics,
+  }));
+  const cushionRef = useRef(cushion);
+  const [outgoingCushion, setOutgoingCushion] =
+    useState<CushionSnapshot | null>(null);
+  const [cushionRevision, setCushionRevision] = useState(0);
+  const cushionStartedRef = useRef(false);
+  useEffect(() => {
+    if (!cushionStartedRef.current) {
+      cushionStartedRef.current = true;
+      return;
+    }
+    setOutgoingCushion(cushionRef.current);
+    cushionRef.current = { palette, ...layoutRef.current };
+    setCushion(cushionRef.current);
+    setCushionRevision((revision) => revision + 1);
+  }, [palette]);
+  useEffect(() => {
+    if (!outgoingCushion) return;
+    const timer = window.setTimeout(
+      () => setOutgoingCushion(null),
+      CUSHION_FADE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [outgoingCushion]);
+
   if (!isFullscreen) {
     // Classic ultra-blurred static cover wash (zero WebGL, zero rAF, zero live blur
     // once the 128x128 offscreen pre-blurred texture resolves). Check the actual
@@ -403,26 +516,6 @@ export function StaticCoverBackdrop({
     );
   }
 
-  const leftCushion = palette.controls.cushionAlpha;
-  const rightCushion = palette.lyrics.cushionAlpha;
-  const hasCushion = leftCushion > 0.01 || rightCushion > 0.01;
-  const cushionBackground = hasCushion
-    ? [
-        leftCushion > 0.01
-          ? compactControls
-            ? `radial-gradient(ellipse 48% 42% at 16% 88%, rgba(${palette.deepToneRgb}, ${Math.min(0.44, leftCushion * 1.12).toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(leftCushion * 0.44).toFixed(3)}) 58%, rgba(${palette.deepToneRgb}, 0) 100%)`
-            : `radial-gradient(ellipse 56% 78% at 25% 54%, rgba(${palette.deepToneRgb}, ${leftCushion.toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(leftCushion * 0.42).toFixed(3)}) 58%, rgba(${palette.deepToneRgb}, 0) 100%)`
-          : null,
-        rightCushion > 0.01
-          ? cornerLyrics
-            ? `radial-gradient(ellipse 48% 42% at 84% 88%, rgba(${palette.deepToneRgb}, ${Math.min(0.44, rightCushion * 1.12).toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(rightCushion * 0.44).toFixed(3)}) 58%, rgba(${palette.deepToneRgb}, 0) 100%)`
-            : `radial-gradient(ellipse 62% 84% at 72% 50%, rgba(${palette.deepToneRgb}, ${rightCushion.toFixed(3)}) 0%, rgba(${palette.deepToneRgb}, ${(rightCushion * 0.44).toFixed(3)}) 60%, rgba(${palette.deepToneRgb}, 0) 100%)`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(", ")
-    : undefined;
-
   // Keep the same filter function list (blur + saturate) in both states so the
   // CSS filter transition interpolates smoothly instead of snapping.
   const blurFilter = `blur(${blurPx}px)`;
@@ -473,12 +566,29 @@ export function StaticCoverBackdrop({
       {/* Localized cover-tinted reading cushion: ONLY rendered on chaotic /
           mid-tone high-contrast covers where light ink crosses alternating
           bright & dark details; strictly absent on clean dark and bright covers. */}
-      {cushionBackground && (
+      {outgoingCushion && (
         <div
-          className="absolute inset-0 pointer-events-none transition-opacity duration-500"
-          style={{ background: cushionBackground }}
-        />
+          key={`out-${cushionRevision}`}
+          ref={fadeOutOnMount}
+          className="absolute inset-0 pointer-events-none"
+        >
+          <CushionLayers snapshot={outgoingCushion} />
+        </div>
       )}
+      <div
+        key={cushionRevision}
+        className="absolute inset-0 pointer-events-none"
+        style={
+          outgoingCushion && !prefersReducedMotion()
+            ? {
+                animation:
+                  "am-stage-fade-in var(--dur-slower) var(--ease-fade) both",
+              }
+            : undefined
+        }
+      >
+        <CushionLayers snapshot={cushion} />
+      </div>
       {dimOverlay}
     </div>
   );

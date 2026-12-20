@@ -67,8 +67,82 @@ import { LocalFormatBadge } from "./LocalFormatBadge";
 
 type StageMode = "lyrics" | "queue" | "artwork";
 
-// The dock's hover zone is the dock capsule itself (a rounded-full pill), so
-// the gap under the capsule — and the window edge below it — stays inert.
+/**
+ * One FLIP pair: `rect` is the element's box before the stage reflow. `rigid`
+ * marks the lyrics/queue panel (one element holds both stages), whose centred
+ * block keeps its size across the reflow and must glide sideways as a rigid
+ * body — see `runStageFlip`.
+ */
+type StageFlipPair = {
+  el: HTMLElement;
+  rect: DOMRect;
+  rigid?: {
+    anchor: HTMLElement;
+    anchorRect: DOMRect;
+    /** Centre for the fixed-width lyric block, left edge for the full-width queue list. */
+    align: "center" | "start";
+  };
+};
+
+const CORNER_FADE_IN_MS = 420;
+const CORNER_FADE_OUT_MS = 460;
+const CORNER_FADE_EXIT_MS = CORNER_FADE_OUT_MS + MOTION_EXIT_BUFFER_MS;
+const LYRIC_SUBLINE_EXIT_MS = MOTION_MS.base + MOTION_EXIT_BUFFER_MS;
+const CORNER_FADE_IN_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+const CORNER_FADE_OUT_EASE = "cubic-bezier(0.4, 0, 0.2, 1)";
+const CORNER_FADE_IN_FRAMES: Keyframe[] = [
+  { opacity: 0, transform: "translateY(10px)", filter: "blur(8px)" },
+  { opacity: 1, transform: "translateY(0)", filter: "blur(0px)" },
+];
+const CORNER_FADE_OUT_FRAMES: Keyframe[] = [
+  { opacity: 1, transform: "translateY(0)", filter: "blur(0px)" },
+  { opacity: 0, transform: "translateY(-9px)", filter: "blur(7px)" },
+];
+
+/**
+ * Render `open` immediately, then keep a node mounted briefly after it closes
+ * so its exit transition can finish before unmounting.
+ */
+function useExitPresence(open: boolean, exitMs: number) {
+  const [rendered, setRendered] = useState(open);
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      return;
+    }
+    if (!rendered) return;
+    const timer = window.setTimeout(
+      () => {
+        if (!openRef.current) setRendered(false);
+      },
+      reducedMotion.matches ? 0 : exitMs,
+    );
+    return () => window.clearTimeout(timer);
+  }, [open, rendered, exitMs]);
+  return { rendered: open || rendered, closing: !open && rendered };
+}
+
+// The dock's hover zone starts as the dock capsule itself (a rounded-full
+// pill) for its upper half, then continues straight down from the capsule's
+// midline at full capsule width to the very bottom edge of the app. That keeps
+// the resting capsule hit shape while making the strip below it live all the
+// way to the window edge; the upper corners and everything outside stay inert.
+const isPointInDockHoverZone = (
+  x: number,
+  y: number,
+  left: number,
+  right: number,
+  top: number,
+  bottom: number,
+  bottomEdge: number,
+) => {
+  if (isPointInCapsule(x, y, left, right, top, bottom)) return true;
+  const midY = (top + bottom) / 2;
+  return x >= left && x <= right && y >= midY && y <= bottomEdge;
+};
+
 const isPointInCapsule = (
   x: number,
   y: number,
@@ -703,6 +777,20 @@ function LyricsOverlayContent({
   const playMode = usePlayerStore((s) => s.playMode);
   const lyrics = usePlayerStore((s) => s.lyrics);
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
+  const compactPresence = useExitPresence(
+    isCompactCornerControls && mounted,
+    CORNER_FADE_EXIT_MS,
+  );
+  const cornerStageOpen = showCornerLyrics && mounted && !lyricsLoading;
+  const cornerPresence = useExitPresence(cornerStageOpen, CORNER_FADE_EXIT_MS);
+  const rightPanelPresence = useExitPresence(
+    !showCornerLyrics,
+    CORNER_FADE_EXIT_MS,
+  );
+  const playerColPresence = useExitPresence(
+    !isCompactCornerControls,
+    CORNER_FADE_EXIT_MS,
+  );
   const karaokeEnabled = usePlayerStore((s) => s.karaokeEnabled);
   const karaokeVocalLevel = usePlayerStore((s) => s.karaokeVocalLevel);
   const karaokePhase = usePlayerStore((s) => s.karaokePhase);
@@ -747,6 +835,8 @@ function LyricsOverlayContent({
   const dockPillRef = useRef<HTMLDivElement | null>(null);
   const coverFlipRef = useRef<HTMLDivElement | null>(null);
   const detailsFlipRef = useRef<HTMLDivElement | null>(null);
+  const playerColRef = useRef<HTMLDivElement | null>(null);
+  const rightPanelRef = useRef<HTMLDivElement | null>(null);
   const titleTextRef = useRef<HTMLDivElement | null>(null);
   const titleMoveRectRef = useRef<DOMRect | null>(null);
   const titleMoveAnimRef = useRef<Animation | null>(null);
@@ -759,13 +849,33 @@ function LyricsOverlayContent({
     const rect = range.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0 ? rect : null;
   }, []);
-  const stageFlipRef = useRef<
-    Array<{ el: HTMLDivElement; rect: DOMRect }> | null
-  >(null);
+  const stageFlipRef = useRef<StageFlipPair[] | null>(null);
   // Live WAAPI animations, so a rapid mode switch cancels the in-flight glide before measuring
   // the "First" rect again (otherwise the new one starts from a half-animated position).
   const stageFlipAnimsRef = useRef<Map<HTMLElement, Animation>>(new Map());
   const coverFadeAnimRef = useRef<Animation | null>(null);
+  const cornerFlipRef = useRef<StageFlipPair[] | null>(null);
+  const overlayVisibleRef = useRef(visible);
+  overlayVisibleRef.current = visible;
+  const stageModeRef = useRef(stageMode);
+  stageModeRef.current = stageMode;
+  const rightPanelExitRectRef = useRef<DOMRect | null>(null);
+  const playerColExitRectRef = useRef<DOMRect | null>(null);
+  // Layout snapshot frozen while the player column fades into Corner Controls,
+  // so the exiting control only loses opacity/blur and never reflows (e.g.
+  // player-only width + wrapped title collapsing to the compact article width).
+  const playerColExitLayoutRef = useRef<{
+    detailsWidth: string | undefined;
+    allowTitleWrap: boolean;
+  } | null>(null);
+  // Entering fullscreen static from dynamic/normal has no old static rect to
+  // freeze; unmount the old player column right away instead of holding it
+  // visible during the presence exit window.
+  const playerColSkipExitRef = useRef(false);
+  const rightPanelAnimRef = useRef<Animation | null>(null);
+  const playerColAnimRef = useRef<Animation | null>(null);
+  const prevShowCornerLyricsRef = useRef(showCornerLyrics);
+  const prevCompactRef = useRef(isCompactCornerControls);
   const hiddenFlipRef = useRef<{
     coverRect: DOMRect | null;
     detailsRect: DOMRect | null;
@@ -773,23 +883,240 @@ function LyricsOverlayContent({
     hadCover: boolean;
   } | null>(null);
   const [exitCoverRect, setExitCoverRect] = useState<DOMRect | null>(null);
+  const lyricSubExitTimersRef = useRef<Map<HTMLElement, number>>(new Map());
+
+  const finishLyricSublineExit = useCallback((element: HTMLElement) => {
+    window.clearTimeout(lyricSubExitTimersRef.current.get(element));
+    lyricSubExitTimersRef.current.delete(element);
+    element.classList.remove("am-lyrics-subline-exit");
+    delete element.dataset.amSublineExit;
+    element.style.removeProperty("--am-lyrics-subline-exit-offset");
+  }, []);
+
+  const clearLyricSublineExits = useCallback(
+    (role?: "translation" | "romanization") => {
+      for (const element of Array.from(
+        lyricSubExitTimersRef.current.keys(),
+      )) {
+        if (role && element.dataset.amSublineExit !== role) continue;
+        finishLyricSublineExit(element);
+      }
+    },
+    [finishLyricSublineExit],
+  );
+
+  // Turning translation/romanization off collapses the row's layout height at
+  // once (height/margin zero), while the very same DOM row stays pinned to its
+  // old visual spot and only its opacity fades out. Measuring every leaving
+  // row before/after the collapse in one pass gives the exact offset for
+  // wrapped rows and for translation+romaji closing together, without painting
+  // any overlay copy over neighbouring lines.
+  const startLyricSublineExits = useCallback(
+    (roles: ReadonlyArray<"translation" | "romanization">) => {
+      const panel = rightPanelRef.current;
+      if (!panel || reducedMotion.matches || roles.length === 0) return;
+      const selector = roles
+        .map((role) => `.am-amll-lyrics [data-amll-role="${role}"]`)
+        .join(", ");
+      const nodes: Array<{
+        el: HTMLElement;
+        role: "translation" | "romanization";
+        top: number;
+      }> = [];
+      panel.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+        const role = el.dataset.amllRole as
+          | "translation"
+          | "romanization"
+          | undefined;
+        if (!role || el.classList.contains("am-lyrics-subline-exit")) return;
+        if (!(el.textContent ?? "").trim()) return;
+        const style = getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden") return;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        nodes.push({ el, role, top: rect.top });
+      });
+      if (nodes.length === 0) return;
+      for (const { el, role } of nodes) {
+        el.dataset.amSublineExit = role;
+        el.classList.add("am-lyrics-subline-exit");
+      }
+      for (const { el, top } of nodes) {
+        const collapsedTop = el.getBoundingClientRect().top;
+        el.style.setProperty(
+          "--am-lyrics-subline-exit-offset",
+          `${(top - collapsedTop).toFixed(2)}px`,
+        );
+        const timer = window.setTimeout(
+          () => finishLyricSublineExit(el),
+          LYRIC_SUBLINE_EXIT_MS,
+        );
+        lyricSubExitTimersRef.current.set(el, timer);
+      }
+    },
+    [finishLyricSublineExit],
+  );
+
+  useEffect(
+    () => () => {
+      for (const element of Array.from(lyricSubExitTimersRef.current.keys())) {
+        finishLyricSublineExit(element);
+      }
+      lyricSubExitTimersRef.current.clear();
+      rightPanelAnimRef.current?.cancel();
+      rightPanelAnimRef.current = null;
+      playerColAnimRef.current?.cancel();
+      playerColAnimRef.current = null;
+    },
+    [finishLyricSublineExit],
+  );
 
   // The store notifies synchronously before React commits the new setting, so
   // capture the old layout here instead of mutating refs during render. An
   // interrupted render must not leave stale geometry for the next commit.
   useLayoutEffect(() => {
     return useUiStore.subscribe((state, previousState) => {
-      const nextHideCover = state.settings.staticBgHideCover;
-      if (previousState.settings.staticBgHideCover === nextHideCover) return;
+      const prev = previousState.settings;
+      const next = state.settings;
+      const leavingRoles: Array<"translation" | "romanization"> = [];
+      if (prev.showLyricTranslation && !next.showLyricTranslation) {
+        leavingRoles.push("translation");
+      }
+      if (prev.showLyricRomaji && !next.showLyricRomaji) {
+        leavingRoles.push("romanization");
+      }
+      if (leavingRoles.length > 0) {
+        startLyricSublineExits(leavingRoles);
+      }
+      if (!prev.showLyricTranslation && next.showLyricTranslation) {
+        clearLyricSublineExits("translation");
+      }
+      if (!prev.showLyricRomaji && next.showLyricRomaji) {
+        clearLyricSublineExits("romanization");
+      }
+      if (prev.staticBgHideCover !== next.staticBgHideCover) {
+        titleMoveRectRef.current = captureTitleTextRect();
+        hiddenFlipRef.current = {
+          coverRect: coverFlipRef.current?.getBoundingClientRect() ?? null,
+          detailsRect: detailsFlipRef.current?.getBoundingClientRect() ?? null,
+          toHidden: next.staticBgHideCover,
+          hadCover: coverFlipRef.current !== null,
+        };
+      }
+      const prevFullscreen =
+        !prev.dynamicBackground && prev.staticBgStyle === "fullscreen";
+      const nextFullscreen =
+        !next.dynamicBackground && next.staticBgStyle === "fullscreen";
+      // Leaving Full Cover (e.g. back to the dynamic backdrop) drops Corner
+      // Controls, so an open lyrics/queue column reflows back to its default
+      // track: glide it like a Corner toggle instead of snapping.
+      if (prevFullscreen && !nextFullscreen) {
+        const panel = rightPanelRef.current;
+        const queueStage = stageModeRef.current === "queue";
+        if (
+          panel &&
+          overlayVisibleRef.current &&
+          (queueStage || stageModeRef.current === "lyrics")
+        ) {
+          const anchor = queueStage
+            ? panel
+            : (lyricViewportRef.current ?? panel);
+          cornerFlipRef.current = [
+            {
+              el: panel,
+              rect: panel.getBoundingClientRect(),
+              rigid: {
+                anchor,
+                anchorRect: anchor.getBoundingClientRect(),
+                align: queueStage ? "start" : "center",
+              },
+            },
+          ];
+        }
+        return;
+      }
+      if (!nextFullscreen || !overlayVisibleRef.current) return;
+      const prevCompactActive =
+        prevFullscreen && prev.staticBgCompactControls;
+      const nextCompactActive =
+        nextFullscreen && next.staticBgCompactControls;
+      const prevCornerActive =
+        prevFullscreen && prev.staticBgCornerLyrics;
+      const nextCornerActive =
+        nextFullscreen && next.staticBgCornerLyrics;
+      if (
+        prevCompactActive === nextCompactActive &&
+        prevCornerActive === nextCornerActive
+      ) {
+        return;
+      }
+      const enablingCompact = !prevCompactActive && nextCompactActive;
+      const enablingCornerLyrics = !prevCornerActive && nextCornerActive;
+      if (enablingCompact) {
+        if (prevFullscreen && playerColRef.current) {
+          playerColSkipExitRef.current = false;
+          playerColExitRectRef.current =
+            playerColRef.current.getBoundingClientRect();
+          const details = detailsFlipRef.current;
+          playerColExitLayoutRef.current = {
+            detailsWidth: details ? getComputedStyle(details).width : undefined,
+            allowTitleWrap: Boolean(
+              titleTextRef.current?.querySelector(".am-immersive-title--wrap"),
+            ),
+          };
+        } else {
+          playerColSkipExitRef.current = true;
+          playerColExitRectRef.current = null;
+          playerColExitLayoutRef.current = null;
+        }
+      }
+      if (enablingCornerLyrics) {
+        if (
+          prevFullscreen &&
+          stageModeRef.current === "lyrics" &&
+          rightPanelRef.current
+        ) {
+          rightPanelExitRectRef.current =
+            rightPanelRef.current.getBoundingClientRect();
+        } else {
+          rightPanelExitRectRef.current = null;
+        }
+      }
       titleMoveRectRef.current = captureTitleTextRect();
-      hiddenFlipRef.current = {
-        coverRect: coverFlipRef.current?.getBoundingClientRect() ?? null,
-        detailsRect: detailsFlipRef.current?.getBoundingClientRect() ?? null,
-        toHidden: nextHideCover,
-        hadCover: coverFlipRef.current !== null,
-      };
+      const pairs: StageFlipPair[] = [];
+      if (coverFlipRef.current && !enablingCompact) {
+        const cover = coverFlipRef.current;
+        pairs.push({ el: cover, rect: cover.getBoundingClientRect() });
+      }
+      if (detailsFlipRef.current && !enablingCompact) {
+        const details = detailsFlipRef.current;
+        pairs.push({ el: details, rect: details.getBoundingClientRect() });
+      }
+      if (rightPanelRef.current && !enablingCornerLyrics) {
+        // Lyrics and Up Next share this column and glide as rigid bodies. The
+        // lyric block is centred with a fixed width, so its centre is the
+        // anchor; Up Next is a full-width, left-aligned list whose width also
+        // changes, so only its left edge can be held to the old position.
+        const panel = rightPanelRef.current;
+        const queueStage = stageModeRef.current === "queue";
+        const anchor = queueStage ? panel : (lyricViewportRef.current ?? panel);
+        pairs.push({
+          el: panel,
+          rect: panel.getBoundingClientRect(),
+          rigid: {
+            anchor,
+            anchorRect: anchor.getBoundingClientRect(),
+            align: queueStage ? "start" : "center",
+          },
+        });
+      }
+      cornerFlipRef.current = pairs;
     });
-  }, [captureTitleTextRect]);
+  }, [
+    captureTitleTextRect,
+    startLyricSublineExits,
+    clearLyricSublineExits,
+  ]);
 
   const pendingHideFlip = hiddenFlipRef.current;
   const ghostCoverRect = hideForegroundCover
@@ -798,7 +1125,13 @@ function LyricsOverlayContent({
         ? pendingHideFlip.coverRect
         : null)
     : null;
-  const showCoverDom = !hideForegroundCover || ghostCoverRect !== null;
+  const keepCoverDuringCompactExit =
+    isCompactCornerControls &&
+    playerColPresence.closing &&
+    !reducedMotion.matches &&
+    (isNormalStatic || !staticBgHideCover);
+  const showCoverDom =
+    !hideForegroundCover || ghostCoverRect !== null || keepCoverDuringCompactExit;
   const dockHideTimerRef = useRef<number | null>(null);
   const dockHoveredRef = useRef(false);
   // Hover is ignored for a short window after entering so the click position
@@ -871,6 +1204,71 @@ function LyricsOverlayContent({
     [captureTitleTextRect, stageMode, wakeLyrics],
   );
 
+  const runStageFlip = (pairs: StageFlipPair[]) => {
+    const anims = stageFlipAnimsRef.current;
+    for (const anim of anims.values()) anim.cancel();
+    anims.clear();
+    if (pairs.length === 0 || reducedMotion.matches) return;
+    const glide = (target: HTMLElement, frames: Keyframe[], easing: string) => {
+      const animation = target.animate(frames, {
+        duration: MOTION_MS.slower,
+        easing,
+      });
+      anims.set(target, animation);
+      void animation.finished
+        .catch(() => {})
+        .then(() => {
+          if (anims.get(target) === animation) anims.delete(target);
+        });
+    };
+    for (const { el, rect, rigid } of pairs) {
+      if (!el.isConnected) continue;
+      const to = el.getBoundingClientRect();
+      let dx = rect.left - to.left;
+      const dy = rect.top - to.top;
+      let sx = to.width > 0 ? rect.width / to.width : 1;
+      // A lyrics/queue panel is never stretched: its text must keep its shape,
+      // and AMLL moves its lines to a new height with its own spring rather
+      // than instantly, so a vertical scale would start from the wrong place.
+      const sy = rigid ? 1 : to.height > 0 ? rect.height / to.height : 1;
+      let easing: string = MOTION_EASE.standard;
+      if (rigid?.anchor.isConnected) {
+        // The block keeps its anchor point, so sliding from it is the whole
+        // horizontal move even while the grid track around it grows or shrinks.
+        const anchorTo = rigid.anchor.getBoundingClientRect();
+        dx =
+          rigid.align === "start"
+            ? rigid.anchorRect.left - anchorTo.left
+            : rigid.anchorRect.left +
+                rigid.anchorRect.width / 2 -
+                (anchorTo.left + anchorTo.width / 2);
+        sx = 1;
+        // A short slide reads as a hard cut under the front-loaded standard
+        // curve; the gentle fade curve keeps it fluid and in step with the
+        // player column's fade-out.
+        easing = MOTION_EASE.fade;
+      }
+      if (
+        Math.abs(dx) >= 0.5 ||
+        Math.abs(dy) >= 0.5 ||
+        Math.abs(sx - 1) >= 0.005 ||
+        Math.abs(sy - 1) >= 0.005
+      ) {
+        glide(
+          el,
+          [
+            {
+              transformOrigin: "top left",
+              transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+            },
+            { transformOrigin: "top left", transform: "none" },
+          ],
+          easing,
+        );
+      }
+    }
+  };
+
   // FLIP animation: when the stage mode changes, the cover and details blocks
   // glide from their previous rects to the new ones (position + size), so the
   // title, progress bar and controls move together instead of jumping.
@@ -882,43 +1280,139 @@ function LyricsOverlayContent({
   useLayoutEffect(() => {
     const pairs = stageFlipRef.current;
     stageFlipRef.current = null;
-    const anims = stageFlipAnimsRef.current;
-    for (const anim of anims.values()) anim.cancel();
-    anims.clear();
-    if (!pairs || pairs.length === 0 || reducedMotion.matches) return;
-    for (const { el, rect } of pairs) {
-      if (!el.isConnected) continue;
-      const to = el.getBoundingClientRect();
+    runStageFlip(pairs ?? []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageMode]);
+
+  // Corner Controls / Corner Lyrics toggles: the stage keeps the same blocks but
+  // reflows into a different grid. Reuse the stage FLIP so the lyrics/queue column
+  // glides sideways as a rigid block instead of teleporting.
+  useLayoutEffect(() => {
+    const pending = cornerFlipRef.current;
+    cornerFlipRef.current = null;
+    if (!pending) return;
+    runStageFlip(pending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageMode, isCompactCornerControls, isCornerLyrics]);
+
+  // Enabling Corner Lyrics fades the main lyrics panel out with the exact same
+  // opacity + blur motion as a corner lyric line exit; switching back replays
+  // the mirrored enter. The panel is pinned to its old rect during the exit
+  // (fixed position) so the stage can reflow underneath it immediately.
+  useLayoutEffect(() => {
+    const wasShown = prevShowCornerLyricsRef.current;
+    prevShowCornerLyricsRef.current = showCornerLyrics;
+    if (wasShown === showCornerLyrics) return;
+    if (!showCornerLyrics) rightPanelExitRectRef.current = null;
+    const panel = rightPanelRef.current;
+    if (!panel) return;
+    rightPanelAnimRef.current?.cancel();
+    rightPanelAnimRef.current = null;
+    if (reducedMotion.matches) return;
+    if (showCornerLyrics) {
+      const animation = panel.animate(CORNER_FADE_OUT_FRAMES, {
+        duration: CORNER_FADE_OUT_MS,
+        easing: CORNER_FADE_OUT_EASE,
+        fill: "forwards",
+      });
+      rightPanelAnimRef.current = animation;
+    } else if (wasShown) {
+      const animation = panel.animate(CORNER_FADE_IN_FRAMES, {
+        duration: CORNER_FADE_IN_MS,
+        easing: CORNER_FADE_IN_EASE,
+      });
+      rightPanelAnimRef.current = animation;
+      void animation.finished
+        .catch(() => {})
+        .then(() => {
+          if (rightPanelAnimRef.current === animation) {
+            rightPanelAnimRef.current = null;
+          }
+        });
+    }
+  }, [showCornerLyrics]);
+
+  // Enabling Corner Controls fades the original player/control column out
+  // (pinned to its old rect so the grid reflow does not shift it mid-fade);
+  // turning Corner Controls off replays the mirrored opacity + blur enter.
+  useLayoutEffect(() => {
+    const wasCompact = prevCompactRef.current;
+    prevCompactRef.current = isCompactCornerControls;
+    if (wasCompact === isCompactCornerControls) return;
+    const element = playerColRef.current;
+    if (!element) return;
+    playerColAnimRef.current?.cancel();
+    playerColAnimRef.current = null;
+    if (reducedMotion.matches) return;
+    if (isCompactCornerControls) {
+      const rect = playerColExitRectRef.current;
+      playerColExitRectRef.current = null;
+      if (!rect) return;
+      const to = element.getBoundingClientRect();
       const dx = rect.left - to.left;
       const dy = rect.top - to.top;
       const sx = to.width > 0 ? rect.width / to.width : 1;
       const sy = to.height > 0 ? rect.height / to.height : 1;
-      if (
-        Math.abs(dx) < 0.5 &&
-        Math.abs(dy) < 0.5 &&
-        Math.abs(sx - 1) < 0.005 &&
-        Math.abs(sy - 1) < 0.005
-      ) {
-        continue;
-      }
-      const animation = el.animate(
+      // With the layout frozen (e.g. Corner Lyrics already open) old and new
+      // rects match: fade opacity + blur only, no scale/translation at all.
+      const hasGeometryShift =
+        Math.abs(dx) > 0.5 ||
+        Math.abs(dy) > 0.5 ||
+        Math.abs(sx - 1) > 0.005 ||
+        Math.abs(sy - 1) > 0.005;
+      const animation = element.animate(
+        hasGeometryShift
+          ? [
+              {
+                opacity: 1,
+                filter: "blur(0px)",
+                transformOrigin: "top left",
+                transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+              },
+              {
+                opacity: 0,
+                filter: "blur(7px)",
+                transformOrigin: "top left",
+                transform: `translate3d(${dx}px, ${dy - 9}px, 0) scale(${sx}, ${sy})`,
+              },
+            ]
+          : [
+              { opacity: 1, filter: "blur(0px)" },
+              { opacity: 0, filter: "blur(7px)" },
+            ],
+        {
+          duration: CORNER_FADE_OUT_MS,
+          easing: CORNER_FADE_OUT_EASE,
+          fill: "forwards",
+        },
+      );
+      playerColAnimRef.current = animation;
+    } else {
+      const parsed = Number.parseFloat(getComputedStyle(element).opacity);
+      const animation = element.animate(
         [
           {
-            transformOrigin: "top left",
-            transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+            opacity: Number.isFinite(parsed) ? parsed : 0,
+            filter: "blur(8px)",
+            transform: "translateY(10px)",
           },
-          { transformOrigin: "top left", transform: "none" },
+          { opacity: 1, filter: "blur(0px)", transform: "translateY(0px)" },
         ],
-        { duration: MOTION_MS.slower, easing: MOTION_EASE.standard },
+        {
+          duration: CORNER_FADE_IN_MS,
+          easing: CORNER_FADE_IN_EASE,
+        },
       );
-      anims.set(el, animation);
+      playerColAnimRef.current = animation;
       void animation.finished
         .catch(() => {})
         .then(() => {
-          if (anims.get(el) === animation) anims.delete(el);
+          if (playerColAnimRef.current === animation) {
+            playerColAnimRef.current = null;
+          }
         });
     }
-  }, [stageMode]);
+  }, [isCompactCornerControls]);
 
   // Hide-cover toggle: glide the player block to its new spot (same WAAPI
   // FLIP as closing lyrics/queue) while the foreground cover fades out and
@@ -1247,40 +1741,48 @@ function LyricsOverlayContent({
     [clearDockHideTimer],
   );
 
+  // Shared hit test for the dock hover zone. The capsule's own pointerleave
+  // also uses it: when the dock slides up from hidden while the cursor rests
+  // in the bottom strip, the moving pill can pass under the cursor and fire a
+  // synthetic pointerleave while the cursor never left the extended zone.
+  const isDockHoverPoint = useCallback((x: number, y: number) => {
+    const pill = dockPillRef.current;
+    const row = pill?.offsetParent as HTMLElement | null;
+    const host = row?.offsetParent as HTMLElement | null;
+    if (pill && row && host) {
+      // Layout offsets ignore transforms, but the dock row's relative `top`
+      // slide is part of its layout offset; subtract the current `top` so the
+      // hover zone always matches the capsule's resting (visible) position.
+      const hostRect = host.getBoundingClientRect();
+      const rowTop =
+        row.offsetTop - (Number.parseFloat(getComputedStyle(row).top) || 0);
+      const left = hostRect.left + row.offsetLeft + pill.offsetLeft;
+      const top = hostRect.top + rowTop + pill.offsetTop;
+      return isPointInDockHoverZone(
+        x,
+        y,
+        left,
+        left + pill.offsetWidth,
+        top,
+        top + pill.offsetHeight,
+        window.innerHeight,
+      );
+    }
+    return isPointInDockHoverZone(
+      x,
+      y,
+      window.innerWidth / 2 - DOCK_FALLBACK_PILL_WIDTH,
+      window.innerWidth / 2 + DOCK_FALLBACK_PILL_WIDTH,
+      window.innerHeight - DOCK_FALLBACK_BOTTOM_GAP - DOCK_FALLBACK_PILL_HEIGHT,
+      window.innerHeight - DOCK_FALLBACK_BOTTOM_GAP,
+      window.innerHeight,
+    );
+  }, []);
+
   const handleImmersivePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (!mounted || !dockHoverArmedRef.current) return;
-      const pill = dockPillRef.current;
-      const row = pill?.offsetParent as HTMLElement | null;
-      const host = row?.offsetParent as HTMLElement | null;
-      let inDockArea: boolean;
-      if (pill && row && host) {
-        // Layout offsets ignore transforms, but the dock row's relative `top`
-        // slide is part of its layout offset; subtract the current `top` so the
-        // hover zone always matches the capsule's resting (visible) position.
-        const hostRect = host.getBoundingClientRect();
-        const rowTop =
-          row.offsetTop - (Number.parseFloat(getComputedStyle(row).top) || 0);
-        const left = hostRect.left + row.offsetLeft + pill.offsetLeft;
-        const top = hostRect.top + rowTop + pill.offsetTop;
-        inDockArea = isPointInCapsule(
-          event.clientX,
-          event.clientY,
-          left,
-          left + pill.offsetWidth,
-          top,
-          top + pill.offsetHeight,
-        );
-      } else {
-        inDockArea = isPointInCapsule(
-          event.clientX,
-          event.clientY,
-          window.innerWidth / 2 - DOCK_FALLBACK_PILL_WIDTH,
-          window.innerWidth / 2 + DOCK_FALLBACK_PILL_WIDTH,
-          window.innerHeight - DOCK_FALLBACK_BOTTOM_GAP - DOCK_FALLBACK_PILL_HEIGHT,
-          window.innerHeight - DOCK_FALLBACK_BOTTOM_GAP,
-        );
-      }
+      const inDockArea = isDockHoverPoint(event.clientX, event.clientY);
       dockHoveredRef.current = inDockArea;
       if (inDockArea) {
         revealDock();
@@ -1290,13 +1792,34 @@ function LyricsOverlayContent({
         scheduleDockHide(0);
       }
     },
-    [mounted, revealDock, scheduleDockHide],
+    [mounted, isDockHoverPoint, revealDock, scheduleDockHide],
   );
 
   const handleImmersivePointerLeave = useCallback(() => {
     if (!dockHoverArmedRef.current) return;
     dockHoveredRef.current = false;
     scheduleDockHide(0);
+  }, [scheduleDockHide]);
+
+  // The dock hover zone now runs all the way to the bottom window edge, so a
+  // pointer leaving the app through that edge must always release the hover
+  // latch (the historical "dock never retracts" bug happened when the release
+  // event was missed while the capsule appeared under a stationary cursor).
+  // Keep the overlay's own pointerleave, and mirror it at the document edge /
+  // window blur so a fast exit can never leave dockHoveredRef stuck true.
+  useEffect(() => {
+    const releaseDockHover = () => {
+      if (!dockHoverArmedRef.current) return;
+      dockHoveredRef.current = false;
+      scheduleDockHide(0);
+    };
+    const rootEl = document.documentElement;
+    rootEl.addEventListener("mouseleave", releaseDockHover);
+    window.addEventListener("blur", releaseDockHover);
+    return () => {
+      rootEl.removeEventListener("mouseleave", releaseDockHover);
+      window.removeEventListener("blur", releaseDockHover);
+    };
   }, [scheduleDockHide]);
 
   const handleDockGuidePointerEnter = useCallback(() => {
@@ -1310,10 +1833,19 @@ function LyricsOverlayContent({
     revealDock();
   }, [revealDock]);
 
-  const handleDockPointerLeave = useCallback(() => {
-    dockHoveredRef.current = false;
-    scheduleDockHide(0);
-  }, [scheduleDockHide]);
+  const handleDockPointerLeave = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (
+        dockHoverArmedRef.current &&
+        isDockHoverPoint(event.clientX, event.clientY)
+      ) {
+        return;
+      }
+      dockHoveredRef.current = false;
+      scheduleDockHide(0);
+    },
+    [isDockHoverPoint, scheduleDockHide],
+  );
 
   const handleDynamicBgOpenChange = useCallback(
     (open: boolean) => {
@@ -1430,6 +1962,29 @@ function LyricsOverlayContent({
       ? IMMERSIVE_DETAILS_WIDTH_PLAYER_ONLY
       : IMMERSIVE_DETAILS_WIDTH
     : undefined;
+  // Keep the exiting player column on its pre-compact layout while it fades:
+  // otherwise the player-only width/title wrap snaps to the compact layout and
+  // the original controls visibly change length during the opacity+blur fade.
+  const frozenPlayerColLayout =
+    isCompactCornerControls &&
+    playerColPresence.closing &&
+    !playerColSkipExitRef.current
+      ? playerColExitLayoutRef.current
+      : null;
+  const colDetailsWidth = frozenPlayerColLayout
+    ? frozenPlayerColLayout.detailsWidth
+    : detailsWidth;
+  const colAllowTitleWrap = frozenPlayerColLayout
+    ? frozenPlayerColLayout.allowTitleWrap
+    : allowTitleWrap;
+  const renderPlayerCol =
+    !isCompactCornerControls ||
+    (playerColPresence.rendered && !playerColSkipExitRef.current);
+  const rightPanelExitRect =
+    showCornerLyrics && rightPanelPresence.closing && !reducedMotion.matches
+      ? rightPanelExitRectRef.current
+      : null;
+  const renderRightPanel = !isArtworkOnly || Boolean(rightPanelExitRect);
 
   const handleOpenMore = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -1581,13 +2136,14 @@ function LyricsOverlayContent({
           paddingLeft: stageSideMargin,
           paddingRight: stageSideMargin,
           paddingTop: isBalancedMargin ? stageSideMargin : 0,
-          paddingBottom: isCompactCornerControls
-            ? isArtworkOnly
+          // Corner Controls float outside the grid, so an open lyrics/queue stage
+          // keeps its usual bottom padding instead of being squeezed upward.
+          paddingBottom:
+            isCompactCornerControls && isArtworkOnly
               ? 24
-              : 72
-            : isBalancedMargin
-              ? stageSideMargin
-              : 24,
+              : isBalancedMargin
+                ? stageSideMargin
+                : 24,
           columnGap:
             isArtworkOnly || isCompactCornerControls
               ? undefined
@@ -1595,13 +2151,12 @@ function LyricsOverlayContent({
         }}
       >
         {/* Artwork + Native Apple Music Player Controls (omitted in compact
-            bottom-left corner mode, where CompactCornerControls takes over). */}
-        {isCompactCornerControls ? (
-          !isArtworkOnly ? (
-            <div aria-hidden="true" className="max-[760px]:hidden" />
-          ) : null
-        ) : (
+            bottom-left corner mode, where CompactCornerControls takes over).
+            While the control fade-out finishes, the same column stays mounted
+            so it can blur/fade away in place before unmounting. */}
+        {renderPlayerCol ? (
         <div
+          ref={playerColRef}
           data-fc-zone-ink={
             isFullscreenCover ? effectivePalette.controls.ink : undefined
           }
@@ -1616,6 +2171,7 @@ function LyricsOverlayContent({
             width: playerWidth,
             gap: isArtworkOnly ? "clamp(44px, 5.2vw, 84px)" : undefined,
             zoom: isArtworkOnly ? undefined : IMMERSIVE_PLAYER_ZOOM,
+            pointerEvents: isCompactCornerControls ? "none" : undefined,
           }}
         >
           {showCoverDom && (
@@ -1669,7 +2225,7 @@ function LyricsOverlayContent({
                 ? "flex shrink-0 flex-col justify-center"
                 : "w-full"
             }`}
-            style={detailsWidth ? { width: detailsWidth } : undefined}
+            style={colDetailsWidth ? { width: colDetailsWidth } : undefined}
           >
             {/* Same section gap the scrubber uses before the transport row:
                 16px in the ordinary stage, 28px in the artwork-only stage. */}
@@ -1677,18 +2233,20 @@ function LyricsOverlayContent({
               <div ref={titleTextRef} className="select-text cursor-text">
                 <AmMarquee
                   text={track.name}
-                  active={visible && windowVisible && isPlaying && !allowTitleWrap}
-                  wrap={allowTitleWrap}
+                  active={
+                    visible && windowVisible && isPlaying && !colAllowTitleWrap
+                  }
+                  wrap={colAllowTitleWrap}
                   // Player-only stage: the centered title gets 120% of the
                   // player width, shifted -10% so it overhangs both sides by
                   // 10% each while its centre stays aligned with the player.
                   style={
-                    allowTitleWrap
+                    colAllowTitleWrap
                       ? { width: "120%", marginLeft: "-10%" }
                       : undefined
                   }
                   className={`am-immersive-title w-full ${
-                    allowTitleWrap ? "am-immersive-title--wrap" : ""
+                    colAllowTitleWrap ? "am-immersive-title--wrap" : ""
                   } ${
                     isArtworkOnly
                       ? "text-[clamp(37.5px,4.25vh,50px)] font-bold tracking-[-0.04em] leading-[1.2] pb-[0.1em]"
@@ -1955,16 +2513,35 @@ function LyricsOverlayContent({
             </div>
           </div>
         </div>
-        )}
+        ) : !isArtworkOnly ? (
+          <div aria-hidden="true" className="max-[760px]:hidden" />
+        ) : null}
 
         {/* Right panel: both panels stay mounted across stage switches so their
-            scroll offsets are preserved; only visibility + fade-in changes. */}
-        {!isArtworkOnly && (
+            scroll offsets are preserved; only visibility + fade-in changes.
+            Enabling Corner Lyrics keeps it pinned briefly for the exit fade. */}
+        {renderRightPanel && (
           <div
+            ref={rightPanelRef}
+            aria-hidden={rightPanelExitRect ? true : undefined}
             data-fc-zone-ink={
               isFullscreenCover ? effectivePalette.lyrics.ink : undefined
             }
             className="relative min-w-0 w-full h-full"
+            style={
+              rightPanelExitRect
+                ? {
+                    position: "fixed",
+                    left: `${rightPanelExitRect.left}px`,
+                    top: `${rightPanelExitRect.top}px`,
+                    width: `${rightPanelExitRect.width}px`,
+                    height: `${rightPanelExitRect.height}px`,
+                    margin: 0,
+                    zIndex: 30,
+                    pointerEvents: "none",
+                  }
+                : undefined
+            }
           >
             {/* AMLL Spring-Physics Word-by-Word Lyrics */}
             <div
@@ -2045,22 +2622,22 @@ function LyricsOverlayContent({
       </div>
 
       {/* Bottom-left compact corner controls (Full-bleed Cover option);
-          unmounted whenever the overlay itself is closed. */}
-      {isCompactCornerControls && mounted && (
+          kept mounted briefly on close so the capsule can slide back out. */}
+      {compactPresence.rendered && (
         <CompactCornerControls
           track={track}
           controlsZoneInk={effectivePalette.controls.ink}
           dockZoneInk={effectivePalette.dock.ink}
           visible={visible}
           windowVisible={windowVisible}
-          isArtworkOnly={isArtworkOnly}
           onScrubPreviewChange={setScrubPreview}
+          closing={compactPresence.closing}
         />
       )}
 
       {/* Bottom-right single-line lyric (Full-bleed Cover option);
-          unmounted whenever closed, pure-cover, or viewing Up Next queue. */}
-      {showCornerLyrics && mounted && !lyricsLoading && (
+          kept mounted briefly on close so its exit fade can finish. */}
+      {cornerPresence.rendered && (
         <CornerSingleLyric
           lyrics={lyrics}
           zoneInk={effectivePalette.lyrics.ink}
@@ -2077,6 +2654,7 @@ function LyricsOverlayContent({
           scrubPreview={scrubPreview}
           showTranslation={showLyricTranslation}
           showRomaji={showLyricRomaji}
+          closing={cornerPresence.closing}
         />
       )}
 

@@ -340,13 +340,12 @@ export const en: Record<MessageKey, string> = {
   "settings.gaussianGlassDesc": "Replace Liquid Glass with Gaussian blur",
   "settings.sectionLayout": "Layout",
   "settings.immersiveMargin": "Immersive Player Margins",
-  "settings.immersiveMarginDesc":
-    "Balanced keeps equal margins around all four edges of the window",
   "settings.marginBalanced": "Balanced",
   "settings.marginWide": "Wide",
   "settings.immersiveDockMode": "Immersive Dock Mode",
-  "settings.immersiveDockModeDesc":
-    "Choose how labels appear on the bottom bar: always visible, on hover, or icon-only",
+  "settings.perTrackImmersiveStyle": "Per-track Immersive Style",
+  "settings.perTrackImmersiveStyleDesc":
+    "Save a separate immersive style for each track",
   "settings.dockAlwaysText": "Always Labels",
   "settings.dockDynamic": "Dynamic",
   "settings.dockIconOnly": "Icons Only",
@@ -355,8 +354,6 @@ export const en: Record<MessageKey, string> = {
   "settings.heroClassic": "Classic",
   "settings.artistCover": "Artist Header",
   "settings.playlistSortMode": "Playlist Sorting",
-  "settings.playlistSortModeDesc":
-    "Keep NetEase's default order, or sort newest first by creation or update time",
   "settings.playlistSortNetease": "NetEase Default",
   "settings.playlistSortCreateTime": "Creation Time",
   "settings.playlistSortUpdateTime": "Update Time",
@@ -392,8 +389,6 @@ export const en: Record<MessageKey, string> = {
   "settings.showLyricTranslationDesc":
     "Display translated lyrics alongside the original text in the immersive player",
   "settings.closeToTray": "Minimize to System Tray on Close",
-  "settings.closeToTrayDesc":
-    "Keep playing in the background; right-click the tray icon to control playback or quit",
   "settings.keyboardMode": "Keyboard Mode",
   "settings.keyboardModeDesc":
     "Use Tab to move between controls and Space or Enter to activate them",

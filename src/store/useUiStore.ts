@@ -286,6 +286,10 @@ function normalizeSettings(raw: AppSettings): AppSettings {
       typeof raw.staticBgCornerLyrics === "boolean"
         ? raw.staticBgCornerLyrics
         : false,
+    perTrackImmersiveStyle:
+      typeof raw.perTrackImmersiveStyle === "boolean"
+        ? raw.perTrackImmersiveStyle
+        : true,
     showLyricRomaji:
       typeof raw.showLyricRomaji === "boolean" ? raw.showLyricRomaji : true,
     keyboardMode:
@@ -342,6 +346,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     staticBgHideCover: false,
     staticBgCompactControls: false,
     staticBgCornerLyrics: false,
+    perTrackImmersiveStyle: true,
     immersiveMarginMode: "balanced",
     immersiveDockMode: "dynamic",
     playlistHeroStyle: "full",

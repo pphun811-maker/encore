@@ -7,7 +7,7 @@ import { LiquidGlass } from "./LiquidGlass";
 
 /**
  * One-line decision prompt shown above the dock — the same liquid-glass capsule
- * the "已将《…》加入下一首播放" toast uses, so asking for an answer never
+ * the "已将“…”加入下一首播放" toast uses, so asking for an answer never
  * interrupts the page with a sheet: text on the left, 确认 / 取消 on the right.
  *
  * The immersive stage answers the same request inline in its transport row

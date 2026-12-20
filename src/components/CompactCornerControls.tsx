@@ -64,8 +64,8 @@ interface CompactCornerControlsProps {
   dockZoneInk: ZoneInk;
   visible: boolean;
   windowVisible: boolean;
-  isArtworkOnly: boolean;
   onScrubPreviewChange: (value: number | null) => void;
+  closing?: boolean;
 }
 
 /**
@@ -141,8 +141,8 @@ export function CompactCornerControls({
   dockZoneInk,
   visible,
   windowVisible,
-  isArtworkOnly,
   onScrubPreviewChange,
+  closing = false,
 }: CompactCornerControlsProps) {
   const { t } = useI18n();
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
@@ -169,6 +169,7 @@ export function CompactCornerControls({
   const liked = !localTrack && likedIds.has(track.id);
 
   const [pillVisible, setPillVisible] = useState(true);
+  const [entered, setEntered] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
   const [qualityOpen, setQualityOpen] = useState(false);
   const volPresence = useAnimatedPresence(volOpen, VOLUME_POPOVER_FADE_MS);
@@ -243,6 +244,26 @@ export function CompactCornerControls({
     [clearPillHideTimer, qualityOpen, transportPrompt, volOpen],
   );
 
+  // Mount off-screen/low, then lift the capsule and title into place on the
+  // next painted frame so enabling the corner controls accompanies the layout
+  // glide instead of popping in.
+  useEffect(() => {
+    if (closing) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf1 = 0;
+      raf2 = requestAnimationFrame(() => {
+        raf2 = 0;
+        setEntered(true);
+      });
+    });
+    return () => {
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [closing]);
+
   // Match the bottom Dock's entry cadence: brief intro reveal + armed hover
   // after MOTION_MS.slow so opening the overlay never misfires hover.
   useEffect(() => {
@@ -278,7 +299,17 @@ export function CompactCornerControls({
   }, [transportPrompt, volOpen, qualityOpen, visible, revealPill, schedulePillHide]);
 
   const pillShown =
-    pillVisible || Boolean(transportPrompt) || volOpen || qualityOpen;
+    !closing &&
+    entered &&
+    (pillVisible || Boolean(transportPrompt) || volOpen || qualityOpen);
+  // Keep the capsule/title at the same resting offset while its exit animation
+  // plays, instead of sliding away at the same time as the fade.
+  const lastPillShownRef = useRef(false);
+  if (!closing) lastPillShownRef.current = pillShown;
+  const laidOutPillShown = closing ? lastPillShownRef.current : pillShown;
+  const surfaceClass = `am-fc-surface ${
+    closing ? "am-fc-surface--exit" : "am-fc-surface--enter"
+  }`;
 
   const isPointInLiveZone = useCallback((x: number, y: number) => {
     let inPill = false;
@@ -510,6 +541,7 @@ export function CompactCornerControls({
   return (
     <div
       ref={rootRef}
+      aria-hidden={closing || undefined}
       className="pointer-events-none absolute inset-0 z-20"
     >
       {/* Generous bottom-left corner trigger zone covering the resting title,
@@ -523,6 +555,7 @@ export function CompactCornerControls({
         style={{
           width: "min(404px, calc(50vw - 156px))",
           height: "104px",
+          pointerEvents: closing ? "none" : "auto",
         }}
       />
 
@@ -537,40 +570,43 @@ export function CompactCornerControls({
         style={{
           left: cornerLeft,
           bottom: "16px",
-          maxWidth: isArtworkOnly
-            ? "min(440px, calc(50vw - 80px))"
-            : "min(380px, 40vw)",
-          transform: pillShown ? "translateY(-48px)" : "translateY(0px)",
+          // Fixed to the all-corner width (Corner Controls + Corner Lyrics), so the
+          // title never re-wraps when the lyrics/queue panel opens or closes.
+          maxWidth: "min(440px, calc(50vw - 80px))",
+          transform: `translateY(${laidOutPillShown ? -48 : 0}px)`,
+          pointerEvents: closing ? "none" : undefined,
           transition: "transform var(--dur-base) var(--ease-standard)",
         }}
       >
-        <div
-          tabIndex={0}
-          onFocus={revealPill}
-          className="select-text cursor-pointer rounded-md focus-visible:outline-white"
-        >
-          <AmMarquee
-            text={track.name}
-            active={visible && windowVisible && isPlaying}
-            className="am-immersive-title w-full text-[clamp(22px,2.7vh,28px)] font-bold tracking-[-0.03em] leading-[1.2] pb-[0.06em]"
-          />
-        </div>
-        <div className="mt-0.5 flex items-center gap-2 min-w-0 text-[14px] font-medium text-white/72">
-          <div className="am-immersive-artist min-w-0 truncate">
-            <ArtistLinks
-              artists={track.artists}
-              linkClassName="hover:text-white cursor-pointer transition-colors duration-150"
+        <div className={surfaceClass}>
+          <div
+            tabIndex={0}
+            onFocus={revealPill}
+            className="select-text cursor-pointer rounded-md focus-visible:outline-white"
+          >
+            <AmMarquee
+              text={track.name}
+              active={visible && windowVisible && isPlaying}
+              className="am-immersive-title w-full text-[clamp(22px,2.7vh,28px)] font-bold tracking-[-0.03em] leading-[1.2] pb-[0.06em]"
             />
           </div>
-          <div className="shrink-0">
-            {localTrack ? (
-              <LocalFormatBadge track={track} variant="overlay" />
-            ) : (
-              <AudioQualityTrigger
-                variant="overlay"
-                onOpenChange={setQualityOpen}
+          <div className="mt-0.5 flex items-center gap-2 min-w-0 text-[14px] font-medium text-white/72">
+            <div className="am-immersive-artist min-w-0 truncate">
+              <ArtistLinks
+                artists={track.artists}
+                linkClassName="hover:text-white cursor-pointer transition-colors duration-150"
               />
-            )}
+            </div>
+            <div className="shrink-0">
+              {localTrack ? (
+                <LocalFormatBadge track={track} variant="overlay" />
+              ) : (
+                <AudioQualityTrigger
+                  variant="overlay"
+                  onOpenChange={setQualityOpen}
+                />
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -585,11 +621,11 @@ export function CompactCornerControls({
       >
         <div
           ref={dockRowRef}
-          aria-hidden={!pillShown || undefined}
+          aria-hidden={closing ? true : !pillShown || undefined}
           className="am-dock-row relative h-14 pb-3 flex items-center justify-start"
           style={{
             paddingLeft: cornerLeft,
-            top: pillShown ? "0px" : "calc(3.5rem + 18px)",
+            top: laidOutPillShown ? "0px" : "calc(3.5rem + 18px)",
             pointerEvents: "none",
             transition: "top var(--dur-base) var(--ease-standard)",
           }}
@@ -607,9 +643,9 @@ export function CompactCornerControls({
               focusInsideRef.current = true;
               revealPill();
             }}
-            className="am-immersive-dock-pill am-fc-corner-pill inline-flex items-center gap-0.5 p-1 rounded-full bg-white/[0.11] border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.35)]"
+            className={`am-immersive-dock-pill am-fc-corner-pill inline-flex items-center gap-0.5 p-1 rounded-full bg-white/[0.11] border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.35)] ${surfaceClass}`}
             style={{
-              pointerEvents: pillShown ? "auto" : "none",
+              pointerEvents: closing ? "none" : pillShown ? "auto" : "none",
               maxWidth: "min(372px, calc(50vw - 196px))",
             }}
           >
@@ -699,21 +735,11 @@ export function CompactCornerControls({
                   </button>
                 </div>
 
-                <div
-                  aria-hidden="true"
-                  className="am-immersive-dock-sep w-px h-4 bg-white/18 mx-0.5 shrink-0"
-                />
-
                 <CompactPillScrubber
                   trackId={track.id}
                   buffering={isBuffering && isPlaying}
                   onScrubPreviewChange={onScrubPreviewChange}
                   onDraggingChange={handleScrubDraggingChange}
-                />
-
-                <div
-                  aria-hidden="true"
-                  className="am-immersive-dock-sep w-px h-4 bg-white/18 mx-0.5 shrink-0"
                 />
 
                 <div className="inline-flex items-center shrink-0">
