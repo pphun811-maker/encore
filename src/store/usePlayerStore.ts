@@ -10,6 +10,8 @@ import type {
   KaraokePhase,
   LyricLine,
   PlayMode,
+  PlaySourceContext,
+  PlaySourceType,
   Track,
 } from "../types/music";
 import { useUiStore } from "./useUiStore";
@@ -63,6 +65,7 @@ interface PlayerState {
   lyricsTrackId: number | null;
   lyricsLoading: boolean;
   sourcePlaylistId: number | null;
+  playSource: PlaySourceContext | null;
   hydrated: boolean;
   karaokeEnabled: boolean;
   karaokeVocalLevel: number;
@@ -78,8 +81,13 @@ interface PlayerState {
     startIndex?: number,
     fmMode?: boolean,
     sourcePlaylistId?: number | null,
+    playSource?: PlaySourceContext | null,
   ) => void;
-  playShuffled: (tracks: Track[], sourcePlaylistId?: number | null) => void;
+  playShuffled: (
+    tracks: Track[],
+    sourcePlaylistId?: number | null,
+    playSource?: PlaySourceContext | null,
+  ) => void;
   playNextInQueue: (track: Track) => void;
   appendToInsertedNext: (track: Track) => void;
   playTracksNextInQueue: (tracks: Track[], label?: string) => void;
@@ -417,6 +425,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsTrackId: null,
   lyricsLoading: false,
   sourcePlaylistId: null,
+  playSource: null,
   hydrated: false,
   karaokeEnabled: false,
   karaokeVocalLevel: 0.2,
@@ -440,6 +449,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           ? Math.min(persisted.currentIndex, persisted.queue.length - 1)
           : 0;
       const track = persisted.queue[validIndex];
+      const restoredSource: PlaySourceContext | null = persisted.fmMode
+        ? { type: "userfm", id: 0 }
+        : persisted.sourceType === "list" ||
+            persisted.sourceType === "album" ||
+            persisted.sourceType === "dailySongRecommend" ||
+            persisted.sourceType === "userfm"
+          ? {
+              type: persisted.sourceType as PlaySourceType,
+              id: typeof persisted.sourceId === "number" ? persisted.sourceId : 0,
+            }
+          : null;
       setLocalMediaProxyPort(port);
       set({
         proxyPort: port,
@@ -457,6 +477,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         volume: persisted.volume ?? 0.85,
         playMode: (persisted.playMode as PlayMode) || "order",
         fmMode: persisted.fmMode || false,
+        playSource: restoredSource,
+        sourcePlaylistId:
+          restoredSource?.type === "list" && restoredSource.id > 0
+            ? restoredSource.id
+            : null,
         isPlaying: false,
         hydrated: true,
       });
@@ -473,14 +498,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     return queue[currentIndex] ?? null;
   },
 
-  playTrackList: (tracks, startIndex = 0, fmMode = false, sourcePlaylistId = null) => {
+  playTrackList: (
+    tracks,
+    startIndex = 0,
+    fmMode = false,
+    sourcePlaylistId = null,
+    playSource = null,
+  ) => {
     if (tracks.length === 0) return;
     // Starting another list replaces the queue outright, so the manual block
     // goes with it — ask first (FM batches are automated, they skip the ask).
     if (
       !fmMode &&
       guardManualNextList(() =>
-        get().playTrackList(tracks, startIndex, fmMode, sourcePlaylistId),
+        get().playTrackList(tracks, startIndex, fmMode, sourcePlaylistId, playSource),
       )
     ) {
       return;
@@ -494,6 +525,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       : tracks;
     const currentIdx = shouldShuffle ? 0 : clamped;
     const track = queue[currentIdx];
+    const resolvedSource: PlaySourceContext | null = fmMode
+      ? { type: "userfm", id: 0 }
+      : playSource
+        ? playSource
+        : sourcePlaylistId && sourcePlaylistId > 0
+          ? { type: "list", id: sourcePlaylistId }
+          : null;
+    const resolvedPlaylistId =
+      resolvedSource?.type === "list" && resolvedSource.id > 0
+        ? resolvedSource.id
+        : null;
     set({
       queue,
       orderedQueue,
@@ -506,18 +548,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: track.durationMs / 1000,
       fmMode,
-      sourcePlaylistId: fmMode ? null : sourcePlaylistId,
+      sourcePlaylistId: resolvedPlaylistId,
+      playSource: resolvedSource,
       pendingSeekTime: null,
     });
     void get().loadLyricsForTrack(track);
     get().persistNow();
   },
 
-  playShuffled: (tracks, sourcePlaylistId = null) => {
+  playShuffled: (tracks, sourcePlaylistId = null, playSource = null) => {
     if (tracks.length === 0) return;
     const startIdx = Math.floor(Math.random() * tracks.length);
     set({ playMode: "shuffle" });
-    get().playTrackList(tracks, startIdx, false, sourcePlaylistId);
+    get().playTrackList(tracks, startIdx, false, sourcePlaylistId, playSource);
   },
 
   playNextInQueue: (track) => {
@@ -862,6 +905,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: 0,
       fmMode: false,
+      sourcePlaylistId: null,
+      playSource: null,
       lyrics: [],
       lyricsTrackId: null,
       // The history block is rendered from this log, so a "clear" that left it
@@ -1232,6 +1277,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       volume,
       playMode,
       fmMode,
+      playSource,
     } = get();
     void api
       .savePlaybackState({
@@ -1243,6 +1289,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         volume,
         playMode,
         fmMode,
+        sourceType: playSource?.type ?? null,
+        sourceId: playSource?.id ?? null,
       })
       .catch(() => {});
   },

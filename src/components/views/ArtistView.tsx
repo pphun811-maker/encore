@@ -388,7 +388,10 @@ export function ArtistView({ artistId }: ArtistViewProps) {
       try {
         const album = await api.ncmAlbumDetail(albumId);
         if (album.tracks.length > 0) {
-          playTrackList(album.tracks, 0, false);
+          playTrackList(album.tracks, 0, false, null, {
+            type: "album",
+            id: albumId,
+          });
         } else {
           showToast(t("artist.albumNoPlayable"));
         }

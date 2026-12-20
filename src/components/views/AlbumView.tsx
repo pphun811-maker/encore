@@ -209,11 +209,20 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
       coverUrl: detail.picUrl,
       onPlay:
         detail.tracks.length > 0
-          ? () => playTrackList(detail.tracks, 0, false)
+          ? () =>
+              playTrackList(
+                detail.tracks,
+                0,
+                false,
+                null,
+                !isLocalMode && detail.id > 0
+                  ? { type: "album", id: detail.id }
+                  : null,
+              )
           : undefined,
     });
     return () => setPageHeader(null);
-  }, [detail, displayAlbumName, playTrackList, setPageHeader]);
+  }, [detail, displayAlbumName, isLocalMode, playTrackList, setPageHeader]);
 
   useRouteAmbient(detail?.picUrl, palette?.fromImage ? palette.deep : null);
 
@@ -303,7 +312,17 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
               <button
                 type="button"
                 disabled={detail.tracks.length === 0}
-                onClick={() => playTrackList(detail.tracks, 0, false)}
+                onClick={() =>
+                  playTrackList(
+                    detail.tracks,
+                    0,
+                    false,
+                    null,
+                    !isLocalMode && detail.id > 0
+                      ? { type: "album", id: detail.id }
+                      : null,
+                  )
+                }
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                 style={{
                   background:
@@ -318,7 +337,15 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
               <button
                 type="button"
                 disabled={detail.tracks.length === 0}
-                onClick={() => playShuffled(detail.tracks)}
+                onClick={() =>
+                  playShuffled(
+                    detail.tracks,
+                    null,
+                    !isLocalMode && detail.id > 0
+                      ? { type: "album", id: detail.id }
+                      : null,
+                  )
+                }
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
                   ...SOLID_CAPSULE_GLOSS,
@@ -406,7 +433,16 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
       </div>
 
       <div className="px-6 max-w-[1360px] mx-auto">
-        <TrackList tracks={detail.tracks} variant="album" hideAlbum />
+        <TrackList
+          tracks={detail.tracks}
+          variant="album"
+          hideAlbum
+          playSource={
+            !isLocalMode && detail.id > 0
+              ? { type: "album", id: detail.id }
+              : null
+          }
+        />
 
         {/* Apple Music Album Release & Copyright Footer (zero middle-dot separators) */}
         {detail.tracks.length > 0 && (

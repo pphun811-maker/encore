@@ -250,6 +250,11 @@ export const api = {
     invoke<void>("save_album_wall_state", { wall }),
   revealInExplorer: (path: string) =>
     invoke<void>("reveal_in_explorer", { path }),
+  ncmReportStartPlay: (payload: {
+    track: Track;
+    source: string;
+    sourceId: number;
+  }) => invoke<number>("ncm_report_start_play", payload),
   ncmReportPlay: (payload: {
     track: Track;
     playedSeconds: number;
@@ -257,6 +262,8 @@ export const api = {
     source: string;
     sourceId: number;
     endReason: "playend" | "ui" | "interrupt" | "exception";
+    sendStartplay?: boolean;
   }) => invoke<PlayReportResult>("ncm_report_play", payload),
   ncmListenStats: () => invoke<ListenStats>("ncm_listen_stats"),
+  appReadyToQuit: () => invoke<void>("app_ready_to_quit"),
 };

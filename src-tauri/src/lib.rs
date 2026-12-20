@@ -948,6 +948,20 @@ fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), St
 }
 
 #[tauri::command]
+async fn ncm_report_start_play(
+    state: State<'_, AppState>,
+    track: Track,
+    source: String,
+    source_id: u64,
+) -> Result<i64, String> {
+    state
+        .ncm
+        .report_start_play(&track, &source, source_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_report_play(
     state: State<'_, AppState>,
     track: Track,
@@ -956,6 +970,7 @@ async fn ncm_report_play(
     source: String,
     source_id: u64,
     end_reason: String,
+    send_startplay: Option<bool>,
 ) -> Result<PlayReportResult, String> {
     state
         .ncm
@@ -966,9 +981,36 @@ async fn ncm_report_play(
             &source,
             source_id,
             &end_reason,
+            send_startplay.unwrap_or(true),
         )
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn app_ready_to_quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+pub(crate) fn request_graceful_quit(app: &tauri::AppHandle) {
+    let already_quitting = app
+        .try_state::<AppState>()
+        .map(|s| s.quitting.swap(true, Ordering::SeqCst))
+        .unwrap_or(false);
+    if already_quitting {
+        return;
+    }
+
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.emit("app:before-quit", ());
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+            handle.exit(0);
+        });
+    } else {
+        app.exit(0);
+    }
 }
 
 #[tauri::command]
@@ -1004,6 +1046,8 @@ pub fn run() {
             smtc::update_app_identity_icon(&app_icon_path);
             let storage = Arc::new(Storage::new(data_dir));
             let cookies = storage.load_cookies();
+            let device_id = storage
+                .load_or_create_device_id(cookies.get("deviceId").map(String::as_str));
             let settings = storage.load_settings();
             let karaoke_runtime_dir =
                 storage.resolve_karaoke_runtime_dir(&settings.karaoke_model_dir);
@@ -1019,7 +1063,7 @@ pub fn run() {
             ));
             cache.migrate_karaoke_stems_from(&storage.karaoke_runtime_dir().join("karaoke-cache"));
             cache.migrate_karaoke_stems_from(&karaoke_runtime_dir.join("karaoke-cache"));
-            let ncm = NcmClient::new(cookies);
+            let ncm = NcmClient::new_with_device_id(cookies, Some(device_id));
             let local_library = Arc::new(LocalLibrary::new(
                 storage.local_library_path(),
                 storage.local_cover_dir(),
@@ -1074,6 +1118,7 @@ pub fn run() {
                 storage,
                 settings: RwLock::new(settings),
                 bpm_cache: RwLock::new(bpm_cache),
+                quitting: AtomicBool::new(false),
             });
 
             tray::setup_tray(app)?;
@@ -1108,6 +1153,16 @@ pub fn run() {
                                 let _ = window.emit("window:visibility", false);
                             }
                             let _ = window.hide();
+                        } else {
+                            let quitting = window
+                                .app_handle()
+                                .try_state::<AppState>()
+                                .map(|s| s.quitting.load(Ordering::SeqCst))
+                                .unwrap_or(false);
+                            if !quitting {
+                                api.prevent_close();
+                                request_graceful_quit(window.app_handle());
+                            }
                         }
                     }
                     WindowEvent::Resized(_) => {
@@ -1228,8 +1283,10 @@ pub fn run() {
             get_album_wall_state,
             save_album_wall_state,
             reveal_in_explorer,
+            ncm_report_start_play,
             ncm_report_play,
             ncm_listen_stats,
+            app_ready_to_quit,
             set_taskbar_playing,
             set_taskbar_cover,
             smtc_set_metadata,

@@ -355,7 +355,10 @@ export function DiscoverView() {
                 onClick={(e) => {
                   e.stopPropagation();
                   if (dailySongs.length > 0) {
-                    playTrackList(dailySongs, 0, false);
+                    playTrackList(dailySongs, 0, false, null, {
+                      type: "dailySongRecommend",
+                      id: 0,
+                    });
                   }
                 }}
                 aria-label={t("discover.playDailyAria")}
@@ -453,7 +456,10 @@ export function DiscoverView() {
                 if (isCurrent) {
                   togglePlay();
                 } else {
-                  playTrackList(dailySongs, idx, false);
+                  playTrackList(dailySongs, idx, false, null, {
+                    type: "dailySongRecommend",
+                    id: 0,
+                  });
                 }
               };
 

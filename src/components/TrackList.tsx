@@ -29,7 +29,7 @@ import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
-import type { Track } from "../types/music";
+import type { PlaySourceContext, Track } from "../types/music";
 import { AmPauseIcon, AmPlayIcon } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
 
@@ -42,6 +42,8 @@ interface TrackListProps {
   variant?: "playlist" | "album";
   /** Optional owning playlist ID so Sidebar can show a live equalizer on the active playlist */
   sourcePlaylistId?: number | null;
+  /** Optional explicit NetEase playback source context (e.g. album or dailySongRecommend) */
+  playSource?: PlaySourceContext | null;
   /** Local library rows hide NetEase-only like / collect actions */
   mode?: "ncm" | "local";
   /** Search results play as a temporary next track instead of replacing the queue */
@@ -87,6 +89,7 @@ export const TrackList = memo(function TrackList({
   hideAlbum = false,
   variant = "playlist",
   sourcePlaylistId = null,
+  playSource = null,
   mode = "ncm",
   playbackMode = "replace",
   reorderable = false,
@@ -141,7 +144,7 @@ export const TrackList = memo(function TrackList({
     if (playbackMode === "insert-next") {
       playTrackAfterCurrent(tracks[index]);
     } else {
-      playTrackList(tracks, index, false, sourcePlaylistId);
+      playTrackList(tracks, index, false, sourcePlaylistId, playSource);
     }
   };
 
@@ -595,6 +598,8 @@ export const TrackList = memo(function TrackList({
     hideAlbum,
     showReason,
     sourcePlaylistId,
+    playSource?.type ?? null,
+    playSource?.id ?? null,
     rowStride,
     locale,
     playTrackList,

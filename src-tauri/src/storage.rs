@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::ncm::models::{ArtistBrief, NcmSubAlbum, Track};
@@ -165,6 +166,10 @@ pub struct PersistedPlaybackState {
     pub play_mode: String,
     #[serde(default)]
     pub fm_mode: bool,
+    #[serde(default)]
+    pub source_type: Option<String>,
+    #[serde(default)]
+    pub source_id: Option<u64>,
 }
 
 fn default_volume() -> f64 {
@@ -185,6 +190,8 @@ impl Default for PersistedPlaybackState {
             volume: default_volume(),
             play_mode: default_play_mode(),
             fm_mode: false,
+            source_type: None,
+            source_id: None,
         }
     }
 }
@@ -435,6 +442,38 @@ impl Storage {
         self.base_dir.join("album-wall.json")
     }
 
+    fn device_id_path(&self) -> PathBuf {
+        self.base_dir.join("device-id.txt")
+    }
+
+    /// Return a stable 52-char uppercase hex device ID persisted in `device-id.txt`,
+    /// preferring any existing `deviceId` already present in cookies.
+    pub fn load_or_create_device_id(&self, cookie_device_id: Option<&str>) -> String {
+        if let Some(id) = cookie_device_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let path = self.device_id_path();
+            if !path.exists() {
+                let _ = fs::write(&path, id);
+            }
+            return id.to_string();
+        }
+
+        let path = self.device_id_path();
+        if let Ok(existing) = fs::read_to_string(&path) {
+            let trimmed = existing.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+
+        const HEX: &[u8] = b"0123456789ABCDEF";
+        let mut rng = rand::thread_rng();
+        let generated: String = (0..52)
+            .map(|_| HEX[rng.gen_range(0..HEX.len())] as char)
+            .collect();
+        let _ = fs::write(&path, &generated);
+        generated
+    }
+
     pub fn load_cookies(&self) -> HashMap<String, String> {
         fs::read_to_string(self.cookies_path())
             .ok()
@@ -571,5 +610,33 @@ mod tests {
         let defaults = AlbumWallState::default();
         assert_eq!(defaults.schema_version, 7);
         assert!(defaults.only_collected_albums);
+    }
+
+    #[test]
+    fn persists_stable_device_id_across_loads() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("encore-device-id-test-{stamp}"));
+        let storage = Storage::new(dir.clone());
+
+        let first = storage.load_or_create_device_id(None);
+        assert_eq!(first.len(), 52);
+        let second = storage.load_or_create_device_id(None);
+        assert_eq!(first, second);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loads_legacy_playback_state_without_source_fields() {
+        let parsed: PersistedPlaybackState = serde_json::from_str(
+            r#"{"queue":[],"currentIndex":0,"currentTime":12.5,"volume":0.8,"playMode":"shuffle","fmMode":false}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.source_type, None);
+        assert_eq!(parsed.source_id, None);
+        assert_eq!(parsed.play_mode, "shuffle");
     }
 }

@@ -15,6 +15,11 @@ export type AccentColor =
   | "pink";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
 export type PlayMode = "order" | "shuffle" | "loop-one";
+export type PlaySourceType = "list" | "album" | "dailySongRecommend" | "userfm";
+export interface PlaySourceContext {
+  type: PlaySourceType;
+  id: number;
+}
 export type DynamicBgStyle = 1 | 2 | 3 | 4 | 5;
 export type DynamicBgSpeed = 1 | 2 | 3;
 export type StaticBgStyle = "normal" | "fullscreen";
@@ -252,6 +257,8 @@ export interface PersistedPlaybackState {
   volume: number;
   playMode: PlayMode;
   fmMode: boolean;
+  sourceType?: PlaySourceType | null;
+  sourceId?: number | null;
 }
 
 export interface CacheStats {
