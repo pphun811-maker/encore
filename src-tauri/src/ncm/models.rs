@@ -83,6 +83,16 @@ pub struct PlaylistSummary {
     pub subscribed: bool,
     pub description: Option<String>,
     pub special_type: i64,
+    /// 创建时间（毫秒时间戳），前端用于歌单排序的兜底。
+    #[serde(default)]
+    pub create_time: i64,
+    /// 最近更新时间（毫秒时间戳）：取 updateTime 与 trackUpdateTime 的较大值。
+    #[serde(default)]
+    pub update_time: i64,
+    /// 用于增量缓存的稳定更新时间：specialType=100 的动态 trackUpdateTime
+    /// 每次都变化，因此这类歌单只使用 updateTime。
+    #[serde(default)]
+    pub stable_update_time: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +110,8 @@ pub struct PlaylistDetail {
     pub subscribed: bool,
     #[serde(default)]
     pub special_type: i64,
+    #[serde(default)]
+    pub update_time: u64,
     pub tracks: Vec<Track>,
 }
 
@@ -173,7 +185,14 @@ pub struct ArtistDetail {
     pub music_size: u64,
     pub album_size: u64,
     pub hot_songs: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistAlbumsPage {
+    pub total: u64,
     pub albums: Vec<AlbumSummary>,
+    pub has_more: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -206,4 +225,68 @@ pub struct ListenStats {
     pub today_duration_seconds: u64,
     pub listen_songs: u64,
     pub fetched_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NcmSubAlbum {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub artists: Vec<ArtistBrief>,
+    pub size: u64,
+    pub sub_time: i64,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub publish_time: Option<i64>,
+    #[serde(default)]
+    pub album_type: Option<String>,
+    #[serde(default)]
+    pub is_purchased: bool,
+    #[serde(default)]
+    pub is_subscribed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectedAlbumOrigin {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub artists: Vec<ArtistBrief>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistOriginRequest {
+    pub id: u64,
+    #[serde(default)]
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistOriginItem {
+    pub id: u64,
+    pub fingerprint: String,
+    pub albums: Vec<CollectedAlbumOrigin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistOriginBatchResult {
+    pub items: Vec<PlaylistOriginItem>,
+    pub failed_ids: Vec<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NcmSubAlbumSyncResult {
+    pub albums: Vec<NcmSubAlbum>,
+    pub count: u64,
+    pub paid_count: u64,
+    pub head_id: u64,
+    pub head_sub_time: i64,
+    pub unchanged: bool,
 }

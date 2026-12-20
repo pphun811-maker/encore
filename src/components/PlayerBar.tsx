@@ -1,6 +1,6 @@
-import { useState, type MouseEvent, type WheelEvent } from "react";
-import { Loader2, Maximize2, ThumbsDown } from "lucide-react";
-import { useWindowActivity } from "../hooks/useWindowActivity";
+import { useRef, useState, type MouseEvent, type WheelEvent } from "react";
+import { ChevronDown, Loader2, Maximize2, ThumbsDown } from "lucide-react";
+import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
 import { isLocalTrack } from "../lib/track";
@@ -33,13 +33,20 @@ function PlayerScrubber({
   disabled,
   resetKey,
   buffering,
+  covered = false,
 }: {
   disabled: boolean;
   resetKey?: number;
   buffering?: boolean;
+  covered?: boolean;
 }) {
   const { t } = useI18n();
-  const currentTime = usePlayerStore((s) => s.currentTime);
+  const frozenTimeRef = useRef(0);
+  const currentTime = usePlayerStore((s) => {
+    if (covered) return frozenTimeRef.current;
+    frozenTimeRef.current = s.currentTime;
+    return s.currentTime;
+  });
   const duration = usePlayerStore((s) => s.duration);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
@@ -47,9 +54,14 @@ function PlayerScrubber({
   const remaining = Math.max(0, (duration || 0) - displayTime);
 
   return (
-    <div className="w-full flex items-center gap-2 mt-1">
+    <div className="w-full flex items-center gap-3 mt-1">
+      {/* Optical alignment: times have no fixed width so the 12px gap (≈ two digit
+          widths at 10px) stays identical on both sides of the track; the elapsed time
+          starts flush with the title's left edge, and the remaining time ends flush
+          with the "..." dots' right edge via a 7px outer margin (24px button insets
+          the 14px glyph by ~7px) instead of inner padding. */}
       <span
-        className="text-[10px] font-medium tabular-nums w-8 text-right shrink-0 opacity-80 leading-none"
+        className="text-[10px] font-medium tabular-nums shrink-0 opacity-80 leading-none"
         style={{ color: "var(--text-tertiary)" }}
       >
         {formatSeconds(displayTime)}
@@ -62,6 +74,7 @@ function PlayerScrubber({
         ariaLabel={t("player.progress")}
         variant="theme"
         tone="accent"
+        fillOpacityScale={0.8}
         commitOnRelease
         resetKey={resetKey}
         buffering={buffering}
@@ -71,7 +84,7 @@ function PlayerScrubber({
         className="flex-1 !h-3.5"
       />
       <span
-        className="text-[10px] font-medium tabular-nums w-9 shrink-0 opacity-80 leading-none"
+        className="text-[10px] font-medium tabular-nums text-right mr-[7px] shrink-0 opacity-80 leading-none"
         style={{ color: "var(--text-tertiary)" }}
       >
         -{formatSeconds(remaining)}
@@ -90,11 +103,9 @@ function getVolumeLevel(
   return "high";
 }
 
-export function PlayerBar() {
+export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const { t } = useI18n();
-  const queue = usePlayerStore((s) => s.queue);
-  const currentIndex = usePlayerStore((s) => s.currentIndex);
-  const track = queue[currentIndex] ?? null;
+  const track = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isBuffering = usePlayerStore((s) => s.isBuffering);
   const volume = usePlayerStore((s) => s.volume);
@@ -121,9 +132,11 @@ export function PlayerBar() {
   const queueOpen = useUiStore((s) => s.queueOpen);
   const queuePanelView = useUiStore((s) => s.queuePanelView);
   const toggleQueuePanel = useUiStore((s) => s.toggleQueuePanel);
+  const dockCollapsed = useUiStore((s) => s.dockCollapsed);
+  const setDockCollapsed = useUiStore((s) => s.setDockCollapsed);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
-  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
+  const windowVisible = useWindowVisible();
 
   const [heartPopKey, setHeartPopKey] = useState(0);
   const [prevAnimKey, setPrevAnimKey] = useState(0);
@@ -153,7 +166,7 @@ export function PlayerBar() {
       x: rect.right,
       y: rect.top - 8,
       track,
-      queueIndex: currentIndex,
+      queueIndex: usePlayerStore.getState().currentIndex,
     });
   };
 
@@ -165,15 +178,29 @@ export function PlayerBar() {
   };
 
   return (
-    <footer className="absolute bottom-2 left-1/2 -translate-x-1/2 w-[min(calc(100%-16px),960px)] z-30 select-none">
-      <LiquidGlass
-        variant="dock"
-        radius={24}
-        reducedTransparency={reducedTransparency}
-        gaussianGlass={gaussianGlass}
-        className="w-full"
+    <>
+      <footer
+        aria-hidden={dockCollapsed || undefined}
+        inert={dockCollapsed || undefined}
+        className={`absolute left-1/2 -translate-x-1/2 w-[min(calc(100%-16px),960px)] z-30 select-none ${
+          dockCollapsed ? "pointer-events-none" : ""
+        }`}
+        style={{
+          // Animate layout offset instead of transform: while a transformed
+          // ancestor is moving on the compositor, Chromium drops the dock
+          // glass layer's backdrop-filter until the motion settles.
+          bottom: dockCollapsed ? -88 : 8,
+          transition: "bottom var(--dur-slow) var(--ease-standard)",
+        }}
       >
-        <div className="h-[72px] px-3.5 flex items-center justify-between gap-3.5">
+        <LiquidGlass
+          variant="dock"
+          radius={24}
+          reducedTransparency={reducedTransparency}
+          gaussianGlass={gaussianGlass}
+          className="w-full"
+        >
+          <div className="h-[72px] px-3.5 flex items-center justify-between gap-3">
           {/* LEFT: Native Apple Music 5-Button Transport Cluster */}
           <div className="flex items-center gap-1 shrink-0">
             {fmMode ? (
@@ -181,7 +208,7 @@ export function PlayerBar() {
                 type="button"
                 onClick={() => void trashCurrentFm()}
                 disabled={!track}
-                title={t("player.dislikeSkip")}
+                data-tooltip={t("player.dislikeSkip")}
                 aria-label={t("player.dislikeSkip")}
                 className="am-pressable am-transport-btn w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}
@@ -192,7 +219,7 @@ export function PlayerBar() {
               <button
                 type="button"
                 onClick={toggleShuffle}
-                title={
+                data-tooltip={
                   playMode === "shuffle"
                     ? t("player.shuffleOn")
                     : t("player.shuffleOff")
@@ -223,6 +250,7 @@ export function PlayerBar() {
               }}
               disabled={!track}
               aria-label={t("common.previous")}
+              data-tooltip={t("common.previous")}
               className="am-pressable am-transport-btn w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -237,6 +265,7 @@ export function PlayerBar() {
               }}
               disabled={!track}
               aria-label={isPlaying ? t("common.pause") : t("common.play")}
+              data-tooltip={isPlaying ? t("common.pause") : t("common.play")}
               className="am-pressable am-transport-btn w-9 h-9 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -266,6 +295,7 @@ export function PlayerBar() {
               }}
               disabled={!track}
               aria-label={t("common.next")}
+              data-tooltip={t("common.next")}
               className="am-pressable am-transport-btn w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-35 cursor-pointer"
               style={{ color: "var(--text-primary)" }}
             >
@@ -276,7 +306,7 @@ export function PlayerBar() {
               <button
                 type="button"
                 onClick={toggleLoopOne}
-                title={
+                data-tooltip={
                   playMode === "loop-one"
                     ? t("player.loopOneOn")
                     : t("player.loopOneOff")
@@ -305,13 +335,15 @@ export function PlayerBar() {
           </div>
 
           {/* CENTER: Now Playing info + scrubber sit directly on the dock glass (no nested panel) */}
-          <div className="flex-1 min-w-[260px] max-w-[504px] h-[58px] px-2.5 flex items-center gap-3 overflow-hidden">
+          <div className="flex-1 min-w-[240px] max-w-[496px] h-[58px] px-2 flex items-center gap-3 overflow-hidden">
             {track ? (
               <>
                 <button
                   type="button"
                   onClick={toggleLyrics}
                   aria-label={t("player.openFullscreenLyrics")}
+                  data-tooltip={t("player.openFullscreenLyrics")}
+                  data-tooltip-anchor="cursor"
                   className="am-pressable am-cover-hairline group relative w-[48px] h-[48px] rounded-[8px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_4px_12px_-3px_rgba(0,0,0,0.28)] cursor-pointer"
                 >
                   <img
@@ -328,11 +360,13 @@ export function PlayerBar() {
                 <div className="flex-1 min-w-0 flex flex-col justify-center pr-0.5">
                   {/* Top Info Row: title and artist sit side by side on one line and the
                       audio-quality badge lands directly to the right of the artist.
-                      The pair is a two-track grid, not a 50/50 split: the artist takes
-                      exactly the width of its own name (capped at half the text area) and
-                      the title fills everything left over, so a short name leaves no gap
-                      between the title's right edge and the artist's left edge. Both are
-                      marquees, so an over-long artist scrolls exactly like a long title.
+                      The artist block is right-anchored against that badge (`ml-auto`) and
+                      grows leftward by its own name width, capped at half of the text area
+                      (title + artist); past that cap it becomes a scrolling marquee. The
+                      title only takes the width of its own text and shrinks when both names
+                      are long, so the empty gap between a short title and the artist stays
+                      non-interactive instead of stretching the title's hover/click hitbox.
+                      Both are marquees, so an over-long title scrolls exactly like a long artist.
                       The 1px lift is optical, not layout: `items-center` aligns line
                       boxes, and a 13px face in a 17px box puts its visual reference (the
                       x-height band) ~1px below the centreline of the 14px icons in the
@@ -343,22 +377,22 @@ export function PlayerBar() {
                       <button
                         type="button"
                         onClick={toggleLyrics}
-                        className="min-w-0 flex-1 text-left cursor-pointer hover:text-[var(--accent)] transition-colors duration-150"
+                        className="min-w-0 flex-initial text-left cursor-pointer hover:text-[var(--accent)] transition-colors duration-150"
                       >
                         <AmMarquee
                           text={track.name}
                           active={
                             isPlaying &&
                             windowVisible &&
-                            windowFocused &&
-                            !lyricsOpen
+                            !lyricsOpen &&
+                            !dockCollapsed
                           }
                           className="text-[13px] font-semibold tracking-[-0.012em] leading-[17px]"
                         />
                       </button>
 
                       <div
-                        className="min-w-0 max-w-[50%] flex-none"
+                        className="min-w-0 max-w-[50%] flex-none ml-auto"
                         style={{ color: "var(--text-secondary)" }}
                       >
                         <AmMarquee
@@ -367,8 +401,8 @@ export function PlayerBar() {
                           active={
                             isPlaying &&
                             windowVisible &&
-                            windowFocused &&
-                            !lyricsOpen
+                            !lyricsOpen &&
+                            !dockCollapsed
                           }
                           className="text-[11.5px] leading-[15px]"
                         />
@@ -388,6 +422,7 @@ export function PlayerBar() {
                           type="button"
                           onClick={handleToggleLike}
                           aria-label={liked ? t("common.unlike") : t("common.like")}
+                          data-tooltip={liked ? t("common.unlike") : t("common.like")}
                           className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
                           style={{
                             color: liked
@@ -407,7 +442,7 @@ export function PlayerBar() {
                         type="button"
                         onClick={handleOpenMore}
                         aria-label={t("common.moreActions")}
-                        title={t("common.moreActions")}
+                        data-tooltip={t("common.moreActions")}
                         className="am-pressable w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
                         style={{ color: "var(--text-secondary)" }}
                       >
@@ -421,6 +456,7 @@ export function PlayerBar() {
                     disabled={false}
                     resetKey={track.id}
                     buffering={isBuffering && isPlaying}
+                    covered={covered}
                   />
                 </div>
               </>
@@ -445,12 +481,12 @@ export function PlayerBar() {
             )}
           </div>
 
-          {/* RIGHT: Volume Slider + SF Symbols Lyrics & Up Next Queue */}
-          <div className="flex items-center justify-end gap-1.5 shrink-0">
+          {/* RIGHT: Volume Slider + Lyrics + Up Next Queue + Collapse Dock */}
+          <div className="flex items-center justify-end gap-1 shrink-0">
             <div
               onWheel={handleVolumeWheel}
-              title={t("player.volumeWheelHint")}
-              className="flex items-center gap-1.5 w-[108px] mr-1"
+              data-tooltip={t("player.volumeWheelHint")}
+              className="flex items-center gap-1.5 w-[96px] mr-0.5"
             >
               <button
                 type="button"
@@ -459,6 +495,7 @@ export function PlayerBar() {
                   toggleMute();
                 }}
                 aria-label={muted ? t("player.unmute") : t("player.mute")}
+                data-tooltip={muted ? t("player.unmute") : t("player.mute")}
                 className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
                 style={{ color: "var(--text-secondary)" }}
               >
@@ -479,6 +516,7 @@ export function PlayerBar() {
                 ariaLabel={t("player.volume")}
                 variant="theme"
                 tone="neutral"
+                fillOpacityScale={0.8}
                 onChange={(val) => setVolume(val)}
                 onEdgeHit={() => setVolBumpKey((k) => k + 1)}
                 className="flex-1"
@@ -490,7 +528,7 @@ export function PlayerBar() {
               onClick={() => toggleQueuePanel("lyrics")}
               disabled={!track}
               aria-label={t("player.lyricsPanel")}
-              title={t("player.lyrics")}
+              data-tooltip={t("player.lyrics")}
               aria-pressed={queueOpen && queuePanelView === "lyrics"}
               className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:opacity-35 cursor-pointer shrink-0"
               style={{
@@ -514,7 +552,7 @@ export function PlayerBar() {
               type="button"
               onClick={() => toggleQueuePanel("queue")}
               aria-label={t("player.queue")}
-              title={t("player.queue")}
+              data-tooltip={t("player.queue")}
               aria-pressed={queueOpen && queuePanelView === "queue"}
               className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
               style={{
@@ -530,9 +568,37 @@ export function PlayerBar() {
             >
               <AmQueueIcon className="w-[17px] h-[17px]" />
             </button>
+
+            <button
+              type="button"
+              onClick={() => setDockCollapsed(true)}
+              aria-label={t("player.collapseDock")}
+              data-tooltip={t("player.collapseDock")}
+              className="am-pressable w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </LiquidGlass>
     </footer>
+
+      {/* Collapsed dock reveal pill: sits flush at the bottom edge of the workspace */}
+      {dockCollapsed && (
+        <button
+          type="button"
+          onClick={() => setDockCollapsed(false)}
+          aria-label={t("player.expandDock")}
+          data-tooltip={t("player.expandDock")}
+          className="group absolute bottom-1 left-1/2 -translate-x-1/2 z-30 h-7 px-10 flex items-center justify-center rounded-full cursor-pointer"
+        >
+          <span
+            className="block w-12 h-[5px] rounded-full opacity-45 group-hover:opacity-85 group-hover:w-14 group-active:scale-[0.97] transition-[width,opacity,transform] duration-150"
+            style={{ backgroundColor: "var(--text-primary)" }}
+          />
+        </button>
+      )}
+    </>
   );
 }

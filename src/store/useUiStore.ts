@@ -1,16 +1,33 @@
 import { create } from "zustand";
 import { t } from "../i18n";
+import {
+  applyAccentToDocument,
+  normalizeAccentColor,
+  readStoredAccentColor,
+  storeAccentColor,
+} from "../lib/accentColors";
 import type { Rgb } from "../lib/coverPalette";
+import {
+  normalizeStaticBgAlbumOverride,
+  readStaticBgAlbumOverrides,
+  writeStaticBgAlbumOverrides,
+  type StaticBgAlbumOverrides,
+} from "../lib/staticBgAlbum";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type {
   ActiveRoute,
+  AlbumContextMenuState,
   AppSettings,
   DynamicBgSpeed,
   DynamicBgStyle,
   ImmersiveDockMode,
   ImmersiveMarginMode,
   KaraokeQuality,
+  ArtistHeroStyle,
   PlaylistHeroStyle,
+  PlaylistSortMode,
+  StaticBgAlbumOverride,
+  StaticBgStyle,
   ThemeMode,
   Track,
   TrackContextMenuState,
@@ -49,6 +66,34 @@ export interface ConfirmRequest {
   onCancel?: () => void;
 }
 
+export interface PlaylistEditTarget {
+  id: number;
+  name: string;
+  description: string;
+  coverImgUrl: string;
+}
+
+export interface PlaylistInfoPatch {
+  seq: number;
+  id: number;
+  name?: string;
+  description?: string;
+  coverImgUrl?: string;
+  coverChanged?: boolean;
+  subscribed?: boolean;
+}
+
+export interface PlaylistContextMenuState {
+  x: number;
+  y: number;
+  playlistId: number;
+  playlistName: string;
+  description: string;
+  coverImgUrl: string;
+  kind: "created" | "subscribed";
+  hold?: boolean;
+}
+
 const REDUCED_TRANSPARENCY_KEY = "encore:reduced-transparency";
 const LEGACY_REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
 const GAUSSIAN_GLASS_KEY = "encore:gaussian-glass";
@@ -82,6 +127,7 @@ function routesEqual(a: ActiveRoute, b: ActiveRoute): boolean {
   if (a.kind === "playlist" && b.kind === "playlist") return a.id === b.id;
   if (a.kind === "artist" && b.kind === "artist") return a.id === b.id;
   if (a.kind === "album" && b.kind === "album") return a.id === b.id;
+  if (a.kind === "local-album" && b.kind === "local-album") return a.key === b.key;
   if (a.kind === "search" && b.kind === "search") return a.keyword === b.keyword;
   return true;
 }
@@ -96,15 +142,23 @@ interface UiState {
    *  query — otherwise a failed or stale result set can never be retried with Enter. */
   searchNonce: number;
   settings: AppSettings;
+  staticBgAlbumOverrides: StaticBgAlbumOverrides;
   reducedTransparency: boolean;
   gaussianGlass: boolean;
   sidebarCollapsed: boolean;
+  dockCollapsed: boolean;
   queueOpen: boolean;
   queuePanelView: QueuePanelView;
   lyricsOpen: boolean;
   loginOpen: boolean;
   settingsOpen: boolean;
+  playlistCreateOpen: boolean;
+  playlistEditTarget: PlaylistEditTarget | null;
+  playlistInfoPatch: PlaylistInfoPatch | null;
+  playlistMenu: PlaylistContextMenuState | null;
+  albumMenu: AlbumContextMenuState | null;
   addToPlaylistTrack: Track | null;
+  addToPlaylistBatch: { title: string; tracks: Track[] } | null;
   contextMenu: TrackContextMenuState | null;
   toast: ToastMessage | null;
   confirm: ConfirmRequest | null;
@@ -118,17 +172,34 @@ interface UiState {
   submitSearch: (keyword: string) => void;
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  setStaticBgAlbumOverride: (
+    albumKey: string,
+    patch: StaticBgAlbumOverride,
+    persist?: boolean,
+  ) => void;
   setReducedTransparency: (enabled: boolean) => void;
   setGaussianGlass: (enabled: boolean) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
+  setDockCollapsed: (collapsed: boolean) => void;
+  toggleDockCollapsed: () => void;
   setQueueOpen: (open: boolean) => void;
   toggleQueuePanel: (view: QueuePanelView) => void;
   setLyricsOpen: (open: boolean) => void;
   toggleLyrics: () => void;
   setLoginOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setPlaylistCreateOpen: (open: boolean) => void;
+  setPlaylistEditTarget: (target: PlaylistEditTarget | null) => void;
+  notifyPlaylistInfoUpdated: (
+    patch: Omit<PlaylistInfoPatch, "seq">,
+  ) => void;
+  openPlaylistMenu: (menu: PlaylistContextMenuState) => void;
+  closePlaylistMenu: () => void;
+  openAlbumMenu: (menu: AlbumContextMenuState) => void;
+  closeAlbumMenu: () => void;
   setAddToPlaylistTrack: (track: Track | null) => void;
+  setAddToPlaylistBatch: (batch: { title: string; tracks: Track[] } | null) => void;
   openTrackMenu: (menu: TrackContextMenuState) => void;
   closeTrackMenu: () => void;
   showToast: (text: string) => void;
@@ -152,6 +223,17 @@ function normalizeDynamicBgSpeed(value: unknown): DynamicBgSpeed {
   return 2;
 }
 
+function normalizeStaticBgStyle(value: unknown): StaticBgStyle {
+  return value === "fullscreen" ? "fullscreen" : "normal";
+}
+
+/** 0.45 (dimmed but never black) .. 1 (untouched artwork). */
+export function normalizeStaticBgBrightness(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 1;
+  return Math.min(1, Math.max(0.45, num));
+}
+
 function normalizeImmersiveMarginMode(value: unknown): ImmersiveMarginMode {
   return value === "wide" ? "wide" : "balanced";
 }
@@ -165,6 +247,15 @@ function normalizePlaylistHeroStyle(value: unknown): PlaylistHeroStyle {
   return value === "classic" ? "classic" : "full";
 }
 
+function normalizeArtistHeroStyle(value: unknown): ArtistHeroStyle {
+  return value === "full" ? "full" : "classic";
+}
+
+function normalizePlaylistSortMode(value: unknown): PlaylistSortMode {
+  if (value === "create-time" || value === "update-time") return value;
+  return "netease";
+}
+
 function normalizeKaraokeQuality(value: unknown): KaraokeQuality {
   return value === "high" ? "high" : "standard";
 }
@@ -172,18 +263,47 @@ function normalizeKaraokeQuality(value: unknown): KaraokeQuality {
 function normalizeSettings(raw: AppSettings): AppSettings {
   return {
     ...raw,
+    accentColor: normalizeAccentColor(raw.accentColor),
     dynamicBgStyle: normalizeDynamicBgStyle(raw.dynamicBgStyle),
     dynamicBgSpeed: normalizeDynamicBgSpeed(raw.dynamicBgSpeed),
     dynamicBgBpmSync:
       typeof raw.dynamicBgBpmSync === "boolean" ? raw.dynamicBgBpmSync : true,
+    staticBgStyle: normalizeStaticBgStyle(raw.staticBgStyle),
+    staticBgScroll:
+      typeof raw.staticBgScroll === "boolean" ? raw.staticBgScroll : false,
+    staticBgBlur:
+      typeof raw.staticBgBlur === "boolean" ? raw.staticBgBlur : false,
+    staticBgBrightness: normalizeStaticBgBrightness(raw.staticBgBrightness),
+    staticBgHideCover:
+      typeof raw.staticBgHideCover === "boolean"
+        ? raw.staticBgHideCover
+        : false,
+    staticBgCompactControls:
+      typeof raw.staticBgCompactControls === "boolean"
+        ? raw.staticBgCompactControls
+        : false,
+    staticBgCornerLyrics:
+      typeof raw.staticBgCornerLyrics === "boolean"
+        ? raw.staticBgCornerLyrics
+        : false,
     showLyricRomaji:
       typeof raw.showLyricRomaji === "boolean" ? raw.showLyricRomaji : true,
+    keyboardMode:
+      typeof raw.keyboardMode === "boolean" ? raw.keyboardMode : true,
     immersiveMarginMode: normalizeImmersiveMarginMode(
       raw.immersiveMarginMode,
     ),
     immersiveDockMode: normalizeImmersiveDockMode(raw.immersiveDockMode),
     playlistHeroStyle: normalizePlaylistHeroStyle(raw.playlistHeroStyle),
+    artistHeroStyle: normalizeArtistHeroStyle(raw.artistHeroStyle),
+    playlistSortMode: normalizePlaylistSortMode(raw.playlistSortMode),
     karaokeQuality: normalizeKaraokeQuality(raw.karaokeQuality),
+    karaokePreRenderNext:
+      typeof raw.karaokePreRenderNext === "boolean"
+        ? raw.karaokePreRenderNext
+        : false,
+    karaokeModelDir:
+      typeof raw.karaokeModelDir === "string" ? raw.karaokeModelDir : "",
   };
 }
 
@@ -204,29 +324,50 @@ export const useUiStore = create<UiState>((set, get) => ({
   searchNonce: 0,
   settings: {
     theme: "system",
+    accentColor: "red",
     audioLevel: "lossless",
     maxCacheMb: 2048,
     closeToTray: true,
+    keyboardMode: true,
     showLyricTranslation: true,
     showLyricRomaji: true,
     dynamicBackground: true,
     dynamicBgStyle: 1,
     dynamicBgSpeed: 2,
     dynamicBgBpmSync: true,
+    staticBgStyle: "normal",
+    staticBgScroll: false,
+    staticBgBlur: false,
+    staticBgBrightness: 1,
+    staticBgHideCover: false,
+    staticBgCompactControls: false,
+    staticBgCornerLyrics: false,
     immersiveMarginMode: "balanced",
     immersiveDockMode: "dynamic",
     playlistHeroStyle: "full",
+    artistHeroStyle: "classic",
+    playlistSortMode: "netease",
     karaokeQuality: "standard",
+    karaokePreRenderNext: false,
+    karaokeModelDir: "",
   },
+  staticBgAlbumOverrides: readStaticBgAlbumOverrides(),
   reducedTransparency: readReducedTransparency(),
   gaussianGlass: readGaussianGlass(),
   sidebarCollapsed: false,
+  dockCollapsed: false,
   queueOpen: false,
   queuePanelView: "queue",
   lyricsOpen: false,
   loginOpen: false,
   settingsOpen: false,
+  playlistCreateOpen: false,
+  playlistEditTarget: null,
+  playlistInfoPatch: null,
+  playlistMenu: null,
+  albumMenu: null,
   addToPlaylistTrack: null,
+  addToPlaylistBatch: null,
   contextMenu: null,
   toast: null,
   confirm: null,
@@ -236,7 +377,12 @@ export const useUiStore = create<UiState>((set, get) => ({
   setRoute: (route) =>
     set((state) => {
       if (routesEqual(state.route, route)) {
-        return { lyricsOpen: false, contextMenu: null };
+        return {
+          lyricsOpen: false,
+          contextMenu: null,
+          playlistMenu: null,
+          albumMenu: null,
+        };
       }
       const truncated = state.history.slice(0, state.historyIndex + 1);
       const nextHistory = [...truncated, route].slice(-MAX_HISTORY);
@@ -246,6 +392,8 @@ export const useUiStore = create<UiState>((set, get) => ({
         historyIndex: nextHistory.length - 1,
         lyricsOpen: false,
         contextMenu: null,
+        playlistMenu: null,
+        albumMenu: null,
         pageHeader: null,
         routeAmbient: null,
       };
@@ -261,6 +409,8 @@ export const useUiStore = create<UiState>((set, get) => ({
         historyIndex: nextIndex,
         lyricsOpen: false,
         contextMenu: null,
+        playlistMenu: null,
+        albumMenu: null,
         pageHeader: null,
         routeAmbient: null,
       };
@@ -276,6 +426,8 @@ export const useUiStore = create<UiState>((set, get) => ({
         historyIndex: nextIndex,
         lyricsOpen: false,
         contextMenu: null,
+        playlistMenu: null,
+        albumMenu: null,
         pageHeader: null,
         routeAmbient: null,
       };
@@ -297,20 +449,39 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   loadSettings: async () => {
-    if (!isTauriRuntime()) return;
+    const storedAccent = readStoredAccentColor();
+    applyAccentToDocument(storedAccent);
+    if (!isTauriRuntime()) {
+      set({
+        settings: normalizeSettings({
+          ...get().settings,
+          accentColor: storedAccent,
+        }),
+      });
+      return;
+    }
     try {
       const loaded = await api.getSettings();
       const settings = normalizeSettings({ ...get().settings, ...loaded });
       applyThemeToDocument(settings.theme);
+      applyAccentToDocument(settings.accentColor);
+      storeAccentColor(settings.accentColor);
       set({ settings });
     } catch {
-      // Keep defaults
+      set({
+        settings: normalizeSettings({
+          ...get().settings,
+          accentColor: storedAccent,
+        }),
+      });
     }
   },
 
   updateSettings: async (patch) => {
     const next = normalizeSettings({ ...get().settings, ...patch });
     applyThemeToDocument(next.theme);
+    applyAccentToDocument(next.accentColor);
+    storeAccentColor(next.accentColor);
     set({ settings: next });
     if (isTauriRuntime()) {
       try {
@@ -318,6 +489,33 @@ export const useUiStore = create<UiState>((set, get) => ({
       } catch (err) {
         get().showToast(t("settings.saveFailed", { error: String(err) }));
       }
+    }
+  },
+
+  setStaticBgAlbumOverride: (albumKey, patch, persist = true) => {
+    if (!albumKey) return;
+    set((state) => {
+      const previous = state.staticBgAlbumOverrides[albumKey];
+      const next = normalizeStaticBgAlbumOverride({
+        ...(previous ?? {}),
+        ...patch,
+      });
+      if (!next) return state;
+      if (
+        previous?.blur === next.blur &&
+        previous?.positionY === next.positionY
+      ) {
+        return state;
+      }
+      return {
+        staticBgAlbumOverrides: {
+          ...state.staticBgAlbumOverrides,
+          [albumKey]: next,
+        },
+      };
+    });
+    if (persist) {
+      writeStaticBgAlbumOverrides(get().staticBgAlbumOverrides);
     }
   },
 
@@ -348,6 +546,9 @@ export const useUiStore = create<UiState>((set, get) => ({
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   toggleSidebarCollapsed: () =>
     set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  setDockCollapsed: (dockCollapsed) => set({ dockCollapsed }),
+  toggleDockCollapsed: () =>
+    set((s) => ({ dockCollapsed: !s.dockCollapsed })),
   setQueueOpen: (queueOpen) => set({ queueOpen }),
   toggleQueuePanel: (view) =>
     set((s) =>
@@ -369,7 +570,24 @@ export const useUiStore = create<UiState>((set, get) => ({
     ),
   setLoginOpen: (loginOpen) => set({ loginOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
-  setAddToPlaylistTrack: (addToPlaylistTrack) => set({ addToPlaylistTrack }),
+  setPlaylistCreateOpen: (playlistCreateOpen) =>
+    set({ playlistCreateOpen }),
+  setPlaylistEditTarget: (playlistEditTarget) => set({ playlistEditTarget }),
+  notifyPlaylistInfoUpdated: (patch) =>
+    set((state) => ({
+      playlistInfoPatch: {
+        ...patch,
+        seq: (state.playlistInfoPatch?.seq ?? 0) + 1,
+      },
+    })),
+  openPlaylistMenu: (playlistMenu) => set({ playlistMenu }),
+  closePlaylistMenu: () => set({ playlistMenu: null }),
+  openAlbumMenu: (albumMenu) => set({ albumMenu }),
+  closeAlbumMenu: () => set({ albumMenu: null }),
+  setAddToPlaylistTrack: (addToPlaylistTrack) =>
+    set({ addToPlaylistTrack, addToPlaylistBatch: null }),
+  setAddToPlaylistBatch: (addToPlaylistBatch) =>
+    set({ addToPlaylistBatch, addToPlaylistTrack: null }),
   openTrackMenu: (contextMenu) => set({ contextMenu }),
   closeTrackMenu: () => set({ contextMenu: null }),
   setPageHeader: (pageHeader) => set({ pageHeader }),

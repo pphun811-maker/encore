@@ -9,12 +9,8 @@ use ort::session::Session;
 use ort::value::TensorRef;
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
-use symphonia::core::codecs::audio::AudioDecoderOptions;
-use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
+
+use crate::audio_engine::decoder::GaplessDecoder;
 
 pub const TARGET_SAMPLE_RATE: u32 = 44_100;
 const NORM_MAX_PEAK: f32 = 0.9;
@@ -91,101 +87,25 @@ pub fn decode_audio_to_stereo_44100(
     path: &Path,
     cancel: &AtomicBool,
 ) -> Result<Vec<[f32; 2]>, String> {
-    let file = File::open(path).map_err(|e| format!("打开音频文件失败: {e}"))?;
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
-    let mut format = symphonia::default::get_probe()
-        .probe(
-            &hint,
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
-        .map_err(|e| format!("无法解析音频容器: {e}"))?;
-
-    let track = format
-        .default_track(TrackType::Audio)
-        .ok_or_else(|| "文件中没有可解码的音频轨道".to_string())?;
-    let audio_params = track
-        .codec_params
-        .as_ref()
-        .and_then(|p| p.audio())
-        .ok_or_else(|| "缺少音频编解码参数".to_string())?;
-    let track_id = track.id;
-    let initial_sr = audio_params.sample_rate.unwrap_or(TARGET_SAMPLE_RATE);
-
-    let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(audio_params, &AudioDecoderOptions::default())
-        .map_err(|e| format!("创建音频解码器失败: {e}"))?;
-
-    let mut stereo: Vec<[f32; 2]> = Vec::with_capacity(initial_sr as usize * 180);
-    let mut interleaved: Vec<f32> = Vec::new();
-    let mut sample_rate = initial_sr;
-    let mut packets = 0usize;
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let ext = path.extension().and_then(|e| e.to_str());
+    let mut decoder = GaplessDecoder::open(Box::new(file), ext).map_err(|e| e.to_string())?;
+    let sample_rate = decoder.sample_rate();
+    let initial_capacity = decoder
+        .info()
+        .total_valid_frames
+        .unwrap_or(sample_rate as u64 * 180)
+        .min(TARGET_SAMPLE_RATE as u64 * 180) as usize;
+    let mut stereo = Vec::with_capacity(initial_capacity);
 
     loop {
-        if packets & 63 == 0 && cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::SeqCst) {
             return Err("cancelled".to_string());
         }
-        packets += 1;
-
-        let packet = match format.next_packet() {
-            Ok(Some(pkt)) => pkt,
-            Ok(None) => break,
-            Err(SymphoniaError::ResetRequired) => {
-                decoder.reset();
-                continue;
-            }
-            Err(e) => return Err(format!("读取音频包失败: {e}")),
-        };
-
-        if packet.track_id != track_id {
-            continue;
-        }
-
-        match decoder.decode(&packet) {
-            Ok(audio_buf) => {
-                let spec = audio_buf.spec();
-                sample_rate = spec.rate();
-                let ch = spec.channels().count();
-                if ch == 0 {
-                    continue;
-                }
-                let count = audio_buf.samples_interleaved();
-                if count == 0 {
-                    continue;
-                }
-                interleaved.resize(count, 0.0);
-                audio_buf.copy_to_slice_interleaved(&mut interleaved);
-
-                match ch {
-                    1 => {
-                        for &s in &interleaved {
-                            stereo.push([s, s]);
-                        }
-                    }
-                    2 => {
-                        for frame in interleaved.chunks_exact(2) {
-                            stereo.push([frame[0], frame[1]]);
-                        }
-                    }
-                    _ => {
-                        // Downmix multi-channel (e.g. 5.1) to stereo cleanly
-                        for frame in interleaved.chunks_exact(ch) {
-                            let l = frame[0];
-                            let r = frame[1];
-                            let c = if ch > 2 { frame[2] * 0.7071 } else { 0.0 };
-                            stereo.push([(l + c).clamp(-1.0, 1.0), (r + c).clamp(-1.0, 1.0)]);
-                        }
-                    }
-                }
-            }
-            Err(SymphoniaError::DecodeError(_)) | Err(SymphoniaError::IoError(_)) => continue,
-            Err(e) => return Err(format!("解码音频失败: {e}")),
+        match decoder.decode_next_packet(&mut stereo) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(err) => return Err(err.to_string()),
         }
     }
 
@@ -1081,7 +1001,136 @@ pub fn write_stereo_wav_16(path: &Path, samples: &[[f32; 2]]) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::{self, Command};
+
     use super::*;
+
+    struct TempFiles(Vec<PathBuf>);
+
+    impl Drop for TempFiles {
+        fn drop(&mut self) {
+            for path in &self.0 {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    fn assert_matches_gapless_decoder(path: &Path) {
+        let cancel = AtomicBool::new(false);
+        let decoded = decode_audio_to_stereo_44100(path, &cancel).unwrap();
+
+        let file = File::open(path).unwrap();
+        let ext = path.extension().and_then(|e| e.to_str());
+        let mut decoder = GaplessDecoder::open(Box::new(file), ext).unwrap();
+        let mut reference = Vec::new();
+        decoder.decode_all(&mut reference).unwrap();
+
+        assert_eq!(
+            decoded.len(),
+            reference.len(),
+            "frame count mismatch for {}",
+            path.display()
+        );
+        for (index, (actual, expected)) in decoded.iter().zip(&reference).enumerate() {
+            let err = (actual[0] - expected[0])
+                .abs()
+                .max((actual[1] - expected[1]).abs());
+            assert!(
+                err < 1e-6,
+                "sample mismatch at frame {index} for {}: {err}",
+                path.display()
+            );
+        }
+    }
+
+    fn ffmpeg_available() -> bool {
+        match Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+        {
+            Ok(status) => status.success(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+            Err(err) => panic!("failed to probe ffmpeg: {err}"),
+        }
+    }
+
+    fn encode_with_ffmpeg(input: &Path, output: &Path, codec_args: &[&str]) {
+        let status = Command::new("ffmpeg")
+            .arg("-y")
+            .arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-i")
+            .arg(input)
+            .args(codec_args)
+            .arg(output)
+            .status()
+            .expect("failed to run ffmpeg");
+        assert!(
+            status.success(),
+            "ffmpeg failed to encode {}",
+            output.display()
+        );
+        assert!(
+            output.is_file(),
+            "ffmpeg did not create {}",
+            output.display()
+        );
+    }
+
+    #[test]
+    fn test_mdx_decode_matches_gapless_decoder_alignment() {
+        let pid = process::id();
+        let wav_path = std::env::temp_dir().join(format!("encore_mdx_decode_alignment_{pid}.wav"));
+        let mp3_path = std::env::temp_dir().join(format!("encore_mdx_decode_alignment_{pid}.mp3"));
+        let m4a_path = std::env::temp_dir().join(format!("encore_mdx_decode_alignment_{pid}.m4a"));
+        let _cleanup = TempFiles(vec![wav_path.clone(), mp3_path.clone(), m4a_path.clone()]);
+
+        let mut samples = Vec::with_capacity(TARGET_SAMPLE_RATE as usize);
+        for i in 0..TARGET_SAMPLE_RATE as usize {
+            let t = i as f64 / TARGET_SAMPLE_RATE as f64;
+            let tau = 2.0 * std::f64::consts::PI * t;
+            samples.push([
+                (0.55 * (440.0 * tau).sin() + 0.12 * (1760.0 * tau).sin()) as f32,
+                (0.45 * (660.0 * tau).sin()) as f32,
+            ]);
+        }
+        write_stereo_wav_16(&wav_path, &samples).unwrap();
+        assert_matches_gapless_decoder(&wav_path);
+
+        if ffmpeg_available() {
+            encode_with_ffmpeg(
+                &wav_path,
+                &mp3_path,
+                &[
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "libmp3lame",
+                    "-q:a",
+                    "2",
+                ],
+            );
+            assert_matches_gapless_decoder(&mp3_path);
+
+            encode_with_ffmpeg(
+                &wav_path,
+                &m4a_path,
+                &["-ar", "44100", "-ac", "2", "-c:a", "aac", "-b:a", "192k"],
+            );
+            assert_matches_gapless_decoder(&m4a_path);
+        }
+
+        let cancelled = AtomicBool::new(true);
+        let err = decode_audio_to_stereo_44100(&wav_path, &cancelled).unwrap_err();
+        assert_eq!(err, "cancelled");
+    }
 
     #[test]
     fn test_stft_istft_roundtrip_sub_nyquist() {

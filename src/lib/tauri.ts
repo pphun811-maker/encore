@@ -1,17 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AlbumDetail,
+  AlbumWallState,
   AppSettings,
+  ArtistAlbumsPage,
   ArtistDetail,
+  AudioLevel,
   CacheStats,
   KaraokeRuntimeStatus,
   KaraokeStartResult,
   ListenStats,
   LocalLibrarySnapshot,
   LyricData,
+  NcmSubAlbumSyncResult,
   PersistedPlaybackState,
   PlayReportResult,
   PlaylistDetail,
+  PlaylistOriginBatchResult,
+  PlaylistOriginRequest,
   PlaylistSummary,
   QrCheckResponse,
   QrKeyResponse,
@@ -20,6 +26,54 @@ import type {
   Track,
   UserProfile,
 } from "../types/music";
+
+export interface AudioTrackSpec {
+  trackId: number;
+  trackNonce: number;
+  isLocal: boolean;
+  audioLevel: AudioLevel;
+  durationMs: number;
+}
+
+export interface SmtcMetadataPayload {
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string;
+  isLocal: boolean;
+  durationMs: number;
+}
+
+export interface AudioClockEvent {
+  trackNonce: number;
+  positionSec: number;
+  durationSec: number;
+  isPlaying: boolean;
+}
+
+export interface AudioTrackTransitionEvent {
+  fromTrackNonce: number;
+  toTrackNonce: number;
+  reason: "gapless" | "ended";
+  durationSec: number;
+}
+
+export interface AudioStateEvent {
+  trackNonce: number;
+  buffering: boolean;
+  error?: string;
+}
+
+export interface AudioSpectrumEvent {
+  energy: number;
+  flux: number;
+}
+
+export interface SmtcControlEvent {
+  action: "play" | "pause" | "toggle" | "next" | "prev" | "seek";
+  positionSec?: number;
+}
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -35,9 +89,37 @@ export const api = {
     invoke<void>("save_playback_state", { playback }),
   setTaskbarPlaying: (playing: boolean) =>
     invoke<void>("set_taskbar_playing", { playing }),
+  setTaskbarCover: (
+    width: number,
+    height: number,
+    rgbaBase64: string | null,
+  ) =>
+    invoke<void>("set_taskbar_cover", { width, height, rgbaBase64 }),
   setLocale: (locale: string) => invoke<void>("set_locale", { locale }),
   getCacheStats: () => invoke<CacheStats>("get_cache_stats"),
   clearAudioCache: () => invoke<CacheStats>("clear_audio_cache"),
+  audioLoadTrack: (
+    spec: AudioTrackSpec,
+    startSec: number,
+    autoPlay: boolean,
+  ) => invoke<void>("audio_load_track", { spec, startSec, autoPlay }),
+  audioSetNext: (spec: AudioTrackSpec | null) =>
+    invoke<void>("audio_set_next", { spec }),
+  audioPlay: () => invoke<void>("audio_play"),
+  audioPause: () => invoke<void>("audio_pause"),
+  audioSeek: (seconds: number) =>
+    invoke<void>("audio_seek", { seconds }),
+  audioSetVolume: (volume: number, muted: boolean) =>
+    invoke<void>("audio_set_volume", { volume, muted }),
+  audioStop: () => invoke<void>("audio_stop"),
+  audioSetKaraoke: (stemKey: string | null, vocalLevel: number) =>
+    invoke<void>("audio_set_karaoke", { stemKey, vocalLevel }),
+  audioSetKaraokeVocalLevel: (vocalLevel: number) =>
+    invoke<void>("audio_set_karaoke_vocal_level", { vocalLevel }),
+  audioSetVisualizerActive: (active: boolean) =>
+    invoke<void>("audio_set_visualizer_active", { active }),
+  smtcSetMetadata: (meta: SmtcMetadataPayload | null) =>
+    invoke<void>("smtc_set_metadata", { meta }),
   karaokeStatus: (quality?: string) =>
     invoke<KaraokeRuntimeStatus>("karaoke_status", {
       quality: quality ?? null,
@@ -57,6 +139,8 @@ export const api = {
   karaokeCancel: () => invoke<void>("karaoke_cancel"),
   karaokeReleaseSession: () => invoke<void>("karaoke_release_session"),
   getLocalLibrary: () => invoke<LocalLibrarySnapshot>("get_local_library"),
+  pickFolder: (title?: string) =>
+    invoke<string | null>("pick_folder", { title: title ?? null }),
   pickLocalMusicFolder: () =>
     invoke<string | null>("pick_local_music_folder"),
   scanLocalMusic: (folder?: string) =>
@@ -83,6 +167,14 @@ export const api = {
     invoke<PlaylistSummary[]>("ncm_user_playlists", { uid }),
   ncmPlaylistDetail: (id: number) =>
     invoke<PlaylistDetail>("ncm_playlist_detail", { id }),
+  ncmCollectedAlbumOrigins: (
+    playlists: PlaylistOriginRequest[],
+    force = false,
+  ) =>
+    invoke<PlaylistOriginBatchResult>("ncm_collected_album_origins", {
+      playlists,
+      force,
+    }),
   ncmDailySongs: () => invoke<Track[]>("ncm_daily_songs"),
   ncmRecommendPlaylists: () =>
     invoke<PlaylistSummary[]>("ncm_recommend_playlists"),
@@ -91,19 +183,78 @@ export const api = {
   ncmLikedIds: (uid: number) => invoke<number[]>("ncm_liked_ids", { uid }),
   ncmLikeSong: (songId: number, like: boolean) =>
     invoke<void>("ncm_like_song", { songId, like }),
+  ncmPlaylistTrackIds: (playlistId: number) =>
+    invoke<number[]>("ncm_playlist_track_ids", { playlistId }),
   ncmPlaylistAddTrack: (playlistId: number, songId: number) =>
     invoke<void>("ncm_playlist_add_track", { playlistId, songId }),
+  ncmPlaylistAddTracks: (playlistId: number, songIds: number[]) =>
+    invoke<void>("ncm_playlist_add_tracks", { playlistId, songIds }),
   ncmPlaylistRemoveTrack: (playlistId: number, songId: number) =>
     invoke<void>("ncm_playlist_remove_track", { playlistId, songId }),
   ncmPlaylistReorderTracks: (playlistId: number, trackIds: number[]) =>
     invoke<void>("ncm_playlist_reorder_tracks", { playlistId, trackIds }),
+  ncmPlaylistCreate: (name: string) =>
+    invoke<number>("ncm_playlist_create", { name }),
+  ncmPlaylistUpdate: (
+    playlistId: number,
+    name: string,
+    description: string,
+  ) =>
+    invoke<void>("ncm_playlist_update", {
+      playlistId,
+      name,
+      description,
+    }),
+  ncmPlaylistDelete: (playlistId: number) =>
+    invoke<void>("ncm_playlist_delete", { playlistId }),
+  ncmPlaylistSubscribe: (playlistId: number, subscribe: boolean) =>
+    invoke<void>("ncm_playlist_subscribe", { playlistId, subscribe }),
+  ncmPlaylistSetCover: (
+    playlistId: number,
+    imageBase64: string,
+    fileName: string,
+  ) =>
+    invoke<void>("ncm_playlist_set_cover", {
+      playlistId,
+      imageBase64,
+      fileName,
+    }),
   ncmSearch: (keyword: string, limit = 40, offset = 0) =>
     invoke<SearchResult>("ncm_search", { keyword, limit, offset }),
   ncmLyric: (songId: number) => invoke<LyricData>("ncm_lyric", { songId }),
   ncmSongUrl: (songId: number, level: string) =>
     invoke<SongUrlData>("ncm_song_url", { songId, level }),
   ncmArtistDetail: (id: number) => invoke<ArtistDetail>("ncm_artist_detail", { id }),
+  ncmArtistAlbums: (id: number, offset = 0, limit = 12) =>
+    invoke<ArtistAlbumsPage>("ncm_artist_albums", { id, offset, limit }),
+  ncmArtistSongs: (id: number) => invoke<Track[]>("ncm_artist_songs", { id }),
   ncmAlbumDetail: (id: number) => invoke<AlbumDetail>("ncm_album_detail", { id }),
+  ncmAlbumSubscribe: (albumId: number, subscribe: boolean) =>
+    invoke<void>("ncm_album_subscribe", { albumId, subscribe }),
+  ncmSyncSubAlbums: (params: {
+    cachedCount?: number | null;
+    cachedPaidCount?: number | null;
+    cachedHeadId?: number | null;
+    cachedHeadSubTime?: number | null;
+    force?: boolean;
+  }) =>
+    invoke<NcmSubAlbumSyncResult>("ncm_sync_sub_albums", {
+      cachedCount: params.cachedCount ?? null,
+      cachedPaidCount: params.cachedPaidCount ?? null,
+      cachedHeadId: params.cachedHeadId ?? null,
+      cachedHeadSubTime: params.cachedHeadSubTime ?? null,
+      force: params.force ?? false,
+    }),
+  getAlbumWallState: () => invoke<AlbumWallState>("get_album_wall_state"),
+  saveAlbumWallState: (wall: AlbumWallState) =>
+    invoke<void>("save_album_wall_state", { wall }),
+  revealInExplorer: (path: string) =>
+    invoke<void>("reveal_in_explorer", { path }),
+  ncmReportStartPlay: (payload: {
+    track: Track;
+    source: string;
+    sourceId: number;
+  }) => invoke<number>("ncm_report_start_play", payload),
   ncmReportPlay: (payload: {
     track: Track;
     playedSeconds: number;
@@ -111,6 +262,8 @@ export const api = {
     source: string;
     sourceId: number;
     endReason: "playend" | "ui" | "interrupt" | "exception";
+    sendStartplay?: boolean;
   }) => invoke<PlayReportResult>("ncm_report_play", payload),
   ncmListenStats: () => invoke<ListenStats>("ncm_listen_stats"),
+  appReadyToQuit: () => invoke<void>("app_ready_to_quit"),
 };

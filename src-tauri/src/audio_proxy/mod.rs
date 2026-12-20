@@ -28,7 +28,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, RwLock};
 use tokio_util::io::ReaderStream;
 
-use crate::audio_proxy::cache::{mime_for_ext, sanitize_ext, AudioCache};
+use crate::audio_proxy::cache::{mime_for_ext, sanitize_ext, AudioCache, InFlightDownloads};
 use crate::local::{LocalEntry, LocalLibrary};
 use crate::ncm::models::SongUrlData;
 use crate::ncm::NcmClient;
@@ -62,13 +62,14 @@ pub async fn start_audio_proxy(
     ncm: NcmClient,
     cache: Arc<AudioCache>,
     local: Arc<LocalLibrary>,
+    in_flight: InFlightDownloads,
 ) -> Result<u16, String> {
     let state = ProxyState {
         ncm,
         cache,
         local,
         url_cache: Arc::new(RwLock::new(HashMap::new())),
-        in_flight: Arc::new(Mutex::new(HashSet::new())),
+        in_flight,
         local_transcode_lock: Arc::new(Mutex::new(())),
     };
 

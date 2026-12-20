@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { useI18n } from "../i18n";
 
 interface ClampedTextProps {
@@ -40,6 +39,7 @@ export function ClampedText({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const textRef = useRef<HTMLParagraphElement | null>(null);
   const lastWidthRef = useRef(-1);
+  const lastCutRef = useRef<number | null>(null);
   /** `null` when the whole blurb already fits — no link, no ellipsis. */
   const [cut, setCut] = useState<number | null>(null);
 
@@ -49,11 +49,13 @@ export function ClampedText({
     if (!wrap || !target) return;
     lastWidthRef.current = -1;
     let cancelled = false;
+    let rafId = 0;
 
-    const measure = (sync = false) => {
+    const measure = () => {
       if (cancelled) return;
       const width = target.clientWidth;
-      if (width <= 0 || width === lastWidthRef.current) return;
+      const prevWidth = lastWidthRef.current;
+      if (width <= 0 || width === prevWidth) return;
       lastWidthRef.current = width;
 
       const style = getComputedStyle(target);
@@ -65,13 +67,18 @@ export function ClampedText({
       // never let a third line through.
       const budget = lineHeight * lines + 1;
 
-      // Hard-clip the paragraph to the same line budget we measure against.
-      // While the window edge is being dragged the rendered slice is always one
-      // resize step behind the new width, so for that single frame the text is
-      // too long for the box; without this clamp it spilling onto a third line
-      // is what made the block visibly pop while resizing.
+      // Hard-clip the paragraph to the same line budget we measure against so it
+      // can never spill onto a third line during drag-resize.
       target.style.overflow = "hidden";
       target.style.maxHeight = `${budget}px`;
+
+      // Fast paths for already-fitting text: widening can never cause overflow,
+      // and narrowing that still fits within `budget` needs zero probe DOM work.
+      if (lastCutRef.current === null && prevWidth > 0) {
+        if (width > prevWidth || target.scrollHeight <= budget) {
+          return;
+        }
+      }
 
       const probe = target.cloneNode(false) as HTMLParagraphElement;
       probe.style.position = "absolute";
@@ -105,6 +112,39 @@ export function ClampedText({
       if (heightOf(text, false) > budget) {
         let lo = 0;
         let hi = text.length;
+        // Exponentially bracket around the previous cut point during continuous
+        // resize so convergence takes ~3 probes instead of log2(text.length).
+        const prevCut = lastCutRef.current;
+        if (prevCut !== null && prevCut > 0 && prevCut < text.length) {
+          const fitsPrev = heightOf(`${text.slice(0, prevCut)}…`, true) <= budget;
+          if (fitsPrev) {
+            lo = prevCut;
+            let step = 8;
+            while (lo + step < text.length) {
+              const cand = lo + step;
+              if (heightOf(`${text.slice(0, cand)}…`, true) <= budget) {
+                lo = cand;
+                step *= 2;
+              } else {
+                hi = cand - 1;
+                break;
+              }
+            }
+          } else {
+            hi = prevCut - 1;
+            let step = 8;
+            while (hi - step > 0) {
+              const cand = hi - step;
+              if (heightOf(`${text.slice(0, cand)}…`, true) > budget) {
+                hi = cand - 1;
+                step *= 2;
+              } else {
+                lo = cand;
+                break;
+              }
+            }
+          }
+        }
         while (lo < hi) {
           const mid = Math.ceil((lo + hi) / 2);
           if (heightOf(`${text.slice(0, mid)}…`, true) <= budget) lo = mid;
@@ -114,16 +154,16 @@ export function ClampedText({
       }
       probe.remove();
       if (cancelled) return;
-      if (sync) {
-        // Commit inside the observer callback so the newly measured slice lands
-        // in the same frame as the new width. Letting React schedule it on its
-        // own timeline is what made the text lag and jitter during a fast drag.
-        flushSync(() => setCut(next));
-      } else {
-        // Called from the layout effect / after fonts load, where React already
-        // commits synchronously before paint; flushSync would only warn.
-        setCut(next);
-      }
+      lastCutRef.current = next;
+      setCut((prev) => (prev === next ? prev : next));
+    };
+
+    const scheduleMeasure = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        measure();
+      });
     };
 
     measure();
@@ -133,10 +173,11 @@ export function ClampedText({
       lastWidthRef.current = -1;
       measure();
     });
-    const observer = new ResizeObserver(() => measure(true));
+    const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(wrap);
     return () => {
       cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
   }, [text, lines, resolvedMoreLabel]);

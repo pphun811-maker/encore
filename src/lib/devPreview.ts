@@ -86,6 +86,8 @@ export function hydrateDevPreview(): void {
     creatorName: "Encore",
     subscribed: idx >= 4,
     specialType: idx === 0 ? 5 : 0,
+    createTime: 1_760_000_000_000 + idx * 86_400_000,
+    updateTime: 1_765_000_000_000 + idx * 86_400_000,
   }));
 
   useAuthStore.setState({

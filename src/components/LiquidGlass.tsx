@@ -248,6 +248,7 @@ export function LiquidGlass({
 
   // Shared by the lifecycle effect and the resync listeners below.
   const syncRef = useRef<((force: boolean) => void) | null>(null);
+  const scheduleResizeSyncRef = useRef<(() => void) | null>(null);
   // The lifecycle effect must not re-run when only the radius / optics change, so both the
   // geometry sync and the controller read the current values from refs instead of closing over
   // the render they were created in.
@@ -307,6 +308,7 @@ export function LiquidGlass({
         glassLayer.style.setProperty("-webkit-backdrop-filter", frostedFilter);
       }
       syncRef.current = null;
+      scheduleResizeSyncRef.current = null;
       return () => {
         glassLayer.style.backdropFilter = "";
         glassLayer.style.removeProperty("-webkit-backdrop-filter");
@@ -331,14 +333,19 @@ export function LiquidGlass({
       fallback: preset.fallback,
     });
     syncRef.current = syncGeometry;
-
-    const observer = new ResizeObserver(() => {
+    // Coalesce both ResizeObserver and window.resize into one trailing settle
+    // timer: while dragging the window, the existing objectBoundingBox SVG map
+    // stretches cleanly in GPU hardware without mid-drag regeneration churn.
+    const scheduleResizeSync = () => {
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
         resizeTimer = null;
         syncGeometry(false);
-      }, 100);
-    });
+      }, 180);
+    };
+    scheduleResizeSyncRef.current = scheduleResizeSync;
+
+    const observer = new ResizeObserver(scheduleResizeSync);
     observer.observe(host, { box: "border-box" });
     syncGeometry(true);
 
@@ -348,6 +355,7 @@ export function LiquidGlass({
       glassRef.current?.destroy();
       glassRef.current = null;
       syncRef.current = null;
+      scheduleResizeSyncRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -372,9 +380,15 @@ export function LiquidGlass({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetRadius, opticsKey, preset.backdropPrefix, preset.fallback]);
 
-  // Re-verify geometry after hidden round trips (minimize, tray, immersive cover) and on window
-  // resize: the element can come back at a new size without the observer ever seeing it.
+  // Re-verify geometry after hidden round trips (minimize, tray, immersive cover) and after a
+  // window resize settles: an element can return from a hidden state at a new size without the
+  // ResizeObserver firing.
+  //
+  // Only active SVG refraction instances need these listeners, and window resize is trailing-
+  // debounced with `force = false` so dragging the window never forces `glass.flush()` / filter ID
+  // churn on lenses whose own box did not change.
   useEffect(() => {
+    if (!activeSvg) return;
     const resync = () => {
       if (document.visibilityState !== "visible") return;
       syncRef.current?.(true);
@@ -383,7 +397,9 @@ export function LiquidGlass({
     const onVisibility = () => {
       if (document.visibilityState === "visible") syncRef.current?.(true);
     };
-    const onWindowResize = () => syncRef.current?.(true);
+    const onWindowResize = () => {
+      scheduleResizeSyncRef.current?.();
+    };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("resize", onWindowResize);
     return () => {
@@ -391,7 +407,7 @@ export function LiquidGlass({
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onWindowResize);
     };
-  }, []);
+  }, [activeSvg]);
 
   // Development-only guard: warns the moment an ancestor creates a Backdrop Root, or the glass
   // layer collapses / loses its filter. Tree-shaken out of production builds.

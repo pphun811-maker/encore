@@ -4,7 +4,6 @@ import {
   Loader2,
   Music2,
   RefreshCw,
-  Search,
   Shuffle,
 } from "lucide-react";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
@@ -15,10 +14,12 @@ import {
   formatHoursMinutes,
   resizeCover,
 } from "../../lib/format";
+import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useLocalStore } from "../../store/useLocalStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import { AmPlayIcon } from "../AppleMusicIcons";
+import { ListSearchBox } from "../ListSearchBox";
 import { TrackList } from "../TrackList";
 
 export function LocalMusicView() {
@@ -52,9 +53,10 @@ export function LocalMusicView() {
     }
     return Array.from(byAlbum.values()).slice(0, 4);
   }, [tracks]);
-  const totalDurationMs = tracks.reduce(
-    (sum, track) => sum + Math.max(0, track.durationMs),
-    0,
+  const totalDurationMs = useMemo(
+    () =>
+      tracks.reduce((sum, track) => sum + Math.max(0, track.durationMs), 0),
+    [tracks],
   );
   const filteredTracks = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -139,7 +141,7 @@ export function LocalMusicView() {
                         className="w-full h-full"
                         style={{
                           background:
-                            "linear-gradient(145deg, rgba(250,45,72,.28), rgba(24,24,28,.6))",
+                            "linear-gradient(145deg, color-mix(in srgb, var(--accent) 28%, transparent), rgba(24,24,28,.6))",
                         }}
                       />
                     );
@@ -150,7 +152,7 @@ export function LocalMusicView() {
                   className="w-full h-full flex items-center justify-center text-white/80"
                   style={{
                     background:
-                      "linear-gradient(145deg, #ff5068 0%, #b61531 58%, #2a2023 100%)",
+                      "linear-gradient(145deg, var(--accent-top) 0%, color-mix(in srgb, var(--accent) 72%, black) 58%, #2a2023 100%)",
                   }}
                 >
                   <Music2 className="w-16 h-16 opacity-75" />
@@ -175,23 +177,24 @@ export function LocalMusicView() {
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => void chooseFolder()}
-              disabled={scanning}
-              title={snapshot?.root || t("local.chooseFolder")}
-              className="am-pressable inline-flex items-center gap-2 max-w-full px-3 h-8 rounded-full text-[12.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
-              style={{
-                backgroundColor: "var(--bg-card)",
-                color: "var(--text-secondary)",
-                border: "1px solid var(--border-subtle)",
-              }}
-            >
-              <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate max-w-[520px]">
-                {snapshot?.root || t("local.chooseFolder")}
-              </span>
-            </button>
+            {snapshot?.root && (
+              <button
+                type="button"
+                onClick={() => void chooseFolder()}
+                disabled={scanning}
+                data-tooltip={snapshot.root}
+                data-tooltip-anchor="cursor"
+                className="am-pressable inline-flex items-center gap-2 max-w-full px-3 h-8 rounded-full text-[12.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  color: "var(--text-secondary)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate max-w-[520px]">{snapshot.root}</span>
+              </button>
+            )}
 
             <div
               className="flex flex-wrap items-center gap-4 text-[13px] tabular-nums"
@@ -236,9 +239,9 @@ export function LocalMusicView() {
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                 style={{
                   background:
-                    "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                    "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                   boxShadow:
-                    "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
+                    "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
                 }}
               >
                 <AmPlayIcon className="w-4 h-4" />
@@ -250,7 +253,7 @@ export function LocalMusicView() {
                 onClick={() => playShuffled(tracks, null)}
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
-                  backgroundColor: "var(--bg-card)",
+                  ...SOLID_CAPSULE_GLOSS,
                   color: "var(--accent)",
                 }}
               >
@@ -264,12 +267,12 @@ export function LocalMusicView() {
                 aria-label={
                   hasLibrary ? t("local.rescan") : t("local.selectFolderShort")
                 }
-                title={
+                data-tooltip={
                   hasLibrary ? t("local.rescan") : t("local.selectFolderShort")
                 }
                 className="am-pressable w-[40px] h-[40px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
-                  backgroundColor: "var(--bg-card)",
+                  ...SOLID_CAPSULE_GLOSS,
                   color: "var(--text-secondary)",
                 }}
               >
@@ -291,7 +294,7 @@ export function LocalMusicView() {
           <div
             className="mt-1 px-8 py-16 rounded-[20px] flex flex-col items-center justify-center text-center"
             style={{
-              backgroundColor: "var(--bg-card)",
+              backgroundColor: "var(--bg-input)",
               border: "1px solid var(--border-subtle)",
             }}
           >
@@ -299,7 +302,7 @@ export function LocalMusicView() {
               className="w-16 h-16 rounded-[20px] flex items-center justify-center mb-4"
               style={{
                 background:
-                  "linear-gradient(145deg, rgba(250,45,72,.2), rgba(250,45,72,.06))",
+                  "linear-gradient(145deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent) 6%, transparent))",
                 color: "var(--accent)",
               }}
             >
@@ -322,10 +325,12 @@ export function LocalMusicView() {
               type="button"
               onClick={() => void chooseFolder()}
               disabled={scanning}
-              className="am-pressable mt-5 inline-flex items-center gap-2 px-5 h-[38px] rounded-full text-[13.5px] font-semibold text-white disabled:opacity-45 cursor-pointer"
+              className="am-pressable mt-5 inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
               style={{
                 background:
-                  "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                  "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
+                boxShadow:
+                  "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
               }}
             >
               <FolderOpen className="w-4 h-4" />
@@ -335,35 +340,12 @@ export function LocalMusicView() {
         ) : (
           <>
             <div className="flex items-center justify-between gap-4 px-3.5 pb-3">
-              <div
-                className="relative flex items-center h-[34px] w-[300px] rounded-full px-3"
-                style={{
-                  backgroundColor: "var(--lg-inset-bg)",
-                  border: "1px solid var(--lg-inset-border)",
-                }}
-              >
-                <Search
-                  className="w-3.5 h-3.5 shrink-0 mr-2"
-                  style={{ color: "var(--text-tertiary)" }}
-                />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t("local.filterPlaceholder")}
-                  aria-label={t("local.filterPlaceholder")}
-                  className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
-                  style={{ color: "var(--text-primary)" }}
-                />
-              </div>
-              <span
-                className="text-[12px] tabular-nums"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                {query
-                  ? t("common.resultsCount", { count: filteredTracks.length })
-                  : t("local.sortedByAlbum")}
-              </span>
+              <ListSearchBox
+                value={query}
+                onChange={setQuery}
+                placeholder={t("local.filterPlaceholder")}
+                ariaLabel={t("local.filterPlaceholder")}
+              />
             </div>
             <TrackList tracks={filteredTracks} mode="local" />
           </>

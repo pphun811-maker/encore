@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useRef } from "react";
-import { t } from "../i18n";
 import { listen } from "@tauri-apps/api/event";
+import { t } from "../i18n";
+import { getWindowActivity, useWindowVisible } from "./useWindowActivity";
 import { getCachedTrackBpm, setCachedTrackBpm } from "../lib/audioTempo";
 import { formatArtists, resizeCover } from "../lib/format";
 import { KaraokeMixerEngine } from "../lib/karaokeEngine";
 import { localAudioUrl } from "../lib/localMedia";
-import { api, isTauriRuntime } from "../lib/tauri";
+import {
+  api,
+  isTauriRuntime,
+  type AudioClockEvent,
+  type AudioStateEvent,
+  type AudioTrackTransitionEvent,
+  type SmtcControlEvent,
+} from "../lib/tauri";
 import { isLocalTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
-import { usePlayerStore } from "../store/usePlayerStore";
+import {
+  peekNextTrackForNonce,
+  resolveNextTrackSpec,
+  usePlayerStore,
+} from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import type { KaraokeProgressEvent, Track } from "../types/music";
 
@@ -17,34 +29,194 @@ const karaokeEngine = new KaraokeMixerEngine();
 let karaokeActiveGlobal = false;
 let reportFailureNotified = false;
 
-const MIN_REPORT_SECONDS = 10;
-const PAUSE_REPORT_DELAY_MS = 60_000;
+const STARTPLAY_DELAY_SECONDS = 5;
+const MIN_COMPLETE_REPORT_SECONDS = 10;
+const MIN_PARTIAL_REPORT_SECONDS = 30;
+const MIN_PAUSE_FLUSH_SECONDS = 60;
+const PAUSE_REPORT_DELAY_MS = 300_000;
+const CLOCK_HARD_RESYNC_SEC = 0.25;
+
+interface NativeClockAnchor {
+  trackNonce: number;
+  anchorPosSec: number;
+  anchorPerfMs: number;
+  durationSec: number;
+  rate: number;
+  playing: boolean;
+  valid: boolean;
+}
+
+const nativeClock: NativeClockAnchor = {
+  trackNonce: 0,
+  anchorPosSec: 0,
+  anchorPerfMs: 0,
+  durationSec: 0,
+  rate: 1,
+  playing: false,
+  valid: false,
+};
+
+function clampTime(sec: number, durationSec: number): number {
+  if (!Number.isFinite(sec) || sec < 0) return 0;
+  if (Number.isFinite(durationSec) && durationSec > 0) {
+    return Math.min(sec, durationSec);
+  }
+  return sec;
+}
+
+function snapNativeClock(
+  trackNonce: number,
+  positionSec: number,
+  durationSec: number,
+  playing: boolean,
+) {
+  const safeDur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
+  nativeClock.trackNonce = trackNonce;
+  nativeClock.anchorPosSec = clampTime(positionSec, safeDur);
+  nativeClock.anchorPerfMs = performance.now();
+  nativeClock.durationSec = safeDur;
+  nativeClock.rate = 1;
+  nativeClock.playing = playing;
+  nativeClock.valid = true;
+}
+
+function resetNativeClock() {
+  nativeClock.trackNonce = 0;
+  nativeClock.anchorPosSec = 0;
+  nativeClock.anchorPerfMs = 0;
+  nativeClock.durationSec = 0;
+  nativeClock.rate = 1;
+  nativeClock.playing = false;
+  nativeClock.valid = false;
+}
+
+function syncNativeClockFromEvent(snapshot: AudioClockEvent) {
+  const now = performance.now();
+  const safeDur =
+    Number.isFinite(snapshot.durationSec) && snapshot.durationSec > 0
+      ? snapshot.durationSec
+      : nativeClock.trackNonce === snapshot.trackNonce
+        ? nativeClock.durationSec
+        : 0;
+  const targetPos = clampTime(snapshot.positionSec, safeDur);
+
+  if (
+    !nativeClock.valid ||
+    nativeClock.trackNonce !== snapshot.trackNonce ||
+    !snapshot.isPlaying ||
+    !nativeClock.playing
+  ) {
+    nativeClock.trackNonce = snapshot.trackNonce;
+    nativeClock.anchorPosSec = targetPos;
+    nativeClock.anchorPerfMs = now;
+    nativeClock.durationSec = safeDur;
+    nativeClock.rate = 1;
+    nativeClock.playing = snapshot.isPlaying;
+    nativeClock.valid = true;
+    return;
+  }
+
+  const elapsed = Math.max(0, (now - nativeClock.anchorPerfMs) / 1000) * nativeClock.rate;
+  const predicted = clampTime(nativeClock.anchorPosSec + elapsed, safeDur);
+  const errSec = targetPos - predicted;
+
+  if (Math.abs(errSec) >= CLOCK_HARD_RESYNC_SEC) {
+    // Large discontinuity (real seek / buffer recovery): snap immediately.
+    nativeClock.anchorPosSec = targetPos;
+    nativeClock.rate = 1;
+  } else if (errSec >= 0) {
+    // Hardware DAC is slightly ahead: blend forward monotonically.
+    nativeClock.anchorPosSec = clampTime(predicted + errSec * 0.35, safeDur);
+    nativeClock.rate = Math.min(1.03, 1 + errSec * 0.4);
+  } else {
+    // Hardware DAC is slightly behind: never step backwards (AMLL treats even -1ms
+    // as a full Seek and rebuilds springs/animations); gently slow down to converge.
+    nativeClock.anchorPosSec = predicted;
+    nativeClock.rate = Math.max(0.95, 1 + errSec * 0.6);
+  }
+  nativeClock.anchorPerfMs = now;
+  nativeClock.durationSec = safeDur;
+  nativeClock.playing = true;
+}
 
 type PlayEndReason = "playend" | "ui" | "interrupt" | "exception";
 
 interface PlaySession {
   track: Track;
+  trackNonce: number;
   playedSeconds: number;
   lastTime: number;
+  lastWallMs: number | null;
   source: string;
   sourceId: number;
+  startReported: boolean;
+  startReporting: boolean;
 }
 
 function resolvePlaySource(track: Track): { source: string; sourceId: number } {
-  const { fmMode, sourcePlaylistId } = usePlayerStore.getState();
+  const { fmMode, playSource, sourcePlaylistId } = usePlayerStore.getState();
   if (fmMode) return { source: "userfm", sourceId: track.id };
-  if (sourcePlaylistId) return { source: "list", sourceId: sourcePlaylistId };
+  if (playSource) {
+    if (playSource.type === "userfm") {
+      return { source: "userfm", sourceId: track.id };
+    }
+    if (playSource.type === "dailySongRecommend") {
+      return { source: "dailySongRecommend", sourceId: playSource.id || 0 };
+    }
+    if (playSource.type === "album" && playSource.id > 0) {
+      return { source: "album", sourceId: playSource.id };
+    }
+    if (playSource.type === "list" && playSource.id > 0) {
+      return { source: "list", sourceId: playSource.id };
+    }
+  }
+  if (sourcePlaylistId && sourcePlaylistId > 0) {
+    return { source: "list", sourceId: sourcePlaylistId };
+  }
+  // Never fabricate a bogus playlist ID out of `track.id`: fall back to the track's
+  // real NetEase album container so `source` and `sourceId` remain valid.
+  if (track.album?.id && track.album.id > 0) {
+    return { source: "album", sourceId: track.album.id };
+  }
   return { source: "list", sourceId: track.id };
 }
 
+function isDeviceInvalidatedMessage(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    message.includes("设备") ||
+    lower.includes("wasapi") ||
+    lower.includes("device") ||
+    lower.includes("invalidated")
+  );
+}
+
 /**
- * Read high-precision playback position directly from the `<audio>` element
- * (60fps-capable without React re-renders, used by word-by-word lyrics).
+ * Read high-precision playback position (60fps-capable without React re-renders
+ * or IPC, used by word-by-word lyrics).
+ * - Tauri desktop: extrapolates locally from the Rust WASAPI hardware DAC clock anchor.
+ * - Browser preview: reads directly from the fallback `<audio>` element / Web Audio mixer.
  */
 export function getLiveAudioTime(): number {
+  const pendingSeek = usePlayerStore.getState().pendingSeekTime;
+  if (pendingSeek !== null && Number.isFinite(pendingSeek)) {
+    return Math.max(0, pendingSeek);
+  }
+  if (isTauriRuntime()) {
+    if (nativeClock.valid) {
+      if (!nativeClock.playing) {
+        return nativeClock.anchorPosSec;
+      }
+      const elapsed =
+        Math.max(0, (performance.now() - nativeClock.anchorPerfMs) / 1000) *
+        nativeClock.rate;
+      return clampTime(nativeClock.anchorPosSec + elapsed, nativeClock.durationSec);
+    }
+    return usePlayerStore.getState().currentTime;
+  }
   if (karaokeActiveGlobal && karaokeEngine.isLoaded()) {
-    const t = karaokeEngine.getCurrentTime();
-    if (t !== null) return t;
+    const pos = karaokeEngine.getCurrentTime();
+    if (pos !== null) return pos;
   }
   if (activeAudioElement && activeAudioElement.src && activeAudioElement.readyState >= 1) {
     return activeAudioElement.currentTime;
@@ -57,9 +229,22 @@ export function getActiveAudioElement(): HTMLAudioElement | null {
 }
 
 export function useAudioEngine() {
+  const nativeMode = isTauriRuntime();
+  const windowVisible = useWindowVisible();
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  /** Which playback round the <audio> element is currently bound to. */
+  /** Browser-fallback binding state. */
   const boundRef = useRef<{ nonce: number; src: string } | null>(null);
+
+  /** Native-engine anti-reentrancy & generation state. */
+  const engineActiveNonceRef = useRef<number>(0);
+  const engineLoadedKeyRef = useRef<string>("");
+  const enginePlayingRef = useRef<boolean>(false);
+  const nativeLoadGenRef = useRef<number>(0);
+  const pendingLoadPromiseRef = useRef<Promise<void> | null>(null);
+  const lastNextSpecKeyRef = useRef<string>("");
+  const nativeKaraokeActiveRef = useRef<boolean>(false);
+  const settledNonceRef = useRef<number | null>(null);
+
   const consecutiveErrorsRef = useRef(0);
   const lastSavedRef = useRef(0);
   const playSessionRef = useRef<PlaySession | null>(null);
@@ -68,80 +253,194 @@ export function useAudioEngine() {
   const karaokeGenRef = useRef(0);
   const karaokeJobIdRef = useRef<number | null>(null);
   const karaokeAbortRef = useRef<AbortController | null>(null);
+  const karaokeActiveKeyRef = useRef<string | null>(null);
+  const karaokePreRenderKeyRef = useRef<string | null>(null);
   const handleEndedRef = useRef<() => void>(() => {});
 
-  const ensurePlaySession = useCallback((track: Track): PlaySession => {
-    const existing = playSessionRef.current;
-    if (existing && existing.track.id === track.id) return existing;
-    const { source, sourceId } = resolvePlaySource(track);
-    const next: PlaySession = {
-      track,
-      playedSeconds: 0,
-      lastTime: 0,
-      source,
-      sourceId,
-    };
-    playSessionRef.current = next;
-    return next;
-  }, []);
+  const ensurePlaySession = useCallback(
+    (track: Track, nonce: number, initialTime = 0): PlaySession => {
+      const existing = playSessionRef.current;
+      if (
+        existing &&
+        existing.track.id === track.id &&
+        existing.trackNonce === nonce
+      ) {
+        return existing;
+      }
+      const { source, sourceId } = resolvePlaySource(track);
+      const next: PlaySession = {
+        track,
+        trackNonce: nonce,
+        playedSeconds: 0,
+        lastTime: Math.max(0, initialTime),
+        lastWallMs: null,
+        source,
+        sourceId,
+        startReported: false,
+        startReporting: false,
+      };
+      playSessionRef.current = next;
+      return next;
+    },
+    [],
+  );
 
-  const flushPlaySession = useCallback(async (reason: PlayEndReason) => {
-    const session = playSessionRef.current;
-    playSessionRef.current = null;
-    if (!session || !useAuthStore.getState().user) return;
+  const maybeReportStartPlay = useCallback((session: PlaySession) => {
+    if (session.startReported || session.startReporting) return;
+    if (!useAuthStore.getState().user) return;
     if (isLocalTrack(session.track)) return;
-
     const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
-    const playedSeconds = Math.max(0, Math.round(session.playedSeconds));
-    const minReportSeconds = Math.min(MIN_REPORT_SECONDS, totalSeconds);
-    const qualifies = playedSeconds >= minReportSeconds;
-    if (!qualifies) return;
+    const startThreshold = Math.min(STARTPLAY_DELAY_SECONDS, totalSeconds);
+    if (session.playedSeconds < startThreshold) return;
 
-    const reportSeconds = Math.min(playedSeconds, totalSeconds);
-    const endReason: PlayEndReason =
-      reason === "ui" && reportSeconds >= totalSeconds - 10 ? "playend" : reason;
-
-    try {
-      const result = await api.ncmReportPlay({
+    session.startReporting = true;
+    void api
+      .ncmReportStartPlay({
         track: session.track,
-        playedSeconds: reportSeconds,
-        totalSeconds,
         source: session.source,
         sourceId: session.sourceId,
-        endReason,
-      });
-      if (!result.accepted) {
-        if (!reportFailureNotified) {
-          reportFailureNotified = true;
-          useUiStore
-            .getState()
-            .showToast(t("playback.reportSyncFailed"));
+      })
+      .then((code) => {
+        if (code === 200) {
+          session.startReported = true;
         }
-        console.warn(
-          `[listen-report] rejected startplay=${result.startplayCode} play=${result.playCode}`,
-        );
-      } else {
-        reportFailureNotified = false;
-      }
-    } catch (err) {
-      if (!reportFailureNotified) {
-        reportFailureNotified = true;
-        useUiStore
-          .getState()
-          .showToast(t("playback.reportSyncNetworkFailed"));
-      }
-      console.warn("[listen-report] failed", err);
-    }
+      })
+      .catch((err) => {
+        console.warn("[listen-report] startplay failed", err);
+      })
+      .finally(() => {
+        session.startReporting = false;
+      });
   }, []);
 
+  const advancePlaySession = useCallback(
+    (track: Track, nonce: number, positionSec: number) => {
+      const session = ensurePlaySession(track, nonce, positionSec);
+      const nowMs = performance.now();
+      const posDelta = positionSec - session.lastTime;
+      const wallDelta =
+        session.lastWallMs !== null
+          ? Math.max(0, (nowMs - session.lastWallMs) / 1000)
+          : 0;
+
+      if (posDelta > 0) {
+        if (wallDelta > 0 && Math.abs(posDelta - wallDelta) <= 3.0) {
+          // Real continuous playback (even if WebView2 was throttled >2.5s while hidden in tray).
+          session.playedSeconds += posDelta;
+        } else if (posDelta <= 2.5) {
+          session.playedSeconds += posDelta;
+        } else if (wallDelta > 0) {
+          // Explicit forward seek or sleep discontinuity: cap at elapsed wall time.
+          session.playedSeconds += Math.min(posDelta, wallDelta, 2.5);
+        }
+      }
+      session.lastTime = positionSec;
+      session.lastWallMs = nowMs;
+      maybeReportStartPlay(session);
+    },
+    [ensurePlaySession, maybeReportStartPlay],
+  );
+
+  const flushPlaySession = useCallback(
+    async (reason: PlayEndReason, options?: { minSecondsOverride?: number }) => {
+      const session = playSessionRef.current;
+      playSessionRef.current = null;
+      if (!session || !useAuthStore.getState().user) return;
+      if (isLocalTrack(session.track)) return;
+
+      const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
+      let accumulated = session.playedSeconds;
+      if (session.lastWallMs !== null && reason !== "playend") {
+        const liveTail = Math.max(0, (performance.now() - session.lastWallMs) / 1000);
+        const remaining = Math.max(0, totalSeconds - session.lastTime);
+        accumulated += Math.min(liveTail, remaining, 2.5);
+      }
+
+      const playedSeconds = Math.min(totalSeconds, Math.max(0, Math.round(accumulated)));
+      const endReason: PlayEndReason =
+        reason === "ui" && playedSeconds >= totalSeconds - 10 ? "playend" : reason;
+
+      const minReportSeconds =
+        options?.minSecondsOverride !== undefined
+          ? Math.min(options.minSecondsOverride, totalSeconds)
+          : endReason === "playend"
+            ? Math.min(MIN_COMPLETE_REPORT_SECONDS, totalSeconds)
+            : Math.min(
+                MIN_PARTIAL_REPORT_SECONDS,
+                Math.max(1, Math.ceil(totalSeconds * 0.5)),
+              );
+      if (playedSeconds < minReportSeconds) return;
+
+      try {
+        const result = await api.ncmReportPlay({
+          track: session.track,
+          playedSeconds,
+          totalSeconds,
+          source: session.source,
+          sourceId: session.sourceId,
+          endReason,
+          sendStartplay: !session.startReported,
+        });
+        if (!result.accepted) {
+          if (!reportFailureNotified) {
+            reportFailureNotified = true;
+            useUiStore.getState().showToast(t("playback.reportSyncFailed"));
+          }
+          console.warn(
+            `[listen-report] rejected startplay=${result.startplayCode} play=${result.playCode}`,
+          );
+        } else {
+          reportFailureNotified = false;
+        }
+      } catch (err) {
+        if (!reportFailureNotified) {
+          reportFailureNotified = true;
+          useUiStore.getState().showToast(t("playback.reportSyncNetworkFailed"));
+        }
+        console.warn("[listen-report] failed", err);
+      }
+    },
+    [],
+  );
+
+  const reportUnplayableAndMaybeSkip = useCallback(
+    (track: Track, customMessage?: string) => {
+      const store = usePlayerStore.getState();
+      store.setIsBuffering(false);
+      consecutiveErrorsRef.current += 1;
+
+      const fallbackMsg = isLocalTrack(track)
+        ? t("playback.localUnplayable", { name: track.name })
+        : t("playback.ncmUnplayable", { name: track.name });
+      useUiStore
+        .getState()
+        .showToast(customMessage ? `${track.name}: ${customMessage}` : fallbackMsg);
+
+      if (consecutiveErrorsRef.current < Math.min(store.queue.length, 5)) {
+        window.setTimeout(() => {
+          void usePlayerStore.getState().nextTrack(false);
+        }, 450);
+      } else {
+        enginePlayingRef.current = false;
+        store.setIsPlaying(false);
+        consecutiveErrorsRef.current = 0;
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
+    if (nativeMode) {
+      activeAudioElement = null;
+      return;
+    }
     activeAudioElement = audioRef.current;
     return () => {
       if (activeAudioElement === audioRef.current) {
         activeAudioElement = null;
       }
     };
-  }, []);
+  }, [nativeMode]);
 
   useEffect(() => {
     const handleBeforeUnload = () => {
@@ -151,12 +450,16 @@ export function useAudioEngine() {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [flushPlaySession]);
 
+  const hydrated = usePlayerStore((s) => s.hydrated);
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const volume = usePlayerStore((s) => s.volume);
   const muted = usePlayerStore((s) => s.muted);
+  const playMode = usePlayerStore((s) => s.playMode);
+  const fmMode = usePlayerStore((s) => s.fmMode);
+  const fmLoading = usePlayerStore((s) => s.fmLoading);
   const seekNonce = usePlayerStore((s) => s.seekNonce);
   const pendingSeekTime = usePlayerStore((s) => s.pendingSeekTime);
   const karaokeEnabled = usePlayerStore((s) => s.karaokeEnabled);
@@ -164,6 +467,10 @@ export function useAudioEngine() {
   const karaokePhase = usePlayerStore((s) => s.karaokePhase);
   const audioLevel = useUiStore((s) => s.settings.audioLevel);
   const karaokeQuality = useUiStore((s) => s.settings.karaokeQuality);
+  const karaokePreRenderNext = useUiStore(
+    (s) => s.settings.karaokePreRenderNext,
+  );
+  const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
   const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
 
   const currentTrack = queue[currentIndex] ?? null;
@@ -173,7 +480,7 @@ export function useAudioEngine() {
 
   // Prefetch track BPM via Rust Symphonia on track change so opening immersive view is instant (0ms)
   useEffect(() => {
-    if (!trackId || !dynamicBgBpmSync || !isTauriRuntime()) return;
+    if (!trackId || !dynamicBackground || !dynamicBgBpmSync || !nativeMode) return;
     if (getCachedTrackBpm(trackId) !== null) return;
     let cancelled = false;
     void api
@@ -187,17 +494,23 @@ export function useAudioEngine() {
     return () => {
       cancelled = true;
     };
-  }, [trackId, isLocal, audioLevel, dynamicBgBpmSync]);
+  }, [trackId, isLocal, audioLevel, dynamicBackground, dynamicBgBpmSync, nativeMode]);
 
-  // Flush the previous track's real listening time when the queue position changes.
+  // Flush the previous playback slot's real listening time when switching away manually.
+  // Gapless/natural end marks `settledNonceRef.current = fromTrackNonce` before advancing
+  // so this cleanup skips duplicate `"ui"` reporting.
   useEffect(() => {
+    const activeNonce = trackNonce;
     return () => {
+      if (settledNonceRef.current === activeNonce) {
+        return;
+      }
       void flushPlaySession("ui");
     };
-  }, [trackId, flushPlaySession]);
+  }, [trackId, trackNonce, flushPlaySession]);
 
-  // A long pause is a natural checkpoint; report the listening time collected
-  // before pausing, then start a fresh session if playback resumes.
+  // A long pause (5 min) is a natural checkpoint; short pauses keep the active
+  // session intact so one song is not fragmented into duplicate startplay/play pairs.
   useEffect(() => {
     if (pauseReportTimerRef.current !== null) {
       window.clearTimeout(pauseReportTimerRef.current);
@@ -205,9 +518,21 @@ export function useAudioEngine() {
     }
     if (isPlaying || !trackId) return;
 
+    if (playSessionRef.current) {
+      playSessionRef.current.lastWallMs = null;
+    }
+
     pauseReportTimerRef.current = window.setTimeout(() => {
       pauseReportTimerRef.current = null;
-      void flushPlaySession("interrupt");
+      const cur = playSessionRef.current;
+      if (!cur) return;
+      const totalSeconds = Math.max(1, Math.round(cur.track.durationMs / 1000));
+      const minPauseSecs = Math.min(
+        MIN_PAUSE_FLUSH_SECONDS,
+        Math.max(MIN_PARTIAL_REPORT_SECONDS, Math.ceil(totalSeconds * 0.5)),
+      );
+      if (Math.round(cur.playedSeconds) < minPauseSecs) return;
+      void flushPlaySession("interrupt", { minSecondsOverride: minPauseSecs });
     }, PAUSE_REPORT_DELAY_MS);
 
     return () => {
@@ -218,276 +543,467 @@ export function useAudioEngine() {
     };
   }, [isPlaying, trackId, flushPlaySession]);
 
-  // Bind stream URL when track or quality changes. The queue may hold the same
-  // song more than once ("下一首播放" stacking), so the playback nonce — not the
-  // track id — decides whether a new playback starts.
+  // Immediately refresh store playback time when returning focus so scrubbers
+  // jump straight to the live position without having re-rendered while blurred.
+  // Immediately refresh store playback time when returning from minimized/hidden so
+  // scrubbers jump straight to the live position.
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    if (!nativeMode || !windowVisible || !nativeClock.valid) return;
+    usePlayerStore
+      .getState()
+      .setTime(getLiveAudioTime(), nativeClock.durationSec || undefined);
+  }, [nativeMode, windowVisible]);
 
-    if (!trackId || !proxyPort) {
-      karaokeActiveRef.current = false;
-      karaokeActiveGlobal = false;
-      karaokeEngine.unload();
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
-      boundRef.current = null;
-      return;
-    }
+  // =========================================================================
+  // TAURI NATIVE RUST AUDIO ENGINE PATH
+  // =========================================================================
 
-    const nextSrc = isLocal
-      ? localAudioUrl(trackId)
-      : `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}`;
-    if (!nextSrc) {
-      karaokeActiveRef.current = false;
-      karaokeActiveGlobal = false;
-      karaokeEngine.unload();
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
-      boundRef.current = null;
-      return;
-    }
-    const bound = boundRef.current;
-    const needsRebind = !bound || bound.nonce !== trackNonce || bound.src !== nextSrc;
-    if (!needsRebind) return;
+  // 1. Subscribe once to native engine events, SMTC controls, and tray controls.
+  useEffect(() => {
+    if (!nativeMode) return;
+    const unsubs: Array<() => void> = [];
+    let cancelled = false;
 
-    // Immediately hand playback back to native <audio> on track switch so the new track
-    // starts instantaneously while karaoke separation runs in the background (Option A).
-    if (karaokeActiveRef.current || karaokeEngine.isLoaded()) {
-      karaokeActiveRef.current = false;
-      karaokeActiveGlobal = false;
-      if (usePlayerStore.getState().karaokeEnabled) {
-        karaokeEngine.detachCurrent();
+    void Promise.all([
+      listen<AudioClockEvent>("audio:clock", (event) => {
+        const payload = event.payload;
+        const store = usePlayerStore.getState();
+        if (
+          payload.trackNonce !== store.trackNonce &&
+          payload.trackNonce !== engineActiveNonceRef.current
+        ) {
+          return;
+        }
+
+        syncNativeClockFromEvent(payload);
+        enginePlayingRef.current = payload.isPlaying;
+        const winActivity = getWindowActivity();
+        if (winActivity.visible || !payload.isPlaying) {
+          store.setTime(payload.positionSec, payload.durationSec);
+        }
+
+        const track = store.currentTrack();
+        if (track && payload.isPlaying && Number.isFinite(payload.positionSec)) {
+          advancePlaySession(track, payload.trackNonce, payload.positionSec);
+        } else if (!payload.isPlaying && playSessionRef.current) {
+          playSessionRef.current.lastWallMs = null;
+        }
+
+        const now = Date.now();
+        if (now - lastSavedRef.current > 5000) {
+          lastSavedRef.current = now;
+          store.persistNow();
+        }
+      }),
+      listen<AudioTrackTransitionEvent>("audio:track-transition", (event) => {
+        const { fromTrackNonce, toTrackNonce, reason, durationSec } = event.payload;
+        const store = usePlayerStore.getState();
+
+        // Settle the finishing track's play session once as `"playend"` before advancing store.
+        if (settledNonceRef.current !== fromTrackNonce) {
+          const existing = playSessionRef.current;
+          if (existing && existing.trackNonce === fromTrackNonce) {
+            const totalSec = existing.track.durationMs / 1000;
+            const tail = totalSec - existing.lastTime;
+            const wallTail =
+              existing.lastWallMs !== null
+                ? Math.max(0, (performance.now() - existing.lastWallMs) / 1000)
+                : 0;
+            if (tail > 0) {
+              if (wallTail > 0 && Math.abs(tail - wallTail) <= 3.0) {
+                existing.playedSeconds += tail;
+              } else if (tail <= 2.5) {
+                existing.playedSeconds += tail;
+              }
+            }
+          }
+          settledNonceRef.current = fromTrackNonce;
+          void flushPlaySession("playend");
+        }
+
+        consecutiveErrorsRef.current = 0;
+        nativeKaraokeActiveRef.current = false;
+
+        if (reason === "gapless" && toTrackNonce > 0) {
+          const planned = peekNextTrackForNonce(toTrackNonce);
+          const level = useUiStore.getState().settings.audioLevel;
+          const nextTrack = planned?.track ?? store.currentTrack();
+
+          // Anti-reentrancy guard: mark the incoming trackNonce as already loaded in Rust
+          // BEFORE updating Zustand so the load effect skips `audio_load_track`.
+          engineActiveNonceRef.current = toTrackNonce;
+          enginePlayingRef.current = true;
+          if (nextTrack) {
+            engineLoadedKeyRef.current = `${toTrackNonce}:${nextTrack.id}:${
+              isLocalTrack(nextTrack) ? 1 : 0
+            }:${level}`;
+          }
+          snapNativeClock(
+            toTrackNonce,
+            0,
+            durationSec > 0 ? durationSec : (nextTrack?.durationMs ?? 0) / 1000,
+            true,
+          );
+
+          const committed = store.commitEngineTransition(toTrackNonce, durationSec);
+          if (!committed) {
+            void store.nextTrack(true);
+          }
+        } else {
+          enginePlayingRef.current = false;
+          nativeClock.playing = false;
+          // Non-gapless loop-one seeks back to 0 without changing `trackNonce`;
+          // clear `settledNonceRef` so the next full loop reports cleanly.
+          if (store.playMode === "loop-one" && !store.fmMode) {
+            settledNonceRef.current = null;
+          }
+          void store.nextTrack(true);
+        }
+      }),
+      listen<AudioStateEvent>("audio:state", (event) => {
+        const payload = event.payload;
+        const store = usePlayerStore.getState();
+        if (
+          payload.trackNonce !== 0 &&
+          payload.trackNonce !== store.trackNonce &&
+          payload.trackNonce !== engineActiveNonceRef.current
+        ) {
+          return;
+        }
+        store.setIsBuffering(payload.buffering);
+
+        if (payload.error) {
+          if (isDeviceInvalidatedMessage(payload.error)) {
+            enginePlayingRef.current = false;
+            nativeClock.playing = false;
+            store.setIsPlaying(false);
+            useUiStore.getState().showToast(payload.error);
+          } else {
+            const track = store.currentTrack();
+            if (track) {
+              reportUnplayableAndMaybeSkip(track, payload.error);
+            } else {
+              useUiStore.getState().showToast(payload.error);
+            }
+          }
+        }
+      }),
+      listen<SmtcControlEvent>("smtc:control", (event) => {
+        const { action, positionSec } = event.payload;
+        const store = usePlayerStore.getState();
+        switch (action) {
+          case "play":
+            store.setIsPlaying(true);
+            break;
+          case "pause":
+            store.setIsPlaying(false);
+            break;
+          case "toggle":
+            store.togglePlay();
+            break;
+          case "next":
+            void store.nextTrack(false);
+            break;
+          case "prev":
+            store.prevTrack();
+            break;
+          case "seek":
+            if (typeof positionSec === "number" && Number.isFinite(positionSec)) {
+              store.seekTo(positionSec);
+            }
+            break;
+        }
+      }),
+      listen("tray:play-pause", () => usePlayerStore.getState().togglePlay()),
+      listen("tray:prev", () => usePlayerStore.getState().prevTrack()),
+      listen("tray:next", () => void usePlayerStore.getState().nextTrack(false)),
+      listen("app:before-quit", () => {
+        void (async () => {
+          try {
+            usePlayerStore.getState().persistNow();
+            await flushPlaySession("interrupt");
+          } catch {
+            // Best-effort flush before shutdown.
+          } finally {
+            void api.appReadyToQuit().catch(() => {});
+          }
+        })();
+      }),
+    ]).then((fns) => {
+      if (cancelled) {
+        fns.forEach((u) => u());
       } else {
-        karaokeEngine.unload(true);
+        unsubs.push(...fns);
       }
-    }
+    });
 
-    boundRef.current = { nonce: trackNonce, src: nextSrc };
-    usePlayerStore.getState().setIsBuffering(true);
-    if (audio.src !== nextSrc) {
-      audio.src = nextSrc;
-    } else {
-      // Same source, new playback round (a stacked duplicate of the song that
-      // just finished): restart it from the top.
-      audio.currentTime = 0;
-    }
-    audio.load();
-    if (usePlayerStore.getState().isPlaying) {
-      void audio.play().catch(() => {});
-    }
-  }, [trackId, trackNonce, proxyPort, audioLevel, isLocal]);
+    return () => {
+      cancelled = true;
+      unsubs.forEach((u) => u());
+    };
+  }, [nativeMode, advancePlaySession, flushPlaySession, reportUnplayableAndMaybeSkip]);
 
-  // Play / Pause synchronization
+  // 2. Native track loading (skips when `engineLoadedKeyRef` already matches a gapless transition).
   useEffect(() => {
-    const audio = audioRef.current;
-    if (karaokeActiveRef.current && karaokeEngine.isLoaded()) {
-      if (audio && !audio.paused) {
-        audio.pause();
+    if (!nativeMode || !hydrated) return;
+
+    if (!trackId || !currentTrack) {
+      if (engineLoadedKeyRef.current !== "") {
+        nativeLoadGenRef.current += 1;
+        pendingLoadPromiseRef.current = null;
+        engineLoadedKeyRef.current = "";
+        engineActiveNonceRef.current = 0;
+        enginePlayingRef.current = false;
+        nativeKaraokeActiveRef.current = false;
+        lastNextSpecKeyRef.current = "";
+        resetNativeClock();
+        void api.audioStop().catch(() => {});
+        void api.audioSetNext(null).catch(() => {});
+        void api.smtcSetMetadata(null).catch(() => {});
       }
+      return;
+    }
+
+    const nextKey = `${trackNonce}:${trackId}:${isLocal ? 1 : 0}:${audioLevel}`;
+    if (engineLoadedKeyRef.current === nextKey) return;
+
+    const store = usePlayerStore.getState();
+    const isQualitySwitchOnSameSlot =
+      engineActiveNonceRef.current === trackNonce && engineLoadedKeyRef.current !== "";
+
+    let startSec = 0;
+    if (isQualitySwitchOnSameSlot) {
+      startSec = getLiveAudioTime();
+    } else if (
+      store.pendingSeekTime !== null &&
+      Number.isFinite(store.pendingSeekTime)
+    ) {
+      startSec = Math.max(0, store.pendingSeekTime);
+      store.clearPendingSeek();
+    }
+
+    const autoPlay = store.isPlaying;
+    const loadGen = ++nativeLoadGenRef.current;
+
+    engineActiveNonceRef.current = trackNonce;
+    engineLoadedKeyRef.current = nextKey;
+    enginePlayingRef.current = autoPlay;
+    nativeKaraokeActiveRef.current = false;
+    store.setIsBuffering(true);
+    snapNativeClock(
+      trackNonce,
+      startSec,
+      currentTrack.durationMs > 0 ? currentTrack.durationMs / 1000 : store.duration,
+      autoPlay,
+    );
+
+    const loadPromise = api
+      .audioLoadTrack(
+        {
+          trackId,
+          trackNonce,
+          isLocal,
+          audioLevel,
+          durationMs: Math.max(0, Math.round(currentTrack.durationMs || 0)),
+        },
+        startSec,
+        autoPlay,
+      )
+      .then(() => {
+        if (loadGen !== nativeLoadGenRef.current) return;
+        consecutiveErrorsRef.current = 0;
+        usePlayerStore.getState().setIsBuffering(false);
+      })
+      .catch((err) => {
+        if (loadGen !== nativeLoadGenRef.current) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("操作已取消")) return;
+        reportUnplayableAndMaybeSkip(currentTrack, msg);
+      })
+      .finally(() => {
+        if (pendingLoadPromiseRef.current === loadPromise) {
+          pendingLoadPromiseRef.current = null;
+        }
+      });
+
+    pendingLoadPromiseRef.current = loadPromise;
+  }, [
+    nativeMode,
+    hydrated,
+    trackId,
+    trackNonce,
+    audioLevel,
+    isLocal,
+    currentTrack,
+    reportUnplayableAndMaybeSkip,
+  ]);
+
+  // 3. Keep Rust `NextSlot` synchronized with queue, playMode, FM, and audioLevel.
+  useEffect(() => {
+    if (!nativeMode || !hydrated) return;
+
+    if (!currentTrack) {
+      if (lastNextSpecKeyRef.current !== "none") {
+        lastNextSpecKeyRef.current = "none";
+        void api.audioSetNext(null).catch(() => {});
+      }
+      return;
+    }
+
+    if (fmMode && currentIndex >= queue.length - 2 && !fmLoading) {
+      void usePlayerStore.getState().loadMoreFm();
+    }
+
+    const resolved = resolveNextTrackSpec(
+      { queue, currentIndex, trackNonce, playMode, fmMode },
+      audioLevel,
+    );
+    const key = resolved
+      ? `${resolved.spec.trackNonce}:${resolved.spec.trackId}:${
+          resolved.spec.isLocal ? 1 : 0
+        }:${resolved.spec.audioLevel}`
+      : "none";
+
+    if (key === lastNextSpecKeyRef.current) return;
+    lastNextSpecKeyRef.current = key;
+    void api.audioSetNext(resolved?.spec ?? null).catch(() => {});
+    if (resolved?.track) {
+      void usePlayerStore.getState().prefetchLyricsForTrack(resolved.track);
+    }
+  }, [
+    nativeMode,
+    hydrated,
+    queue,
+    currentIndex,
+    trackNonce,
+    playMode,
+    fmMode,
+    fmLoading,
+    audioLevel,
+    currentTrack,
+  ]);
+
+  // 4. Native Play / Pause synchronization.
+  useEffect(() => {
+    if (!nativeMode || !hydrated || !trackId) return;
+    if (isPlaying === enginePlayingRef.current) return;
+    enginePlayingRef.current = isPlaying;
+
+    if (nativeClock.valid) {
       if (isPlaying) {
-        const cur = karaokeEngine.getCurrentTime() ?? usePlayerStore.getState().currentTime;
-        karaokeEngine.playFrom(cur, 0.015, () => handleEndedRef.current());
+        nativeClock.anchorPerfMs = performance.now();
+        nativeClock.rate = 1;
+        nativeClock.playing = true;
       } else {
-        karaokeEngine.pause(0.015);
+        nativeClock.anchorPosSec = getLiveAudioTime();
+        nativeClock.anchorPerfMs = performance.now();
+        nativeClock.rate = 1;
+        nativeClock.playing = false;
       }
-      return;
     }
-    if (!audio || !audio.src) return;
+
     if (isPlaying) {
-      void audio.play().catch(() => {});
+      void api.audioPlay().catch((err) => {
+        enginePlayingRef.current = false;
+        nativeClock.playing = false;
+        usePlayerStore.getState().setIsPlaying(false);
+        const msg = err instanceof Error ? err.message : String(err);
+        useUiStore.getState().showToast(msg);
+      });
     } else {
-      audio.pause();
+      void api.audioPause().catch(() => {});
     }
-  }, [isPlaying, trackId]);
+  }, [nativeMode, hydrated, isPlaying, trackId, trackNonce]);
 
-  // Volume synchronization
+  // 5. Native Volume & Mute synchronization.
   useEffect(() => {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.volume = volume;
-      audio.muted = muted;
-    }
-    if (karaokeActiveRef.current || karaokeEngine.isLoaded()) {
-      karaokeEngine.setMasterVolume(volume, muted);
-    }
-  }, [volume, muted]);
+    if (!nativeMode) return;
+    void api.audioSetVolume(volume, muted).catch(() => {});
+  }, [nativeMode, volume, muted]);
 
-  // Karaoke vocal level synchronization
+  // 6. Native Explicit Seek requests.
   useEffect(() => {
-    karaokeEngine.setVocalLevel(karaokeVocalLevel);
-  }, [karaokeVocalLevel]);
-
-  // Explicit seek requests
-  useEffect(() => {
-    if (pendingSeekTime === null) return;
-    if (karaokeActiveRef.current && karaokeEngine.isLoaded()) {
-      const store = usePlayerStore.getState();
-      karaokeEngine.seek(pendingSeekTime, store.isPlaying, () =>
-        handleEndedRef.current(),
-      );
-      store.setTime(pendingSeekTime, karaokeEngine.duration || store.duration);
+    if (!nativeMode || !hydrated || pendingSeekTime === null) return;
+    const store = usePlayerStore.getState();
+    if (!trackId) {
       store.clearPendingSeek();
       return;
     }
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.readyState >= 1) {
-      audio.currentTime = pendingSeekTime;
-      usePlayerStore.getState().clearPendingSeek();
-      // Repeat-one rewinds the media element that just reached its end, and an
-      // ended element stays paused — so rewind alone leaves it silent until the
-      // user hits play again. Kick playback back off when we are meant to play.
-      if (usePlayerStore.getState().isPlaying && audio.paused) {
-        void audio.play().catch(() => {});
-      }
+    const target = Math.max(0, pendingSeekTime);
+    store.clearPendingSeek();
+
+    snapNativeClock(
+      trackNonce,
+      target,
+      nativeClock.durationSec > 0 ? nativeClock.durationSec : store.duration,
+      store.isPlaying,
+    );
+    if (playSessionRef.current && playSessionRef.current.trackNonce === trackNonce) {
+      playSessionRef.current.lastTime = target;
+      playSessionRef.current.lastWallMs = store.isPlaying ? performance.now() : null;
     }
-  }, [seekNonce, pendingSeekTime]);
+    void api.audioSeek(target).catch(() => {});
+  }, [nativeMode, hydrated, seekNonce, pendingSeekTime, trackId, trackNonce]);
 
-  // Karaoke dual-stem lifecycle: on-demand separation, seamless handover, and instant cancellation on track change
+  // 7. Native Karaoke vocal level (15ms smooth ramp in Rust).
   useEffect(() => {
-    const audio = audioRef.current;
+    if (!nativeMode) return;
+    void api.audioSetKaraokeVocalLevel(karaokeVocalLevel).catch(() => {});
+  }, [nativeMode, karaokeVocalLevel]);
+
+  // 8. Native Karaoke dual-stem lifecycle (zero Web Audio / zero 100MB AudioBuffer).
+  useEffect(() => {
+    if (!nativeMode || !hydrated) return;
     const store = usePlayerStore.getState();
-
-    const teardownKaraokeToNative = (handBackToAudio: boolean) => {
-      karaokeGenRef.current += 1;
-      karaokeJobIdRef.current = null;
-      if (karaokeAbortRef.current) {
-        karaokeAbortRef.current.abort();
-        karaokeAbortRef.current = null;
-      }
-      if (isTauriRuntime()) {
-        void api.karaokeCancel().catch(() => {});
-      }
-
-      if (karaokeActiveRef.current) {
-        const resumeTime = karaokeEngine.getCurrentTime();
-        karaokeActiveRef.current = false;
-        karaokeActiveGlobal = false;
-        karaokeEngine.unload();
-
-        if (handBackToAudio && audio && audio.src) {
-          if (
-            resumeTime !== null &&
-            Number.isFinite(resumeTime) &&
-            audio.readyState >= 1
-          ) {
-            const target = audio.duration
-              ? Math.min(resumeTime, Math.max(0, audio.duration - 0.05))
-              : resumeTime;
-            audio.currentTime = target;
-          }
-          if (usePlayerStore.getState().isPlaying) {
-            void audio.play().catch(() => {});
-          }
-        }
-      } else {
-        karaokeActiveGlobal = false;
-        karaokeEngine.unload();
-      }
-    };
+    const karaokeKey = `${trackNonce}:${trackId ?? 0}:${karaokeQuality}`;
+    karaokeActiveKeyRef.current = null;
+    karaokePreRenderKeyRef.current = null;
 
     if (!karaokeEnabled) {
-      teardownKaraokeToNative(true);
-      if (isTauriRuntime()) {
-        void api.karaokeReleaseSession().catch(() => {});
+      karaokeGenRef.current += 1;
+      karaokeJobIdRef.current = null;
+      void api.karaokeCancel().catch(() => {});
+      if (nativeKaraokeActiveRef.current) {
+        nativeKaraokeActiveRef.current = false;
+        void api
+          .audioSetKaraoke(null, store.karaokeVocalLevel)
+          .catch(() => {});
       }
+      void api.karaokeReleaseSession().catch(() => {});
       store.setKaraokeStatus({ phase: "idle", progress: 0, message: "" });
       return;
     }
 
-    if (!isTauriRuntime()) {
-      useUiStore.getState().showToast(t("karaoke.desktopOnly"));
-      store.setKaraokeEnabled(false);
-      return;
-    }
-
-    if (!trackId || !proxyPort) {
-      teardownKaraokeToNative(false);
+    if (!trackId) {
+      karaokeGenRef.current += 1;
+      karaokeJobIdRef.current = null;
+      nativeKaraokeActiveRef.current = false;
+      void api.karaokeCancel().catch(() => {});
       return;
     }
 
     const gen = ++karaokeGenRef.current;
-    if (karaokeAbortRef.current) {
-      karaokeAbortRef.current.abort();
-    }
-    const abortCtrl = new AbortController();
-    karaokeAbortRef.current = abortCtrl;
-
     let cancelled = false;
     let unlisten: (() => void) | null = null;
 
-    const activateStems = async (
+    const activateNativeStems = async (
       stemKey: string,
       provider?: string | null,
-      silentDecode = false,
     ) => {
       if (cancelled || gen !== karaokeGenRef.current) return;
-      const curStore = usePlayerStore.getState();
-      if (!curStore.karaokeEnabled) return;
-
-      if (!silentDecode) {
-        curStore.setKaraokeStatus({
-          phase: "decoding",
-          progress: 0.98,
-          message: t("karaoke.preparingMix"),
-          provider: provider ?? curStore.karaokeProvider,
-        });
+      const pendingLoad = pendingLoadPromiseRef.current;
+      if (pendingLoad) {
+        await pendingLoad.catch(() => {});
       }
+      if (cancelled || gen !== karaokeGenRef.current) return;
+      const latest = usePlayerStore.getState();
+      if (!latest.karaokeEnabled || latest.trackNonce !== trackNonce) return;
 
       try {
-        const base = `http://127.0.0.1:${proxyPort}/karaoke/${encodeURIComponent(stemKey)}`;
-        await karaokeEngine.load(
-          stemKey,
-          `${base}/inst`,
-          `${base}/vocal`,
-          abortCtrl.signal,
-        );
-        if (cancelled || gen !== karaokeGenRef.current) {
-          karaokeEngine.unload();
-          return;
-        }
-        const latest = usePlayerStore.getState();
-        if (!latest.karaokeEnabled) {
-          karaokeEngine.unload();
-          return;
-        }
-
-        const audioEl = audioRef.current;
-        const liveKaraokeTime =
-          karaokeActiveRef.current && karaokeEngine.isLoaded()
-            ? karaokeEngine.getCurrentTime()
-            : null;
-        const handoverTime =
-          liveKaraokeTime !== null && Number.isFinite(liveKaraokeTime)
-            ? liveKaraokeTime
-            : audioEl &&
-                audioEl.readyState >= 1 &&
-                Number.isFinite(audioEl.currentTime)
-              ? audioEl.currentTime
-              : latest.currentTime;
-
-        karaokeEngine.setMasterVolume(latest.volume, latest.muted);
-        karaokeEngine.setVocalLevel(latest.karaokeVocalLevel);
-        karaokeActiveRef.current = true;
-        karaokeActiveGlobal = true;
-
-        if (latest.isPlaying) {
-          karaokeEngine.playFrom(handoverTime, 0.025, () =>
-            handleEndedRef.current(),
-          );
-          if (audioEl && !audioEl.paused) {
-            audioEl.pause();
-          }
-        } else {
-          karaokeEngine.seek(handoverTime, false, () =>
-            handleEndedRef.current(),
-          );
-        }
-
-        latest.setIsBuffering(false);
+        await api.audioSetKaraoke(stemKey, latest.karaokeVocalLevel);
+        if (cancelled || gen !== karaokeGenRef.current) return;
+        nativeKaraokeActiveRef.current = true;
+        karaokeActiveKeyRef.current = karaokeKey;
         latest.setKaraokeStatus({
           phase: "active",
           progress: 1,
@@ -495,33 +1011,16 @@ export function useAudioEngine() {
           provider: provider ?? latest.karaokeProvider,
         });
       } catch (err) {
-        if (
-          cancelled ||
-          gen !== karaokeGenRef.current ||
-          (err instanceof DOMException && err.name === "AbortError")
-        ) {
-          return;
-        }
-        console.warn("[karaoke] stem load failed:", err);
-        karaokeActiveRef.current = false;
-        karaokeActiveGlobal = false;
-        karaokeEngine.unload();
+        if (cancelled || gen !== karaokeGenRef.current) return;
+        console.warn("[karaoke] native stem attach failed:", err);
+        nativeKaraokeActiveRef.current = false;
+        karaokeActiveKeyRef.current = null;
         useUiStore.getState().showToast(t("karaoke.loadFailedFallback"));
         usePlayerStore.getState().setKaraokeEnabled(false);
       }
     };
 
     const boot = async () => {
-      const baseStemKey = isLocal ? `local_${trackId}` : `ncm_${trackId}`;
-      const expectedStemKey =
-        karaokeQuality === "high" ? `${baseStemKey}_hq` : baseStemKey;
-
-      // Fast path 1: already decoded in the 2-track karaoke memory LRU (<1ms, zero IPC/spinner)
-      if (karaokeEngine.hasCached(expectedStemKey)) {
-        await activateStems(expectedStemKey, store.karaokeProvider, true);
-        return;
-      }
-
       const unsub = await listen<KaraokeProgressEvent>(
         "karaoke:progress",
         (event) => {
@@ -537,9 +1036,9 @@ export function useAudioEngine() {
           if (!curStore.karaokeEnabled) return;
 
           if (payload.phase === "ready") {
-            void activateStems(payload.stemKey, payload.provider, false);
+            void activateNativeStems(payload.stemKey, payload.provider);
           } else if (payload.phase === "cancelled") {
-            // Ignored: triggered by our own track switch or toggle-off
+            // Triggered by track switch or toggle-off
           } else if (payload.phase === "error") {
             useUiStore
               .getState()
@@ -572,8 +1071,7 @@ export function useAudioEngine() {
         if (cancelled || gen !== karaokeGenRef.current) return;
         karaokeJobIdRef.current = res.jobId;
         if (res.ready) {
-          // Fast path 2: disk cache hit — decode PCM16 directly in ~40ms without flashing spinner
-          void activateStems(res.stemKey, res.provider, true);
+          void activateNativeStems(res.stemKey, res.provider);
         } else {
           store.setKaraokeStatus({
             phase: "loading",
@@ -593,70 +1091,284 @@ export function useAudioEngine() {
 
     return () => {
       cancelled = true;
+      karaokeActiveKeyRef.current = null;
+      karaokePreRenderKeyRef.current = null;
       if (unlisten) {
         unlisten();
         unlisten = null;
       }
-      abortCtrl.abort();
-      if (karaokeAbortRef.current === abortCtrl) {
-        karaokeAbortRef.current = null;
-      }
-      if (isTauriRuntime()) {
-        void api.karaokeCancel().catch(() => {});
-      }
+      void api.karaokeCancel().catch(() => {});
     };
   }, [
+    nativeMode,
+    hydrated,
     karaokeEnabled,
     karaokeQuality,
     trackId,
     trackNonce,
     isLocal,
     audioLevel,
-    proxyPort,
   ]);
 
-  // Keep player store time & NetEase listening session updated while Web Audio karaoke is playing
+  // 8b. Optional next-track karaoke pre-rendering. Only runs after the current track's
+  // accompaniment is active, reusing the same cache-only separation pipeline as karaoke_start.
   useEffect(() => {
+    if (!nativeMode || !hydrated) return;
+    const activeKey = `${trackNonce}:${trackId ?? 0}:${karaokeQuality}`;
+
+    const clearScheduledPrefetch = () => {
+      if (karaokePreRenderKeyRef.current === null) return;
+      karaokePreRenderKeyRef.current = null;
+      if (karaokeActiveKeyRef.current === activeKey) {
+        void api.karaokeCancel().catch(() => {});
+      }
+    };
+
+    if (!karaokeEnabled || !karaokePreRenderNext || !trackId) {
+      clearScheduledPrefetch();
+      return;
+    }
+
+    if (
+      karaokeActiveKeyRef.current !== activeKey ||
+      karaokePhase !== "active"
+    ) {
+      if (karaokeActiveKeyRef.current !== activeKey) {
+        karaokePreRenderKeyRef.current = null;
+      }
+      return;
+    }
+
+    const resolved = resolveNextTrackSpec(
+      { queue, currentIndex, trackNonce, playMode, fmMode },
+      audioLevel,
+    );
+    if (!resolved || resolved.isLoopOne || resolved.track.id === trackId) {
+      clearScheduledPrefetch();
+      return;
+    }
+
+    const nextIsLocal = isLocalTrack(resolved.track);
+    const preRenderKey = `${activeKey}:${resolved.nextIndex}:${resolved.spec.trackNonce}:${resolved.track.id}:${
+      nextIsLocal ? 1 : 0
+    }:${audioLevel}`;
+    if (karaokePreRenderKeyRef.current === preRenderKey) return;
+
+    karaokePreRenderKeyRef.current = preRenderKey;
+    void api
+      .karaokeStart(
+        resolved.track.id,
+        nextIsLocal,
+        audioLevel,
+        karaokeQuality,
+      )
+      .catch(() => {
+        if (karaokePreRenderKeyRef.current === preRenderKey) {
+          karaokePreRenderKeyRef.current = null;
+        }
+      });
+  }, [
+    nativeMode,
+    hydrated,
+    karaokeEnabled,
+    karaokePreRenderNext,
+    karaokePhase,
+    trackId,
+    trackNonce,
+    karaokeQuality,
+    queue,
+    currentIndex,
+    playMode,
+    fmMode,
+    audioLevel,
+  ]);
+
+  // 9. Native WinRT SMTC metadata synchronization (never uses navigator.mediaSession in Tauri).
+  useEffect(() => {
+    if (!nativeMode || !hydrated) return;
+    if (!currentTrack) {
+      void api.smtcSetMetadata(null).catch(() => {});
+      return;
+    }
+    void api
+      .smtcSetMetadata({
+        trackId: currentTrack.id,
+        title: currentTrack.name,
+        artist: formatArtists(currentTrack),
+        album: currentTrack.album.name,
+        coverUrl: currentTrack.album.picUrl || "",
+        isLocal: isLocalTrack(currentTrack),
+        durationMs: Math.max(0, Math.round(currentTrack.durationMs || 0)),
+      })
+      .catch(() => {});
+  }, [nativeMode, hydrated, currentTrack, trackNonce]);
+
+  // 10. Sync Windows taskbar thumbnail play/pause button state.
+  useEffect(() => {
+    if (!nativeMode) return;
+    void api.setTaskbarPlaying(isPlaying).catch(() => {});
+  }, [nativeMode, isPlaying]);
+
+  // =========================================================================
+  // BROWSER PREVIEW FALLBACK PATH (`!isTauriRuntime()` only)
+  // =========================================================================
+
+  useEffect(() => {
+    if (nativeMode) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    if (!trackId || !proxyPort) {
+      karaokeActiveRef.current = false;
+      karaokeActiveGlobal = false;
+      karaokeEngine.unload();
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      boundRef.current = null;
+      return;
+    }
+
+    const nextSrc = isLocal
+      ? localAudioUrl(trackId)
+      : `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}`;
+    if (!nextSrc) {
+      karaokeActiveRef.current = false;
+      karaokeActiveGlobal = false;
+      karaokeEngine.unload();
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      boundRef.current = null;
+      return;
+    }
+    const bound = boundRef.current;
+    const needsRebind = !bound || bound.nonce !== trackNonce || bound.src !== nextSrc;
+    if (!needsRebind) return;
+
+    if (karaokeActiveRef.current || karaokeEngine.isLoaded()) {
+      karaokeActiveRef.current = false;
+      karaokeActiveGlobal = false;
+      if (usePlayerStore.getState().karaokeEnabled) {
+        karaokeEngine.detachCurrent();
+      } else {
+        karaokeEngine.unload(true);
+      }
+    }
+
+    boundRef.current = { nonce: trackNonce, src: nextSrc };
+    usePlayerStore.getState().setIsBuffering(true);
+    if (audio.src !== nextSrc) {
+      audio.src = nextSrc;
+    } else {
+      audio.currentTime = 0;
+    }
+    audio.load();
+    if (usePlayerStore.getState().isPlaying) {
+      void audio.play().catch(() => {});
+    }
+  }, [nativeMode, trackId, trackNonce, proxyPort, audioLevel, isLocal]);
+
+  useEffect(() => {
+    if (nativeMode) return;
+    const audio = audioRef.current;
+    if (karaokeActiveRef.current && karaokeEngine.isLoaded()) {
+      if (audio && !audio.paused) {
+        audio.pause();
+      }
+      if (isPlaying) {
+        const cur = karaokeEngine.getCurrentTime() ?? usePlayerStore.getState().currentTime;
+        karaokeEngine.playFrom(cur, 0.015, () => handleEndedRef.current());
+      } else {
+        karaokeEngine.pause(0.015);
+      }
+      return;
+    }
+    if (!audio || !audio.src) return;
+    if (isPlaying) {
+      void audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  }, [nativeMode, isPlaying, trackId]);
+
+  useEffect(() => {
+    if (nativeMode) return;
+    const audio = audioRef.current;
+    if (audio) {
+      audio.volume = volume;
+      audio.muted = muted;
+    }
+    if (karaokeActiveRef.current || karaokeEngine.isLoaded()) {
+      karaokeEngine.setMasterVolume(volume, muted);
+    }
+  }, [nativeMode, volume, muted]);
+
+  useEffect(() => {
+    if (nativeMode) return;
+    karaokeEngine.setVocalLevel(karaokeVocalLevel);
+  }, [nativeMode, karaokeVocalLevel]);
+
+  useEffect(() => {
+    if (nativeMode) return;
+    if (pendingSeekTime === null) return;
+    if (karaokeActiveRef.current && karaokeEngine.isLoaded()) {
+      const store = usePlayerStore.getState();
+      karaokeEngine.seek(pendingSeekTime, store.isPlaying, () =>
+        handleEndedRef.current(),
+      );
+      store.setTime(pendingSeekTime, karaokeEngine.duration || store.duration);
+      store.clearPendingSeek();
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.readyState >= 1) {
+      audio.currentTime = pendingSeekTime;
+      usePlayerStore.getState().clearPendingSeek();
+      if (usePlayerStore.getState().isPlaying && audio.paused) {
+        void audio.play().catch(() => {});
+      }
+    }
+  }, [nativeMode, seekNonce, pendingSeekTime]);
+
+  useEffect(() => {
+    if (nativeMode) return;
+    if (!karaokeEnabled) return;
+    useUiStore.getState().showToast(t("karaoke.desktopOnly"));
+    usePlayerStore.getState().setKaraokeEnabled(false);
+  }, [nativeMode, karaokeEnabled]);
+
+  useEffect(() => {
+    if (nativeMode) return;
     if (karaokePhase !== "active" || !isPlaying) return;
     const timer = window.setInterval(() => {
       if (!karaokeActiveRef.current || !karaokeEngine.isLoaded()) return;
-      const t = karaokeEngine.getCurrentTime();
-      if (t === null || !Number.isFinite(t)) return;
+      const cur = karaokeEngine.getCurrentTime();
+      if (cur === null || !Number.isFinite(cur)) return;
       const store = usePlayerStore.getState();
       const dur = karaokeEngine.duration || store.duration;
-      store.setTime(t, dur);
-
-      const track = store.currentTrack();
-      if (track && karaokeEngine.isPlaying()) {
-        const session = ensurePlaySession(track);
-        const delta = t - session.lastTime;
-        if (delta > 0 && delta <= 2) {
-          session.playedSeconds += delta;
-        }
-        session.lastTime = t;
-      }
-
-      const now = Date.now();
-      if (now - lastSavedRef.current > 5000) {
-        lastSavedRef.current = now;
-        store.persistNow();
-      }
+      store.setTime(cur, dur);
     }, 250);
     return () => window.clearInterval(timer);
-  }, [karaokePhase, isPlaying, ensurePlaySession]);
+  }, [nativeMode, karaokePhase, isPlaying]);
 
-  // Unload karaoke buffers on unmount
   useEffect(() => {
+    if (nativeMode) return;
     return () => {
       karaokeActiveRef.current = false;
       karaokeActiveGlobal = false;
       karaokeEngine.unload();
+      if (karaokeAbortRef.current) {
+        karaokeAbortRef.current.abort();
+        karaokeAbortRef.current = null;
+      }
     };
-  }, []);
+  }, [nativeMode]);
 
-  // Windows SMTC integration via standard navigator.mediaSession
+  // Browser-only MediaSession fallback (strictly disabled in Tauri to avoid dual SMTC cards)
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
+    if (nativeMode || !("mediaSession" in navigator)) return;
     if (!currentTrack) {
       navigator.mediaSession.metadata = null;
       return;
@@ -689,44 +1401,16 @@ export function useAudioEngine() {
         usePlayerStore.getState().seekTo(details.seekTime);
       }
     });
-  }, [currentTrack]);
+  }, [nativeMode, currentTrack]);
 
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
+    if (nativeMode || !("mediaSession" in navigator)) return;
     navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
-  }, [isPlaying]);
+  }, [nativeMode, isPlaying]);
 
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    void api.setTaskbarPlaying(isPlaying).catch(() => {});
-  }, [isPlaying]);
-
-  // Listen to Tauri tray right-click playback controls
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    const unsubs: Array<() => void> = [];
-    let cancelled = false;
-
-    void Promise.all([
-      listen("tray:play-pause", () => usePlayerStore.getState().togglePlay()),
-      listen("tray:prev", () => usePlayerStore.getState().prevTrack()),
-      listen("tray:next", () => void usePlayerStore.getState().nextTrack(false)),
-    ]).then((fns) => {
-      if (cancelled) {
-        fns.forEach((u) => u());
-      } else {
-        unsubs.push(...fns);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-      unsubs.forEach((u) => u());
-    };
-  }, []);
-
-  // Audio DOM event handlers
+  // Browser-only Audio DOM event handlers
   const handleLoadedMetadata = () => {
+    if (nativeMode) return;
     const audio = audioRef.current;
     if (!audio) return;
     consecutiveErrorsRef.current = 0;
@@ -744,7 +1428,7 @@ export function useAudioEngine() {
   };
 
   const handleTimeUpdate = () => {
-    if (karaokeActiveRef.current) return;
+    if (nativeMode || karaokeActiveRef.current) return;
     const audio = audioRef.current;
     if (!audio) return;
     const store = usePlayerStore.getState();
@@ -757,12 +1441,7 @@ export function useAudioEngine() {
       !audio.paused &&
       !audio.seeking
     ) {
-      const session = ensurePlaySession(track);
-      const delta = audio.currentTime - session.lastTime;
-      if (delta > 0 && delta <= 2) {
-        session.playedSeconds += delta;
-      }
-      session.lastTime = audio.currentTime;
+      advancePlaySession(track, store.trackNonce, audio.currentTime);
     }
 
     const now = Date.now();
@@ -773,36 +1452,20 @@ export function useAudioEngine() {
   };
 
   const handleEnded = () => {
+    if (nativeMode) return;
     consecutiveErrorsRef.current = 0;
+    settledNonceRef.current = usePlayerStore.getState().trackNonce;
     void flushPlaySession("playend");
     void usePlayerStore.getState().nextTrack(true);
   };
   handleEndedRef.current = handleEnded;
 
   const handleError = () => {
+    if (nativeMode) return;
     const store = usePlayerStore.getState();
     const track = store.currentTrack();
     if (!track) return;
-    store.setIsBuffering(false);
-    consecutiveErrorsRef.current += 1;
-
-    useUiStore
-      .getState()
-      .showToast(
-        isLocalTrack(track)
-          ? t("playback.localUnplayable", { name: track.name })
-          : t("playback.ncmUnplayable", { name: track.name }),
-      );
-
-    // Prevent infinite skip loop if offline or all tracks unavailable
-    if (consecutiveErrorsRef.current < Math.min(store.queue.length, 5)) {
-      window.setTimeout(() => {
-        void usePlayerStore.getState().nextTrack(false);
-      }, 450);
-    } else {
-      store.setIsPlaying(false);
-      consecutiveErrorsRef.current = 0;
-    }
+    reportUnplayableAndMaybeSkip(track);
   };
 
   return {
@@ -810,24 +1473,24 @@ export function useAudioEngine() {
     handlers: {
       onLoadedMetadata: handleLoadedMetadata,
       onCanPlay: () => {
-        if (!karaokeActiveRef.current) {
+        if (!nativeMode && !karaokeActiveRef.current) {
           usePlayerStore.getState().setIsBuffering(false);
         }
       },
       onWaiting: () => {
-        if (!karaokeActiveRef.current) {
+        if (!nativeMode && !karaokeActiveRef.current) {
           usePlayerStore.getState().setIsBuffering(true);
         }
       },
       onPlaying: () => {
         consecutiveErrorsRef.current = 0;
-        if (!karaokeActiveRef.current) {
+        if (!nativeMode && !karaokeActiveRef.current) {
           usePlayerStore.getState().setIsBuffering(false);
         }
       },
       onTimeUpdate: handleTimeUpdate,
       onEnded: () => {
-        if (!karaokeActiveRef.current) {
+        if (!nativeMode && !karaokeActiveRef.current) {
           handleEnded();
         }
       },

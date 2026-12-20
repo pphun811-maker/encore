@@ -9,6 +9,8 @@ export function Toast() {
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const dockCollapsed = useUiStore((s) => s.dockCollapsed);
+  const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   // The confirm prompt uses this exact capsule and position; while a decision
   // is pending it owns the slot, otherwise the two would stack on each other.
   const pendingConfirm = useUiStore((s) => s.confirm);
@@ -27,8 +29,12 @@ export function Toast() {
     <div
       role="status"
       aria-live="polite"
-      className={`absolute bottom-[98px] -translate-x-1/2 z-[60] pointer-events-none ${
-        sidebarCollapsed ? "left-1/2" : "left-[calc(264px+(100%-264px)/2)]"
+      className={`absolute -translate-x-1/2 z-[60] pointer-events-none transition-[bottom] duration-200 ${
+        !lyricsOpen && dockCollapsed ? "bottom-[36px]" : "bottom-[98px]"
+      } ${
+        lyricsOpen || sidebarCollapsed
+          ? "left-1/2"
+          : "left-[calc(264px+(100%-264px)/2)]"
       }`}
     >
       <div

@@ -1,0 +1,402 @@
+import { type ReactNode } from "react";
+import {
+  Disc3,
+  EyeOff,
+  FolderOpen,
+  ListEnd,
+  ListPlus,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
+  Shuffle,
+  Trash2,
+  UserRound,
+} from "lucide-react";
+import { useI18n } from "../i18n";
+import { api, isTauriRuntime } from "../lib/tauri";
+import { useAlbumWallStore } from "../store/useAlbumWallStore";
+import { useLocalStore } from "../store/useLocalStore";
+import { usePlayerStore } from "../store/usePlayerStore";
+import { useUiStore } from "../store/useUiStore";
+import type { AlbumContextMenuState, Track } from "../types/music";
+import { useContextMenuPresence } from "../hooks/useContextMenuPresence";
+import { AmContextMenu } from "./AmContextMenu";
+import { AmPlayIcon } from "./AppleMusicIcons";
+
+async function resolveAlbumTracks(menu: AlbumContextMenuState): Promise<Track[]> {
+  if (menu.source === "local" && menu.localKey) {
+    const snap = useLocalStore.getState().snapshot;
+    const album = snap?.albums?.find((a) => a.key === menu.localKey);
+    if (!album || !snap) return [];
+    const byId = new Map(snap.tracks.map((t) => [t.id, t]));
+    return album.trackIds
+      .map((id) => byId.get(id))
+      .filter((t): t is Track => Boolean(t));
+  }
+  if (menu.source === "ncm" && menu.ncmId && isTauriRuntime()) {
+    const detail = await api.ncmAlbumDetail(menu.ncmId);
+    useAlbumWallStore.getState().recordAlbumMeta(menu.ncmId, {
+      publishTime: detail.publishTime > 0 ? detail.publishTime : -1,
+      size: detail.tracks.length > 0 ? detail.tracks.length : null,
+    });
+    return detail.tracks;
+  }
+  return [];
+}
+
+/**
+ * 专辑卡片的右键 / 「···」操作菜单，与歌曲/歌单菜单共用同一套 AmContextMenu 玻璃壳，
+ * 支持按住右键拖动松手激活手势。
+ */
+export function AlbumContextMenu() {
+  const rawMenu = useUiStore((s) => s.albumMenu);
+  const { menu, closing } = useContextMenuPresence(rawMenu);
+  if (!menu) return null;
+  return <AlbumContextMenuContent menu={menu} closing={closing} />;
+}
+
+function AlbumContextMenuContent({
+  menu,
+  closing,
+}: {
+  menu: NonNullable<ReturnType<typeof useUiStore.getState>["albumMenu"]>;
+  closing: boolean;
+}) {
+  const { t } = useI18n();
+  const closeMenu = useUiStore((s) => s.closeAlbumMenu);
+  const setRoute = useUiStore((s) => s.setRoute);
+  const setAddToPlaylistBatch = useUiStore((s) => s.setAddToPlaylistBatch);
+  const showToast = useUiStore((s) => s.showToast);
+
+  const playTrackList = usePlayerStore((s) => s.playTrackList);
+  const playShuffled = usePlayerStore((s) => s.playShuffled);
+  const playTracksNextInQueue = usePlayerStore((s) => s.playTracksNextInQueue);
+  const appendTracksToQueue = usePlayerStore((s) => s.appendTracksToQueue);
+
+  const wall = useAlbumWallStore((s) => s.wall);
+  const isNcmAlbumSaved = useAlbumWallStore((s) => s.isNcmAlbumSaved);
+  const toggleNcmAlbumSaved = useAlbumWallStore((s) => s.toggleNcmAlbumSaved);
+  const setAlbumHidden = useAlbumWallStore((s) => s.setAlbumHidden);
+  const removeOrHideLocalAlbum = useAlbumWallStore((s) => s.removeOrHideLocalAlbum);
+  const setRenameTarget = useAlbumWallStore((s) => s.setRenameTarget);
+  const togglePin = useAlbumWallStore((s) => s.togglePin);
+
+  const isLocal = menu.source === "local";
+  const isPinned = wall.pinnedKeys.includes(menu.key);
+  const isManualOnly = isLocal && !wall.showLocalAlbums;
+  const isSaved =
+    !isLocal && menu.ncmId !== undefined ? isNcmAlbumSaved(menu.ncmId) : false;
+  const clickableArtists = isLocal
+    ? []
+    : menu.artists.filter((a) => a.id > 0);
+
+  const runWithTracks = (action: (tracks: Track[]) => void) => {
+    const snapshot = menu;
+    closeMenu();
+    void (async () => {
+      try {
+        const tracks = await resolveAlbumTracks(snapshot);
+        if (tracks.length === 0) {
+          showToast(t("artist.albumNoPlayable"));
+          return;
+        }
+        action(tracks);
+      } catch {
+        showToast(t("artist.albumLoadFailed"));
+      }
+    })();
+  };
+
+  const itemClass =
+    "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[14px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";
+  const primaryItemClass = `${itemClass} h-[38px] rounded-[15px]`;
+
+  const separator = (key: string) => (
+    <div
+      key={key}
+      className="my-1 mx-1.5 h-px"
+      style={{ backgroundColor: "var(--border-subtle)" }}
+    />
+  );
+
+  const rows: ReactNode[] = [];
+
+  rows.push(
+    <button
+      key="play"
+      type="button"
+      role="menuitem"
+      onClick={() =>
+        runWithTracks((tracks) =>
+          playTrackList(
+            tracks,
+            0,
+            false,
+            null,
+            !isLocal && menu.ncmId !== undefined && menu.ncmId > 0
+              ? { type: "album", id: menu.ncmId }
+              : null,
+          ),
+        )
+      }
+      className={primaryItemClass}
+    >
+      <AmPlayIcon className="w-3.5 h-3.5 shrink-0 ml-0.5" />
+      <span>{t("common.play")}</span>
+    </button>,
+  );
+
+  rows.push(
+    <button
+      key="shuffle"
+      type="button"
+      role="menuitem"
+      onClick={() =>
+        runWithTracks((tracks) =>
+          playShuffled(
+            tracks,
+            null,
+            !isLocal && menu.ncmId !== undefined && menu.ncmId > 0
+              ? { type: "album", id: menu.ncmId }
+              : null,
+          ),
+        )
+      }
+      className={itemClass}
+    >
+      <Shuffle className="w-4 h-4 shrink-0" />
+      <span>{t("common.shuffle")}</span>
+    </button>,
+  );
+
+  rows.push(
+    <button
+      key="play-next"
+      type="button"
+      role="menuitem"
+      onClick={() =>
+        runWithTracks((tracks) => playTracksNextInQueue(tracks, menu.name))
+      }
+      className={itemClass}
+    >
+      <ListPlus className="w-4 h-4 shrink-0" />
+      <span>{t("albumWall.playNextAlbum")}</span>
+    </button>,
+  );
+
+  rows.push(
+    <button
+      key="play-last"
+      type="button"
+      role="menuitem"
+      onClick={() =>
+        runWithTracks((tracks) => appendTracksToQueue(tracks, menu.name))
+      }
+      className={itemClass}
+    >
+      <ListEnd className="w-4 h-4 shrink-0" />
+      <span>{t("albumWall.playLastAlbum")}</span>
+    </button>,
+  );
+
+  rows.push(separator("sep-wall"));
+
+  if (!isLocal) {
+    rows.push(
+      <button
+        key="add-to-playlist"
+        type="button"
+        role="menuitem"
+        onClick={() =>
+          runWithTracks((tracks) =>
+            setAddToPlaylistBatch({ title: menu.name, tracks }),
+          )
+        }
+        className={itemClass}
+      >
+        <Plus className="w-4 h-4 shrink-0" />
+        <span>{t("albumWall.addAlbumToPlaylist")}</span>
+      </button>,
+    );
+  }
+
+  if (menu.surface === "wall") {
+    rows.push(
+      <button
+        key="pin"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          togglePin(menu.key);
+          closeMenu();
+        }}
+        className={itemClass}
+      >
+        {isPinned ? (
+          <PinOff className="w-4 h-4 shrink-0" />
+        ) : (
+          <Pin className="w-4 h-4 shrink-0" />
+        )}
+        <span>{isPinned ? t("albumWall.unpin") : t("albumWall.pin")}</span>
+      </button>,
+    );
+
+    rows.push(
+      <button
+        key="rename"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          const artistText =
+            menu.artists.map((a) => a.name).filter(Boolean).join(" / ") ||
+            t("common.unknownArtist");
+          setRenameTarget({
+            key: menu.key,
+            originalName: menu.originalName ?? menu.name,
+            currentName: menu.name,
+            artistText,
+            picUrl: menu.picUrl,
+          });
+          closeMenu();
+        }}
+        className={itemClass}
+      >
+        <Pencil className="w-4 h-4 shrink-0" />
+        <span>{t("albumWall.renameDisplayTitle")}</span>
+      </button>,
+    );
+
+    rows.push(
+      <button
+        key="remove-or-hide"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          if (isLocal && menu.localKey) {
+            removeOrHideLocalAlbum(menu.localKey, menu.name);
+          } else {
+            setAlbumHidden(menu.key, true);
+            showToast(t("albumWall.hiddenToast", { name: menu.name }));
+          }
+          closeMenu();
+        }}
+        className={itemClass}
+        style={{ color: "var(--accent)" }}
+      >
+        {isManualOnly ? (
+          <Trash2 className="w-4 h-4 shrink-0" />
+        ) : (
+          <EyeOff className="w-4 h-4 shrink-0" />
+        )}
+        <span>
+          {isManualOnly
+            ? t("albumWall.removeFromWall")
+            : t("albumWall.hideFromWall")}
+        </span>
+      </button>,
+    );
+  } else if (!isLocal && menu.ncmId !== undefined) {
+    rows.push(
+      <button
+        key="toggle-saved"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          void toggleNcmAlbumSaved({
+            id: menu.ncmId!,
+            name: menu.name,
+            picUrl: menu.picUrl,
+            artists: menu.artists,
+            size: menu.size,
+            publishTime: menu.publishTime ?? null,
+          });
+          closeMenu();
+        }}
+        className={itemClass}
+      >
+        {isSaved ? (
+          <Trash2 className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+        ) : (
+          <Disc3 className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+        )}
+        <span>
+          {isSaved ? t("album.uncollect") : t("album.addToWall")}
+        </span>
+      </button>,
+    );
+  }
+
+  rows.push(separator("sep-nav"));
+
+  rows.push(
+    <button
+      key="view-album"
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        if (isLocal && menu.localKey) {
+          setRoute({ kind: "local-album", key: menu.localKey });
+        } else if (menu.ncmId !== undefined) {
+          setRoute({ kind: "album", id: menu.ncmId });
+        }
+        closeMenu();
+      }}
+      className={itemClass}
+    >
+      <Disc3 className="w-4 h-4 shrink-0" />
+      <span>{t("albumWall.viewAlbum")}</span>
+    </button>,
+  );
+
+  for (const artist of clickableArtists.slice(0, 3)) {
+    rows.push(
+      <button
+        key={`artist-${artist.id}`}
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          setRoute({ kind: "artist", id: artist.id });
+          closeMenu();
+        }}
+        className={itemClass}
+      >
+        <UserRound className="w-4 h-4 shrink-0" />
+        <span className="truncate">
+          {t("menu.artist", { name: artist.name })}
+        </span>
+      </button>,
+    );
+  }
+
+  if (isLocal && menu.folderPath) {
+    rows.push(
+      <button
+        key="open-folder"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          const target = menu.folderPath!;
+          closeMenu();
+          void api.revealInExplorer(target).catch((err) => {
+            showToast(t("albumWall.openFolderFailed", { error: String(err) }));
+          });
+        }}
+        className={itemClass}
+      >
+        <FolderOpen className="w-4 h-4 shrink-0" />
+        <span>{t("albumWall.openFolder")}</span>
+      </button>,
+    );
+  }
+
+  return (
+    <AmContextMenu
+      menu={menu}
+      ariaLabel={t("albumWall.menuAria")}
+      rows={rows}
+      onClose={closeMenu}
+      closing={closing}
+    />
+  );
+}

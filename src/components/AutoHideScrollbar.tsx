@@ -12,14 +12,12 @@ type ScrollbarTone = "app" | "overlay";
 
 interface ScrollbarRailProps {
   railRef: RefObject<HTMLDivElement | null>;
+  thumbRef: RefObject<HTMLSpanElement | null>;
   className?: string;
   tone: ScrollbarTone;
   ariaLabel: string;
   visible: boolean;
   dragging: boolean;
-  thumbTop: number;
-  thumbHeight: number;
-  progress: number;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -28,16 +26,18 @@ interface ScrollbarRailProps {
   onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void;
 }
 
+/** Constant React style object: the thumb's live geometry is written imperatively in `update`
+ *  so scrolling never commits a React render (and never reads layout back from React). */
+const THUMB_BASE_STYLE = { height: "0px", transform: "translate3d(0, 0, 0)" };
+
 function ScrollbarRail({
   railRef,
+  thumbRef,
   className = "",
   tone,
   ariaLabel,
   visible,
   dragging,
-  thumbTop,
-  thumbHeight,
-  progress,
   onPointerEnter,
   onPointerLeave,
   onPointerDown,
@@ -45,8 +45,6 @@ function ScrollbarRail({
   onPointerUp,
   onPointerCancel,
 }: ScrollbarRailProps) {
-  const hasThumb = thumbHeight > 0;
-
   return (
     <div
       ref={railRef}
@@ -55,7 +53,6 @@ function ScrollbarRail({
       aria-orientation="vertical"
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.round(progress * 100)}
       className={`am-auto-scrollbar am-auto-scrollbar--${tone} ${
         visible ? "is-visible" : ""
       } ${dragging ? "is-dragging" : ""} ${className}`}
@@ -66,18 +63,12 @@ function ScrollbarRail({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
     >
-      {hasThumb && (
-        <span
-          aria-hidden="true"
-          className="am-auto-scrollbar-thumb"
-          style={{
-            height: `${thumbHeight}px`,
-            // Right-anchored in CSS (the rail widens leftwards on hover), so no
-            // horizontal offset here — only the scroll position.
-            transform: `translate3d(0, ${thumbTop}px, 0)`,
-          }}
-        />
-      )}
+      <span
+        ref={thumbRef}
+        aria-hidden="true"
+        className="am-auto-scrollbar-thumb"
+        style={THUMB_BASE_STYLE}
+      />
     </div>
   );
 }
@@ -85,6 +76,7 @@ function ScrollbarRail({
 function useScrollbarReveal() {
   const [visible, setVisible] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const visibleRef = useRef(false);
   const hoverRef = useRef(false);
   const draggingRef = useRef(false);
   const hideTimerRef = useRef<number | null>(null);
@@ -98,12 +90,16 @@ function useScrollbarReveal() {
 
   const show = useCallback(
     (hideAfterMs = 1100) => {
-      setVisible(true);
+      if (!visibleRef.current) {
+        visibleRef.current = true;
+        setVisible(true);
+      }
       clearHideTimer();
       if (hideAfterMs <= 0) return;
       hideTimerRef.current = window.setTimeout(() => {
         hideTimerRef.current = null;
         if (!hoverRef.current && !draggingRef.current) {
+          visibleRef.current = false;
           setVisible(false);
         }
       }, hideAfterMs);
@@ -165,6 +161,7 @@ export function NativeAutoHideScrollbar({
   const { t } = useI18n();
   const resolvedAriaLabel = ariaLabel ?? t("common.pageScrollbar");
   const railRef = useRef<HTMLDivElement | null>(null);
+  const thumbRef = useRef<HTMLSpanElement | null>(null);
   const geometryRef = useRef({
     range: 0,
     trackHeight: 0,
@@ -174,11 +171,8 @@ export function NativeAutoHideScrollbar({
   const thumbPositionRef = useRef({ top: 0, height: 0 });
   const dragOffsetRef = useRef(0);
   const updateRafRef = useRef<number | null>(null);
-  const [thumb, setThumb] = useState({
-    top: 0,
-    height: 0,
-    progress: 0,
-  });
+  const hasThumbRef = useRef(false);
+  const [hasThumb, setHasThumb] = useState(false);
 
   const reveal = useScrollbarReveal();
   const { show, hold, release, beginDrag, endDrag, draggingRef } = reveal;
@@ -204,11 +198,8 @@ export function NativeAutoHideScrollbar({
         ? Math.min(1, Math.max(0, element.scrollTop / maxScroll))
         : 0;
     const top = maxTop * progress;
-    const nextThumb = {
-      top: Math.round(top * 10) / 10,
-      height: Math.round(thumbHeight * 10) / 10,
-      progress,
-    };
+    const nextTop = Math.round(top * 10) / 10;
+    const nextHeight = Math.round(thumbHeight * 10) / 10;
 
     geometryRef.current = {
       range: maxScroll,
@@ -217,13 +208,25 @@ export function NativeAutoHideScrollbar({
       maxTop,
     };
     thumbPositionRef.current = { top, height: thumbHeight };
-    setThumb((previous) =>
-      previous.top === nextThumb.top &&
-      previous.height === nextThumb.height &&
-      previous.progress === nextThumb.progress
-        ? previous
-        : nextThumb,
-    );
+
+    // Write the thumb directly to the DOM: a scroll frame must not commit a React
+    // render or re-read layout through state.
+    const thumb = thumbRef.current;
+    if (thumb) {
+      if (thumbHeight > 0) {
+        thumb.style.height = `${nextHeight}px`;
+        thumb.style.transform = `translate3d(0, ${nextTop}px, 0)`;
+      } else {
+        thumb.style.height = "0px";
+        thumb.style.transform = "translate3d(0, 0, 0)";
+      }
+    }
+    rail.setAttribute("aria-valuenow", String(Math.round(progress * 100)));
+    const nowHasThumb = thumbHeight > 0;
+    if (hasThumbRef.current !== nowHasThumb) {
+      hasThumbRef.current = nowHasThumb;
+      setHasThumb(nowHasThumb);
+    }
   }, [scrollRef]);
 
   const scheduleUpdate = useCallback(() => {
@@ -339,14 +342,12 @@ export function NativeAutoHideScrollbar({
   return (
     <ScrollbarRail
       railRef={railRef}
+      thumbRef={thumbRef}
       className={className}
       tone={tone}
       ariaLabel={resolvedAriaLabel}
-      visible={reveal.visible && thumb.height > 0}
+      visible={reveal.visible && hasThumb}
       dragging={reveal.dragging}
-      thumbTop={thumb.top}
-      thumbHeight={thumb.height}
-      progress={thumb.progress}
       onPointerEnter={hold}
       onPointerLeave={release}
       onPointerDown={handlePointerDown}

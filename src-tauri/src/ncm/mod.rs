@@ -2,8 +2,9 @@ pub mod crypto;
 pub mod models;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{stream, StreamExt};
 use qrcode::render::svg;
@@ -15,9 +16,11 @@ use tokio::sync::RwLock;
 
 use crate::ncm::crypto::{encrypt_eapi, encrypt_weapi};
 use crate::ncm::models::{
-    AlbumBrief, AlbumDetail, AlbumSummary, ArtistBrief, ArtistDetail, ArtistSummary, ListenStats,
-    LyricData, PlayReportResult, PlaylistDetail, PlaylistSummary, QrCheckResponse, QrKeyResponse,
-    SearchResult, SongUrlData, Track, UserProfile,
+    AlbumBrief, AlbumDetail, AlbumSummary, ArtistBrief, ArtistDetail, ArtistSummary,
+    CollectedAlbumOrigin, ListenStats, LyricData, NcmSubAlbum, NcmSubAlbumSyncResult,
+    PlayReportResult, PlaylistDetail, PlaylistOriginBatchResult, PlaylistOriginItem,
+    PlaylistOriginRequest, PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult,
+    SongUrlData, Track, UserProfile,
 };
 
 use rand::Rng;
@@ -27,6 +30,7 @@ const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 const MAC_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const ARTIST_ALBUMS_PAGE_SIZE: u64 = 100;
+const ARTIST_ALBUMS_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const SONG_DETAILS_CHUNK_SIZE: usize = 400;
 const SONG_DETAILS_CONCURRENCY: usize = 3;
 
@@ -47,29 +51,53 @@ pub enum NcmError {
 pub type NcmResult<T> = Result<T, NcmError>;
 
 #[derive(Clone)]
+struct CachedPlaylistOrigins {
+    fingerprint: String,
+    albums: Vec<CollectedAlbumOrigin>,
+}
+
+#[derive(Clone)]
 pub struct NcmClient {
     http: reqwest::Client,
     cookies: Arc<RwLock<HashMap<String, String>>>,
     device_id: String,
+    request_seq: Arc<AtomicU32>,
+    playlist_origins_cache: Arc<RwLock<HashMap<u64, CachedPlaylistOrigins>>>,
+    artist_albums_cache: Arc<RwLock<HashMap<u64, (Instant, Vec<AlbumSummary>)>>>,
+    artist_songs_cache: Arc<RwLock<HashMap<u64, (Instant, Vec<Track>)>>>,
+    artist_meta_cache: Arc<RwLock<HashMap<u64, (Instant, String, u64, u64)>>>,
 }
 
 impl NcmClient {
     pub fn new(initial_cookies: HashMap<String, String>) -> Self {
+        Self::new_with_device_id(initial_cookies, None)
+    }
+
+    pub fn new_with_device_id(
+        initial_cookies: HashMap<String, String>,
+        persistent_device_id: Option<String>,
+    ) -> Self {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(10))
             .build()
             .expect("failed to build reqwest client");
 
-        let device_id = initial_cookies
-            .get("deviceId")
-            .cloned()
+        let device_id = persistent_device_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| initial_cookies.get("deviceId").cloned())
             .unwrap_or_else(generate_device_id);
 
         Self {
             http,
             cookies: Arc::new(RwLock::new(initial_cookies)),
             device_id,
+            request_seq: Arc::new(AtomicU32::new(1)),
+            playlist_origins_cache: Arc::new(RwLock::new(HashMap::new())),
+            artist_albums_cache: Arc::new(RwLock::new(HashMap::new())),
+            artist_songs_cache: Arc::new(RwLock::new(HashMap::new())),
+            artist_meta_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -115,20 +143,19 @@ impl NcmClient {
         let guard = self.cookies.read().await;
         let mut pairs: Vec<String> = Vec::with_capacity(guard.len() + 4);
         if let Some((os, appver, osver)) = client {
-            if !guard.contains_key("os") {
-                pairs.push(format!("os={os}"));
-            }
-            if !guard.contains_key("appver") {
-                pairs.push(format!("appver={appver}"));
-            }
-            if !guard.contains_key("osver") {
-                pairs.push(format!("osver={osver}"));
-            }
-            if !guard.contains_key("channel") {
-                pairs.push("channel=netease".to_string());
-            }
+            // Always enforce the explicit client identity tuple so stale cookies
+            // absorbed from other endpoints cannot override `os=osx` on weblog calls.
+            pairs.push(format!("os={os}"));
+            pairs.push(format!("appver={appver}"));
+            pairs.push(format!("osver={osver}"));
+            pairs.push("channel=netease".to_string());
         }
         for (k, v) in guard.iter() {
+            if client.is_some()
+                && matches!(k.as_str(), "os" | "appver" | "osver" | "channel")
+            {
+                continue;
+            }
             pairs.push(format!("{k}={v}"));
         }
         pairs.join("; ")
@@ -252,10 +279,12 @@ impl NcmClient {
         client: (&str, &str, &str),
     ) -> NcmResult<Value> {
         let (client_os, client_appver, client_osver) = client;
-        let now_ms = SystemTime::now()
+        let now_dur = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
+            .unwrap_or_default();
+        let now_ms = now_dur.as_millis();
+        let now_secs = now_dur.as_secs();
+        let seq = self.request_seq.fetch_add(1, Ordering::Relaxed) % 10_000;
 
         let cookies_snapshot = self.cookies.read().await.clone();
         let mut eapi_header = json!({
@@ -265,11 +294,11 @@ impl NcmClient {
             "appver": client_appver,
             "versioncode": "140",
             "mobilename": "",
-            "buildver": now_ms.to_string(),
+            "buildver": now_secs.to_string(),
             "resolution": "1920x1080",
             "__csrf": cookies_snapshot.get("__csrf").cloned().unwrap_or_default(),
             "channel": "netease",
-            "requestId": format!("{now_ms}_0100")
+            "requestId": format!("{now_ms}_{seq:04}")
         });
 
         if let Some(music_u) = cookies_snapshot.get("MUSIC_U") {
@@ -483,10 +512,16 @@ impl NcmClient {
             .map(|arr| arr.iter().filter_map(|t| parse_track(t, None)).collect())
             .unwrap_or_default();
 
-        let tracks = if track_ids.len() > inline_tracks.len() {
-            self.song_details_batch(&track_ids).await?
-        } else {
+        let tracks = if track_ids.is_empty() {
             inline_tracks
+        } else {
+            let missing_ids = missing_playlist_track_ids(&track_ids, &inline_tracks);
+            let fetched_tracks = if missing_ids.is_empty() {
+                Vec::new()
+            } else {
+                self.song_details_batch(&missing_ids).await?
+            };
+            merge_playlist_tracks(&track_ids, inline_tracks, fetched_tracks)
         };
 
         let creator = pl.get("creator");
@@ -534,8 +569,116 @@ impl NcmClient {
                 .get("specialType")
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0),
+            update_time: json_timestamp(pl.get("updateTime"))
+                .max(json_timestamp(pl.get("trackUpdateTime")))
+                .max(0) as u64,
             tracks,
         })
+    }
+
+    /// 按歌单读取专辑出处，并按 `(id, fingerprint)` 维护进程内增量缓存。
+    /// 单歌单失败不阻断其余结果，失败 ID 通过 `failed_ids` 返回且不写入缓存。
+    pub async fn collected_album_origins(
+        &self,
+        playlists: &[PlaylistOriginRequest],
+        force: bool,
+    ) -> NcmResult<PlaylistOriginBatchResult> {
+        let mut seen_playlists = HashSet::new();
+        let mut unique_requests = Vec::new();
+        for request in playlists {
+            if request.id > 0 && seen_playlists.insert(request.id) {
+                unique_requests.push(request.clone());
+            }
+        }
+        let unique_order: Vec<u64> = unique_requests.iter().map(|request| request.id).collect();
+
+        let mut items_by_id: HashMap<u64, PlaylistOriginItem> = HashMap::new();
+        let mut misses = Vec::new();
+        if force {
+            misses = unique_requests.clone();
+        } else {
+            let cache = self.playlist_origins_cache.read().await;
+            for request in &unique_requests {
+                if let Some(cached) = cache
+                    .get(&request.id)
+                    .filter(|cached| cached.fingerprint == request.fingerprint)
+                {
+                    items_by_id.insert(
+                        request.id,
+                        PlaylistOriginItem {
+                            id: request.id,
+                            fingerprint: request.fingerprint.clone(),
+                            albums: cached.albums.clone(),
+                        },
+                    );
+                } else {
+                    misses.push(request.clone());
+                }
+            }
+        }
+
+        let results: Vec<(PlaylistOriginRequest, NcmResult<Vec<CollectedAlbumOrigin>>)> =
+            stream::iter(misses)
+            .map(|request| {
+                let client = self.clone();
+                async move {
+                    let albums = client.playlist_origin_albums(request.id).await;
+                    (request, albums)
+                }
+            })
+            .buffered(6)
+            .collect()
+            .await;
+
+        let mut failed_ids = HashSet::new();
+        let mut cache = self.playlist_origins_cache.write().await;
+        for (request, result) in results {
+            match result {
+                Ok(albums) => {
+                    cache.insert(
+                        request.id,
+                        CachedPlaylistOrigins {
+                            fingerprint: request.fingerprint.clone(),
+                            albums: albums.clone(),
+                        },
+                    );
+                    items_by_id.insert(
+                        request.id,
+                        PlaylistOriginItem {
+                            id: request.id,
+                            fingerprint: request.fingerprint,
+                            albums,
+                        },
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "failed to load playlist {} album origins: {}",
+                        request.id,
+                        err
+                    );
+                    failed_ids.insert(request.id);
+                }
+            }
+        }
+
+        let items = unique_order
+            .iter()
+            .filter_map(|id| items_by_id.remove(id))
+            .collect();
+        let failed_ids = unique_order
+            .into_iter()
+            .filter(|id| failed_ids.contains(id))
+            .collect();
+        Ok(PlaylistOriginBatchResult { items, failed_ids })
+    }
+
+    async fn playlist_origin_albums(
+        &self,
+        playlist_id: u64,
+    ) -> NcmResult<Vec<CollectedAlbumOrigin>> {
+        let detail = self.playlist_detail(playlist_id).await?;
+        Ok(album_origins_from_tracks(detail.tracks))
     }
 
     async fn song_details_chunk(&self, ids: &[u64]) -> NcmResult<Vec<Track>> {
@@ -738,12 +881,45 @@ impl NcmClient {
         }
     }
 
+    /// 读取歌单的完整曲目 ID 列表（`trackIds` 始终完整，不受 `n` 限制）。
+    /// 供前端歌单成员缓存预热使用；单个歌单一次请求约 1–2 秒，因此前端会在登录后
+    /// 后台并发预热，打开添加弹窗时直接读缓存，不再等网络。
+    pub async fn playlist_track_ids(&self, playlist_id: u64) -> NcmResult<Vec<u64>> {
+        let data = self
+            .post_weapi(
+                "/weapi/v6/playlist/detail",
+                json!({ "id": playlist_id, "n": 1, "s": 8 }),
+            )
+            .await?;
+        check_code(&data)?;
+        let ids = data
+            .get("playlist")
+            .and_then(|pl| pl.get("trackIds"))
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| NcmError::Other("未找到歌单曲目列表".to_string()))?;
+        Ok(ids
+            .iter()
+            .filter_map(|item| {
+                item.get("id")
+                    .and_then(|v| v.as_u64())
+                    .or_else(|| item.as_u64())
+            })
+            .collect())
+    }
+
     pub async fn playlist_add_track(&self, playlist_id: u64, song_id: u64) -> NcmResult<()> {
+        self.playlist_add_tracks(playlist_id, &[song_id]).await
+    }
+
+    pub async fn playlist_add_tracks(&self, playlist_id: u64, song_ids: &[u64]) -> NcmResult<()> {
+        if song_ids.is_empty() {
+            return Ok(());
+        }
         self.manipulate_playlist_tracks(
             json!({
                 "op": "add",
                 "pid": playlist_id,
-                "trackIds": serde_json::to_string(&[song_id])?,
+                "trackIds": serde_json::to_string(song_ids)?,
                 "imme": "true"
             }),
             // 502 = song already in playlist
@@ -788,6 +964,247 @@ impl NcmClient {
             "保存歌单顺序失败",
         )
         .await
+    }
+
+    pub async fn playlist_create(&self, name: &str) -> NcmResult<u64> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(NcmError::Other("歌单名称不能为空".to_string()));
+        }
+        let data = self
+            .post_weapi(
+                "/weapi/playlist/create",
+                json!({
+                    "name": name,
+                    "privacy": 0
+                }),
+            )
+            .await?;
+        check_code(&data)?;
+        data.get("id")
+            .and_then(|v| v.as_u64())
+            .or_else(|| {
+                data.get("playlist")
+                    .and_then(|p| p.get("id"))
+                    .and_then(|v| v.as_u64())
+            })
+            .ok_or_else(|| NcmError::Other("歌单创建成功但未返回歌单 ID".to_string()))
+    }
+
+    pub async fn playlist_update(
+        &self,
+        playlist_id: u64,
+        name: &str,
+        description: &str,
+    ) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(NcmError::Other("歌单名称不能为空".to_string()));
+        }
+        // 网易云新版没有 `/weapi/playlist/update`（会返回 404 接口未找到），
+        // 与官方网页端/NeteaseCloudMusicApi 一致改为 `/weapi/batch` 一次提交三个子接口；
+        // 每个子接口的 payload 是「JSON 字符串」而非对象。tags 是整包覆盖，先读一次
+        // 详情把已有标签原样带回去（读失败则退回空串）。
+        let tags = match self
+            .post_weapi(
+                "/weapi/v6/playlist/detail",
+                json!({ "id": playlist_id, "n": 0, "s": 0 }),
+            )
+            .await
+        {
+            Ok(detail) => detail
+                .get("playlist")
+                .and_then(|p| p.get("tags"))
+                .map(|v| match v {
+                    Value::Array(items) => items
+                        .iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    Value::String(s) => s.clone(),
+                    _ => String::new(),
+                })
+                .unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        let desc_payload =
+            serde_json::to_string(&json!({ "id": playlist_id, "desc": description.trim() }))?;
+        let tags_payload =
+            serde_json::to_string(&json!({ "id": playlist_id, "tags": tags }))?;
+        let name_payload =
+            serde_json::to_string(&json!({ "id": playlist_id, "name": name }))?;
+        let sub_keys = [
+            "/api/playlist/desc/update",
+            "/api/playlist/tags/update",
+            "/api/playlist/update/name",
+        ];
+        let data = self
+            .post_weapi(
+                "/weapi/batch",
+                json!({
+                    sub_keys[0]: desc_payload,
+                    sub_keys[1]: tags_payload,
+                    sub_keys[2]: name_payload,
+                }),
+            )
+            .await?;
+        check_code(&data)?;
+        for key in sub_keys {
+            if let Some(sub) = data.get(key) {
+                check_code(sub)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn playlist_delete(&self, playlist_id: u64) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let data = self
+            .post_weapi(
+                "/weapi/playlist/remove",
+                json!({ "ids": format!("[{playlist_id}]") }),
+            )
+            .await?;
+        check_code(&data)
+    }
+
+    pub async fn playlist_subscribe(&self, playlist_id: u64, subscribe: bool) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let t = if subscribe { 1 } else { 2 };
+        let data = self
+            .post_weapi(
+                "/weapi/playlist/subscribe",
+                json!({ "id": playlist_id, "t": t }),
+            )
+            .await?;
+        check_code(&data)
+    }
+
+    /// 上传/替换歌单封面。网易云没有「一次请求直接改封面」的公开接口，按官方网页端
+    /// 与 NeteaseCloudMusicApi 的流程走三步：
+    /// 1. `/weapi/nos/token/alloc` 申请 yyimgs 对象存储的上传 token / docId；
+    /// 2. 把原始图片字节 POST 到 NOS 上传地址，带上 `x-nos-token`；
+    /// 3. `/weapi/playlist/cover/update` 提交 `{ id, coverImgId: docId }` 绑定封面。
+    /// （旧版 multipart `/api/playlist/cover/update` 已不生效；`/upload/img/op` 也已废弃，
+    /// 直接使用 docId 作为 coverImgId。）
+    pub async fn playlist_set_cover(
+        &self,
+        playlist_id: u64,
+        image_bytes: &[u8],
+        file_name: &str,
+    ) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        if image_bytes.is_empty() {
+            return Err(NcmError::Other("封面图片为空".to_string()));
+        }
+        let ext = file_name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .filter(|e| {
+                matches!(
+                    e.as_str(),
+                    "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"
+                )
+            })
+            .unwrap_or_else(|| "jpg".to_string());
+        let mime = match ext.as_str() {
+            "png" => "image/png",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            _ => "image/jpeg",
+        };
+
+        // 1) 申请对象存储上传凭证
+        let alloc = self
+            .post_weapi(
+                "/weapi/nos/token/alloc",
+                json!({
+                    "bucket": "yyimgs",
+                    "ext": ext,
+                    "filename": file_name,
+                    "local": false,
+                    "nos_product": 0,
+                    "return_body": "{\"code\":200,\"size\":\"$(ObjectSize)\"}",
+                    "type": "other"
+                }),
+            )
+            .await?;
+        check_code(&alloc)?;
+        let result = alloc
+            .get("result")
+            .ok_or_else(|| NcmError::Other("封面上传凭证响应缺少 result".to_string()))?;
+        let object_key = result
+            .get("objectKey")
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| NcmError::Other("封面上传凭证缺少 objectKey".to_string()))?;
+        let token = result
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| NcmError::Other("封面上传凭证缺少 token".to_string()))?;
+        let doc_id_raw = result
+            .get("docId")
+            .cloned()
+            .ok_or_else(|| NcmError::Other("封面上传凭证缺少 docId".to_string()))?;
+        let cover_img_id = match &doc_id_raw {
+            Value::String(s) => s
+                .trim()
+                .parse::<i64>()
+                .map(Value::from)
+                .unwrap_or_else(|_| Value::String(s.clone())),
+            v if v.is_null() => {
+                return Err(NcmError::Other("封面上传凭证缺少 docId".to_string()))
+            }
+            v => v.clone(),
+        };
+
+        // 2) 上传图片原始字节到 NOS
+        let upload_url = format!(
+            "https://nosup-hz1.127.net/yyimgs/{object_key}?offset=0&complete=true&version=1.0"
+        );
+        let resp = self
+            .http
+            .post(&upload_url)
+            .header("x-nos-token", token)
+            .header(reqwest::header::CONTENT_TYPE, mime)
+            .header(USER_AGENT, DESKTOP_UA)
+            .body(image_bytes.to_vec())
+            .send()
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(NcmError::Other(format!(
+                "封面图片上传失败 (HTTP {status}): {}",
+                body.chars().take(120).collect::<String>()
+            )));
+        }
+
+        // 3) 把图片 id 绑定到歌单封面
+        let data = self
+            .post_weapi(
+                "/weapi/playlist/cover/update",
+                json!({
+                    "id": playlist_id,
+                    "coverImgId": cover_img_id
+                }),
+            )
+            .await?;
+        check_code(&data)
     }
 
     pub async fn search(&self, keyword: &str, limit: u32, offset: u32) -> NcmResult<SearchResult> {
@@ -997,22 +1414,9 @@ impl NcmClient {
     }
 
     pub async fn artist_detail(&self, artist_id: u64) -> NcmResult<ArtistDetail> {
-        let artist_path = format!("/weapi/v1/artist/{artist_id}");
-        let albums_path = format!("/weapi/artist/albums/{artist_id}");
-
-        let (info_res, albums_res) = tokio::join!(
-            self.post_weapi(&artist_path, json!({})),
-            self.post_weapi(
-                &albums_path,
-                json!({
-                    "limit": ARTIST_ALBUMS_PAGE_SIZE,
-                    "offset": 0,
-                    "total": true
-                })
-            )
-        );
-
-        let info_json = info_res?;
+        let info_json = self
+            .post_weapi(&format!("/weapi/v1/artist/{artist_id}"), json!({}))
+            .await?;
         check_code(&info_json)?;
 
         let artist = info_json
@@ -1024,37 +1428,6 @@ impl NcmClient {
             .and_then(|v| v.as_array())
             .map(|arr| arr.iter().filter_map(|t| parse_track(t, None)).collect())
             .unwrap_or_default();
-
-        let mut albums = Vec::new();
-        let mut seen_album_ids = HashSet::new();
-        let mut albums_res = albums_res;
-        let mut offset = 0u64;
-        loop {
-            let page_json = albums_res?;
-            check_code(&page_json)?;
-            let page = parse_artist_albums_page(&page_json)
-                .ok_or_else(|| NcmError::Other("网易云歌手专辑响应格式异常".to_string()))?;
-            let raw_count = page.raw_count;
-            let has_more = page.has_more;
-            append_unique_albums(&mut albums, &mut seen_album_ids, page.albums);
-            let Some(next_offset) =
-                next_artist_albums_offset(offset, raw_count, has_more)
-            else {
-                break;
-            };
-
-            offset = next_offset;
-            albums_res = self
-                .post_weapi(
-                    &albums_path,
-                    json!({
-                        "limit": ARTIST_ALBUMS_PAGE_SIZE,
-                        "offset": offset,
-                        "total": true
-                    }),
-                )
-                .await;
-        }
 
         let aliases: Vec<String> = artist
             .get("alias")
@@ -1068,13 +1441,21 @@ impl NcmClient {
             })
             .unwrap_or_default();
 
+        let name = artist
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("未知艺人")
+            .to_string();
+        let music_size = artist.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0);
+        let album_size = artist.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0);
+        self.artist_meta_cache.write().await.insert(
+            artist_id,
+            (Instant::now(), name.clone(), album_size, music_size),
+        );
+
         Ok(ArtistDetail {
             id: artist.get("id").and_then(|v| v.as_u64()).unwrap_or(artist_id),
-            name: artist
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("未知艺人")
-                .to_string(),
+            name,
             aliases,
             pic_url: artist
                 .get("img1v1Url")
@@ -1087,11 +1468,493 @@ impl NcmClient {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string(),
-            music_size: artist.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0),
-            album_size: artist.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0),
+            music_size,
+            album_size,
             hot_songs,
-            albums,
         })
+    }
+
+    /// 歌手全部专辑（按发行时间从新到旧），进入专辑页时再加载。
+    /// 结果按歌手缓存，翻页请求直接命中缓存。
+    pub async fn artist_albums(&self, artist_id: u64) -> NcmResult<Vec<AlbumSummary>> {
+        if let Some((cached_at, albums)) = self
+            .artist_albums_cache
+            .read()
+            .await
+            .get(&artist_id)
+            .cloned()
+        {
+            if cached_at.elapsed() < ARTIST_ALBUMS_CACHE_TTL {
+                return Ok(albums);
+            }
+        }
+        let albums = self.fetch_artist_albums(artist_id).await?;
+        self.artist_albums_cache
+            .write()
+            .await
+            .insert(artist_id, (Instant::now(), albums.clone()));
+        Ok(albums)
+    }
+
+    async fn artist_artist_meta(&self, artist_id: u64) -> NcmResult<(String, u64, u64)> {
+        if let Some((cached_at, name, album_size, music_size)) = self
+            .artist_meta_cache
+            .read()
+            .await
+            .get(&artist_id)
+            .cloned()
+        {
+            if cached_at.elapsed() < ARTIST_ALBUMS_CACHE_TTL {
+                return Ok((name, album_size, music_size));
+            }
+        }
+        let info = self
+            .post_weapi(&format!("/weapi/v1/artist/{artist_id}"), json!({}))
+            .await?;
+        check_code(&info)?;
+        let artist = info
+            .get("artist")
+            .ok_or_else(|| NcmError::Other("未找到艺人信息".to_string()))?;
+        let name = artist
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("未知艺人")
+            .to_string();
+        let album_size = artist.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0);
+        let music_size = artist.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0);
+        self.artist_meta_cache.write().await.insert(
+            artist_id,
+            (Instant::now(), name.clone(), album_size, music_size),
+        );
+        Ok((name, album_size, music_size))
+    }
+
+    async fn fetch_artist_albums(&self, artist_id: u64) -> NcmResult<Vec<AlbumSummary>> {
+        let (artist_name, album_size, music_size) = self.artist_artist_meta(artist_id).await?;
+
+        // 1) 网易云官方歌手专辑接口与专辑搜索并行。
+        //    官方接口在部分网络环境会被 -460 风控拦截，此时走搜索 + 补全回退。
+        let (direct, mut matched) = tokio::join!(
+            self.artist_albums_direct(artist_id),
+            self.artist_albums_via_search(artist_id, &artist_name)
+        );
+        if !direct.is_empty() {
+            return Ok(sort_artist_albums(direct, None));
+        }
+
+        // 2) `artist.albumSize` 是网易云歌手页展示的权威总数。
+        //    搜索索引缺失的专辑再从歌手歌曲列表推导，并用专辑详情确认专辑级艺人归属，
+        //    最后按发行时间从新到旧截到 albumSize。
+        if album_size > 0 && (matched.len() as u64) < album_size {
+            let candidates = self
+                .artist_albums_via_songs(artist_id, &artist_name, music_size)
+                .await;
+            let extras: Vec<AlbumSummary> = candidates
+                .into_iter()
+                .filter(|al| !matched.contains_key(&al.id))
+                .collect();
+            if !extras.is_empty() {
+                let needed = (album_size as usize).saturating_sub(matched.len());
+                let hits = self
+                    .artist_albums_verify(extras, artist_id, &artist_name, needed)
+                    .await;
+                for album in hits {
+                    matched.insert(album.id, album);
+                }
+            }
+        }
+
+        let albums: Vec<AlbumSummary> = matched.into_values().collect();
+        Ok(sort_artist_albums(
+            albums,
+            if album_size > 0 {
+                Some(album_size as usize)
+            } else {
+                None
+            },
+        ))
+    }
+
+    async fn artist_albums_direct(&self, artist_id: u64) -> Vec<AlbumSummary> {
+        let albums_path = format!("/weapi/artist/albums/{artist_id}");
+        let mut albums = Vec::new();
+        let mut seen = HashSet::new();
+        let mut offset = 0u64;
+        for _page in 0..30 {
+            let Ok(page_json) = self
+                .post_weapi(
+                    &albums_path,
+                    json!({
+                        "limit": ARTIST_ALBUMS_PAGE_SIZE,
+                        "offset": offset,
+                        "total": true
+                    }),
+                )
+                .await
+            else {
+                break;
+            };
+            let Some(page) = parse_artist_albums_page(&page_json) else {
+                break;
+            };
+            let raw_count = page.raw_count;
+            let has_more = page.has_more;
+            append_unique_albums(&mut albums, &mut seen, page.albums);
+            let Some(next_offset) = next_artist_albums_offset(offset, raw_count, has_more) else {
+                break;
+            };
+            offset = next_offset;
+        }
+        albums
+    }
+
+    /// 通过专辑搜索收集歌手参与（含合作）的专辑。
+    async fn artist_albums_via_search(
+        &self,
+        artist_id: u64,
+        artist_name: &str,
+    ) -> HashMap<u64, AlbumSummary> {
+        const PAGE_SIZE: usize = 100;
+        const MAX_OFFSET: usize = 1200;
+        let mut matched: HashMap<u64, AlbumSummary> = HashMap::new();
+        let mut seen_raw: HashSet<u64> = HashSet::new();
+        let mut total: usize = 0;
+
+        let consume = |json: Option<Value>,
+                       matched: &mut HashMap<u64, AlbumSummary>,
+                       seen_raw: &mut HashSet<u64>|
+         -> usize {
+            let Some(json) = json else { return 0 };
+            if response_code(&json) != 200 {
+                return 0;
+            }
+            let total = json
+                .pointer("/result/albumCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            let Some(items) = json.pointer("/result/albums").and_then(Value::as_array) else {
+                return total;
+            };
+            for item in items {
+                let Some(id) = item.get("id").and_then(Value::as_u64) else {
+                    continue;
+                };
+                if !seen_raw.insert(id) {
+                    continue;
+                }
+                if album_search_belongs_to_artist(item, artist_id) {
+                    if let Some(album) = parse_album_summary(item) {
+                        matched.entry(album.id).or_insert(album);
+                    }
+                }
+            }
+            total
+        };
+
+        // 前 4 页（0/100/200/300）并发请求；接口在 offset>=300 时会一次性返回剩余结果。
+        let first_offsets: Vec<usize> = (0..4).map(|idx| idx * PAGE_SIZE).collect();
+        let results = futures_util::future::join_all(first_offsets.iter().map(|&offset| async move {
+            self.post_eapi(
+                "/api/cloudsearch/pc",
+                json!({
+                    "s": artist_name,
+                    "type": 10,
+                    "limit": PAGE_SIZE,
+                    "offset": offset,
+                    "total": true
+                }),
+            )
+            .await
+            .ok()
+        }))
+        .await;
+        for json in results {
+            let t = consume(json, &mut matched, &mut seen_raw);
+            if t > total {
+                total = t;
+            }
+        }
+        if total == 0 || seen_raw.len() >= total {
+            return matched;
+        }
+
+        let limit = total.min(MAX_OFFSET);
+        let rest: Vec<usize> = (PAGE_SIZE * 4..limit).step_by(PAGE_SIZE).collect();
+        for chunk in rest.chunks(4) {
+            if seen_raw.len() >= total {
+                break;
+            }
+            let before = seen_raw.len();
+            let results = futures_util::future::join_all(chunk.iter().map(|&offset| async move {
+                self.post_eapi(
+                    "/api/cloudsearch/pc",
+                    json!({
+                        "s": artist_name,
+                        "type": 10,
+                        "limit": PAGE_SIZE,
+                        "offset": offset,
+                        "total": true
+                    }),
+                )
+                .await
+                .ok()
+            }))
+            .await;
+            for json in results {
+                consume(json, &mut matched, &mut seen_raw);
+            }
+            if seen_raw.len() == before {
+                break;
+            }
+        }
+        matched
+    }
+
+    /// 搜索索引缺失的专辑从歌手歌曲列表推导候选，再逐张校验专辑级艺人。
+    async fn artist_albums_via_songs(
+        &self,
+        artist_id: u64,
+        artist_name: &str,
+        music_size: u64,
+    ) -> Vec<AlbumSummary> {
+        const PAGE_SIZE: usize = 100;
+        const MAX_PAGES: usize = 30;
+        let pages = (((music_size as usize).saturating_add(PAGE_SIZE - 1)) / PAGE_SIZE + 1)
+            .clamp(1, MAX_PAGES);
+        let offsets: Vec<usize> = (0..pages).map(|page| page * PAGE_SIZE).collect();
+        let mut albums: HashMap<u64, AlbumSummary> = HashMap::new();
+        let mut title_matches: HashSet<u64> = HashSet::new();
+
+        for chunk in offsets.chunks(8) {
+            let results = futures_util::future::join_all(chunk.iter().map(|&offset| async move {
+                self.post_weapi(
+                    "/weapi/v1/artist/songs",
+                    json!({
+                        "id": artist_id,
+                        "offset": offset,
+                        "limit": PAGE_SIZE,
+                        "order": "time",
+                        "work_type": 1,
+                        "private_cloud": true
+                    }),
+                )
+                .await
+                .ok()
+            }))
+            .await;
+            for json in results.into_iter().flatten() {
+                if response_code(&json) != 200 {
+                    continue;
+                }
+                let Some(songs) = json.get("songs").and_then(Value::as_array) else {
+                    continue;
+                };
+                for song in songs {
+                    let Some(al) = song.get("al") else {
+                        continue;
+                    };
+                    let Some(id) = al.get("id").and_then(Value::as_u64) else {
+                        continue;
+                    };
+                    if id == 0 {
+                        continue;
+                    }
+                    let album_name = al
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("未知专辑")
+                        .to_string();
+                    let song_name = song.get("name").and_then(Value::as_str).unwrap_or("");
+                    let title_match = !song_name.is_empty()
+                        && album_name.trim().eq_ignore_ascii_case(song_name.trim());
+                    if let Some(existing) = albums.get_mut(&id) {
+                        existing.size += 1;
+                        if title_match {
+                            title_matches.insert(id);
+                        }
+                        continue;
+                    }
+                    if title_match {
+                        title_matches.insert(id);
+                    }
+                    albums.insert(
+                        id,
+                        AlbumSummary {
+                            id,
+                            name: album_name,
+                            pic_url: al
+                                .get("picUrl")
+                                .and_then(Value::as_str)
+                                .map(https_url)
+                                .unwrap_or_default(),
+                            publish_time: 0,
+                            size: 1,
+                            artist_name: artist_name.to_string(),
+                        },
+                    );
+                }
+            }
+        }
+        // 优先验证最可能是真正专辑的候选（专辑名与曲名相同 / 收录曲目更多），
+        // 这样凑满缺失数量后即可提前停止，避免无谓的逐张请求。
+        let mut albums: Vec<AlbumSummary> = albums.into_values().collect();
+        albums.sort_by(|a, b| {
+            let a_match = title_matches.contains(&a.id);
+            let b_match = title_matches.contains(&b.id);
+            b_match
+                .cmp(&a_match)
+                .then_with(|| b.size.cmp(&a.size))
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        albums
+    }
+
+    /// 用专辑详情确认候选专辑的专辑级艺人列表里确实包含该歌手。
+    /// 找到 `needed` 个真实专辑后提前停止（网易云 albumSize 是权威总数）。
+    async fn artist_albums_verify(
+        &self,
+        extras: Vec<AlbumSummary>,
+        artist_id: u64,
+        artist_name: &str,
+        needed: usize,
+    ) -> Vec<AlbumSummary> {
+        let check = |candidate: AlbumSummary| async move {
+            let candidate_id = candidate.id;
+            for attempt in 0..3 {
+                let response = self
+                    .post_weapi(&format!("/weapi/v1/album/{}", candidate_id), json!({}))
+                    .await;
+                if let Ok(json) = response {
+                    if response_code(&json) == 200 {
+                        let Some(album) = json.get("album") else {
+                            return None;
+                        };
+                        let credited = album
+                            .get("artists")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter().any(|a| {
+                                    a.get("id").and_then(Value::as_u64) == Some(artist_id)
+                                })
+                            })
+                            .unwrap_or(false)
+                            || album
+                                .get("artist")
+                                .and_then(|a| a.get("id"))
+                                .and_then(Value::as_u64)
+                                == Some(artist_id);
+                        if !credited {
+                            return None;
+                        }
+                        return Some(AlbumSummary {
+                            id: candidate_id,
+                            name: album
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .unwrap_or(candidate.name),
+                            pic_url: album
+                                .get("picUrl")
+                                .and_then(Value::as_str)
+                                .map(https_url)
+                                .unwrap_or(candidate.pic_url),
+                            publish_time: album
+                                .get("publishTime")
+                                .and_then(Value::as_i64)
+                                .unwrap_or(candidate.publish_time),
+                            size: album
+                                .get("size")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(candidate.size),
+                            artist_name: album
+                                .get("artist")
+                                .and_then(|a| a.get("name"))
+                                .and_then(Value::as_str)
+                                .unwrap_or(artist_name)
+                                .to_string(),
+                        });
+                    }
+                }
+                if attempt < 2 {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                }
+            }
+            None
+        };
+
+        let mut hits = Vec::new();
+        let mut stream = stream::iter(extras.into_iter().map(|candidate| check(candidate)))
+            .buffer_unordered(16);
+        while let Some(result) = stream.next().await {
+            if let Some(album) = result {
+                hits.push(album);
+                if hits.len() >= needed {
+                    break;
+                }
+            }
+        }
+        hits
+    }
+
+    /// 歌手全部曲目（用于歌手页搜索框过滤）。
+    pub async fn artist_songs(&self, artist_id: u64) -> NcmResult<Vec<Track>> {
+        if let Some((cached_at, songs)) = self
+            .artist_songs_cache
+            .read()
+            .await
+            .get(&artist_id)
+            .cloned()
+        {
+            if cached_at.elapsed() < ARTIST_ALBUMS_CACHE_TTL {
+                return Ok(songs);
+            }
+        }
+        let (_name, _album_size, music_size) = self.artist_artist_meta(artist_id).await?;
+        const PAGE_SIZE: usize = 100;
+        const MAX_PAGES: usize = 60;
+        let pages = (((music_size as usize).saturating_add(PAGE_SIZE - 1)) / PAGE_SIZE + 1)
+            .clamp(1, MAX_PAGES);
+        let offsets: Vec<usize> = (0..pages).map(|page| page * PAGE_SIZE).collect();
+        let mut songs = Vec::new();
+        let mut seen = HashSet::new();
+        for chunk in offsets.chunks(8) {
+            let results = futures_util::future::join_all(chunk.iter().map(|&offset| async move {
+                self.post_weapi(
+                    "/weapi/v1/artist/songs",
+                    json!({
+                        "id": artist_id,
+                        "offset": offset,
+                        "limit": PAGE_SIZE,
+                        "order": "time",
+                        "work_type": 1,
+                        "private_cloud": true
+                    }),
+                )
+                .await
+                .ok()
+            }))
+            .await;
+            for json in results.into_iter().flatten() {
+                if response_code(&json) != 200 {
+                    continue;
+                }
+                let Some(list) = json.get("songs").and_then(Value::as_array) else {
+                    continue;
+                };
+                for item in list {
+                    if let Some(track) = parse_track(item, None) {
+                        if seen.insert(track.id) {
+                            songs.push(track);
+                        }
+                    }
+                }
+            }
+        }
+        self.artist_songs_cache
+            .write()
+            .await
+            .insert(artist_id, (Instant::now(), songs.clone()));
+        Ok(songs)
     }
 
     pub async fn album_detail(&self, album_id: u64) -> NcmResult<AlbumDetail> {
@@ -1184,6 +2047,223 @@ impl NcmClient {
         })
     }
 
+    async fn post_weapi_with_eapi_fallback(
+        &self,
+        weapi_path: &str,
+        eapi_path: &str,
+        payload: Value,
+    ) -> NcmResult<Value> {
+        let data = self.post_weapi(weapi_path, payload.clone()).await?;
+        let code = response_code(&data);
+        if code == -460 || code == -462 {
+            let fallback = self.post_eapi(eapi_path, payload).await?;
+            check_code(&fallback)?;
+            return Ok(fallback);
+        }
+        check_code(&data)?;
+        Ok(data)
+    }
+
+    pub async fn album_sublist_page(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> NcmResult<(Vec<NcmSubAlbum>, u64, u64, bool)> {
+        let payload = json!({
+            "limit": limit,
+            "offset": offset,
+            "total": true,
+        });
+        let data = self
+            .post_weapi_with_eapi_fallback("/weapi/album/sublist", "/api/album/sublist", payload)
+            .await?;
+        let count = data.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+        let paid_count = data.get("paidCount").and_then(|v| v.as_u64()).unwrap_or(0);
+        let has_more = data
+            .get("hasMore")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let albums = data
+            .get("data")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(parse_sub_album).collect())
+            .unwrap_or_default();
+        Ok((albums, count, paid_count, has_more))
+    }
+
+    pub async fn digital_albums_purchased(&self) -> NcmResult<Vec<NcmSubAlbum>> {
+        let mut all = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let limit = 50u32;
+        let mut offset = 0u32;
+
+        for page in 0..20u32 {
+            if page > 0 {
+                tokio::time::sleep(Duration::from_millis(140)).await;
+            }
+            let payload = json!({
+                "limit": limit,
+                "offset": offset,
+                "total": true,
+            });
+            let data = self
+                .post_weapi_with_eapi_fallback(
+                    "/weapi/digitalAlbum/purchased",
+                    "/api/digitalAlbum/purchased",
+                    payload,
+                )
+                .await?;
+            let items = data
+                .get("paidAlbums")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let raw_len = items.len();
+            for item in &items {
+                if let Some(album) = parse_purchased_digital_album(item) {
+                    if seen.insert(album.id) {
+                        all.push(album);
+                    }
+                }
+            }
+            let has_more = data
+                .get("hasMore")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !has_more || raw_len == 0 {
+                break;
+            }
+            offset = offset.saturating_add(raw_len as u32);
+        }
+
+        Ok(all)
+    }
+
+    pub async fn sync_subscribed_albums(
+        &self,
+        cached_count: Option<u64>,
+        cached_paid_count: Option<u64>,
+        cached_head_id: Option<u64>,
+        cached_head_sub_time: Option<i64>,
+        force: bool,
+    ) -> NcmResult<NcmSubAlbumSyncResult> {
+        let (head_items, count, paid_count, _) = self.album_sublist_page(1, 0).await?;
+        let head_id = head_items.first().map(|a| a.id).unwrap_or(0);
+        let head_sub_time = head_items.first().map(|a| a.sub_time).unwrap_or(0);
+
+        if !force
+            && cached_count == Some(count)
+            && cached_paid_count == Some(paid_count)
+            && cached_head_id == Some(head_id)
+            && cached_head_sub_time == Some(head_sub_time)
+        {
+            return Ok(NcmSubAlbumSyncResult {
+                albums: Vec::new(),
+                count,
+                paid_count,
+                head_id,
+                head_sub_time,
+                unchanged: true,
+            });
+        }
+
+        let mut merged: HashMap<u64, NcmSubAlbum> = HashMap::new();
+        let page_size = 50u32;
+        let mut offset = 0u32;
+
+        for page in 0..60u32 {
+            if page > 0 {
+                tokio::time::sleep(Duration::from_millis(140)).await;
+            }
+            let (items, _, _, has_more) = self.album_sublist_page(page_size, offset).await?;
+            let raw_len = items.len();
+            for item in items {
+                merged.entry(item.id).or_insert(item);
+            }
+            if !has_more || raw_len == 0 {
+                break;
+            }
+            offset = offset.saturating_add(raw_len as u32);
+        }
+
+        match self.digital_albums_purchased().await {
+            Ok(purchased) => {
+                for paid in purchased {
+                    if let Some(existing) = merged.get_mut(&paid.id) {
+                        existing.is_purchased = true;
+                        if existing.sub_time == 0 && paid.sub_time > 0 {
+                            existing.sub_time = paid.sub_time;
+                        }
+                    } else {
+                        merged.insert(paid.id, paid);
+                    }
+                }
+            }
+            Err(NcmError::Unauthorized) => return Err(NcmError::Unauthorized),
+            Err(err) => {
+                tracing::warn!("digital_albums_purchased skipped: {err}");
+            }
+        }
+
+        let mut albums: Vec<NcmSubAlbum> = merged.into_values().collect();
+        albums.sort_by(|a, b| {
+            b.sub_time
+                .cmp(&a.sub_time)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+
+        Ok(NcmSubAlbumSyncResult {
+            albums,
+            count,
+            paid_count,
+            head_id,
+            head_sub_time,
+            unchanged: false,
+        })
+    }
+
+    /// 收藏 / 取消收藏专辑（同步到网易云账号）。
+    /// 与歌单收藏不同，专辑收藏/取消是两条独立路径，body 只需要 `{ id }`。
+    pub async fn album_subscribe(&self, album_id: u64, subscribe: bool) -> NcmResult<()> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+        let (weapi_path, eapi_path) = if subscribe {
+            ("/weapi/album/sub", "/api/album/sub")
+        } else {
+            ("/weapi/album/unsub", "/api/album/unsub")
+        };
+        let data = self
+            .post_weapi_with_eapi_fallback(weapi_path, eapi_path, json!({ "id": album_id }))
+            .await?;
+        check_code(&data)
+    }
+
+    pub async fn report_start_play(
+        &self,
+        track: &Track,
+        source: &str,
+        source_id: u64,
+    ) -> NcmResult<i64> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+
+        let (norm_source, norm_source_id) = resolve_weblog_source(track, source, source_id);
+        let now_ms = current_unix_ms();
+        let startplay = build_startplay_log(track, norm_source, norm_source_id, now_ms);
+
+        let resp = self
+            .post_eapi_client_at(
+                "https://clientlog.music.163.com",
+                "/api/feedback/weblog",
+                startplay,
+                ("osx", "3.1.10.5100", "15.5"),
+            )
+            .await?;
+        Ok(response_code(&resp))
+    }
+
     pub async fn report_play(
         &self,
         track: &Track,
@@ -1192,6 +2272,7 @@ impl NcmClient {
         source: &str,
         source_id: u64,
         end_reason: &str,
+        send_startplay: bool,
     ) -> NcmResult<PlayReportResult> {
         if !self.has_session().await {
             return Err(NcmError::Unauthorized);
@@ -1199,21 +2280,27 @@ impl NcmClient {
 
         let total = total_seconds.max(1);
         let played = played_seconds.clamp(1, total);
-        let source = normalize_play_source(source);
-        let source_id = if source_id == 0 { track.id } else { source_id };
+        let (norm_source, norm_source_id) = resolve_weblog_source(track, source, source_id);
         let end = normalize_end_reason(end_reason);
-        let (startplay, play) = build_weblog_logs(track, played, source, source_id, end);
+        let now_ms = current_unix_ms();
 
-        let startplay_resp = self
-            .post_eapi_client_at(
-                "https://clientlog.music.163.com",
-                "/api/feedback/weblog",
-                startplay,
-                ("osx", "3.1.10.5100", "15.5"),
-            )
-            .await?;
-        let startplay_code = response_code(&startplay_resp);
+        let startplay_code = if send_startplay {
+            let start_ts = now_ms.saturating_sub(played.saturating_mul(1000));
+            let startplay = build_startplay_log(track, norm_source, norm_source_id, start_ts);
+            let startplay_resp = self
+                .post_eapi_client_at(
+                    "https://clientlog.music.163.com",
+                    "/api/feedback/weblog",
+                    startplay,
+                    ("osx", "3.1.10.5100", "15.5"),
+                )
+                .await?;
+            response_code(&startplay_resp)
+        } else {
+            200
+        };
 
+        let play = build_play_log(track, played, norm_source, norm_source_id, end, now_ms);
         let play_resp = self
             .post_eapi_client_at(
                 "https://clientlog.music.163.com",
@@ -1235,64 +2322,65 @@ impl NcmClient {
     pub async fn listen_stats(&self) -> NcmResult<ListenStats> {
         let profile = self.account_info().await?.ok_or(NcmError::Unauthorized)?;
 
-        let total = self
-            .post_eapi_at(
-                "https://interfacepc.music.163.com",
-                "/api/content/activity/listen/data/total",
-                json!({}),
-            )
-            .await?;
+        let total_fut = self.post_eapi_at(
+            "https://interfacepc.music.163.com",
+            "/api/content/activity/listen/data/total",
+            json!({}),
+        );
+        let week_fut = self.post_eapi_at(
+            "https://interfacepc.music.163.com",
+            "/api/content/activity/listen/data/realtime/report",
+            json!({ "type": "week" }),
+        );
+        let month_fut = self.post_eapi_at(
+            "https://interfacepc.music.163.com",
+            "/api/content/activity/listen/data/realtime/report",
+            json!({ "type": "month" }),
+        );
+        let detail_path = format!("/weapi/v1/user/detail/{}", profile.user_id);
+        let detail_fut = self.post_weapi(&detail_path, json!({}));
+
+        let (total_res, week_res, month_res, detail_res) =
+            tokio::join!(total_fut, week_fut, month_fut, detail_fut);
+
+        let total = total_res?;
         check_code(&total)?;
         let total_duration_seconds = total
             .pointer("/data/totalDuration")
             .and_then(Value::as_u64)
             .unwrap_or(0);
 
-        let week = self
-            .post_eapi_at(
-                "https://interfacepc.music.163.com",
-                "/api/content/activity/listen/data/realtime/report",
-                json!({ "type": "week" }),
-            )
-            .await?;
+        let week = week_res?;
         check_code(&week)?;
         let week_duration_seconds = week
             .pointer("/data/listenTimeDistributionBlock/playDuration")
             .and_then(Value::as_u64)
             .unwrap_or(0)
             .saturating_mul(60);
-        let today_duration_seconds = week
-            .pointer("/data/listenTimeDistributionBlock/durationDetails")
-            .and_then(Value::as_array)
-            .and_then(|days| days.last())
-            .and_then(|day| day.get("duration"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            .saturating_mul(60);
 
-        let detail = self
-            .post_weapi(
-                &format!("/weapi/v1/user/detail/{}", profile.user_id),
-                json!({}),
-            )
-            .await?;
+        let month_opt = month_res.ok().filter(|v| check_code(v).is_ok());
+
+        let detail = detail_res?;
         check_code(&detail)?;
         let listen_songs = detail
             .get("listenSongs")
             .and_then(Value::as_u64)
             .unwrap_or(0);
 
-        let fetched_at = SystemTime::now()
+        let fetched_at_u64 = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
-            .as_secs() as i64;
+            .as_secs();
+        let today_period = beijing_date_from_unix_secs(fetched_at_u64);
+        let today_duration_seconds =
+            extract_today_duration_seconds(&week, month_opt.as_ref(), &today_period);
 
         Ok(ListenStats {
             total_duration_seconds,
             week_duration_seconds,
             today_duration_seconds,
             listen_songs,
-            fetched_at,
+            fetched_at: fetched_at_u64 as i64,
         })
     }
 
@@ -1342,6 +2430,160 @@ fn normalize_end_reason(reason: &str) -> &'static str {
     }
 }
 
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// Convert Unix epoch seconds to Beijing (`UTC+8`) civil date `"YYYY-MM-DD"`.
+fn beijing_date_from_unix_secs(unix_secs: u64) -> String {
+    let days = ((unix_secs.saturating_add(8 * 3600)) / 86_400) as i64;
+    // Howard Hinnant's civil_from_days algorithm (proleptic Gregorian calendar).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+fn find_period_duration_seconds(report: &Value, period: &str) -> Option<u64> {
+    report
+        .pointer("/data/listenTimeDistributionBlock/durationDetails")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|day| day.get("period").and_then(Value::as_str) == Some(period))
+        .and_then(|day| day.get("duration"))
+        .and_then(Value::as_u64)
+        .map(|mins| mins.saturating_mul(60))
+}
+
+fn extract_today_duration_seconds(
+    week: &Value,
+    month: Option<&Value>,
+    today_period: &str,
+) -> u64 {
+    if let Some(secs) = find_period_duration_seconds(week, today_period) {
+        return secs;
+    }
+    if let Some(month_val) = month {
+        if let Some(secs) = find_period_duration_seconds(month_val, today_period) {
+            return secs;
+        }
+    }
+    0
+}
+
+fn resolve_weblog_source(track: &Track, source: &str, source_id: u64) -> (&'static str, u64) {
+    let norm = normalize_play_source(source);
+    match norm {
+        "userfm" => ("userfm", if source_id > 0 { source_id } else { track.id }),
+        "dailySongRecommend" => ("dailySongRecommend", source_id),
+        "album" => {
+            if source_id > 0 {
+                ("album", source_id)
+            } else if track.album.id > 0 {
+                ("album", track.album.id)
+            } else {
+                ("album", track.id)
+            }
+        }
+        _ => {
+            // Avoid fabricating a bogus playlist ID out of `track.id`: when no real
+            // playlist ID is known, report the song's real NetEase album container.
+            if source_id > 0 {
+                ("list", source_id)
+            } else if track.album.id > 0 {
+                ("album", track.album.id)
+            } else {
+                ("list", track.id)
+            }
+        }
+    }
+}
+
+fn build_startplay_log(
+    track: &Track,
+    source: &str,
+    source_id: u64,
+    timestamp_ms: u64,
+) -> Value {
+    let source_id_str = if source_id > 0 {
+        source_id.to_string()
+    } else {
+        String::new()
+    };
+    let content = if source_id > 0 {
+        format!("id={source_id}")
+    } else {
+        String::new()
+    };
+    json!({
+        "logs": json!([{
+            "action": "startplay",
+            "time": timestamp_ms,
+            "json": {
+                "id": track.id,
+                "type": "song",
+                "source": source,
+                "sourceId": source_id_str,
+                "mainsite": "1",
+                "mainsiteWeb": "1",
+                "content": content,
+            }
+        }])
+        .to_string(),
+    })
+}
+
+fn build_play_log(
+    track: &Track,
+    played_seconds: u64,
+    source: &str,
+    source_id: u64,
+    end_reason: &str,
+    timestamp_ms: u64,
+) -> Value {
+    let source_id_str = if source_id > 0 {
+        source_id.to_string()
+    } else {
+        String::new()
+    };
+    let content = if source_id > 0 {
+        format!("id={source_id}")
+    } else {
+        String::new()
+    };
+    json!({
+        "logs": json!([{
+            "action": "play",
+            "time": timestamp_ms,
+            "json": {
+                "download": 0,
+                "end": end_reason,
+                "id": track.id,
+                "sourceId": source_id_str,
+                "time": played_seconds,
+                "type": "song",
+                "wifi": 0,
+                "source": source,
+                "mainsite": "1",
+                "mainsiteWeb": "1",
+                "content": content,
+            }
+        }])
+        .to_string(),
+    })
+}
+
+#[cfg(test)]
 fn build_weblog_logs(
     track: &Track,
     played_seconds: u64,
@@ -1349,40 +2591,93 @@ fn build_weblog_logs(
     source_id: u64,
     end_reason: &str,
 ) -> (Value, Value) {
-    let content = format!("id={source_id}");
-    let startplay = json!({
-        "logs": json!([{
-            "action": "startplay",
-            "json": {
-                "id": track.id,
-                "type": "song",
-                "mainsite": "1",
-                "mainsiteWeb": "1",
-                "content": content,
-            }
-        }])
-        .to_string(),
-    });
-    let play = json!({
-        "logs": json!([{
-            "action": "play",
-            "json": {
-                "download": 0,
-                "end": end_reason,
-                "id": track.id,
-                "sourceId": source_id.to_string(),
-                "time": played_seconds,
-                "type": "song",
-                "wifi": 0,
-                "source": source,
-                "mainsite": "1",
-                "mainsiteWeb": "1",
-                "content": content.clone(),
-            }
-        }])
-        .to_string(),
-    });
-    (startplay, play)
+    let end_ms = current_unix_ms();
+    let start_ms = end_ms.saturating_sub(played_seconds.saturating_mul(1000));
+    (
+        build_startplay_log(track, source, source_id, start_ms),
+        build_play_log(track, played_seconds, source, source_id, end_reason, end_ms),
+    )
+}
+
+#[cfg(test)]
+mod artist_album_tests {
+    use super::*;
+
+    #[test]
+    fn album_page_uses_raw_count_for_pagination_and_skips_invalid_items() {
+        let page = parse_artist_albums_page(&json!({
+            "code": 200,
+            "more": true,
+            "hotAlbums": [
+                { "id": 1, "name": "First" },
+                { "name": "Missing id" },
+                { "id": 2, "name": "Second" }
+            ]
+        }))
+        .expect("valid album page");
+
+        assert_eq!(page.raw_count, 3);
+        assert!(page.has_more);
+        assert_eq!(
+            page.albums.iter().map(|album| album.id).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(
+            next_artist_albums_offset(0, page.raw_count, page.has_more),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn album_pages_dedupe_by_id_and_preserve_api_order() {
+        let first = parse_artist_albums_page(&json!({
+            "code": 200,
+            "more": true,
+            "hotAlbums": [
+                { "id": 10, "name": "Ten" },
+                { "id": 20, "name": "Twenty" }
+            ]
+        }))
+        .expect("first page");
+        let second = parse_artist_albums_page(&json!({
+            "code": 200,
+            "more": false,
+            "hotAlbums": [
+                { "id": 20, "name": "Twenty again" },
+                { "id": 30, "name": "Thirty" }
+            ]
+        }))
+        .expect("second page");
+
+        let mut albums = Vec::new();
+        let mut seen_ids = HashSet::new();
+        append_unique_albums(&mut albums, &mut seen_ids, first.albums);
+        assert_eq!(albums.len(), 2);
+        append_unique_albums(&mut albums, &mut seen_ids, second.albums);
+        assert_eq!(albums.len(), 3);
+        assert_eq!(
+            albums
+                .iter()
+                .map(|album| (album.id, album.name.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(10, "Ten"), (20, "Twenty"), (30, "Thirty")]
+        );
+    }
+
+    #[test]
+    fn album_page_rejects_missing_list_and_defaults_missing_more_to_false() {
+        assert!(parse_artist_albums_page(&json!({ "code": 200 })).is_none());
+        assert_eq!(next_artist_albums_offset(100, 0, true), None);
+        assert_eq!(next_artist_albums_offset(u64::MAX, 1, true), None);
+
+        let page = parse_artist_albums_page(&json!({
+            "code": 200,
+            "hotAlbums": []
+        }))
+        .expect("empty final page");
+        assert_eq!(page.raw_count, 0);
+        assert!(!page.has_more);
+    }
 }
 
 #[cfg(test)]
@@ -1522,6 +2817,57 @@ mod report_tests {
     }
 
     #[test]
+    fn missing_playlist_id_falls_back_to_track_album_container() {
+        let track = sample_track();
+        assert_eq!(resolve_weblog_source(&track, "list", 0), ("album", track.album.id));
+        assert_eq!(resolve_weblog_source(&track, "list", 999), ("list", 999));
+        assert_eq!(resolve_weblog_source(&track, "album", 0), ("album", track.album.id));
+        assert_eq!(
+            resolve_weblog_source(&track, "dailySongRecommend", 0),
+            ("dailySongRecommend", 0)
+        );
+    }
+
+    #[test]
+    fn today_duration_falls_back_to_month_on_sunday_rollover() {
+        // 2026-12-20 08:00:00 +08:00 == 2026-12-20 00:00:00 UTC == 1797724800
+        assert_eq!(beijing_date_from_unix_secs(1_797_724_800), "2026-12-20");
+
+        let week = json!({
+            "data": {
+                "listenTimeDistributionBlock": {
+                    "durationDetails": [
+                        { "period": "2026-12-18", "duration": 0 },
+                        { "period": "2026-12-19", "duration": 90 }
+                    ]
+                }
+            }
+        });
+        let month = json!({
+            "data": {
+                "listenTimeDistributionBlock": {
+                    "durationDetails": [
+                        { "period": "2026-12-19", "duration": 90 },
+                        { "period": "2026-12-20", "duration": 70 }
+                    ]
+                }
+            }
+        });
+        assert_eq!(
+            extract_today_duration_seconds(&week, Some(&month), "2026-12-20"),
+            70 * 60
+        );
+        assert_eq!(
+            extract_today_duration_seconds(&week, Some(&month), "2026-12-19"),
+            90 * 60
+        );
+        assert_eq!(
+            extract_today_duration_seconds(&week, None, "2026-12-20"),
+            0
+        );
+    }
+
+    #[test]
     fn artist_search_summary_merges_alias_and_translation() {
         let item = json!({
             "id": 98541,
@@ -1556,6 +2902,52 @@ fn https_url(raw: &str) -> String {
     } else {
         raw.to_string()
     }
+}
+
+fn missing_playlist_track_ids(track_ids: &[u64], inline_tracks: &[Track]) -> Vec<u64> {
+    let mut seen: HashSet<u64> = inline_tracks.iter().map(|track| track.id).collect();
+    track_ids
+        .iter()
+        .copied()
+        .filter(|id| seen.insert(*id))
+        .collect()
+}
+
+fn merge_playlist_tracks(
+    track_ids: &[u64],
+    inline_tracks: Vec<Track>,
+    fetched_tracks: Vec<Track>,
+) -> Vec<Track> {
+    let by_id: HashMap<u64, Track> = inline_tracks
+        .into_iter()
+        .chain(fetched_tracks)
+        .map(|track| (track.id, track))
+        .collect();
+    track_ids
+        .iter()
+        .filter_map(|id| by_id.get(id).cloned())
+        .collect()
+}
+
+fn album_origins_from_tracks(tracks: Vec<Track>) -> Vec<CollectedAlbumOrigin> {
+    let mut seen_albums = HashSet::new();
+    let mut albums = Vec::new();
+    for track in tracks {
+        let mut album = track.album;
+        if album.id == 0 || !seen_albums.insert(album.id) {
+            continue;
+        }
+        if album.name.trim().is_empty() {
+            album.name = "未知专辑".to_string();
+        }
+        albums.push(CollectedAlbumOrigin {
+            id: album.id,
+            name: album.name,
+            pic_url: album.pic_url,
+            artists: track.artists,
+        });
+    }
+    albums
 }
 
 fn parse_track(item: &Value, reason: Option<String>) -> Option<Track> {
@@ -1686,6 +3078,17 @@ fn parse_artist_summary(item: &Value) -> Option<ArtistSummary> {
 fn parse_playlist_summary(item: &Value) -> Option<PlaylistSummary> {
     let id = item.get("id").and_then(|v| v.as_u64())?;
     let creator = item.get("creator");
+    let special_type = item
+        .get("specialType")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let update_time = json_timestamp(item.get("updateTime"));
+    let track_update_time = json_timestamp(item.get("trackUpdateTime"));
+    let stable_update_time = if special_type == 100 {
+        update_time
+    } else {
+        update_time.max(track_update_time)
+    };
     Some(PlaylistSummary {
         id,
         name: item
@@ -1718,10 +3121,198 @@ fn parse_playlist_summary(item: &Value) -> Option<PlaylistSummary> {
             .get("description")
             .and_then(|v| v.as_str())
             .map(str::to_string),
-        special_type: item
-            .get("specialType")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0),
+        special_type,
+        create_time: json_timestamp(item.get("createTime")),
+        update_time: update_time.max(track_update_time),
+        stable_update_time,
+    })
+}
+
+/// 解析网易云返回的毫秒时间戳（可能是数字，也可能是字符串），缺失或非法时为 0。
+fn json_timestamp(value: Option<&Value>) -> i64 {
+    match value {
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
+        Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn parse_sub_album(item: &Value) -> Option<NcmSubAlbum> {
+    let id = item.get("id").and_then(|v| v.as_u64())?;
+    let name = item
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("未知专辑")
+        .to_string();
+    let pic_url = item
+        .get("picUrl")
+        .or_else(|| item.get("cover"))
+        .and_then(|v| v.as_str())
+        .map(https_url)
+        .unwrap_or_default();
+    let mut artists: Vec<ArtistBrief> = item
+        .get("artists")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| {
+                    let aname = a
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?;
+                    Some(ArtistBrief {
+                        id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                        name: aname.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if artists.is_empty() {
+        if let Some(a) = item.get("artist") {
+            if let Some(aname) = a.get("name").and_then(|v| v.as_str()) {
+                if !aname.trim().is_empty() {
+                    artists.push(ArtistBrief {
+                        id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                        name: aname.trim().to_string(),
+                    });
+                }
+            }
+        }
+    }
+    let mut aliases = Vec::new();
+    for key in ["alias", "transNames"] {
+        if let Some(arr) = item.get(key).and_then(|v| v.as_array()) {
+            for entry in arr {
+                if let Some(s) = entry.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !aliases.iter().any(|existing: &String| existing == s) {
+                        aliases.push(s.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let publish_time = json_timestamp(item.get("publishTime"));
+    let album_type = item
+        .get("type")
+        .or_else(|| item.get("subType"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    Some(NcmSubAlbum {
+        id,
+        name,
+        pic_url,
+        artists,
+        size: item.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+        sub_time: json_timestamp(item.get("subTime")),
+        aliases,
+        publish_time: if publish_time > 0 {
+            Some(publish_time)
+        } else {
+            None
+        },
+        album_type,
+        is_purchased: false,
+        is_subscribed: true,
+    })
+}
+
+fn parse_purchased_digital_album(item: &Value) -> Option<NcmSubAlbum> {
+    let id = item
+        .get("albumId")
+        .or_else(|| item.get("id"))
+        .and_then(|v| v.as_u64())?;
+    let name = item
+        .get("albumName")
+        .or_else(|| item.get("name"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("未知专辑")
+        .to_string();
+    let pic_url = item
+        .get("cover")
+        .or_else(|| item.get("picUrl"))
+        .and_then(|v| v.as_str())
+        .map(https_url)
+        .unwrap_or_default();
+
+    let mut artists: Vec<ArtistBrief> = item
+        .get("artists")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| {
+                    let aname = a
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?;
+                    Some(ArtistBrief {
+                        id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                        name: aname.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if artists.is_empty() {
+        if let Some(a) = item.get("artist") {
+            if let Some(aname) = a
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                artists.push(ArtistBrief {
+                    id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+                    name: aname.to_string(),
+                });
+            } else if let Some(artist_str) = a.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                for n in artist_str.split('/').map(str::trim).filter(|s| !s.is_empty()) {
+                    artists.push(ArtistBrief {
+                        id: 0,
+                        name: n.to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    let mut aliases = Vec::new();
+    for key in ["aliasName", "transName"] {
+        if let Some(s) = item
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !aliases.iter().any(|existing: &String| existing == s) {
+                aliases.push(s.to_string());
+            }
+        }
+    }
+
+    let sub_time = json_timestamp(item.get("paidTime").or_else(|| item.get("buyTime")));
+
+    Some(NcmSubAlbum {
+        id,
+        name,
+        pic_url,
+        artists,
+        size: item.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+        sub_time,
+        aliases,
+        publish_time: None,
+        album_type: None,
+        is_purchased: true,
+        is_subscribed: false,
     })
 }
 
@@ -1753,18 +3344,30 @@ fn parse_album_summary(item: &Value) -> Option<AlbumSummary> {
     })
 }
 
-struct ArtistAlbumsPage {
+fn sort_artist_albums(mut albums: Vec<AlbumSummary>, limit: Option<usize>) -> Vec<AlbumSummary> {
+    albums.sort_by(|a, b| {
+        b.publish_time
+            .cmp(&a.publish_time)
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    if let Some(limit) = limit {
+        albums.truncate(limit);
+    }
+    albums
+}
+
+struct ArtistAlbumsRawPage {
     albums: Vec<AlbumSummary>,
     raw_count: usize,
     has_more: bool,
 }
 
-fn parse_artist_albums_page(data: &Value) -> Option<ArtistAlbumsPage> {
+fn parse_artist_albums_page(data: &Value) -> Option<ArtistAlbumsRawPage> {
     if response_code(data) != 200 {
         return None;
     }
     let items = data.get("hotAlbums").and_then(Value::as_array)?;
-    Some(ArtistAlbumsPage {
+    Some(ArtistAlbumsRawPage {
         albums: items.iter().filter_map(parse_album_summary).collect(),
         raw_count: items.len(),
         has_more: data.get("more").and_then(Value::as_bool).unwrap_or(false),
@@ -1790,9 +3393,27 @@ fn append_unique_albums(
     }
 }
 
+fn album_search_belongs_to_artist(item: &Value, artist_id: u64) -> bool {
+    let artist_matches = |artist: &Value| -> bool {
+        artist.get("id").and_then(Value::as_u64) == Some(artist_id)
+    };
+    if item.get("artist").map(artist_matches).unwrap_or(false) {
+        return true;
+    }
+    // 搜索结果里 `artist` 只是主艺人；合作专辑需要检查 `artists` / `ar` 列表。
+    ["artists", "ar"].iter().any(|key| {
+        item.get(*key)
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().any(artist_matches))
+            .unwrap_or(false)
+    })
+}
+
 fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {
     let id = item.get("id").and_then(|v| v.as_u64())?;
     let creator = item.get("creator");
+    let update_time = json_timestamp(item.get("updateTime"));
+    let track_update_time = json_timestamp(item.get("trackUpdateTime"));
     Some(PlaylistSummary {
         id,
         name: item
@@ -1827,6 +3448,9 @@ fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {
             .and_then(|v| v.as_str())
             .map(str::to_string),
         special_type: 0,
+        create_time: json_timestamp(item.get("createTime")),
+        update_time: update_time.max(track_update_time),
+        stable_update_time: update_time.max(track_update_time),
     })
 }
 
@@ -1867,5 +3491,186 @@ mod live_tests {
             .expect("album_detail should succeed");
         assert!(!album.name.is_empty());
         assert!(!album.tracks.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "live check using local Encore cookies against music.163.com"]
+    async fn live_album_sublist_and_purchased() {
+        let appdata = std::env::var("APPDATA").expect("APPDATA env should exist");
+        let cookie_path = std::path::PathBuf::from(appdata)
+            .join("com.encore.app")
+            .join("cookies.json");
+        let raw = std::fs::read_to_string(&cookie_path)
+            .expect("cookies.json must exist in %APPDATA%\\com.encore.app");
+        let cookies: HashMap<String, String> =
+            serde_json::from_str(&raw).expect("valid cookies.json");
+        let client = NcmClient::new(cookies);
+        assert!(client.has_session().await, "session cookie MUSIC_U missing");
+
+        let (page, count, paid_count, has_more) = client
+            .album_sublist_page(5, 0)
+            .await
+            .expect("album_sublist_page should succeed");
+        println!(
+            "sublist page0: len={}, count={}, paid_count={}, has_more={}",
+            page.len(),
+            count,
+            paid_count,
+            has_more
+        );
+        for item in page.iter().take(3) {
+            println!(
+                "  sub: id={} name={:?} artists={:?} size={} sub_time={} publish_time={:?} type={:?}",
+                item.id,
+                item.name,
+                item.artists.iter().map(|a| &a.name).collect::<Vec<_>>(),
+                item.size,
+                item.sub_time,
+                item.publish_time,
+                item.album_type
+            );
+        }
+
+        let paid = client
+            .digital_albums_purchased()
+            .await
+            .expect("digital_albums_purchased should succeed");
+        println!("purchased digital albums: len={}", paid.len());
+        for item in paid.iter().take(3) {
+            assert!(!item.artists.is_empty(), "paid album should parse artists");
+            assert!(item.sub_time > 0, "paid album should parse paidTime");
+            println!(
+                "  paid: id={} name={:?} artists={:?} paid_time={}",
+                item.id,
+                item.name,
+                item.artists.iter().map(|a| (&a.name, a.id)).collect::<Vec<_>>(),
+                item.sub_time
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod playlist_origin_tests {
+    use super::*;
+
+    fn track(item_id: u64, album_id: u64, album_name: &str) -> Track {
+        parse_track(
+            &json!({
+                "id": item_id,
+                "name": format!("track-{item_id}"),
+                "ar": [{ "id": 9, "name": "Artist" }],
+                "al": { "id": album_id, "name": album_name, "picUrl": "http://cover" }
+            }),
+            None,
+        )
+        .expect("valid track fixture")
+    }
+
+    #[test]
+    fn stable_update_time_ignores_dynamic_special_type_100_timestamp() {
+        let special = parse_playlist_summary(&json!({
+            "id": 1,
+            "specialType": 100,
+            "updateTime": 1000,
+            "trackUpdateTime": 9000
+        }))
+        .unwrap();
+        assert_eq!(special.update_time, 9000);
+        assert_eq!(special.stable_update_time, 1000);
+
+        let regular = parse_playlist_summary(&json!({
+            "id": 2,
+            "specialType": 0,
+            "updateTime": 1000,
+            "trackUpdateTime": 9000
+        }))
+        .unwrap();
+        assert_eq!(regular.update_time, 9000);
+        assert_eq!(regular.stable_update_time, 9000);
+    }
+
+    #[test]
+    fn playlist_fetch_requests_only_missing_ids_and_merges_in_track_order() {
+        let inline = vec![track(10, 100, "one")];
+        let track_ids = vec![30, 10, 20, 30];
+        let missing = missing_playlist_track_ids(&track_ids, &inline);
+        assert_eq!(missing, vec![30, 20]);
+
+        let fetched = vec![track(20, 200, "two"), track(30, 300, "three")];
+        let merged = merge_playlist_tracks(&track_ids, inline, fetched);
+        assert_eq!(
+            merged.iter().map(|item| item.id).collect::<Vec<_>>(),
+            vec![30, 10, 20, 30]
+        );
+    }
+
+    #[test]
+    fn playlist_origins_dedupe_albums_and_fill_unknown_names() {
+        let albums = album_origins_from_tracks(vec![
+            track(1, 10, "First"),
+            track(2, 10, "Duplicate"),
+            track(3, 20, "  "),
+        ]);
+        assert_eq!(
+            albums
+                .iter()
+                .map(|album| (album.id, album.name.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(10, "First"), (20, "未知专辑")]
+        );
+    }
+
+    #[test]
+    fn origin_batch_uses_expected_json_contract() {
+        let request: PlaylistOriginRequest =
+            serde_json::from_value(json!({ "id": 7, "fingerprint": "fp-7" })).unwrap();
+        assert_eq!(request.id, 7);
+        assert_eq!(request.fingerprint, "fp-7");
+
+        let payload = serde_json::to_value(PlaylistOriginBatchResult {
+            items: vec![PlaylistOriginItem {
+                id: 7,
+                fingerprint: "fp-7".to_string(),
+                albums: Vec::new(),
+            }],
+            failed_ids: vec![8],
+        })
+        .unwrap();
+        assert_eq!(payload["items"][0]["id"], 7);
+        assert_eq!(payload["items"][0]["fingerprint"], "fp-7");
+        assert_eq!(payload["items"][0]["albums"], json!([]));
+        assert_eq!(payload["failedIds"], json!([8]));
+    }
+
+    #[tokio::test]
+    async fn origin_cache_hit_avoids_network_fetch() {
+        let client = NcmClient::new(HashMap::new());
+        client.playlist_origins_cache.write().await.insert(
+            42,
+            CachedPlaylistOrigins {
+                fingerprint: "fp-42".to_string(),
+                albums: vec![CollectedAlbumOrigin {
+                    id: 100,
+                    name: "Cached Album".to_string(),
+                    pic_url: String::new(),
+                    artists: Vec::new(),
+                }],
+            },
+        );
+
+        let result = client
+            .collected_album_origins(
+                &[PlaylistOriginRequest {
+                    id: 42,
+                    fingerprint: "fp-42".to_string(),
+                }],
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(result.failed_ids.is_empty());
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].albums[0].id, 100);
     }
 }

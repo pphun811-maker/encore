@@ -3,10 +3,25 @@ import { t } from "../i18n";
 import { parseLyrics } from "../lib/lyrics";
 import { setLocalMediaProxyPort } from "../lib/localMedia";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
-import { api, isTauriRuntime } from "../lib/tauri";
+import { api, isTauriRuntime, type AudioTrackSpec } from "../lib/tauri";
 import { isLocalTrack } from "../lib/track";
-import type { KaraokePhase, LyricLine, PlayMode, Track } from "../types/music";
+import type {
+  AudioLevel,
+  KaraokePhase,
+  LyricLine,
+  PlayMode,
+  PlaySourceContext,
+  PlaySourceType,
+  Track,
+} from "../types/music";
 import { useUiStore } from "./useUiStore";
+
+export interface ResolvedNextTrack {
+  spec: AudioTrackSpec;
+  track: Track;
+  nextIndex: number;
+  isLoopOne: boolean;
+}
 
 interface PlayerState {
   proxyPort: number | null;
@@ -50,6 +65,7 @@ interface PlayerState {
   lyricsTrackId: number | null;
   lyricsLoading: boolean;
   sourcePlaylistId: number | null;
+  playSource: PlaySourceContext | null;
   hydrated: boolean;
   karaokeEnabled: boolean;
   karaokeVocalLevel: number;
@@ -65,10 +81,17 @@ interface PlayerState {
     startIndex?: number,
     fmMode?: boolean,
     sourcePlaylistId?: number | null,
+    playSource?: PlaySourceContext | null,
   ) => void;
-  playShuffled: (tracks: Track[], sourcePlaylistId?: number | null) => void;
+  playShuffled: (
+    tracks: Track[],
+    sourcePlaylistId?: number | null,
+    playSource?: PlaySourceContext | null,
+  ) => void;
   playNextInQueue: (track: Track) => void;
   appendToInsertedNext: (track: Track) => void;
+  playTracksNextInQueue: (tracks: Track[], label?: string) => void;
+  appendTracksToQueue: (tracks: Track[], label?: string) => void;
   clearInsertedNext: () => void;
   playTrackAfterCurrent: (track: Track) => void;
   removeFromQueue: (index: number) => void;
@@ -88,11 +111,13 @@ interface PlayerState {
   toggleShuffle: () => void;
   toggleLoopOne: () => void;
   nextTrack: (auto?: boolean) => Promise<void>;
+  commitEngineTransition: (toTrackNonce: number, durationSec?: number) => boolean;
   prevTrack: () => void;
   startPersonalFm: () => Promise<void>;
   loadMoreFm: () => Promise<void>;
   trashCurrentFm: () => Promise<void>;
   loadLyricsForTrack: (track: Track) => Promise<void>;
+  prefetchLyricsForTrack: (track: Track) => Promise<void>;
   setKaraokeEnabled: (enabled: boolean) => void;
   toggleKaraoke: () => void;
   setKaraokeVocalLevel: (level: number) => void;
@@ -107,6 +132,107 @@ interface PlayerState {
 }
 
 let persistDebounceTimer: number | null = null;
+let monotonicTrackNonce = 0;
+
+function allocateTrackNonce(): number {
+  monotonicTrackNonce += 1;
+  return monotonicTrackNonce;
+}
+
+const LYRICS_CACHE_LIMIT = 24;
+const lyricsCache = new Map<number, LyricLine[]>();
+const inFlightLyricPrefetch = new Set<number>();
+
+function rememberCachedLyrics(trackId: number, lines: LyricLine[]) {
+  if (lyricsCache.has(trackId)) {
+    lyricsCache.delete(trackId);
+  }
+  lyricsCache.set(trackId, lines);
+  while (lyricsCache.size > LYRICS_CACHE_LIMIT) {
+    const oldestKey = lyricsCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    lyricsCache.delete(oldestKey);
+  }
+}
+
+interface NextSlotMemo {
+  key: string;
+  resolved: ResolvedNextTrack;
+}
+
+let lastNextSlotMemo: NextSlotMemo | null = null;
+const recentNextByNonce = new Map<number, ResolvedNextTrack>();
+
+function rememberNextSlot(resolved: ResolvedNextTrack) {
+  recentNextByNonce.set(resolved.spec.trackNonce, resolved);
+  while (recentNextByNonce.size > 8) {
+    const oldest = recentNextByNonce.keys().next().value;
+    if (oldest === undefined) break;
+    recentNextByNonce.delete(oldest);
+  }
+}
+
+/**
+ * Purely resolves the upcoming track spec for Rust `audio_set_next`, binding a
+ * stable monotonic `nextTrackNonce` to `(trackNonce, nextIndex, trackId, playMode, fmMode, audioLevel)`
+ * so repeated evaluations are idempotent while any queue/mode/quality change immediately
+ * allocates a fresh nonce and invalidates the old preload.
+ */
+export function resolveNextTrackSpec(
+  state: Pick<
+    PlayerState,
+    "queue" | "currentIndex" | "trackNonce" | "playMode" | "fmMode"
+  >,
+  audioLevel: AudioLevel,
+): ResolvedNextTrack | null {
+  const { queue, currentIndex, trackNonce, playMode, fmMode } = state;
+  if (queue.length === 0 || currentIndex < 0 || currentIndex >= queue.length) {
+    return null;
+  }
+
+  let nextIndex: number;
+  let isLoopOne = false;
+  if (playMode === "loop-one" && !fmMode) {
+    nextIndex = currentIndex;
+    isLoopOne = true;
+  } else if (fmMode) {
+    nextIndex = currentIndex + 1;
+    if (nextIndex >= queue.length) return null;
+  } else {
+    nextIndex = (currentIndex + 1) % queue.length;
+  }
+
+  const track = queue[nextIndex];
+  if (!track) return null;
+
+  const key = `${trackNonce}:${nextIndex}:${track.id}:${playMode}:${fmMode ? 1 : 0}:${audioLevel}`;
+  if (lastNextSlotMemo && lastNextSlotMemo.key === key) {
+    return lastNextSlotMemo.resolved;
+  }
+
+  const nextNonce = allocateTrackNonce();
+  const resolved: ResolvedNextTrack = {
+    spec: {
+      trackId: track.id,
+      trackNonce: nextNonce,
+      isLocal: isLocalTrack(track),
+      audioLevel,
+      durationMs: Math.max(0, Math.round(track.durationMs || 0)),
+    },
+    track,
+    nextIndex,
+    isLoopOne,
+  };
+  lastNextSlotMemo = { key, resolved };
+  rememberNextSlot(resolved);
+  return resolved;
+}
+
+export function peekNextTrackForNonce(
+  toTrackNonce: number,
+): ResolvedNextTrack | null {
+  return recentNextByNonce.get(toTrackNonce) ?? null;
+}
 
 function shuffleWithCurrentFirst(
   tracks: Track[],
@@ -227,7 +353,7 @@ let manualListGuardBypass = false;
  * with its own body (the guard never runs the action itself, so each play runs
  * exactly once).
  */
-function guardManualNextList(action: () => void): boolean {
+export function guardManualNextList(action: () => void): boolean {
   const state = usePlayerStore.getState();
   // Nothing to ask: say "go ahead" and let the caller run its own body. The
   // guard must never invoke `action` here — the actions are re-entrant (they
@@ -299,6 +425,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsTrackId: null,
   lyricsLoading: false,
   sourcePlaylistId: null,
+  playSource: null,
   hydrated: false,
   karaokeEnabled: false,
   karaokeVocalLevel: 0.2,
@@ -322,6 +449,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           ? Math.min(persisted.currentIndex, persisted.queue.length - 1)
           : 0;
       const track = persisted.queue[validIndex];
+      const restoredSource: PlaySourceContext | null = persisted.fmMode
+        ? { type: "userfm", id: 0 }
+        : persisted.sourceType === "list" ||
+            persisted.sourceType === "album" ||
+            persisted.sourceType === "dailySongRecommend" ||
+            persisted.sourceType === "userfm"
+          ? {
+              type: persisted.sourceType as PlaySourceType,
+              id: typeof persisted.sourceId === "number" ? persisted.sourceId : 0,
+            }
+          : null;
       setLocalMediaProxyPort(port);
       set({
         proxyPort: port,
@@ -332,12 +470,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
             : null,
         history: persisted.history?.slice(0, HISTORY_LIMIT) ?? [],
         currentIndex: validIndex,
+        trackNonce: track ? allocateTrackNonce() : 0,
         currentTime: persisted.currentTime || 0,
         pendingSeekTime: persisted.currentTime > 0 ? persisted.currentTime : null,
         duration: track ? track.durationMs / 1000 : 0,
         volume: persisted.volume ?? 0.85,
         playMode: (persisted.playMode as PlayMode) || "order",
         fmMode: persisted.fmMode || false,
+        playSource: restoredSource,
+        sourcePlaylistId:
+          restoredSource?.type === "list" && restoredSource.id > 0
+            ? restoredSource.id
+            : null,
         isPlaying: false,
         hydrated: true,
       });
@@ -354,14 +498,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     return queue[currentIndex] ?? null;
   },
 
-  playTrackList: (tracks, startIndex = 0, fmMode = false, sourcePlaylistId = null) => {
+  playTrackList: (
+    tracks,
+    startIndex = 0,
+    fmMode = false,
+    sourcePlaylistId = null,
+    playSource = null,
+  ) => {
     if (tracks.length === 0) return;
     // Starting another list replaces the queue outright, so the manual block
     // goes with it — ask first (FM batches are automated, they skip the ask).
     if (
       !fmMode &&
       guardManualNextList(() =>
-        get().playTrackList(tracks, startIndex, fmMode, sourcePlaylistId),
+        get().playTrackList(tracks, startIndex, fmMode, sourcePlaylistId, playSource),
       )
     ) {
       return;
@@ -375,6 +525,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       : tracks;
     const currentIdx = shouldShuffle ? 0 : clamped;
     const track = queue[currentIdx];
+    const resolvedSource: PlaySourceContext | null = fmMode
+      ? { type: "userfm", id: 0 }
+      : playSource
+        ? playSource
+        : sourcePlaylistId && sourcePlaylistId > 0
+          ? { type: "list", id: sourcePlaylistId }
+          : null;
+    const resolvedPlaylistId =
+      resolvedSource?.type === "list" && resolvedSource.id > 0
+        ? resolvedSource.id
+        : null;
     set({
       queue,
       orderedQueue,
@@ -382,23 +543,24 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       insertedNextIds: [],
       history: pushHistory(get().history, prevTrack),
       currentIndex: currentIdx,
-      trackNonce: get().trackNonce + 1,
+      trackNonce: allocateTrackNonce(),
       isPlaying: true,
       currentTime: 0,
       duration: track.durationMs / 1000,
       fmMode,
-      sourcePlaylistId: fmMode ? null : sourcePlaylistId,
+      sourcePlaylistId: resolvedPlaylistId,
+      playSource: resolvedSource,
       pendingSeekTime: null,
     });
     void get().loadLyricsForTrack(track);
     get().persistNow();
   },
 
-  playShuffled: (tracks, sourcePlaylistId = null) => {
+  playShuffled: (tracks, sourcePlaylistId = null, playSource = null) => {
     if (tracks.length === 0) return;
     const startIdx = Math.floor(Math.random() * tracks.length);
     set({ playMode: "shuffle" });
-    get().playTrackList(tracks, startIdx, false, sourcePlaylistId);
+    get().playTrackList(tracks, startIdx, false, sourcePlaylistId, playSource);
   },
 
   playNextInQueue: (track) => {
@@ -516,6 +678,61 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     get().persistNow();
   },
 
+  playTracksNextInQueue: (tracks, label) => {
+    if (tracks.length === 0) return;
+    const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
+    if (queue.length === 0) {
+      get().playTrackList(tracks, 0, false);
+      return;
+    }
+    const insertAt = Math.min(currentIndex + 1, queue.length);
+    const nextQueue = [...queue];
+    nextQueue.splice(insertAt, 0, ...tracks);
+
+    let nextOrdered: Track[] | null = null;
+    if (orderedQueue) {
+      const current = queue[currentIndex] ?? null;
+      nextOrdered = [...orderedQueue];
+      const anchorIdx = current
+        ? nextOrdered.findIndex((item) => item.id === current.id)
+        : -1;
+      nextOrdered.splice(anchorIdx >= 0 ? anchorIdx + 1 : 0, 0, ...tracks);
+    }
+
+    set({
+      queue: nextQueue,
+      orderedQueue: nextOrdered,
+      insertedNextIds: [...tracks.map((item) => item.id), ...insertedNextIds],
+    });
+    useUiStore
+      .getState()
+      .showToast(
+        t("playback.addedNext", { name: label || tracks[0].album.name || tracks[0].name }),
+      );
+    get().persistNow();
+  },
+
+  appendTracksToQueue: (tracks, label) => {
+    if (tracks.length === 0) return;
+    const { queue, orderedQueue } = get();
+    if (queue.length === 0) {
+      get().playTrackList(tracks, 0, false);
+      return;
+    }
+    const nextQueue = [...queue, ...tracks];
+    const nextOrdered = orderedQueue ? [...orderedQueue, ...tracks] : null;
+    set({
+      queue: nextQueue,
+      orderedQueue: nextOrdered,
+    });
+    useUiStore
+      .getState()
+      .showToast(
+        t("playback.addedLast", { name: label || tracks[0].album.name || tracks[0].name }),
+      );
+    get().persistNow();
+  },
+
   /** Remove the manual "下一首播放" block, leaving the playlist untouched. */
   clearInsertedNext: () => {
     const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
@@ -562,7 +779,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         ? insertAfterTrack(orderedQueue, track, current)
         : null,
       currentIndex: nextIndex,
-      trackNonce: get().trackNonce + 1,
+      trackNonce: allocateTrackNonce(),
       isPlaying: true,
       currentTime: 0,
       duration: track.durationMs / 1000,
@@ -612,7 +829,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         queue: nextQueue,
         orderedQueue: nextOrdered,
         currentIndex: nextIdx,
-        trackNonce: get().trackNonce + 1,
+        trackNonce: allocateTrackNonce(),
         currentTime: 0,
         duration: nextTrack.durationMs / 1000,
       });
@@ -688,6 +905,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: 0,
       fmMode: false,
+      sourcePlaylistId: null,
+      playSource: null,
       lyrics: [],
       lyricsTrackId: null,
       // The history block is rendered from this log, so a "clear" that left it
@@ -707,7 +926,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       history: pushHistory(get().history, prevTrack),
       currentIndex: index,
-      trackNonce: get().trackNonce + 1,
+      trackNonce: allocateTrackNonce(),
       isPlaying: true,
       currentTime: 0,
       duration: track.durationMs / 1000,
@@ -762,7 +981,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       queue: nextQueue,
       orderedQueue: nextOrdered,
       currentIndex,
-      trackNonce: get().trackNonce + 1,
+      trackNonce: allocateTrackNonce(),
       history: pushHistory(get().history, prevTrack),
       isPlaying: true,
       currentTime: 0,
@@ -857,6 +1076,88 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     get().selectQueueIndex(nextIdx);
   },
 
+  commitEngineTransition: (toTrackNonce, durationSec) => {
+    const state = get();
+    if (toTrackNonce <= 0 || state.trackNonce === toTrackNonce) {
+      return false;
+    }
+    if (toTrackNonce > monotonicTrackNonce) {
+      monotonicTrackNonce = toTrackNonce;
+    }
+
+    const { queue, currentIndex, playMode, fmMode } = state;
+    if (queue.length === 0) return false;
+
+    const planned = recentNextByNonce.get(toTrackNonce) ?? null;
+    const validDuration =
+      durationSec !== undefined && Number.isFinite(durationSec) && durationSec > 0
+        ? durationSec
+        : null;
+
+    if ((planned ? planned.isLoopOne : playMode === "loop-one" && !fmMode)) {
+      const current = queue[currentIndex];
+      if (!current) return false;
+      set({
+        trackNonce: toTrackNonce,
+        isPlaying: true,
+        isBuffering: false,
+        currentTime: 0,
+        duration: validDuration ?? current.durationMs / 1000,
+        pendingSeekTime: null,
+      });
+      get().persistNow();
+      return true;
+    }
+
+    let nextIdx: number;
+    if (
+      planned &&
+      planned.nextIndex >= 0 &&
+      planned.nextIndex < queue.length &&
+      queue[planned.nextIndex]?.id === planned.track.id
+    ) {
+      nextIdx = planned.nextIndex;
+    } else if (fmMode) {
+      nextIdx = currentIndex + 1;
+      if (nextIdx >= queue.length) return false;
+    } else {
+      nextIdx = (currentIndex + 1) % queue.length;
+    }
+
+    const prevTrack = queue[currentIndex] ?? null;
+    const nextTrack = queue[nextIdx];
+    if (!nextTrack) return false;
+
+    const cachedLyrics = lyricsCache.get(nextTrack.id);
+    set({
+      history: pushHistory(state.history, prevTrack),
+      currentIndex: nextIdx,
+      trackNonce: toTrackNonce,
+      lastNavDirection: 1,
+      isPlaying: true,
+      isBuffering: false,
+      currentTime: 0,
+      duration: validDuration ?? nextTrack.durationMs / 1000,
+      pendingSeekTime: null,
+      ...(cachedLyrics
+        ? {
+            lyrics: cachedLyrics,
+            lyricsTrackId: nextTrack.id,
+            lyricsLoading: false,
+          }
+        : {}),
+    });
+
+    if (!cachedLyrics) {
+      void get().loadLyricsForTrack(nextTrack);
+    }
+    if (fmMode && nextIdx >= queue.length - 2) {
+      void get().loadMoreFm();
+    }
+    get().persistNow();
+    return true;
+  },
+
   prevTrack: () => {
     const { queue, currentIndex, currentTime } = get();
     if (queue.length === 0) return;
@@ -920,20 +1221,44 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (!isTauriRuntime()) return;
     const trackId = track.id;
     if (get().lyricsTrackId === trackId && get().lyrics.length > 0) return;
+    const cached = lyricsCache.get(trackId);
+    if (cached) {
+      set({ lyrics: cached, lyricsTrackId: trackId, lyricsLoading: false });
+      return;
+    }
     set({ lyricsLoading: true, lyricsTrackId: trackId, lyrics: [] });
     try {
       const data = isLocalTrack(track)
         ? await api.localLyric(trackId)
         : await api.ncmLyric(trackId);
+      const parsed = parseLyrics(data);
+      rememberCachedLyrics(trackId, parsed);
       if (get().lyricsTrackId !== trackId) return;
       set({
-        lyrics: parseLyrics(data),
+        lyrics: parsed,
         lyricsLoading: false,
       });
     } catch {
       if (get().lyricsTrackId === trackId) {
         set({ lyrics: [], lyricsLoading: false });
       }
+    }
+  },
+
+  prefetchLyricsForTrack: async (track) => {
+    if (!isTauriRuntime()) return;
+    const trackId = track.id;
+    if (lyricsCache.has(trackId) || inFlightLyricPrefetch.has(trackId)) return;
+    inFlightLyricPrefetch.add(trackId);
+    try {
+      const data = isLocalTrack(track)
+        ? await api.localLyric(trackId)
+        : await api.ncmLyric(trackId);
+      rememberCachedLyrics(trackId, parseLyrics(data));
+    } catch {
+      // Best-effort prefetch; active load handles fallback cleanly
+    } finally {
+      inFlightLyricPrefetch.delete(trackId);
     }
   },
 
@@ -952,6 +1277,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       volume,
       playMode,
       fmMode,
+      playSource,
     } = get();
     void api
       .savePlaybackState({
@@ -963,6 +1289,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         volume,
         playMode,
         fmMode,
+        sourceType: playSource?.type ?? null,
+        sourceId: playSource?.id ?? null,
       })
       .catch(() => {});
   },

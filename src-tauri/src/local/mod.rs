@@ -20,12 +20,35 @@ const MP4_INSPECT_BYTES: u64 = 2 * 1024 * 1024;
 
 const AUDIO_EXTENSIONS: &[&str] = &["m4a", "mp4", "mp3", "flac", "wav", "aac", "ogg", "opus"];
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAlbumSummary {
+    pub key: String,
+    pub name: String,
+    pub album_artist: String,
+    pub artists: Vec<ArtistBrief>,
+    pub pic_url: String,
+    #[serde(default)]
+    pub year: Option<u32>,
+    #[serde(default)]
+    pub added_at: i64,
+    pub track_count: u64,
+    pub total_duration_ms: u64,
+    pub track_ids: Vec<u64>,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub file_format: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalLibrarySnapshot {
     pub root: Option<String>,
     pub scanned_at: u64,
     pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub albums: Vec<LocalAlbumSummary>,
     pub total_bytes: u64,
     pub skipped_files: usize,
 }
@@ -56,6 +79,8 @@ struct ScannedTrack {
     entry: LocalEntry,
     sort_album_artist: String,
     sort_album: String,
+    year: Option<u32>,
+    modified_ms: i64,
     disc_no: u32,
     track_no: u32,
     sort_title: String,
@@ -79,6 +104,9 @@ impl LocalLibrary {
             if let Some(entry) = entry_from_track(track, &cover_dir) {
                 entries.insert(track.id, entry);
             }
+        }
+        if snapshot.albums.is_empty() && !snapshot.tracks.is_empty() {
+            snapshot.albums = build_local_albums_from_tracks(&snapshot.tracks);
         }
 
         Self {
@@ -232,6 +260,7 @@ pub fn scan_library(
         .iter()
         .map(|item| item.track.size_bytes)
         .sum::<u64>();
+    let albums = build_local_albums_from_scanned(&scanned);
     let tracks = scanned.iter().map(|item| item.track.clone()).collect();
     let entries = scanned
         .into_iter()
@@ -243,6 +272,7 @@ pub fn scan_library(
             root: Some(root.to_string_lossy().to_string()),
             scanned_at: unix_now(),
             tracks,
+            albums,
             total_bytes,
             skipped_files,
         },
@@ -273,6 +303,7 @@ fn scan_file(
     let mut artist = String::new();
     let mut album = String::new();
     let mut album_artist = String::new();
+    let mut year: Option<u32> = None;
     let mut track_no = 0u32;
     let mut disc_no = 0u32;
     let mut duration_ms = 0u64;
@@ -308,6 +339,17 @@ fn scan_file(
                 .map(str::trim)
                 .unwrap_or_default()
                 .to_string();
+            year = tag
+                .date()
+                .map(|d| u32::from(d.year))
+                .filter(|y| (1900..=2100).contains(y))
+                .or_else(|| {
+                    tag.get_string(ItemKey::RecordingDate)
+                        .or_else(|| tag.get_string(ItemKey::ReleaseDate))
+                        .or_else(|| tag.get_string(ItemKey::Year))
+                        .or_else(|| tag.get_string(ItemKey::OriginalReleaseDate))
+                        .and_then(parse_four_digit_year)
+                });
             track_no = tag.track().unwrap_or(0);
             disc_no = tag.disk().unwrap_or(0);
 
@@ -393,6 +435,11 @@ fn scan_file(
         needs_transcode: needs_transcode_for(file_format, path),
     };
 
+    let modified_ms = modified
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0);
+
     Ok(ScannedTrack {
         track,
         entry,
@@ -402,10 +449,182 @@ fn scan_file(
             album_artist
         },
         sort_album: album,
+        year,
+        modified_ms,
         disc_no,
         track_no,
         sort_title: stem_title,
     })
+}
+
+fn parse_four_digit_year(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 4 {
+        return None;
+    }
+    let prefix = &trimmed[..4];
+    let parsed = prefix.parse::<u32>().ok()?;
+    (1900..=2100).contains(&parsed).then_some(parsed)
+}
+
+fn stable_local_album_key(album_artist: &str, album_name: &str) -> String {
+    let norm = format!(
+        "{}\u{1f}{}",
+        album_artist.trim().to_lowercase(),
+        album_name.trim().to_lowercase()
+    );
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in norm.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("local:{hash:016x}")
+}
+
+fn build_local_albums_from_scanned(scanned: &[ScannedTrack]) -> Vec<LocalAlbumSummary> {
+    let mut order: Vec<String> = Vec::new();
+    let mut map: HashMap<String, LocalAlbumSummary> = HashMap::new();
+
+    for item in scanned {
+        let album_name = if item.track.album.name.trim().is_empty() {
+            "未分类".to_string()
+        } else {
+            item.track.album.name.trim().to_string()
+        };
+        let album_artist = if item.sort_album_artist.trim().is_empty() {
+            item.track
+                .artists
+                .first()
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| "未知艺人".to_string())
+        } else {
+            item.sort_album_artist.trim().to_string()
+        };
+        let key = stable_local_album_key(&album_artist, &album_name);
+        let folder_path = item
+            .entry
+            .audio_path
+            .parent()
+            .map(|p| p.to_string_lossy().to_string());
+
+        let summary = map.entry(key.clone()).or_insert_with(|| {
+            order.push(key.clone());
+            LocalAlbumSummary {
+                key: key.clone(),
+                name: album_name.clone(),
+                album_artist: album_artist.clone(),
+                artists: vec![ArtistBrief {
+                    id: 0,
+                    name: album_artist.clone(),
+                }],
+                pic_url: item.track.album.pic_url.clone(),
+                year: item.year,
+                added_at: item.modified_ms,
+                track_count: 0,
+                total_duration_ms: 0,
+                track_ids: Vec::new(),
+                folder_path: folder_path.clone(),
+                file_format: item.track.file_format.clone(),
+            }
+        });
+
+        summary.track_count += 1;
+        summary.total_duration_ms = summary
+            .total_duration_ms
+            .saturating_add(item.track.duration_ms);
+        summary.track_ids.push(item.track.id);
+        if summary.year.is_none() && item.year.is_some() {
+            summary.year = item.year;
+        }
+        if item.modified_ms > summary.added_at {
+            summary.added_at = item.modified_ms;
+        }
+        if summary.pic_url.is_empty() && !item.track.album.pic_url.is_empty() {
+            summary.pic_url = item.track.album.pic_url.clone();
+        }
+        if summary.folder_path.is_none() && folder_path.is_some() {
+            summary.folder_path = folder_path;
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|k| map.remove(&k))
+        .collect()
+}
+
+fn build_local_albums_from_tracks(tracks: &[Track]) -> Vec<LocalAlbumSummary> {
+    let mut order: Vec<String> = Vec::new();
+    let mut map: HashMap<String, LocalAlbumSummary> = HashMap::new();
+
+    for track in tracks {
+        let album_name = if track.album.name.trim().is_empty() {
+            "未分类".to_string()
+        } else {
+            track.album.name.trim().to_string()
+        };
+        let album_artist = track
+            .artists
+            .first()
+            .map(|a| a.name.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "未知艺人".to_string());
+        let key = stable_local_album_key(&album_artist, &album_name);
+        let folder_path = track
+            .local_path
+            .as_deref()
+            .and_then(|p| Path::new(p).parent())
+            .map(|p| p.to_string_lossy().to_string());
+        let modified_ms = track
+            .local_path
+            .as_deref()
+            .and_then(|p| fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+
+        let summary = map.entry(key.clone()).or_insert_with(|| {
+            order.push(key.clone());
+            LocalAlbumSummary {
+                key: key.clone(),
+                name: album_name.clone(),
+                album_artist: album_artist.clone(),
+                artists: vec![ArtistBrief {
+                    id: 0,
+                    name: album_artist.clone(),
+                }],
+                pic_url: track.album.pic_url.clone(),
+                year: None,
+                added_at: modified_ms,
+                track_count: 0,
+                total_duration_ms: 0,
+                track_ids: Vec::new(),
+                folder_path: folder_path.clone(),
+                file_format: track.file_format.clone(),
+            }
+        });
+
+        summary.track_count += 1;
+        summary.total_duration_ms = summary
+            .total_duration_ms
+            .saturating_add(track.duration_ms);
+        summary.track_ids.push(track.id);
+        if modified_ms > summary.added_at {
+            summary.added_at = modified_ms;
+        }
+        if summary.pic_url.is_empty() && !track.album.pic_url.is_empty() {
+            summary.pic_url = track.album.pic_url.clone();
+        }
+        if summary.folder_path.is_none() && folder_path.is_some() {
+            summary.folder_path = folder_path;
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|k| map.remove(&k))
+        .collect()
 }
 
 fn entry_from_track(track: &Track, cover_dir: &Path) -> Option<LocalEntry> {

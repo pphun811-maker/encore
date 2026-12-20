@@ -1,9 +1,12 @@
 import { useEffect } from "react";
 import { Loader2, ThumbsDown } from "lucide-react";
 import { useI18n } from "../../i18n";
-import { resizeCover } from "../../lib/format";
+import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useAuthStore } from "../../store/useAuthStore";
-import { usePlayerStore } from "../../store/usePlayerStore";
+import {
+  guardManualNextList,
+  usePlayerStore,
+} from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   AmForwardIcon,
@@ -14,6 +17,7 @@ import {
   AmRadioIcon,
 } from "../AppleMusicIcons";
 import { ArtistLinks } from "../ArtistLinks";
+import { CoverStage } from "../CoverStage";
 
 export function PersonalFmView() {
   const { t } = useI18n();
@@ -28,6 +32,7 @@ export function PersonalFmView() {
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const startPersonalFm = usePlayerStore((s) => s.startPersonalFm);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const prevTrack = usePlayerStore((s) => s.prevTrack);
   const nextTrack = usePlayerStore((s) => s.nextTrack);
   const trashCurrentFm = usePlayerStore((s) => s.trashCurrentFm);
 
@@ -53,7 +58,9 @@ export function PersonalFmView() {
           className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-white cursor-pointer"
           style={{
             background:
-              "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+              "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
+            boxShadow:
+              "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
           }}
         >
           {t("common.signInNow")}
@@ -86,11 +93,17 @@ export function PersonalFmView() {
         </h1>
         <button
           type="button"
-          onClick={() => void startPersonalFm()}
+          onClick={() => {
+            const enterFm = () => void startPersonalFm();
+            if (guardManualNextList(enterFm)) return;
+            enterFm();
+          }}
           className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-white cursor-pointer"
           style={{
             background:
-              "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+              "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
+            boxShadow:
+              "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
           }}
         >
           {t("fm.startListening")}
@@ -99,39 +112,34 @@ export function PersonalFmView() {
     );
   }
 
-  const cover = resizeCover(track.album.picUrl, 640);
-  const ambientThumb = resizeCover(track.album.picUrl, 64);
+  // Same prev/next peek sources as the immersive stage.
+  const prevQueueTrack =
+    queue.length > 1
+      ? queue[(currentIndex - 1 + queue.length) % queue.length]
+      : null;
+  const nextQueueTrack =
+    queue.length > 1 ? queue[(currentIndex + 1) % queue.length] : null;
 
   return (
-    <div className="min-h-[calc(100vh-176px)] flex items-center justify-center px-8 py-8">
+    <div className="min-h-[calc(100vh-184px)] flex items-center justify-center px-8 py-8">
       <div className="max-w-[820px] w-full flex flex-col md:flex-row items-center gap-12">
-        {/* Artwork Stage with Colored Ambient Halo */}
-        <button
-          type="button"
-          onClick={() => setLyricsOpen(true)}
-          aria-label={t("player.openFullscreenLyrics")}
-          className="am-pressable shrink-0 group relative w-[308px] h-[308px] cursor-pointer"
-        >
-          {ambientThumb && (
-            <img
-              src={ambientThumb}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-5 scale-[0.9] blur-2xl opacity-52 pointer-events-none"
-            />
-          )}
-          <div className="am-cover-hairline relative z-10 w-full h-full rounded-[20px] overflow-hidden shadow-[0_22px_52px_-16px_rgba(0,0,0,0.48)] bg-[var(--bg-card)]">
-            <img
-              src={cover}
-              alt={track.name}
-              className="w-full h-full object-cover transition-transform duration-500"
-              style={{
-                transform: isPlaying ? "scale(1)" : "scale(0.95)",
-                transitionTimingFunction: "var(--ease-apple)",
-              }}
-            />
-          </div>
-        </button>
+        {/* Artwork Stage: reuses the immersive CoverStage, with the original
+            Personal FM ambient glow as its backdrop. */}
+        <div className="shrink-0 w-[308px] max-w-full">
+          <CoverStage
+            coverUrl={track.album.picUrl}
+            trackId={track.id}
+            trackName={track.name}
+            previousCoverUrl={prevQueueTrack?.album.picUrl}
+            nextCoverUrl={nextQueueTrack?.album.picUrl}
+            isPlaying={isPlaying}
+            sizeClass="w-full aspect-square"
+            backdrop="ambient"
+            onPrevious={() => prevTrack()}
+            onNext={() => void nextTrack(false)}
+            onTogglePlay={() => togglePlay()}
+          />
+        </div>
 
         <div className="flex-1 min-w-0 text-center md:text-left space-y-3">
           <h1 className="text-[30px] font-bold tracking-[-0.03em] leading-snug select-text cursor-text">
@@ -147,7 +155,6 @@ export function PersonalFmView() {
             className="text-[13.5px]"
             style={{ color: "var(--text-tertiary)" }}
           >
-            {t("fm.albumPrefix")}
             {track.album.id > 0 ? (
               <button
                 type="button"
@@ -168,9 +175,9 @@ export function PersonalFmView() {
               className="am-pressable am-transport-btn inline-flex items-center gap-2 px-7 h-[42px] rounded-full text-[14.5px] font-semibold text-white cursor-pointer"
               style={{
                 background:
-                  "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                  "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
                 boxShadow:
-                  "inset 0 1px 0 rgba(255,255,255,0.26), 0 10px 22px -6px rgba(250,35,59,0.5)",
+                  "inset 0 1px 0 rgba(255,255,255,0.26), 0 10px 22px -6px var(--accent-glow)",
               }}
             >
               {isPlaying ? (
@@ -185,9 +192,10 @@ export function PersonalFmView() {
               type="button"
               onClick={() => void toggleLike(track.id)}
               aria-label={liked ? t("common.unlike") : t("common.like")}
+              data-tooltip={liked ? t("common.unlike") : t("common.like")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
+                ...SOLID_CAPSULE_GLOSS,
                 color: liked ? "var(--accent)" : "var(--text-primary)",
               }}
             >
@@ -197,11 +205,11 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={() => void trashCurrentFm()}
-              title={t("player.dislikeSkip")}
+              data-tooltip={t("player.dislikeSkip")}
               aria-label={t("player.dislikeSkip")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
+                ...SOLID_CAPSULE_GLOSS,
                 color: "var(--text-secondary)",
               }}
             >
@@ -211,11 +219,11 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={() => void nextTrack(false)}
-              title={t("common.next")}
+              data-tooltip={t("common.next")}
               aria-label={t("common.next")}
-              className="am-pressable am-transport-btn w-[42px] h-[42px] rounded-full flex items-center justify-center cursor-pointer"
+              className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
+                ...SOLID_CAPSULE_GLOSS,
                 color: "var(--text-primary)",
               }}
             >
@@ -225,11 +233,11 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={() => setLyricsOpen(true)}
-              title={t("fm.viewLyrics")}
+              data-tooltip={t("fm.viewLyrics")}
               aria-label={t("fm.viewLyrics")}
               className="am-pressable w-[42px] h-[42px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-card)",
+                ...SOLID_CAPSULE_GLOSS,
                 color: "var(--text-secondary)",
               }}
             >

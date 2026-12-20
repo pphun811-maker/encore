@@ -1,17 +1,31 @@
-import { useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { Loader2, Shuffle } from "lucide-react";
 import { useI18n } from "../../i18n";
+import { getDensityPreset, ncmAlbumWallKey } from "../../lib/albumWall";
 import {
   extractCoverPalette,
   type CoverPalette,
 } from "../../lib/coverPalette";
-import { resizeCover } from "../../lib/format";
+import { formatArtists, resizeCover } from "../../lib/format";
+import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
+import { useFullBleedHeroExpand } from "../../hooks/useFullBleedHeroExpand";
 import { api, isTauriRuntime } from "../../lib/tauri";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
-import type { ArtistDetail } from "../../types/music";
+import type { AlbumSummary, ArtistDetail, Track } from "../../types/music";
+import { AlbumWallCard } from "../AlbumWallCard";
+import { CapsuleTabs } from "../CapsuleTabs";
 import { AmPlayIcon } from "../AppleMusicIcons";
+import { HeroCenterTitle } from "../HeroCenterTitle";
+import { ListSearchBox } from "../ListSearchBox";
 import { TrackList } from "../TrackList";
 
 interface ArtistViewProps {
@@ -20,26 +34,142 @@ interface ArtistViewProps {
 
 type ArtistTab = "songs" | "albums" | "about";
 
+// 固定按专辑墙第 11 档（大封面）的样式展示，一行 4 张，标题始终可见。
+const ARTIST_ALBUM_PRESET = getDensityPreset(10);
+const ARTIST_ALBUM_COLUMNS = 4;
+const ARTIST_ALBUM_PAGE_SIZE = 12;
+const ARTIST_ALBUM_CARD_STYLE = {
+  width: "100%",
+  borderRadius: `${ARTIST_ALBUM_PRESET.radius}px`,
+} as const;
+
+interface ArtistAlbumsCacheEntry {
+  albums: AlbumSummary[];
+  nextOffset: number;
+  hasMore: boolean;
+}
+
+// 离开歌手页（例如打开专辑再返回）时保留标签页与已加载的专辑进度。
+const artistAlbumsCache = new Map<number, ArtistAlbumsCacheEntry>();
+const artistTabCache = new Map<number, ArtistTab>();
+
+const HERO_LEFT_FADE_MASK =
+  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.25%, rgba(0,0,0,0.104) 0.5%, rgba(0,0,0,0.216) 0.75%, rgba(0,0,0,0.352) 1%, rgba(0,0,0,0.5) 1.25%, rgba(0,0,0,0.648) 1.5%, rgba(0,0,0,0.784) 1.75%, rgba(0,0,0,0.896) 2%, rgba(0,0,0,0.972) 2.25%, black 2.5%)";
+const HERO_LEFT_FADE_NONE =
+  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0%, rgba(0,0,0,0.104) 0%, rgba(0,0,0,0.216) 0%, rgba(0,0,0,0.352) 0%, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.648) 0%, rgba(0,0,0,0.784) 0%, rgba(0,0,0,0.896) 0%, rgba(0,0,0,0.972) 0%, black 0%)";
+const HERO_BOTTOM_FADE_MASK =
+  "linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.028)) 73%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.104)) 76%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.216)) 79%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.352)) 82%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.5)) 85%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.648)) 88%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.784)) 91%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.896)) 94%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.972)) 97%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1))) 100%)";
+const HERO_LEFT_FADE_TRANSITION =
+  "mask-image var(--dur-base) var(--ease-standard)";
+
+function ArtistSkeleton({ fullBleed }: { fullBleed: boolean }) {
+  if (fullBleed) {
+    return (
+      <div className="pb-10 animate-pulse">
+        <div className="relative overflow-hidden -mt-[58px] h-[570px]">
+          <div className="absolute inset-0 bg-[var(--bg-card)]/55" />
+          <div className="absolute inset-x-0 bottom-0 z-10 px-8 pb-8">
+            <div className="min-w-0 space-y-2.5">
+              <div className="h-8 w-2/5 max-w-[440px] rounded-lg bg-[var(--bg-card)]" />
+              <div className="h-5 w-1/4 max-w-[280px] rounded-md bg-[var(--bg-card)]" />
+              <div className="flex gap-3 pt-2.5">
+                <div className="h-10 w-28 rounded-full bg-[var(--bg-card)]" />
+                <div className="h-10 w-32 rounded-full bg-[var(--bg-card)]" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="px-8 pt-6 max-w-[1360px] mx-auto">
+          <div className="h-9 w-56 rounded-full bg-[var(--bg-card)]/70" />
+          <div className="space-y-2 mt-6">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-14 rounded-[14px] bg-[var(--bg-card)]/65"
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="px-8 pt-3 pb-10 max-w-[1360px] mx-auto animate-pulse">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-8 pb-8">
+        <div className="w-[176px] h-[176px] rounded-full bg-[var(--bg-card)] shrink-0" />
+        <div className="flex-1 space-y-3">
+          <div className="h-9 w-1/3 rounded-lg bg-[var(--bg-card)]" />
+          <div className="h-4 w-1/4 rounded-md bg-[var(--bg-card)]" />
+          <div className="flex gap-3 pt-2">
+            <div className="h-10 w-28 rounded-full bg-[var(--bg-card)]" />
+            <div className="h-10 w-28 rounded-full bg-[var(--bg-card)]" />
+          </div>
+        </div>
+      </div>
+      <div className="space-y-2 mt-6">
+        {Array.from({ length: 7 }).map((_, i) => (
+          <div key={i} className="h-14 rounded-[14px] bg-[var(--bg-card)]/65" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ArtistView({ artistId }: ArtistViewProps) {
   const { t } = useI18n();
   const [detail, setDetail] = useState<ArtistDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<ArtistTab>("songs");
+  const [activeTab, setActiveTab] = useState<ArtistTab>(
+    () => artistTabCache.get(artistId) ?? "songs",
+  );
   const [quickPlayingAlbumId, setQuickPlayingAlbumId] = useState<number | null>(
     null,
   );
+  const [albums, setAlbums] = useState<AlbumSummary[]>(
+    () => artistAlbumsCache.get(artistId)?.albums ?? [],
+  );
+  const [albumsLoading, setAlbumsLoading] = useState(false);
+  const [albumsError, setAlbumsError] = useState("");
+  const [songQuery, setSongQuery] = useState("");
+  const [allSongs, setAllSongs] = useState<Track[] | null>(null);
+  const [allSongsLoading, setAllSongsLoading] = useState(false);
+  const [allSongsError, setAllSongsError] = useState("");
+  const allSongsLoadingRef = useRef(false);
+  const songsRequestIdRef = useRef(0);
+  const albumsRef = useRef<AlbumSummary[]>(albums);
+  const albumOffsetRef = useRef(0);
+  const albumHasMoreRef = useRef(true);
+  const albumLoadingRef = useRef(false);
+  const albumRequestIdRef = useRef(0);
+  const albumsSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setRoute = useUiStore((s) => s.setRoute);
+  const openAlbumMenu = useUiStore((s) => s.openAlbumMenu);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
+  const artistHeroStyle = useUiStore((s) => s.settings.artistHeroStyle);
+  const { heroRef, stickyRef, expanded } = useFullBleedHeroExpand(
+    artistHeroStyle === "full" && !loading && !!detail,
+  );
+  const [heroShowName, setHeroShowName] = useState(false);
+  useEffect(() => {
+    if (!expanded) setHeroShowName(false);
+  }, [expanded]);
+  const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const showToast = useUiStore((s) => s.showToast);
 
   useEffect(() => {
-    setActiveTab("songs");
+    setActiveTab(artistTabCache.get(artistId) ?? "songs");
+    setSongQuery("");
+    setAllSongs(null);
+    setAllSongsLoading(false);
+    setAllSongsError("");
+    allSongsLoadingRef.current = false;
+    songsRequestIdRef.current++;
     if (!isTauriRuntime()) {
       setLoading(false);
       return;
@@ -78,6 +208,132 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     };
   }, [detail?.picUrl, proxyPort]);
 
+  const loadNextAlbumPage = async () => {
+    if (
+      !isTauriRuntime() ||
+      albumLoadingRef.current ||
+      !albumHasMoreRef.current
+    ) {
+      return;
+    }
+    albumLoadingRef.current = true;
+    setAlbumsLoading(true);
+    setAlbumsError("");
+    const requestId = albumRequestIdRef.current;
+    const offset = albumOffsetRef.current;
+    try {
+      const page = await api.ncmArtistAlbums(
+        artistId,
+        offset,
+        ARTIST_ALBUM_PAGE_SIZE,
+      );
+      if (requestId !== albumRequestIdRef.current) return;
+      const combined =
+        offset === 0 ? page.albums : [...albumsRef.current, ...page.albums];
+      albumsRef.current = combined;
+      albumOffsetRef.current = offset + page.albums.length;
+      albumHasMoreRef.current =
+        page.hasMore &&
+        page.albums.length > 0 &&
+        albumOffsetRef.current < page.total;
+      setAlbums(combined);
+      artistAlbumsCache.set(artistId, {
+        albums: combined,
+        nextOffset: albumOffsetRef.current,
+        hasMore: albumHasMoreRef.current,
+      });
+      setAlbumsLoading(false);
+    } catch (err) {
+      if (requestId !== albumRequestIdRef.current) return;
+      albumHasMoreRef.current = false;
+      setAlbumsError(String(err));
+      setAlbumsLoading(false);
+    } finally {
+      if (requestId === albumRequestIdRef.current) {
+        albumLoadingRef.current = false;
+      }
+    }
+  };
+  const loadNextAlbumRef = useRef<() => void>(() => {});
+  loadNextAlbumRef.current = () => {
+    void loadNextAlbumPage();
+  };
+
+  useEffect(() => {
+    if (activeTab !== "albums" || !detail) return;
+    const requestId = ++albumRequestIdRef.current;
+    albumLoadingRef.current = false;
+    setAlbumsError("");
+    const cached = artistAlbumsCache.get(artistId);
+    if (cached) {
+      albumsRef.current = cached.albums;
+      albumOffsetRef.current = cached.nextOffset;
+      albumHasMoreRef.current = cached.hasMore;
+      setAlbums(cached.albums);
+      setAlbumsLoading(false);
+      return () => {
+        if (albumRequestIdRef.current === requestId) {
+          albumRequestIdRef.current++;
+        }
+      };
+    }
+    albumsRef.current = [];
+    albumOffsetRef.current = 0;
+    albumHasMoreRef.current = true;
+    setAlbums([]);
+    void loadNextAlbumPage();
+    return () => {
+      if (albumRequestIdRef.current === requestId) {
+        albumRequestIdRef.current++;
+      }
+    };
+  }, [activeTab, artistId, detail]);
+
+  useEffect(() => {
+    if (activeTab !== "albums" || !detail) return;
+    const el = albumsSentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadNextAlbumRef.current();
+        }
+      },
+      { rootMargin: "200px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeTab, artistId, detail, albums.length]);
+
+  useEffect(() => {
+    if (
+      !songQuery.trim() ||
+      allSongs !== null ||
+      allSongsLoadingRef.current ||
+      allSongsError ||
+      !isTauriRuntime()
+    ) {
+      return;
+    }
+    const requestId = ++songsRequestIdRef.current;
+    allSongsLoadingRef.current = true;
+    setAllSongsLoading(true);
+    void api
+      .ncmArtistSongs(artistId)
+      .then((songs) => {
+        if (requestId !== songsRequestIdRef.current) return;
+        allSongsLoadingRef.current = false;
+        setAllSongs(songs);
+        setAllSongsLoading(false);
+      })
+      .catch((err) => {
+        if (requestId !== songsRequestIdRef.current) return;
+        allSongsLoadingRef.current = false;
+        setAllSongsError(String(err));
+        setAllSongsLoading(false);
+      });
+  }, [songQuery, artistId, allSongs, allSongsError]);
+
   useEffect(() => {
     if (!detail) {
       setPageHeader(null);
@@ -96,44 +352,141 @@ export function ArtistView({ artistId }: ArtistViewProps) {
 
   useRouteAmbient(detail?.picUrl, palette?.fromImage ? palette.deep : null);
 
-  const handleQuickPlayAlbum = async (albumId: number) => {
-    if (!isTauriRuntime() || quickPlayingAlbumId === albumId) return;
-    setQuickPlayingAlbumId(albumId);
-    try {
-      const album = await api.ncmAlbumDetail(albumId);
-      if (album.tracks.length > 0) {
-        playTrackList(album.tracks, 0, false);
-      } else {
-        showToast(t("artist.albumNoPlayable"));
-      }
-    } catch {
-      showToast(t("artist.albumLoadFailed"));
-    } finally {
-      setQuickPlayingAlbumId((cur) => (cur === albumId ? null : cur));
-    }
+  const hasSongQuery = songQuery.trim().length > 0;
+  const filteredSongs = useMemo(() => {
+    if (!hasSongQuery) return detail?.hotSongs ?? [];
+    const keyword = songQuery.trim().toLowerCase();
+    const source = allSongs ?? [];
+    return source.filter((track) => {
+      const haystack = [track.name, formatArtists(track), track.album.name]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(keyword);
+    });
+  }, [hasSongQuery, songQuery, detail?.hotSongs, allSongs]);
+
+  const handleSelectTab = (tab: ArtistTab) => {
+    setActiveTab(tab);
+    artistTabCache.set(artistId, tab);
   };
 
+  const quickPlayingAlbumIdRef = useRef<number | null>(quickPlayingAlbumId);
+  quickPlayingAlbumIdRef.current = quickPlayingAlbumId;
+  const detailRef = useRef<ArtistDetail | null>(detail);
+  detailRef.current = detail;
+  const albumByKeyRef = useRef<Map<string, AlbumSummary>>(new Map());
+  albumByKeyRef.current = useMemo(() => {
+    const map = new Map<string, AlbumSummary>();
+    for (const al of albums) map.set(String(al.id), al);
+    return map;
+  }, [albums]);
+
+  const handleQuickPlayAlbum = useCallback(
+    async (albumId: number) => {
+      if (!isTauriRuntime() || quickPlayingAlbumIdRef.current === albumId) return;
+      setQuickPlayingAlbumId(albumId);
+      try {
+        const album = await api.ncmAlbumDetail(albumId);
+        if (album.tracks.length > 0) {
+          playTrackList(album.tracks, 0, false, null, {
+            type: "album",
+            id: albumId,
+          });
+        } else {
+          showToast(t("artist.albumNoPlayable"));
+        }
+      } catch {
+        showToast(t("artist.albumLoadFailed"));
+      } finally {
+        setQuickPlayingAlbumId((cur) => (cur === albumId ? null : cur));
+      }
+    },
+    [playTrackList, showToast, t],
+  );
+
+  const openArtistAlbumMenuByKey = useCallback(
+    (
+      cardKey: string | undefined,
+      x: number,
+      y: number,
+      hold: boolean,
+      triggerEl?: HTMLElement | null,
+    ) => {
+      const curDetail = detailRef.current;
+      if (!cardKey || !curDetail) return;
+      const al = albumByKeyRef.current.get(cardKey);
+      if (!al) return;
+      openAlbumMenu({
+        x,
+        y,
+        key: ncmAlbumWallKey(al.id),
+        source: "ncm",
+        ncmId: al.id,
+        name: al.name,
+        artists: [
+          {
+            id: curDetail.id,
+            name: al.artistName || curDetail.name,
+          },
+        ],
+        picUrl: al.picUrl,
+        size: al.size,
+        publishTime: al.publishTime > 0 ? al.publishTime : null,
+        surface: "catalog",
+        hold,
+        triggerEl,
+      });
+    },
+    [openAlbumMenu],
+  );
+
+  const handleAlbumCardOpen = useCallback(
+    (cardKey?: string) => {
+      if (!cardKey) return;
+      const id = Number(cardKey);
+      if (Number.isFinite(id) && id > 0) {
+        setRoute({ kind: "album", id });
+      }
+    },
+    [setRoute],
+  );
+
+  const handleAlbumCardQuickPlay = useCallback(
+    (cardKey?: string) => {
+      if (!cardKey) return;
+      const id = Number(cardKey);
+      if (Number.isFinite(id) && id > 0) {
+        void handleQuickPlayAlbum(id);
+      }
+    },
+    [handleQuickPlayAlbum],
+  );
+
+  const handleAlbumCardMore = useCallback(
+    (rect: DOMRect, cardKey?: string, triggerEl?: HTMLElement | null) => {
+      openArtistAlbumMenuByKey(
+        cardKey,
+        rect.right,
+        rect.bottom + 4,
+        false,
+        triggerEl,
+      );
+    },
+    [openArtistAlbumMenuByKey],
+  );
+
+  const handleAlbumCardPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>, cardKey?: string) => {
+      if (e.button !== 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openArtistAlbumMenuByKey(cardKey, e.clientX, e.clientY, true);
+    },
+    [openArtistAlbumMenuByKey],
+  );
+
   if (loading) {
-    return (
-      <div className="px-8 pt-3 pb-10 max-w-[1360px] mx-auto animate-pulse">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-8 pb-8">
-          <div className="w-[176px] h-[176px] rounded-full bg-[var(--bg-card)] shrink-0" />
-          <div className="flex-1 space-y-3">
-            <div className="h-9 w-1/3 rounded-lg bg-[var(--bg-card)]" />
-            <div className="h-4 w-1/4 rounded-md bg-[var(--bg-card)]" />
-            <div className="flex gap-3 pt-2">
-              <div className="h-10 w-28 rounded-full bg-[var(--bg-card)]" />
-              <div className="h-10 w-28 rounded-full bg-[var(--bg-card)]" />
-            </div>
-          </div>
-        </div>
-        <div className="space-y-2 mt-6">
-          {Array.from({ length: 7 }).map((_, i) => (
-            <div key={i} className="h-14 rounded-[14px] bg-[var(--bg-card)]/65" />
-          ))}
-        </div>
-      </div>
-    );
+    return <ArtistSkeleton fullBleed={artistHeroStyle === "full"} />;
   }
 
   if (error || !detail) {
@@ -144,148 +497,288 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     );
   }
 
-  const avatar = resizeCover(detail.picUrl, 500);
+  const isFullBleedHero = artistHeroStyle === "full";
+  const avatar = resizeCover(detail.picUrl, isFullBleedHero ? 1080 : 500);
   const ambientThumb = resizeCover(detail.picUrl, 64);
-  const albumCount = detail.albumSize || detail.albums.length;
+  const albumCount = detail.albumSize > 0 ? detail.albumSize : albums.length;
+
+  const heroButtons = (
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    disabled={detail.hotSongs.length === 0}
+                    onClick={() => playTrackList(detail.hotSongs, 0, false)}
+                    className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                    style={{
+                      background:
+                        "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
+                      boxShadow:
+                        "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px var(--accent-glow)",
+                    }}
+                  >
+                    <AmPlayIcon className="w-4 h-4" />
+                    <span>{t("common.playAll")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={detail.hotSongs.length === 0}
+                    onClick={() => playShuffled(detail.hotSongs)}
+                    className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                    style={{
+                      ...SOLID_CAPSULE_GLOSS,
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <Shuffle className="w-4 h-4" />
+                    <span>{t("common.shuffle")}</span>
+                  </button>
+                </div>
+  );
 
   return (
     <div className="pb-8">
       {/* Apple Music Seamless Artist Hero + Top Tab Bar */}
-      <div className="relative px-8 pt-3">
-        <div className="relative z-10 max-w-[1360px] mx-auto">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-8 pb-7">
-            <div className="relative w-[176px] h-[176px] shrink-0">
-              {ambientThumb && (
+      {isFullBleedHero ? (
+        <>
+          <div
+            ref={heroRef}
+            className={`relative overflow-hidden -mt-[58px] am-hero-expand${
+              expanded ? " cursor-pointer" : ""
+            }`}
+            onClick={
+              expanded ? () => setHeroShowName((value) => !value) : undefined
+            }
+            style={{ height: "570px" }}
+          >
+            <div
+              aria-hidden="true"
+              className="absolute inset-0"
+              style={{
+                maskImage: sidebarCollapsed
+                  ? HERO_LEFT_FADE_NONE
+                  : HERO_LEFT_FADE_MASK,
+                WebkitMaskImage: sidebarCollapsed
+                  ? HERO_LEFT_FADE_NONE
+                  : HERO_LEFT_FADE_MASK,
+                transition: HERO_LEFT_FADE_TRANSITION,
+                transform: "translateZ(0)",
+              }}
+            >
+              <div
+                className="am-hero-cover-layer"
+                style={{
+                  maskImage: HERO_BOTTOM_FADE_MASK,
+                  WebkitMaskImage: HERO_BOTTOM_FADE_MASK,
+                }}
+              >
                 <img
-                  src={ambientThumb}
+                  src={avatar}
                   alt=""
-                  aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-cover rounded-full translate-y-3 scale-[0.9] blur-xl opacity-48 pointer-events-none"
+                  data-hero-cover="true"
+                  draggable={false}
+                  className="am-hero-cover"
                 />
-              )}
-              <img
-                src={avatar}
-                alt={detail.name}
-                className="relative z-10 w-full h-full rounded-full object-cover bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.4)]"
-              />
+              </div>
             </div>
 
-            <div className="min-w-0 flex-1 space-y-2.5">
-              <h1 className="text-[34px] font-bold tracking-[-0.032em] leading-tight select-text cursor-text">
-                {detail.name}
-              </h1>
+            <HeroCenterTitle
+              text={detail.name}
+              active={expanded}
+              showLiveLyric
+              showName={heroShowName}
+            />
 
-              {detail.aliases.length > 0 && (
-                <p
-                  className="text-[14px] truncate select-text cursor-text"
-                  style={{ color: "var(--text-secondary)" }}
+            <div
+              ref={stickyRef}
+              className="am-hero-sticky absolute inset-x-0 bottom-0 z-10 px-8 pb-6"
+              style={{ bottom: "0px" }}
+            >
+              <div className="min-w-0">
+                <h1
+                  className="text-[32px] font-bold tracking-[-0.03em] leading-tight line-clamp-2 select-text cursor-text text-white"
+                  style={{ textShadow: "0 1px 3px rgba(0,0,0,0.6)" }}
                 >
-                  {detail.aliases.join(" / ")}
-                </p>
-              )}
+                  {detail.name}
+                </h1>
 
-              <div className="flex items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  disabled={detail.hotSongs.length === 0}
-                  onClick={() => playTrackList(detail.hotSongs, 0, false)}
-                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
-                  style={{
-                    background:
-                      "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
-                    boxShadow:
-                      "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 18px -6px rgba(250,35,59,0.5)",
-                  }}
-                >
-                  <AmPlayIcon className="w-4 h-4" />
-                  <span>{t("common.playAll")}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={detail.hotSongs.length === 0}
-                  onClick={() => playShuffled(detail.hotSongs)}
-                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-card)",
-                    color: "var(--accent)",
-                  }}
-                >
-                  <Shuffle className="w-4 h-4" />
-                  <span>{t("common.shuffle")}</span>
-                </button>
+                {detail.aliases.length > 0 && (
+                  <div className="am-hero-details mt-2.5 mb-2.5">
+                    <div className="min-h-0 overflow-hidden">
+                      <p
+                        className="text-[13.5px] truncate select-text cursor-text text-white/80"
+                        style={{ textShadow: "0 1px 12px rgba(0,0,0,0.55)" }}
+                      >
+                        {detail.aliases.join(" / ")}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="am-hero-details">
+                  <div className="min-h-0 overflow-hidden px-6 pb-5 -mx-6 -mb-5">
+                    {heroButtons}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Horizontal Tabs */}
-          <div
-            role="tablist"
-            aria-label={t("artist.tabsAria")}
-            className="flex items-center gap-7"
-            style={{ borderBottom: "1px solid var(--border-subtle)" }}
-          >
-            {(
-              [
+          <div className="relative px-8 pt-1">
+            <div className="relative z-10 max-w-[1360px] mx-auto">
+              <CapsuleTabs
+                items={[
+                  { id: "songs", label: t("artist.tabSongs") },
+                  {
+                    id: "albums",
+                    label: t("artist.tabAlbums"),
+                    count: albumCount,
+                  },
+                  { id: "about", label: t("artist.tabAbout") },
+                ]}
+                value={activeTab}
+                onChange={handleSelectTab}
+                ariaLabel={t("artist.tabsAria")}
+              />
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="relative px-8 pt-3">
+          <div className="relative z-10 max-w-[1360px] mx-auto">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-8 pb-7">
+              <div className="relative w-[176px] h-[176px] shrink-0">
+                {ambientThumb && (
+                  <img
+                    src={ambientThumb}
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute inset-0 w-full h-full object-cover rounded-full translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
+                  />
+                )}
+                <img
+                  src={avatar}
+                  alt={detail.name}
+                  className="relative z-10 w-full h-full rounded-full object-cover bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.4)]"
+                />
+              </div>
+
+              <div className="min-w-0 flex-1 space-y-2.5">
+                <h1 className="text-[34px] font-bold tracking-[-0.032em] leading-tight select-text cursor-text">
+                  {detail.name}
+                </h1>
+
+                {detail.aliases.length > 0 && (
+                  <p
+                    className="text-[14px] truncate select-text cursor-text"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {detail.aliases.join(" / ")}
+                  </p>
+                )}
+
+                {heroButtons}
+              </div>
+            </div>
+
+            <CapsuleTabs
+              items={[
                 { id: "songs", label: t("artist.tabSongs") },
-                { id: "albums", label: t("artist.tabAlbums"), count: albumCount },
+                {
+                  id: "albums",
+                  label: t("artist.tabAlbums"),
+                  count: albumCount,
+                },
                 { id: "about", label: t("artist.tabAbout") },
-              ] as Array<{ id: ArtistTab; label: string; count?: number }>
-            ).map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
-                  // `items-baseline` would ride the count up onto the label's cap line (it is a
-                  // 11px run in a 15px line box); centring it keeps the number on the label's
-                  // optical middle instead of hanging off its top-right corner.
-                  className="relative pb-3 text-[15px] transition-colors duration-150 cursor-pointer flex items-center gap-1"
-                  style={{
-                    color: active
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                    fontWeight: active ? 700 : 500,
-                  }}
-                >
-                  <span>{tab.label}</span>
-                  {tab.count !== undefined && tab.count > 0 && (
-                    <span
-                      className="text-[11px] font-medium tabular-nums leading-none"
-                      style={{ color: "var(--text-tertiary)" }}
-                    >
-                      {tab.count}
-                    </span>
-                  )}
-                  {active && (
-                    <span
-                      className="absolute left-0 right-0 bottom-0 h-[2.5px] rounded-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
-                </button>
-              );
-            })}
+              ]}
+              value={activeTab}
+              onChange={handleSelectTab}
+              ariaLabel={t("artist.tabsAria")}
+            />
           </div>
         </div>
-      </div>
+      )}
 
       {/* Tab Content */}
-      <div className="max-w-[1360px] mx-auto pt-6">
+      <div className="max-w-[1360px] mx-auto">
         {activeTab === "songs" && (
-          <section className="px-6 space-y-3">
-            <h2 className="px-2 text-[19px] font-bold tracking-[-0.025em]">
-              {t("artist.topSongs")}
-            </h2>
-            <TrackList tracks={detail.hotSongs} />
+          <section className="px-6 space-y-3 pt-7">
+            <div className="flex items-center justify-start gap-4 px-2">
+              <ListSearchBox
+                value={songQuery}
+                onChange={(value) => {
+                  setSongQuery(value);
+                  if (allSongsError) setAllSongsError("");
+                }}
+                placeholder={t("artist.searchPlaceholder")}
+                ariaLabel={t("artist.searchAria")}
+              />
+            </div>
+            {hasSongQuery && allSongsLoading ? (
+              <div
+                className="py-12 flex items-center justify-center gap-2 text-[14px]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span>{t("artist.searching")}</span>
+              </div>
+            ) : hasSongQuery && allSongsError ? (
+              <div
+                className="py-12 text-center text-[14px]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {t("artist.loadFailed")}
+              </div>
+            ) : hasSongQuery && filteredSongs.length === 0 ? (
+              <div
+                className="py-12 text-center text-[14px]"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                {t("playlist.noMatches", { query: songQuery.trim() })}
+              </div>
+            ) : (
+              <TrackList tracks={filteredSongs} />
+            )}
           </section>
         )}
 
         {activeTab === "albums" && (
-          <section className="px-8">
-            {detail.albums.length === 0 ? (
+          <section className="px-8 pt-7">
+            {albumsError && albums.length === 0 ? (
+              <div
+                className="py-16 text-center text-[14px]"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                {t("artist.loadFailed")}
+              </div>
+            ) : albums.length === 0 && albumsLoading ? (
+              <div
+                className="grid w-full"
+                style={{
+                  gridTemplateColumns: `repeat(${ARTIST_ALBUM_COLUMNS}, minmax(0, 1fr))`,
+                  columnGap: `${ARTIST_ALBUM_PRESET.colGap}px`,
+                  rowGap: `${ARTIST_ALBUM_PRESET.rowGap}px`,
+                }}
+              >
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div key={i} className="animate-pulse">
+                    <div
+                      className="aspect-square bg-[var(--bg-card)]"
+                      style={{
+                        borderRadius: `${ARTIST_ALBUM_PRESET.radius}px`,
+                      }}
+                    />
+                    <div
+                      className="h-3.5 w-3/4 rounded bg-[var(--bg-card)]"
+                      style={{ marginTop: `${ARTIST_ALBUM_PRESET.metaTopGap}px` }}
+                    />
+                    <div
+                      className="h-3 w-1/2 rounded bg-[var(--bg-card)]/70"
+                      style={{ marginTop: `${ARTIST_ALBUM_PRESET.artistTopGap}px` }}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : albums.length === 0 ? (
               <div
                 className="py-16 text-center text-[14px]"
                 style={{ color: "var(--text-tertiary)" }}
@@ -293,75 +786,54 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                 {t("artist.noAlbums")}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-6">
-                {detail.albums.map((al) => {
-                  const year =
-                    al.publishTime > 0
-                      ? new Date(al.publishTime).getFullYear()
-                      : null;
-                  return (
-                    <div
+              <>
+                <div
+                  className="grid w-full"
+                  style={{
+                    gridTemplateColumns: `repeat(${ARTIST_ALBUM_COLUMNS}, minmax(0, 1fr))`,
+                    columnGap: `${ARTIST_ALBUM_PRESET.colGap}px`,
+                    rowGap: `${ARTIST_ALBUM_PRESET.rowGap}px`,
+                  }}
+                >
+                  {albums.map((al) => (
+                    <AlbumWallCard
                       key={al.id}
-                      onClick={() => setRoute({ kind: "album", id: al.id })}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setRoute({ kind: "album", id: al.id });
-                        }
-                      }}
-                      className="group text-left cursor-pointer"
-                    >
-                      <div className="am-cover-hairline relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-card)] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.32)] mb-2.5">
-                        <img
-                          src={resizeCover(al.picUrl, 400)}
-                          alt={al.name}
-                          loading="lazy"
-                          className="w-full h-full object-cover group-hover:scale-[1.035] transition-transform duration-300"
-                        />
-                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-start p-2.5">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleQuickPlayAlbum(al.id);
-                            }}
-                            aria-label={t("artist.playAlbumAria", { name: al.name })}
-                            title={t("artist.playAlbumTitle")}
-                            className="am-pressable w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform,background-color] duration-200 shadow-[0_6px_18px_rgba(0,0,0,0.42)] bg-black/58 hover:bg-[var(--accent)] border border-white/18 cursor-pointer z-10"
-                            style={{ transitionTimingFunction: "var(--ease-apple)" }}
-                          >
-                            {quickPlayingAlbumId === al.id ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <AmPlayIcon className="w-4 h-4 ml-0.5" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                      <div className="text-[13.5px] font-medium leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors duration-150">
-                        {al.name}
-                      </div>
-                      <div
-                        className="text-[12px] mt-0.5 tabular-nums flex items-center gap-2.5"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        {year && <span>{year}</span>}
-                        {al.size > 0 && (
-                          <span>{t("common.songsShort", { count: al.size })}</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                      cardKey={String(al.id)}
+                      name={al.name}
+                      artistText={al.artistName || detail.name}
+                      picUrl={al.picUrl}
+                      preset={ARTIST_ALBUM_PRESET}
+                      hideMeta={false}
+                      quickPlaying={quickPlayingAlbumId === al.id}
+                      className="am-artist-album-card"
+                      style={ARTIST_ALBUM_CARD_STYLE}
+                      onOpen={handleAlbumCardOpen}
+                      onQuickPlay={handleAlbumCardQuickPlay}
+                      onMore={handleAlbumCardMore}
+                      onPointerDown={handleAlbumCardPointerDown}
+                    />
+                  ))}
+                </div>
+                <div
+                  ref={albumsSentinelRef}
+                  className="h-px w-full"
+                  aria-hidden="true"
+                />
+                {albumsLoading && (
+                  <div
+                    className="flex items-center justify-center py-6"
+                    style={{ color: "var(--text-tertiary)" }}
+                  >
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  </div>
+                )}
+              </>
             )}
           </section>
         )}
 
         {activeTab === "about" && (
-          <section className="px-8 max-w-[780px] space-y-5">
+          <section className="px-8 max-w-[780px] space-y-5 pt-6">
             <div
               className="flex flex-wrap items-center gap-6 text-[14px] tabular-nums"
               style={{ color: "var(--text-secondary)" }}

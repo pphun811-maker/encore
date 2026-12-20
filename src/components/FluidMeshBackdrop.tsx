@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   BackgroundRender,
   IsolationRenderer,
@@ -18,7 +19,7 @@ import {
 } from "../lib/customBgRenderers";
 import { buildProxiedCoverUrl, resizeCover } from "../lib/format";
 import { reducedMotion } from "../lib/liquid-glass.js";
-import { api, isTauriRuntime } from "../lib/tauri";
+import { api, isTauriRuntime, type AudioSpectrumEvent } from "../lib/tauri";
 import { usePlayerStore } from "../store/usePlayerStore";
 import type { AudioLevel, DynamicBgSpeed, DynamicBgStyle } from "../types/music";
 
@@ -35,7 +36,6 @@ interface FluidMeshBackdropProps {
   speed?: DynamicBgSpeed;
   bpmSync?: boolean;
   windowVisible?: boolean;
-  windowFocused?: boolean;
   onBpmChange?: (bpm: number | null) => void;
 }
 
@@ -48,9 +48,11 @@ interface StyleConfig {
 
 const STYLE_CONFIG: Record<DynamicBgStyle, StyleConfig> = {
   // Style 1: AMLL MeshGradientRenderer (fluid warped cover mesh)
+  // The mesh warps the cover into broad curved colour fields; at 0.28 those curves were
+  // upscaled ~3.6x and showed a stair-stepped edge, so keep it closer to the renderers below.
   1: {
     baseFlowSpeed: 3.2,
-    renderScale: 0.28,
+    renderScale: 0.6,
     supportsLowFreq: false,
     needsReadabilityScrim: false,
   },
@@ -150,7 +152,6 @@ export function FluidMeshBackdrop({
   speed = 2,
   bpmSync = true,
   windowVisible = true,
-  windowFocused = true,
   onBpmChange,
 }: FluidMeshBackdropProps) {
   const proxyPort = usePlayerStore((s) => s.proxyPort);
@@ -164,18 +165,78 @@ export function FluidMeshBackdrop({
 
   const [webglReady, setWebglReady] = useState(true);
   const [albumReady, setAlbumReady] = useState(false);
+  const [canvasReady, setCanvasReady] = useState(false);
+  // A new WebGL canvas is opaque black until its first album-textured frame.
+  // Keep both signals required so the blurred cover fallback stays underneath
+  // until there is actually something to reveal on the canvas.
+  const showFallback = !(webglReady && albumReady && canvasReady);
+  const [fallbackMounted, setFallbackMounted] = useState(showFallback);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(
+    () => reducedMotion.matches,
+  );
+
+  // Unmount the full-screen blur(42px) fallback layer after its 500ms fade-out
+  // completes so it does not keep a large blurred GPU texture resident.
+  useEffect(() => {
+    if (showFallback) {
+      setFallbackMounted(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setFallbackMounted(false);
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, [showFallback]);
 
   const styleConfig = STYLE_CONFIG[style] ?? STYLE_CONFIG[1];
   const speedMult = SPEED_MULTIPLIER[speed] ?? 1.0;
 
   const canRender = active && windowVisible;
   const shouldFlow =
-    canRender &&
-    dynamicBackground &&
-    isPlaying &&
-    windowFocused &&
-    !reducedMotion.matches;
+    canRender && dynamicBackground && isPlaying && !prefersReducedMotion;
   const isStatic = !shouldFlow;
+
+  // A style swap creates a brand-new canvas, so its readiness must be re-earned
+  // instead of inheriting the previous renderer's painted frame.
+  useEffect(() => {
+    setAlbumReady(false);
+    setCanvasReady(false);
+  }, [style]);
+
+  // Wait for the cover to load, the overlay to become visible, and one renderer
+  // frame to land before fading the WebGL canvas in. The fallback stays at full
+  // strength during this window, eliminating the black frame on first open.
+  useEffect(() => {
+    if (!webglReady || !albumReady || !canRender) return;
+    let rafId = 0;
+    let settleTimer = 0;
+    let checks = 0;
+
+    // AMLL resizes the canvas from its 300x150 default on the first renderer
+    // frame; only then is there a non-black texture to reveal underneath.
+    const waitForFirstFrame = () => {
+      const canvas = hostRef.current?.querySelector("canvas");
+      const painted =
+        canvas instanceof HTMLCanvasElement &&
+        (canvas.width > 300 || canvas.height > 150);
+      if (painted) {
+        settleTimer = window.setTimeout(() => {
+          rafId = requestAnimationFrame(() => setCanvasReady(true));
+        }, 64);
+        return;
+      }
+      // Bounded poll (~2s at 60Hz) so a renderer that never resizes its canvas
+      // still falls back to the loaded cover instead of staying blurred forever.
+      if (++checks < 120) rafId = requestAnimationFrame(waitForFirstFrame);
+    };
+
+    rafId = requestAnimationFrame(waitForFirstFrame);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (settleTimer) window.clearTimeout(settleTimer);
+    };
+  }, [webglReady, albumReady, canRender, style]);
+
   // When BPM sync is enabled: default smoothly to Speed 1 while detecting, then let BPM
   // take full control once detected. When off, manual Speed 1/2/3 drives constant speed.
   const undetectedFallbackSpeed = styleConfig.baseFlowSpeed * SPEED_MULTIPLIER[1];
@@ -208,6 +269,17 @@ export function FluidMeshBackdrop({
     return () => {
       isUnmountingRef.current = true;
     };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setPrefersReducedMotion(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
   }, []);
 
   const clearStaticSettleTimer = () => {
@@ -262,7 +334,6 @@ export function FluidMeshBackdrop({
 
     if (
       !canRenderRef.current ||
-      document.hidden ||
       (isStaticRef.current && !hasCoverRef.current)
     ) {
       bg.pause();
@@ -286,7 +357,7 @@ export function FluidMeshBackdrop({
         .then(() => {
           if (cancelled || bgRef.current !== bg) return;
           setAlbumReady(true);
-          if (canRenderRef.current && !document.hidden) {
+          if (canRenderRef.current) {
             bg.setStaticMode(isStaticRef.current);
             bg.resume();
             if (isStaticRef.current) {
@@ -303,31 +374,8 @@ export function FluidMeshBackdrop({
         });
     }
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        clearStaticSettleTimer();
-        bg.pause();
-      } else if (canRenderRef.current) {
-        bg.setLowFreqVolume(0);
-        bg.setFlowSpeed(flowSpeedRef.current);
-        bg.setStaticMode(isStaticRef.current);
-        if (isStaticRef.current && !hasCoverRef.current) {
-          bg.pause();
-        } else {
-          bg.resume();
-          if (isStaticRef.current) {
-            scheduleStaticSettlePause(bg);
-          } else {
-            clearStaticSettleTimer();
-          }
-        }
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
     return () => {
       cancelled = true;
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
       clearStaticSettleTimer();
       if (bgRef.current === bg) {
         bgRef.current = null;
@@ -364,7 +412,7 @@ export function FluidMeshBackdrop({
     if (!bg || !proxiedCover) return;
     let cancelled = false;
 
-    if (canRenderRef.current && !document.hidden) {
+    if (canRenderRef.current) {
       bg.setStaticMode(isStaticRef.current);
       bg.resume();
     }
@@ -374,7 +422,7 @@ export function FluidMeshBackdrop({
       .then(() => {
         if (cancelled) return;
         setAlbumReady(true);
-        if (canRenderRef.current && !document.hidden) {
+        if (canRenderRef.current) {
           bg.setStaticMode(isStaticRef.current);
           bg.resume();
           if (isStaticRef.current) {
@@ -405,7 +453,7 @@ export function FluidMeshBackdrop({
     }
     bg.setFlowSpeed(baseTargetFlowSpeed);
 
-    if (!canRender || document.hidden) {
+    if (!canRender) {
       clearStaticSettleTimer();
       bg.pause();
       return;
@@ -480,8 +528,95 @@ export function FluidMeshBackdrop({
     };
   }, [trackId, isLocal, audioLevel, bpmSync, styleConfig.baseFlowSpeed]);
 
-  // Real-time BPM & rhythm modulation loop (only active when playing, visible, focused, and bpmSync=true)
+  // Real-time BPM & rhythm modulation loop (only active when playing, visible, and bpmSync=true)
   useEffect(() => {
+    if (isTauriRuntime()) {
+      if (!shouldFlow || !bpmSync) {
+        const bg = bgRef.current;
+        if (bg) {
+          bg.setLowFreqVolume(0);
+          bg.setFlowSpeed(baseTargetFlowSpeed);
+        }
+        if (!bpmSync && lastReportedBpmRef.current !== null) {
+          lastReportedBpmRef.current = null;
+          onBpmChangeRef.current?.(null);
+        }
+        void api.audioSetVisualizerActive(false).catch(() => {});
+        return;
+      }
+
+      if (!tempoMonitorRef.current) {
+        tempoMonitorRef.current = new LiveAudioTempoMonitor();
+      }
+      const monitor = tempoMonitorRef.current;
+
+      // Immediately apply cached/known BPM speed or Speed-1 fallback on frame 0
+      const initialCached = getCachedTrackBpm(trackId);
+      if (initialCached !== null) {
+        const initTelemetry = monitor.setKnownBpm(trackId, initialCached);
+        if (lastReportedBpmRef.current !== initTelemetry.bpm) {
+          lastReportedBpmRef.current = initTelemetry.bpm;
+          onBpmChangeRef.current?.(initTelemetry.bpm);
+        }
+        bgRef.current?.setFlowSpeed(
+          styleConfig.baseFlowSpeed * initTelemetry.speedMultiplier,
+        );
+      } else {
+        bgRef.current?.setFlowSpeed(undetectedFallbackSpeed);
+      }
+
+      let disposed = false;
+      let unlisten: (() => void) | null = null;
+      let lastApplyMs = 0;
+
+      void api.audioSetVisualizerActive(true).catch(() => {});
+      void listen<AudioSpectrumEvent>("audio:spectrum", (event) => {
+        if (disposed) return;
+
+        const now = performance.now();
+        const telemetry = monitor.pushNativeSpectrum(
+          trackId,
+          event.payload.energy,
+          event.payload.flux,
+          now,
+        );
+        if (now - lastApplyMs < TEMPO_APPLY_INTERVAL_MS) return;
+        lastApplyMs = now;
+
+        const bg = bgRef.current;
+        if (!bg) return;
+
+        const dynamicSpeed =
+          telemetry.bpm !== null
+            ? styleConfig.baseFlowSpeed * telemetry.speedMultiplier
+            : undetectedFallbackSpeed;
+        bg.setFlowSpeed(dynamicSpeed);
+        bg.setLowFreqVolume(
+          styleConfig.supportsLowFreq ? telemetry.energy : 0,
+        );
+
+        if (telemetry.bpm !== lastReportedBpmRef.current) {
+          lastReportedBpmRef.current = telemetry.bpm;
+          onBpmChangeRef.current?.(telemetry.bpm);
+        }
+      })
+        .then((stop) => {
+          if (disposed) {
+            stop();
+            return;
+          }
+          unlisten = stop;
+        })
+        .catch(() => {});
+
+      return () => {
+        disposed = true;
+        unlisten?.();
+        unlisten = null;
+        void api.audioSetVisualizerActive(false).catch(() => {});
+      };
+    }
+
     if (!shouldFlow || !bpmSync) {
       const bg = bgRef.current;
       if (bg) {
@@ -570,12 +705,12 @@ export function FluidMeshBackdrop({
       style={{ contain: "strict" }}
     >
       {/* Static blurred cover base visible before WebGL first frame or when WebGL is unavailable */}
-      {fallbackCover && (
+      {fallbackCover && fallbackMounted && (
         <div
-          className="absolute -inset-12 bg-cover bg-center transition-opacity duration-500"
+          className="am-fluid-fallback-blur absolute -inset-12 bg-cover bg-center transition-opacity duration-500"
           style={{
             backgroundImage: `url(${fallbackCover})`,
-            opacity: webglReady && albumReady ? 0 : 0.72,
+            opacity: showFallback ? 0.72 : 0,
             filter: "blur(42px) saturate(185%) brightness(0.66)",
             transform: "translateZ(0) scale(1.16)",
           }}

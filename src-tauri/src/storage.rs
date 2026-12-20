@@ -2,21 +2,26 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 
-use crate::ncm::models::Track;
+use crate::ncm::models::{ArtistBrief, NcmSubAlbum, Track};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_accent_color")]
+    pub accent_color: String,
     #[serde(default = "default_audio_level")]
     pub audio_level: String,
     #[serde(default = "default_max_cache_mb")]
     pub max_cache_mb: u64,
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub keyboard_mode: bool,
     #[serde(default = "default_true")]
     pub show_lyric_translation: bool,
     #[serde(default = "default_true")]
@@ -29,18 +34,44 @@ pub struct AppSettings {
     pub dynamic_bg_speed: u8,
     #[serde(default = "default_true")]
     pub dynamic_bg_bpm_sync: bool,
+    #[serde(default = "default_static_bg_style")]
+    pub static_bg_style: String,
+    #[serde(default)]
+    pub static_bg_scroll: bool,
+    #[serde(default)]
+    pub static_bg_blur: bool,
+    #[serde(default = "default_static_bg_brightness")]
+    pub static_bg_brightness: f64,
+    #[serde(default)]
+    pub static_bg_hide_cover: bool,
+    #[serde(default)]
+    pub static_bg_compact_controls: bool,
+    #[serde(default)]
+    pub static_bg_corner_lyrics: bool,
     #[serde(default = "default_immersive_margin_mode")]
     pub immersive_margin_mode: String,
     #[serde(default = "default_immersive_dock_mode")]
     pub immersive_dock_mode: String,
     #[serde(default = "default_playlist_hero_style")]
     pub playlist_hero_style: String,
+    #[serde(default = "default_artist_hero_style")]
+    pub artist_hero_style: String,
+    #[serde(default = "default_playlist_sort_mode")]
+    pub playlist_sort_mode: String,
     #[serde(default = "default_karaoke_quality")]
     pub karaoke_quality: String,
+    #[serde(default)]
+    pub karaoke_pre_render_next: bool,
+    /// 自定义伴奏模型/运行时目录；空字符串表示使用默认的 app_data_dir/karaoke-runtime。
+    #[serde(default)]
+    pub karaoke_model_dir: String,
 }
 
 fn default_theme() -> String {
     "system".to_string()
+}
+fn default_accent_color() -> String {
+    "red".to_string()
 }
 fn default_audio_level() -> String {
     "lossless".to_string()
@@ -57,6 +88,12 @@ fn default_dynamic_bg_style() -> u8 {
 fn default_dynamic_bg_speed() -> u8 {
     2
 }
+fn default_static_bg_style() -> String {
+    "normal".to_string()
+}
+fn default_static_bg_brightness() -> f64 {
+    1.0
+}
 fn default_immersive_margin_mode() -> String {
     "balanced".to_string()
 }
@@ -66,6 +103,12 @@ fn default_immersive_dock_mode() -> String {
 fn default_playlist_hero_style() -> String {
     "full".to_string()
 }
+fn default_artist_hero_style() -> String {
+    "classic".to_string()
+}
+fn default_playlist_sort_mode() -> String {
+    "netease".to_string()
+}
 fn default_karaoke_quality() -> String {
     "standard".to_string()
 }
@@ -74,19 +117,32 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: default_theme(),
+            accent_color: default_accent_color(),
             audio_level: default_audio_level(),
             max_cache_mb: default_max_cache_mb(),
             close_to_tray: true,
+            keyboard_mode: true,
             show_lyric_translation: true,
             show_lyric_romaji: true,
             dynamic_background: true,
             dynamic_bg_style: default_dynamic_bg_style(),
             dynamic_bg_speed: default_dynamic_bg_speed(),
             dynamic_bg_bpm_sync: true,
+            static_bg_style: default_static_bg_style(),
+            static_bg_scroll: false,
+            static_bg_blur: false,
+            static_bg_brightness: default_static_bg_brightness(),
+            static_bg_hide_cover: false,
+            static_bg_compact_controls: false,
+            static_bg_corner_lyrics: false,
             immersive_margin_mode: default_immersive_margin_mode(),
             immersive_dock_mode: default_immersive_dock_mode(),
             playlist_hero_style: default_playlist_hero_style(),
+            artist_hero_style: default_artist_hero_style(),
+            playlist_sort_mode: default_playlist_sort_mode(),
             karaoke_quality: default_karaoke_quality(),
+            karaoke_pre_render_next: false,
+            karaoke_model_dir: String::new(),
         }
     }
 }
@@ -110,6 +166,10 @@ pub struct PersistedPlaybackState {
     pub play_mode: String,
     #[serde(default)]
     pub fm_mode: bool,
+    #[serde(default)]
+    pub source_type: Option<String>,
+    #[serde(default)]
+    pub source_id: Option<u64>,
 }
 
 fn default_volume() -> f64 {
@@ -130,6 +190,137 @@ impl Default for PersistedPlaybackState {
             volume: default_volume(),
             play_mode: default_play_mode(),
             fm_mode: false,
+            source_type: None,
+            source_id: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualWallAlbum {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+    pub artists: Vec<ArtistBrief>,
+    pub size: u64,
+    pub added_at: i64,
+    #[serde(default)]
+    pub publish_time: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumMetaCacheEntry {
+    #[serde(default)]
+    pub publish_time: Option<i64>,
+    #[serde(default)]
+    pub album_type: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumColorCacheEntry {
+    #[serde(default)]
+    pub hue: Option<f32>,
+    #[serde(default)]
+    pub lightness: f32,
+    #[serde(default)]
+    pub saturation: f32,
+}
+
+fn default_wall_schema_version() -> u8 {
+    1
+}
+
+fn default_wall_density() -> u8 {
+    8
+}
+
+fn default_wall_sort_by() -> String {
+    "added".to_string()
+}
+
+fn default_wall_sort_dir() -> String {
+    "desc".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumWallState {
+    #[serde(default = "default_wall_schema_version")]
+    pub schema_version: u8,
+    #[serde(default = "default_true")]
+    pub show_local_albums: bool,
+    #[serde(default)]
+    pub picked_local_keys: Vec<String>,
+    #[serde(default)]
+    pub custom_titles: HashMap<String, String>,
+    #[serde(default)]
+    pub manual_albums: Vec<ManualWallAlbum>,
+    #[serde(default)]
+    pub ncm_synced_albums: Vec<NcmSubAlbum>,
+    #[serde(default)]
+    pub ncm_synced_user_id: Option<u64>,
+    #[serde(default)]
+    pub ncm_sync_count: Option<u64>,
+    #[serde(default)]
+    pub ncm_sync_paid_count: Option<u64>,
+    #[serde(default)]
+    pub ncm_sync_head_id: Option<u64>,
+    #[serde(default)]
+    pub ncm_sync_head_sub_time: Option<i64>,
+    #[serde(default)]
+    pub ncm_synced_at: i64,
+    #[serde(default)]
+    pub hidden_keys: Vec<String>,
+    #[serde(default)]
+    pub pinned_keys: Vec<String>,
+    #[serde(default)]
+    pub custom_order: Vec<String>,
+    #[serde(default)]
+    pub meta_cache: HashMap<String, AlbumMetaCacheEntry>,
+    #[serde(default)]
+    pub color_cache: HashMap<String, AlbumColorCacheEntry>,
+    #[serde(default = "default_wall_density")]
+    pub density: u8,
+    #[serde(default)]
+    pub cover_only: bool,
+    #[serde(default = "default_wall_sort_by")]
+    pub sort_by: String,
+    #[serde(default = "default_wall_sort_dir")]
+    pub sort_dir: String,
+    #[serde(default = "default_true")]
+    pub only_collected_albums: bool,
+}
+
+impl Default for AlbumWallState {
+    fn default() -> Self {
+        Self {
+            schema_version: 7,
+            show_local_albums: true,
+            picked_local_keys: Vec::new(),
+            custom_titles: HashMap::new(),
+            manual_albums: Vec::new(),
+            ncm_synced_albums: Vec::new(),
+            ncm_synced_user_id: None,
+            ncm_sync_count: None,
+            ncm_sync_paid_count: None,
+            ncm_sync_head_id: None,
+            ncm_sync_head_sub_time: None,
+            ncm_synced_at: 0,
+            hidden_keys: Vec::new(),
+            pinned_keys: Vec::new(),
+            custom_order: Vec::new(),
+            meta_cache: HashMap::new(),
+            color_cache: HashMap::new(),
+            density: default_wall_density(),
+            cover_only: false,
+            sort_by: default_wall_sort_by(),
+            sort_dir: default_wall_sort_dir(),
+            only_collected_albums: true,
         }
     }
 }
@@ -213,6 +404,16 @@ impl Storage {
         self.base_dir.join("karaoke-runtime")
     }
 
+    /// 解析实际使用的伴奏模型目录：自定义路径为空时回退默认目录。
+    pub fn resolve_karaoke_runtime_dir(&self, custom: &str) -> PathBuf {
+        let trimmed = custom.trim();
+        if trimmed.is_empty() {
+            self.karaoke_runtime_dir()
+        } else {
+            PathBuf::from(trimmed)
+        }
+    }
+
     pub fn local_library_path(&self) -> PathBuf {
         self.base_dir.join("local-library.json")
     }
@@ -235,6 +436,42 @@ impl Storage {
 
     fn bpm_cache_path(&self) -> PathBuf {
         self.base_dir.join("bpm-cache.json")
+    }
+
+    fn album_wall_path(&self) -> PathBuf {
+        self.base_dir.join("album-wall.json")
+    }
+
+    fn device_id_path(&self) -> PathBuf {
+        self.base_dir.join("device-id.txt")
+    }
+
+    /// Return a stable 52-char uppercase hex device ID persisted in `device-id.txt`,
+    /// preferring any existing `deviceId` already present in cookies.
+    pub fn load_or_create_device_id(&self, cookie_device_id: Option<&str>) -> String {
+        if let Some(id) = cookie_device_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let path = self.device_id_path();
+            if !path.exists() {
+                let _ = fs::write(&path, id);
+            }
+            return id.to_string();
+        }
+
+        let path = self.device_id_path();
+        if let Ok(existing) = fs::read_to_string(&path) {
+            let trimmed = existing.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+
+        const HEX: &[u8] = b"0123456789ABCDEF";
+        let mut rng = rand::thread_rng();
+        let generated: String = (0..52)
+            .map(|_| HEX[rng.gen_range(0..HEX.len())] as char)
+            .collect();
+        let _ = fs::write(&path, &generated);
+        generated
     }
 
     pub fn load_cookies(&self) -> HashMap<String, String> {
@@ -284,6 +521,24 @@ impl Storage {
         let json = serde_json::to_string(map).map_err(|e| e.to_string())?;
         fs::write(self.bpm_cache_path(), json).map_err(|e| e.to_string())
     }
+
+    pub fn load_album_wall(&self) -> AlbumWallState {
+        fs::read_to_string(self.album_wall_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_album_wall(&self, state: &AlbumWallState) -> Result<(), String> {
+        let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
+        let path = self.album_wall_path();
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &path).or_else(|_| {
+            let _ = fs::remove_file(&path);
+            fs::rename(&tmp, &path)
+        }).map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -328,6 +583,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed.theme, "dark");
+        assert_eq!(parsed.accent_color, "red");
         assert!(parsed.dynamic_background);
         assert_eq!(parsed.dynamic_bg_style, 1);
         assert_eq!(parsed.dynamic_bg_speed, 2);
@@ -335,5 +591,52 @@ mod tests {
         assert_eq!(parsed.immersive_margin_mode, "balanced");
         assert_eq!(parsed.immersive_dock_mode, "dynamic");
         assert_eq!(parsed.playlist_hero_style, "full");
+        assert_eq!(parsed.artist_hero_style, "classic");
+        assert_eq!(parsed.playlist_sort_mode, "netease");
+        assert!(!parsed.karaoke_pre_render_next);
+    }
+
+    #[test]
+    fn album_wall_defaults_to_collected_only() {
+        let parsed: AlbumWallState = serde_json::from_str(
+            r#"{"schemaVersion":7,"onlyCollectedAlbums":false}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.schema_version, 7);
+        assert!(!parsed.only_collected_albums);
+        let serialized = serde_json::to_value(&parsed).unwrap();
+        assert!(serialized.get("readPlaylistTracks").is_none());
+
+        let defaults = AlbumWallState::default();
+        assert_eq!(defaults.schema_version, 7);
+        assert!(defaults.only_collected_albums);
+    }
+
+    #[test]
+    fn persists_stable_device_id_across_loads() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("encore-device-id-test-{stamp}"));
+        let storage = Storage::new(dir.clone());
+
+        let first = storage.load_or_create_device_id(None);
+        assert_eq!(first.len(), 52);
+        let second = storage.load_or_create_device_id(None);
+        assert_eq!(first, second);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loads_legacy_playback_state_without_source_fields() {
+        let parsed: PersistedPlaybackState = serde_json::from_str(
+            r#"{"queue":[],"currentIndex":0,"currentTime":12.5,"volume":0.8,"playMode":"shuffle","fmMode":false}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.source_type, None);
+        assert_eq!(parsed.source_id, None);
+        assert_eq!(parsed.play_mode, "shuffle");
     }
 }

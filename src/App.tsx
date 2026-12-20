@@ -1,13 +1,23 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type WheelEvent,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AddToPlaylistDialog } from "./components/AddToPlaylistDialog";
+import { AlbumContextMenu } from "./components/AlbumContextMenu";
+import { ManageNcmAlbumsDialog } from "./components/ManageNcmAlbumsDialog";
+import { RenameAlbumDialog } from "./components/RenameAlbumDialog";
+import {
+  PlaylistCreateDialog,
+  PlaylistEditDialog,
+} from "./components/PlaylistInfoDialog";
+import { PlaylistContextMenu } from "./components/PlaylistContextMenu";
 import { NativeAutoHideScrollbar } from "./components/AutoHideScrollbar";
 import { ConfirmPrompt } from "./components/ConfirmPrompt";
 import { LoginDialog } from "./components/LoginDialog";
@@ -17,10 +27,12 @@ import { QueueDrawer } from "./components/QueueDrawer";
 import { RouteAmbient } from "./components/RouteAmbient";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
+import { SidebarAura } from "./components/SidebarAura";
 import { TitleBar } from "./components/TitleBar";
 import { Toast } from "./components/Toast";
 import { TrackContextMenu } from "./components/TrackContextMenu";
 import { AlbumView } from "./components/views/AlbumView";
+import { AlbumWallView } from "./components/views/AlbumWallView";
 import { ArtistView } from "./components/views/ArtistView";
 import { DailySongsView } from "./components/views/DailySongsView";
 import { DiscoverView } from "./components/views/DiscoverView";
@@ -29,14 +41,68 @@ import { PlaylistView } from "./components/views/PlaylistView";
 import { SearchView } from "./components/views/SearchView";
 import { LocalMusicView } from "./components/views/LocalMusicView";
 import { useAudioEngine } from "./hooks/useAudioEngine";
-import { useWindowActivity } from "./hooks/useWindowActivity";
+import { useWindowVisible } from "./hooks/useWindowActivity";
 import { getLocale, syncNativeLocale, useI18n } from "./i18n";
-import { resizeCover } from "./lib/format";
+import { installGlobalTooltip } from "./lib/globalTooltip";
 import { requestGlassResync } from "./lib/glassResync";
+import { prefersReducedMotion } from "./lib/motion";
+import { installScrollActivity } from "./lib/scrollActivity";
+import { useTaskbarCover } from "./lib/taskbarCover";
 import { isTauriRuntime } from "./lib/tauri";
+import { useAlbumWallStore } from "./store/useAlbumWallStore";
 import { useAuthStore } from "./store/useAuthStore";
 import { usePlayerStore } from "./store/usePlayerStore";
 import { useUiStore } from "./store/useUiStore";
+
+// Keyboard mode: Tab focus traversal + Space/Enter activation of focused controls.
+// Text entry keeps normal Space/Enter behavior so search and dialog inputs stay usable.
+const KEYBOARD_INTERACTIVE_SELECTOR = [
+  "button",
+  "a[href]",
+  "area[href]",
+  "summary",
+  "input",
+  "textarea",
+  "select",
+  "[contenteditable='true']",
+  "[contenteditable='']",
+  "[role='button']",
+  "[role='link']",
+  "[role='switch']",
+  "[role='checkbox']",
+  "[role='radio']",
+  "[role='tab']",
+  "[role='menuitem']",
+  "[role='menuitemcheckbox']",
+  "[role='menuitemradio']",
+  "[role='option']",
+  "[tabindex]:not([tabindex='-1'])",
+].join(",");
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+function isTextEntryElement(target: Element | null): boolean {
+  if (!target) return false;
+  const entry = target.closest(
+    "input, textarea, [contenteditable='true'], [contenteditable='']",
+  );
+  if (!entry) return false;
+  if (entry.tagName === "INPUT") {
+    const type = (entry.getAttribute("type") || "text").toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  return true;
+}
 
 export function App() {
   const { t } = useI18n();
@@ -44,21 +110,35 @@ export function App() {
   const loadSettings = useUiStore((s) => s.loadSettings);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const dockCollapsed = useUiStore((s) => s.dockCollapsed);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const routeAmbient = useUiStore((s) => s.routeAmbient);
+  const keyboardMode = useUiStore((s) => s.settings.keyboardMode);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
+  const authUserId = useAuthStore((s) => s.user?.userId ?? null);
+  const bootstrapAlbumWall = useAlbumWallStore((s) => s.bootstrap);
+  const syncAlbumWallNcm = useAlbumWallStore((s) => s.syncNcm);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
 
   const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
-  const { visible: windowVisible, focused: windowFocused } = useWindowActivity();
+  useTaskbarCover();
+  const windowVisible = useWindowVisible();
 
   const { audioRef, handlers } = useAudioEngine();
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const [mainScrolled, setMainScrolled] = useState(false);
   const [heroScrolled, setHeroScrolled] = useState(false);
+  // Mirrors the two scroll-threshold booleans. `scroll` fires every frame; committing
+  // an App re-render per event (even with an unchanged value) re-rendered the entire
+  // shell during scrolling, so only cross the state boundary on an actual change.
+  const mainScrolledRef = useRef(false);
+  const heroScrolledRef = useRef(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [windowFullscreen, setWindowFullscreen] = useState(false);
   const [lyricsCovering, setLyricsCovering] = useState(false);
+
+  useEffect(() => installGlobalTooltip(), []);
+  useEffect(() => installScrollActivity(), []);
 
   // F11 true-fullscreen (covers the OS dock/taskbar) is managed here so
   // leaving immersive always restores the pre-immersive window state.
@@ -68,8 +148,10 @@ export function App() {
   const immersiveWindowSessionRef = useRef(false);
   const preImmersiveMaximizedRef = useRef<boolean | null>(null);
 
-  // Once the opaque LyricsOverlay finishes entering (300ms), hide the underlying workspace
-  // so Chromium skips painting/compositing LiquidGlass SVG filters & blur layers behind it.
+  // Once the opaque LyricsOverlay finishes entering (300ms), hide the underlying
+  // workspace so Chromium skips painting/compositing LiquidGlass filters behind it.
+  // The dynamic backdrop stays warmed under a closed overlay, so entry timing is
+  // identical for static and dynamic backgrounds.
   useEffect(() => {
     if (lyricsOpen && currentTrack) {
       const timer = window.setTimeout(() => setLyricsCovering(true), 340);
@@ -93,26 +175,39 @@ export function App() {
   }, [windowVisible]);
 
   // Keep outer 28px rounded window corners in sync with window state
-  // (0px when maximized or true-fullscreen).
+  // (0px when maximized or true-fullscreen). Rust emits `window:state` only on
+  // actual maximize/fullscreen transitions, avoiding per-pixel resize IPC churn.
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const win = getCurrentWindow();
     void win.isMaximized().then(setWindowMaximized).catch(() => {});
-    void win.isFullscreen().then((v) => {
-      trueFullscreenRef.current = v;
-      setWindowFullscreen(v);
-    }).catch(() => {});
-    const unlistenPromise = win.onResized(() => {
-      void win.isMaximized().then(setWindowMaximized).catch(() => {});
-      void win.isFullscreen().then((v) => {
+    void win
+      .isFullscreen()
+      .then((v) => {
         trueFullscreenRef.current = v;
         setWindowFullscreen(v);
-      }).catch(() => {});
+      })
+      .catch(() => {});
+    const unlistenPromise = listen<{
+      maximized: boolean;
+      fullscreen: boolean;
+    }>("window:state", (event) => {
+      const { maximized, fullscreen } = event.payload;
+      setWindowMaximized(maximized);
+      trueFullscreenRef.current = fullscreen;
+      setWindowFullscreen(fullscreen);
     });
     return () => {
       void unlistenPromise.then((u) => u());
     };
   }, []);
+
+  // 把窗口圆角同步给 CSS 变量，供顶层弹窗的 ::backdrop / 退出 scrim 复用，
+  // 避免全屏模糊层以直角盖住 App shell 的圆角。
+  useEffect(() => {
+    const radius = windowMaximized || windowFullscreen ? "0px" : "28px";
+    document.documentElement.style.setProperty("--app-window-radius", radius);
+  }, [windowMaximized, windowFullscreen]);
 
   const setImmersiveFullscreen = useCallback(async (enabled: boolean) => {
     if (!isTauriRuntime()) return;
@@ -203,10 +298,23 @@ export function App() {
       return;
     }
     syncNativeLocale(getLocale());
-    void Promise.all([loadSettings(), bootstrapAuth(), initPlayer()]);
-  }, [loadSettings, bootstrapAuth, initPlayer]);
+    void Promise.all([
+      loadSettings(),
+      bootstrapAuth(),
+      initPlayer(),
+      bootstrapAlbumWall(),
+    ]);
+  }, [loadSettings, bootstrapAuth, initPlayer, bootstrapAlbumWall]);
 
-  // Reset scroll to top on route navigation
+  // Silently fingerprint-check & sync NetEase subscribed albums after login
+  useEffect(() => {
+    if (!authUserId) return;
+    void syncAlbumWallNcm(authUserId, false);
+  }, [authUserId, syncAlbumWallNcm]);
+
+  // Each page keeps its own scroll position. Offsets are remembered per route key and
+  // restored when that route is opened again; async content that grows after mount is
+  // handled by re-applying the target until it can be reached or the user scrolls.
   const routeKey =
     route.kind === "playlist"
       ? `playlist-${route.id}`
@@ -214,16 +322,90 @@ export function App() {
         ? `artist-${route.id}`
         : route.kind === "album"
           ? `album-${route.id}`
-          : route.kind === "search"
-            ? `search-${route.keyword}`
-            : route.kind;
+          : route.kind === "local-album"
+            ? `local-album-${route.key}`
+            : route.kind === "search"
+              ? `search-${route.keyword}`
+              : route.kind;
+  const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const activeScrollRouteRef = useRef<string>("");
+  const pendingScrollRestoreRef = useRef<{ key: string; target: number } | null>(
+    null,
+  );
 
-  useEffect(() => {
-    if (mainScrollRef.current) {
-      mainScrollRef.current.scrollTop = 0;
+  useLayoutEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    activeScrollRouteRef.current = routeKey;
+    const target = Math.max(0, scrollPositionsRef.current.get(routeKey) ?? 0);
+
+    const maxScrollable = () => Math.max(0, el.scrollHeight - el.clientHeight);
+    const applyTarget = () => {
+      const next = Math.min(target, maxScrollable());
+      if (Math.abs(el.scrollTop - next) > 0.5) {
+        el.scrollTop = next;
+        // Windowed lists (TrackList) mount after this child layout effect but before
+        // the parent one runs; tell them the scroll jumped so they mount the right slice.
+        window.dispatchEvent(new Event("am:scroll-restored"));
+      }
+    };
+
+    applyTarget();
+    const top = el.scrollTop;
+    const nextMain = top > 20;
+    const nextHero = top > 210;
+    if (mainScrolledRef.current !== nextMain) {
+      mainScrolledRef.current = nextMain;
+      setMainScrolled(nextMain);
     }
-    setMainScrolled(false);
-    setHeroScrolled(false);
+    if (heroScrolledRef.current !== nextHero) {
+      heroScrolledRef.current = nextHero;
+      setHeroScrolled(nextHero);
+    }
+
+    let observer: ResizeObserver | null = null;
+    let stopped = false;
+    const stopPendingRestore = () => {
+      if (stopped) return;
+      stopped = true;
+      observer?.disconnect();
+      observer = null;
+      if (pendingScrollRestoreRef.current?.key === routeKey) {
+        pendingScrollRestoreRef.current = null;
+      }
+      window.removeEventListener("wheel", stopPendingRestore, true);
+      window.removeEventListener("pointerdown", stopPendingRestore, true);
+      window.removeEventListener("touchstart", stopPendingRestore, true);
+      window.removeEventListener("keydown", stopPendingRestore, true);
+    };
+
+    if (target > maxScrollable()) {
+      // Content is still loading or shorter than the remembered offset. Keep the
+      // intended target until the page can actually scroll that far.
+      pendingScrollRestoreRef.current = { key: routeKey, target };
+      const firstChild = el.firstElementChild;
+      observer = new ResizeObserver(() => {
+        if (stopped) return;
+        applyTarget();
+        if (maxScrollable() >= target) stopPendingRestore();
+      });
+      if (firstChild) observer.observe(firstChild);
+      window.addEventListener("wheel", stopPendingRestore, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener("pointerdown", stopPendingRestore, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener("touchstart", stopPendingRestore, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener("keydown", stopPendingRestore, true);
+    }
+
+    return stopPendingRestore;
   }, [routeKey]);
 
   // Memoised so collapsing/expanding the sidebar (which re-renders App to change
@@ -235,9 +417,11 @@ export function App() {
         {route.kind === "discover" && <DiscoverView />}
         {route.kind === "daily" && <DailySongsView />}
         {route.kind === "fm" && <PersonalFmView />}
+        {route.kind === "albums" && <AlbumWallView />}
         {route.kind === "playlist" && <PlaylistView playlistId={route.id} />}
         {route.kind === "artist" && <ArtistView artistId={route.id} />}
         {route.kind === "album" && <AlbumView albumId={route.id} />}
+        {route.kind === "local-album" && <AlbumView localAlbumKey={route.key} />}
         {route.kind === "local" && <LocalMusicView />}
         {route.kind === "search" && <SearchView keyword={route.keyword} />}
       </div>
@@ -267,6 +451,129 @@ export function App() {
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
+  // Block dragging any image out of the app (e.g. saving artwork by drag-drop).
+  useEffect(() => {
+    const onDragStart = (e: DragEvent) => {
+      const target = e.target;
+      if (
+        target instanceof Element &&
+        (target.tagName === "IMG" || target.closest("img"))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("dragstart", onDragStart, true);
+    return () => window.removeEventListener("dragstart", onDragStart, true);
+  }, []);
+
+  // Keyboard focus hygiene:
+  // - Mouse clicks on buttons/cards must not leave residual DOM focus behind,
+  //   otherwise any later keypress (Space, shortcuts, screenshots) triggers
+  //   Chromium's `:focus-visible` ring on the last-clicked button or hijacks Space.
+  // - Focus rings only appear when Keyboard Mode is enabled and the user
+  //   explicitly engages keyboard traversal with Tab.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.focusRing = "off";
+
+    const blurNonTextFocus = () => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        !isTextEntryElement(active) &&
+        active.tagName !== "SELECT"
+      ) {
+        active.blur();
+      }
+    };
+
+    const onPointerDown = () => {
+      root.dataset.focusRing = "off";
+    };
+
+    const onMouseClick = (e: MouseEvent) => {
+      // Real pointer clicks have e.detail > 0; keyboard-synthesized clicks
+      // (Enter/Space on a Tab-focused button) have e.detail === 0.
+      if (e.detail <= 0) return;
+      root.dataset.focusRing = "off";
+      blurNonTextFocus();
+    };
+
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      const kbOn = useUiStore.getState().settings.keyboardMode;
+      if (e.key === "Tab") {
+        if (kbOn) {
+          root.dataset.focusRing = "on";
+        }
+        return;
+      }
+      if (root.dataset.focusRing === "on") return;
+      // Outside active Tab traversal, clear stale non-text button focus before
+      // Chromium paints `:focus-visible` or routes Space/Enter to an old button.
+      blurNonTextFocus();
+    };
+
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("click", onMouseClick);
+    window.addEventListener("keydown", onKeyDownCapture, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("click", onMouseClick);
+      window.removeEventListener("keydown", onKeyDownCapture, true);
+    };
+  }, []);
+
+  // Keyboard mode: when off, Tab cannot move focus and Space/Enter cannot activate
+  // focused controls (typing in text fields and global shortcuts keep working).
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.keyboardMode = keyboardMode ? "on" : "off";
+    if (!keyboardMode) {
+      root.dataset.focusRing = "off";
+    }
+    if (keyboardMode) return;
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
+    ) {
+      document.activeElement.blur();
+    }
+    const blockKeyboardActivation = (e: KeyboardEvent) => {
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.key !== "Enter" && e.key !== " " && e.code !== "Space") return;
+      const eventTarget = e.target instanceof Element ? e.target : null;
+      const active =
+        document.activeElement instanceof Element
+          ? document.activeElement
+          : null;
+      const focusTarget =
+        eventTarget && eventTarget !== document.body
+          ? eventTarget
+          : active;
+      if (isTextEntryElement(focusTarget)) return;
+      const isInteractive =
+        Boolean(eventTarget?.closest(KEYBOARD_INTERACTIVE_SELECTOR)) ||
+        Boolean(active?.closest(KEYBOARD_INTERACTIVE_SELECTOR));
+      if (!isInteractive) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", blockKeyboardActivation, true);
+    window.addEventListener("keyup", blockKeyboardActivation, true);
+    return () => {
+      window.removeEventListener("keydown", blockKeyboardActivation, true);
+      window.removeEventListener("keyup", blockKeyboardActivation, true);
+    };
+  }, [keyboardMode]);
+
   // Global keyboard shortcuts: F11 immersive fullscreen, Space play/pause, Ctrl+K search, Alt+Arrow navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -274,6 +581,11 @@ export function App() {
         if (!immersiveWindowSessionRef.current) return;
         e.preventDefault();
         toggleImmersiveFullscreen();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_" || e.key === "0")) {
+        e.preventDefault();
         return;
       }
 
@@ -317,6 +629,18 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleImmersiveFullscreen]);
 
+  // Prevent Chromium WebView2 native Ctrl+wheel browser zoom across the desktop shell
+  // (AlbumWallView handles Ctrl+wheel in capture phase for its own grid density zoom).
+  useEffect(() => {
+    const blockBrowserZoom = (e: globalThis.WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("wheel", blockBrowserZoom, { passive: false });
+    return () => window.removeEventListener("wheel", blockBrowserZoom);
+  }, []);
+
   // Mouse side buttons (back / forward)
   useEffect(() => {
     const onMouseUp = (e: MouseEvent) => {
@@ -334,14 +658,41 @@ export function App() {
 
   const handleMainScroll = useCallback(() => {
     const top = mainScrollRef.current?.scrollTop ?? 0;
+    const activeKey = activeScrollRouteRef.current;
+    if (activeKey) {
+      const pending = pendingScrollRestoreRef.current;
+      // While a restore is still waiting for content to grow, don't overwrite the
+      // remembered target with the temporarily clamped offset.
+      if (
+        !pending ||
+        pending.key !== activeKey ||
+        Math.abs(top - pending.target) <= 1
+      ) {
+        scrollPositionsRef.current.set(activeKey, top);
+      }
+    }
     const next = top > 20;
     const nextHero = top > 210;
-    setMainScrolled((prev) => (prev === next ? prev : next));
-    setHeroScrolled((prev) => (prev === nextHero ? prev : nextHero));
+    if (mainScrolledRef.current !== next) {
+      mainScrolledRef.current = next;
+      setMainScrolled(next);
+    }
+    if (heroScrolledRef.current !== nextHero) {
+      heroScrolledRef.current = nextHero;
+      setHeroScrolled(nextHero);
+    }
+  }, []);
+
+  const handleScrollToTop = useCallback(() => {
+    mainScrollRef.current?.scrollTo({
+      top: 0,
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
   }, []);
 
   // Forward wheel events from transparent top drag bar to the main scroll container
   const handleHeaderWheel = useCallback((e: WheelEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.metaKey) return;
     const el = mainScrollRef.current;
     if (!el || Math.abs(e.deltaY) < 0.5) return;
     el.scrollTop += e.deltaY;
@@ -354,28 +705,30 @@ export function App() {
         ? t("nav.daily")
         : route.kind === "fm"
           ? t("nav.fm")
-          : route.kind === "artist"
-            ? t("nav.artist")
-            : route.kind === "album"
-              ? t("nav.album")
-              : route.kind === "local"
-                ? t("nav.local")
-                : route.kind === "search"
-                  ? t("nav.searchTitle", { keyword: route.keyword })
-                  : t("nav.playlist");
+          : route.kind === "albums"
+            ? t("nav.albums")
+            : route.kind === "artist"
+              ? t("nav.artist")
+              : route.kind === "album" || route.kind === "local-album"
+                ? t("nav.album")
+                : route.kind === "local"
+                  ? t("nav.local")
+                  : route.kind === "search"
+                    ? t("nav.searchTitle", { keyword: route.keyword })
+                    : t("nav.playlist");
 
-  const auraCover = !routeAmbient && currentTrack?.album.picUrl
-    ? resizeCover(currentTrack.album.picUrl, 48)
-    : "";
+  const auraCover = currentTrack?.album.picUrl ?? "";
 
-  const pauseAmbientAnimations = !windowVisible || !windowFocused;
+  // Only pause ambient loops when minimized / hidden to tray; being covered by
+  // another app on the desktop must keep animations running.
+  const pauseAmbientAnimations = !windowVisible;
 
   return (
     <div
       data-animations-paused={pauseAmbientAnimations ? "true" : undefined}
       data-lg-root="true"
       className={`relative h-screen w-screen overflow-hidden bg-[var(--bg-window)] isolate ${
-        windowMaximized || windowFullscreen ? "rounded-none" : "rounded-[28px]"
+        windowMaximized || windowFullscreen ? "rounded-none" : "rounded-[28px] am-window-corner"
       }`}
       style={
         windowMaximized || windowFullscreen
@@ -385,8 +738,10 @@ export function App() {
             }
       }
     >
-      {/* Hidden native audio element backed by Rust HTTP Range proxy + LRU cache */}
-      <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />
+      {/* Fallback HTML audio element for non-Tauri browser preview only; Tauri uses native Rust WASAPI + SMTC */}
+      {!isTauriRuntime() && (
+        <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />
+      )}
 
       {/* Main app shell: hidden from compositor once opaque LyricsOverlay fully covers it */}
       <div
@@ -411,36 +766,38 @@ export function App() {
         />
 
         {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar.
-            It exists *for* the sidebar, so it retracts with it — collapsed, it
-            used to keep painting a full 340px cover band over the workspace,
-            which read as a leftover. Same 400ms / ease-standard as the sidebar's
-            own width morph, so the two move as one. */}
-        {!routeAmbient && !reducedTransparency && auraCover && (
-          <div
-            aria-hidden="true"
-            className="absolute left-0 top-0 bottom-0 w-[340px] pointer-events-none z-0 overflow-hidden transition-[opacity,transform]"
-            style={{
-              opacity: sidebarCollapsed ? 0 : "var(--ambient-aura-opacity)",
-              transform: sidebarCollapsed ? "translateX(-28px)" : "none",
-              transitionDuration: "var(--dur-slower)",
-              transitionTimingFunction: "var(--ease-standard)",
-              maskImage:
-                "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
-              WebkitMaskImage:
-                "linear-gradient(to right, #000 0%, #000 58%, transparent 100%)",
-            }}
-          >
-            <div
-              className="absolute -inset-12 bg-cover bg-center transition-[background-image] duration-700"
-              style={{
-                backgroundImage: `url(${auraCover})`,
-                filter: "blur(28px) saturate(180%)",
-                transform: "translateZ(0) scale(1.15)",
-                contain: "strict",
-              }}
-            />
-          </div>
-        )}
+            Fades in/out with presence so route changes never snap the cover away. */}
+        <SidebarAura
+          coverUrl={auraCover}
+          suppressed={
+            Boolean(routeAmbient) ||
+            // Detail routes paint their own full-window ambient only once their
+            // request resolves; start the sidebar fade right when the route
+            // changes instead of holding the old cover until then.
+            route.kind === "playlist" ||
+            route.kind === "artist" ||
+            route.kind === "album" ||
+            reducedTransparency
+          }
+        />
+
+        {/* Bottom contrast veil continuation under the expanded sidebar. The workspace's own
+            `.am-bottom-veil` is clipped to the workspace box, so with artwork dimming behind the
+            sidebar the bottom-left strip stayed full-brightness and a sharp vertical seam ran up
+            from the dock to the sidebar's bottom edge. This sibling mirrors the same gradient on
+            the sidebar's footprint, under the glass (z-15 < sidebar z-30), and tracks the
+            workspace's margin-left animation so the two halves always meet at the same x. */}
+        <div
+          aria-hidden="true"
+          className={`am-bottom-veil pointer-events-none absolute left-0 bottom-0 h-[104px] z-[15] transition-[width,opacity] ${
+            sidebarCollapsed ? "w-0" : "w-[264px]"
+          }`}
+          style={{
+            opacity: dockCollapsed ? 0 : 1,
+            transitionDuration: "var(--dur-slower)",
+            transitionTimingFunction: "var(--ease-standard)",
+          }}
+        />
 
         {/* Transparent Sticky TitleBar with floating glass nav/window pills.
             Lifted to the app-shell z-30 plane so all three pills share the
@@ -451,7 +808,9 @@ export function App() {
           title={titleLabel}
           scrolled={mainScrolled}
           heroScrolled={heroScrolled}
+          maximized={windowMaximized}
           onHeaderWheel={handleHeaderWheel}
+          onScrollToTop={handleScrollToTop}
         />
 
         {/* Floating Liquid Glass Sidebar (20px radius + 8px inset = 28px concentric with window) */}
@@ -459,6 +818,7 @@ export function App() {
 
         {/* Right Main Content Workspace (expands smoothly to full width when left sidebar rolls up) */}
         <div
+          data-app-workspace="true"
           className={`relative h-full flex flex-col overflow-hidden z-10 transition-[margin-left] ${
             sidebarCollapsed ? "ml-0" : "ml-[264px]"
           }`}
@@ -470,8 +830,17 @@ export function App() {
           {/* Full-height scrollable canvas so content glides underneath top pills & bottom dock */}
           <main
             ref={mainScrollRef}
+            data-app-scroll="true"
             onScroll={handleMainScroll}
-            className="h-full w-full overflow-y-auto am-main-scroll am-hide-native-scrollbar pt-[58px] pb-[126px] scroll-pt-[64px] scroll-pb-[126px]"
+            className={`h-full w-full overflow-y-auto am-hide-native-scrollbar pt-[58px] scroll-pt-[64px] ${
+              dockCollapsed
+                ? "pb-8 scroll-pb-8"
+                : route.kind === "albums" ||
+                    route.kind === "playlist" ||
+                    route.kind === "search"
+                  ? "pb-[88px] scroll-pb-[88px]"
+                  : "pb-[126px] scroll-pb-[126px]"
+            }`}
           >
             {routeContent}
           </main>
@@ -479,37 +848,50 @@ export function App() {
           <NativeAutoHideScrollbar
             key={routeKey}
             scrollRef={mainScrollRef}
-            className="right-0 top-[58px] bottom-[104px] z-30"
+            className={`right-0 top-[58px] ${
+              dockCollapsed ? "bottom-3" : "bottom-[104px]"
+            } z-30`}
           />
 
           {/* Soft bottom contrast veil behind the floating dock (zero backdrop-filter) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-20 am-bottom-veil"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-20 am-bottom-veil transition-opacity"
+            style={{
+              opacity: dockCollapsed ? 0 : 1,
+              transitionDuration: "var(--dur-slow)",
+              transitionTimingFunction: "var(--ease-fade)",
+            }}
           />
 
           {/* Bottom Floating Liquid Glass Player Dock (centered in right main area) */}
-          <PlayerBar />
+          <PlayerBar covered={lyricsCovering} />
         </div>
 
         {/* Queue Drawer sits under LyricsOverlay */}
-        <QueueDrawer />
+        <QueueDrawer covered={lyricsCovering} />
       </div>
 
       {/* Overlays & Native Dialogs */}
       <LyricsOverlay />
       <LoginDialog />
       <AddToPlaylistDialog />
+      <PlaylistCreateDialog />
+      <PlaylistEditDialog />
       <ConfirmPrompt />
       <SettingsDialog />
       <TrackContextMenu />
+      <PlaylistContextMenu />
+      <AlbumContextMenu />
+      <ManageNcmAlbumsDialog />
+      <RenameAlbumDialog />
       <Toast />
 
       {/* Top-most anti-aliased window edge stroke (never covered by RouteAmbient or LyricsOverlay) */}
       {!windowMaximized && !windowFullscreen && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-[100] rounded-[inherit]"
+          className="am-window-corner pointer-events-none absolute inset-0 z-[100] rounded-[inherit]"
           style={{
             boxShadow: "inset 0 0 0 1px var(--window-edge)",
           }}

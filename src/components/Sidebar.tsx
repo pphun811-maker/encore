@@ -1,19 +1,29 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent,
+} from "react";
 import {
   ChevronDown,
   ChevronUp,
+  Disc3,
   FolderOpen,
   LogIn,
+  Plus,
   Search,
   Settings,
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
+import { sortPlaylists } from "../lib/playlistOrder";
 import { resizeCover } from "../lib/format";
-import { isLocalTrack } from "../lib/track";
+import type { PlaylistSummary } from "../types/music";
 import { useScrollEdges } from "../lib/useScrollEdges";
 import { useAuthStore } from "../store/useAuthStore";
-import { usePlayerStore } from "../store/usePlayerStore";
+import { guardManualNextList } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import {
   AmDailyIcon,
@@ -39,16 +49,15 @@ export function Sidebar() {
   const submitSearch = useUiStore((s) => s.submitSearch);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const setPlaylistCreateOpen = useUiStore((s) => s.setPlaylistCreateOpen);
+  const openPlaylistMenu = useUiStore((s) => s.openPlaylistMenu);
+  const showToast = useUiStore((s) => s.showToast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
+  const playlistSortMode = useUiStore((s) => s.settings.playlistSortMode);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useUiStore((s) => s.setSidebarCollapsed);
   const toggleSidebarCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
-
-  const sourcePlaylistId = usePlayerStore((s) => s.sourcePlaylistId);
-  const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
-  const localPlaying = isPlaying && isLocalTrack(currentTrack);
 
   const [createdCollapsed, setCreatedCollapsed] = useState(false);
   const [subscribedCollapsed, setSubscribedCollapsed] = useState(false);
@@ -124,25 +133,40 @@ export function Sidebar() {
     return () => window.removeEventListener("am:focus-search", onFocusSearch);
   }, []);
 
-  const likedPlaylist = user
-    ? playlists.find(
-        (p) =>
-          p.specialType === 5 || (!p.subscribed && p.creatorId === user.userId),
-      )
-    : undefined;
-
-  const createdPlaylists = user
-    ? playlists.filter(
-        (p) =>
-          !p.subscribed &&
-          p.creatorId === user.userId &&
-          p.id !== likedPlaylist?.id,
-      )
-    : [];
-
-  const subscribedPlaylists = user
-    ? playlists.filter((p) => p.subscribed || p.creatorId !== user.userId)
-    : [];
+  // 歌单列表统一遵循设置：保留网易云默认顺序，或按创建时间从新到旧排列。
+  // Memoized so unrelated Sidebar re-renders (playback state, morphs, etc.) do
+  // not re-filter and re-sort every playlist on every commit.
+  const { likedPlaylist, createdPlaylists, subscribedPlaylists } = useMemo(() => {
+    if (!user) {
+      return {
+        likedPlaylist: undefined,
+        createdPlaylists: [] as PlaylistSummary[],
+        subscribedPlaylists: [] as PlaylistSummary[],
+      };
+    }
+    const liked = playlists.find(
+      (p) =>
+        p.specialType === 5 || (!p.subscribed && p.creatorId === user.userId),
+    );
+    return {
+      likedPlaylist: liked,
+      createdPlaylists: sortPlaylists(
+        playlists.filter(
+          (p) =>
+            !p.subscribed &&
+            p.creatorId === user.userId &&
+            p.id !== liked?.id,
+        ),
+        playlistSortMode,
+      ),
+      subscribedPlaylists: sortPlaylists(
+        playlists.filter(
+          (p) => p.subscribed || p.creatorId !== user.userId,
+        ),
+        playlistSortMode,
+      ),
+    };
+  }, [playlists, user, playlistSortMode]);
 
   // Same edge-driven fade as the queue drawer (`.am-queue-mask`), not a second
   // gradient of our own. The revision has to carry every change the observed
@@ -159,6 +183,28 @@ export function Sidebar() {
   const handleSearch = (e: FormEvent) => {
     e.preventDefault();
     submitSearch(searchInput);
+  };
+
+  const handlePlaylistPointerDown = (
+    e: PointerEvent<HTMLButtonElement>,
+    pl: PlaylistSummary,
+    kind: "created" | "subscribed",
+  ) => {
+    // Same press-and-hold gesture as the track rows: open while the right
+    // button is still down so dragging onto an item and releasing activates it.
+    if (e.button !== 2) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openPlaylistMenu({
+      x: e.clientX,
+      y: e.clientY,
+      playlistId: pl.id,
+      playlistName: pl.name,
+      description: pl.description ?? "",
+      coverImgUrl: pl.coverImgUrl,
+      kind,
+      hold: true,
+    });
   };
 
   const navBtnClass = (active: boolean) =>
@@ -193,7 +239,7 @@ export function Sidebar() {
         type="button"
         onClick={() => setSidebarCollapsed(false)}
         aria-label={t("nav.expandSidebar")}
-        title={t("nav.expandSidebarTitle")}
+        data-tooltip={t("nav.expandSidebarTitle")}
         className="am-pressable flex-1 h-7 px-2 rounded-full flex items-center justify-center gap-1 text-[12.5px] font-semibold hover:bg-[var(--lg-inset-bg)] cursor-pointer"
         style={{ color: "var(--text-primary)" }}
       >
@@ -215,7 +261,7 @@ export function Sidebar() {
           }, 140);
         }}
         aria-label={t("nav.search")}
-        title={t("nav.search")}
+        data-tooltip={t("nav.search")}
         className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer shrink-0"
         style={{ color: "var(--text-secondary)" }}
       >
@@ -235,7 +281,7 @@ export function Sidebar() {
           type="button"
           onClick={toggleSidebarCollapsed}
           aria-label={t("nav.collapseSidebar")}
-          title={t("nav.collapseSidebarTitle")}
+          data-tooltip={t("nav.collapseSidebarTitle")}
           className="am-pressable w-[32px] h-[32px] rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer"
           style={{
             backgroundColor: "var(--lg-inset-bg)",
@@ -272,6 +318,7 @@ export function Sidebar() {
                 type="button"
                 onClick={() => setSearchInput("")}
                 aria-label={t("nav.clearSearch")}
+                data-tooltip={t("nav.clearSearch")}
                 className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
                 style={{ color: "var(--text-tertiary)" }}
               >
@@ -328,7 +375,12 @@ export function Sidebar() {
             </button>
             <button
               type="button"
-              onClick={() => setRoute({ kind: "fm" })}
+              onClick={() => {
+                if (guardManualNextList(() => setRoute({ kind: "fm" }))) {
+                  return;
+                }
+                setRoute({ kind: "fm" });
+              }}
               className={navBtnClass(route.kind === "fm")}
               style={navBtnStyle(route.kind === "fm")}
             >
@@ -351,6 +403,18 @@ export function Sidebar() {
           </div>
           <button
             type="button"
+            onClick={() => setRoute({ kind: "albums" })}
+            className={navBtnClass(route.kind === "albums")}
+            style={navBtnStyle(route.kind === "albums")}
+          >
+            <Disc3
+              className="w-[17px] h-[17px] shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+            <span className="truncate flex-1">{t("nav.albums")}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setRoute({ kind: "local" })}
             className={navBtnClass(route.kind === "local")}
             style={navBtnStyle(route.kind === "local")}
@@ -360,34 +424,6 @@ export function Sidebar() {
               style={{ color: "var(--accent)" }}
             />
             <span className="truncate flex-1">{t("nav.local")}</span>
-            {localPlaying && (
-              <span
-                aria-label={t("nav.playingLocal")}
-                className="flex items-end gap-[2px] h-3 shrink-0"
-              >
-                <span
-                  className="w-[2px] h-full rounded-full am-eq-bar"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    animationDelay: "0ms",
-                  }}
-                />
-                <span
-                  className="w-[2px] h-full rounded-full am-eq-bar"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    animationDelay: "200ms",
-                  }}
-                />
-                <span
-                  className="w-[2px] h-full rounded-full am-eq-bar"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    animationDelay: "380ms",
-                  }}
-                />
-              </span>
-            )}
           </button>
           {likedPlaylist && (
             <button
@@ -408,56 +444,70 @@ export function Sidebar() {
                 style={{ color: "var(--accent)" }}
               />
               <span className="truncate flex-1">{t("nav.likedSongs")}</span>
-              {isPlaying && sourcePlaylistId === likedPlaylist.id && (
-                <span
-                  aria-label={t("common.playing")}
-                  className="flex items-end gap-[2px] h-3 shrink-0"
-                >
-                  <span
-                    className="w-[2px] h-full rounded-full am-eq-bar"
-                    style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
-                  />
-                  <span
-                    className="w-[2px] h-full rounded-full am-eq-bar"
-                    style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
-                  />
-                  <span
-                    className="w-[2px] h-full rounded-full am-eq-bar"
-                    style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
-                  />
-                </span>
-              )}
             </button>
           )}
         </div>
 
-        {/* Created playlists (collapsible Apple Music sidebar group) */}
-        {createdPlaylists.length > 0 && (
+        {/* Created playlists (collapsible Apple Music sidebar group). Shown whenever the
+            account is signed in, even with zero playlists, so the + entry stays reachable. */}
+        {user && (
           <div>
-            <button
-              type="button"
-              onClick={() => setCreatedCollapsed((v) => !v)}
-              aria-expanded={!createdCollapsed}
-              className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
+            <div
+              className="w-full pl-2.5 pr-1 pb-1.5 flex items-center gap-0.5 text-[11.5px] font-semibold tracking-[-0.01em]"
               style={{ color: "var(--text-tertiary)" }}
             >
-              <span>{t("nav.createdPlaylists")}</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                  createdCollapsed ? "-rotate-90" : "rotate-0"
-                }`}
-              />
-            </button>
-            {!createdCollapsed && (
+              <button
+                type="button"
+                onClick={() => setCreatedCollapsed((v) => !v)}
+                aria-expanded={!createdCollapsed}
+                className="flex-1 min-w-0 text-left hover:opacity-90 cursor-pointer"
+              >
+                <span>{t("nav.createdPlaylists")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user) {
+                    setLoginOpen(true);
+                    showToast(t("auth.signInRequired"));
+                    return;
+                  }
+                  setCreatedCollapsed(false);
+                  setPlaylistCreateOpen(true);
+                }}
+                aria-label={t("playlist.createTitle")}
+                data-tooltip={t("playlist.createTitle")}
+                className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatedCollapsed((v) => !v)}
+                aria-label={t("nav.createdPlaylists")}
+                aria-expanded={!createdCollapsed}
+                className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+              >
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    createdCollapsed ? "-rotate-90" : "rotate-0"
+                  }`}
+                />
+              </button>
+            </div>
+            {!createdCollapsed && createdPlaylists.length > 0 && (
               <div className="space-y-1">
                 {createdPlaylists.map((pl) => {
                   const active = route.kind === "playlist" && route.id === pl.id;
-                  const playingThis = isPlaying && sourcePlaylistId === pl.id;
                   return (
                     <button
                       key={pl.id}
                       type="button"
                       onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+                      onPointerDown={(e) =>
+                        handlePlaylistPointerDown(e, pl, "created")
+                      }
+                      onContextMenu={(e) => e.preventDefault()}
                       className={playlistBtnClass(active)}
                       style={navBtnStyle(active)}
                     >
@@ -467,6 +517,7 @@ export function Sidebar() {
                             src={resizeCover(pl.coverImgUrl, 96)}
                             alt=""
                             loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                           />
                         </span>
@@ -493,25 +544,6 @@ export function Sidebar() {
                           {t("common.songsCount", { count: pl.trackCount })}
                         </div>
                       </div>
-                      {playingThis && (
-                        <span
-                          aria-label={t("common.playing")}
-                          className="flex items-end gap-[2px] h-3 shrink-0"
-                        >
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
-                          />
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
-                          />
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
-                          />
-                        </span>
-                      )}
                     </button>
                   );
                 })}
@@ -541,12 +573,15 @@ export function Sidebar() {
               <div className="space-y-1">
                 {subscribedPlaylists.map((pl) => {
                   const active = route.kind === "playlist" && route.id === pl.id;
-                  const playingThis = isPlaying && sourcePlaylistId === pl.id;
                   return (
                     <button
                       key={pl.id}
                       type="button"
                       onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+                      onPointerDown={(e) =>
+                        handlePlaylistPointerDown(e, pl, "subscribed")
+                      }
+                      onContextMenu={(e) => e.preventDefault()}
                       className={playlistBtnClass(active)}
                       style={navBtnStyle(active)}
                     >
@@ -556,6 +591,7 @@ export function Sidebar() {
                             src={resizeCover(pl.coverImgUrl, 96)}
                             alt=""
                             loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                           />
                         </span>
@@ -582,25 +618,6 @@ export function Sidebar() {
                           {t("common.songsCount", { count: pl.trackCount })}
                         </div>
                       </div>
-                      {playingThis && (
-                        <span
-                          aria-label={t("common.playing")}
-                          className="flex items-end gap-[2px] h-3 shrink-0"
-                        >
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "0ms" }}
-                          />
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "200ms" }}
-                          />
-                          <span
-                            className="w-[2px] h-full rounded-full am-eq-bar"
-                            style={{ backgroundColor: "var(--accent)", animationDelay: "380ms" }}
-                          />
-                        </span>
-                      )}
                     </button>
                   );
                 })}
@@ -636,9 +653,9 @@ export function Sidebar() {
             className="am-pressable flex items-center justify-center gap-2 flex-1 h-[36px] px-3 rounded-full text-[13px] font-semibold text-white cursor-pointer"
             style={{
               background:
-                "linear-gradient(180deg, #ff475f 0%, var(--accent) 100%)",
+                "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
               boxShadow:
-                "inset 0 1px 0 rgba(255,255,255,0.28), 0 6px 14px -4px rgba(250,35,59,0.45)",
+                "inset 0 1px 0 rgba(255,255,255,0.28), 0 6px 14px -4px var(--accent-glow-soft)",
             }}
           >
             <LogIn className="w-3.5 h-3.5" />
@@ -650,7 +667,7 @@ export function Sidebar() {
           type="button"
           onClick={() => setSettingsOpen(true)}
           aria-label={t("nav.settings")}
-          title={t("nav.settings")}
+          data-tooltip={t("nav.settings")}
           className="am-pressable w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg)] cursor-pointer"
           style={{ color: "var(--text-secondary)" }}
         >
@@ -664,7 +681,7 @@ export function Sidebar() {
     <aside
       aria-label={t("nav.sidebarAria")}
       ref={asideRef}
-      className="absolute z-30 select-none transition-[width,height,left,top]"
+      className="am-sidebar absolute z-30 select-none transition-[width,height,left,top]"
       style={{
         // One inset for both states: the collapsed pill keeps the same 8px gap to the window
         // edge as the expanded sidebar (it used to be 12/11, which read as 4px/3px looser than

@@ -4,13 +4,36 @@ import type {
 } from "@applemusic-like-lyrics/core";
 
 export type ThemeMode = "system" | "light" | "dark";
+export type AccentColor =
+  | "red"
+  | "orange"
+  | "green"
+  | "teal"
+  | "blue"
+  | "indigo"
+  | "purple"
+  | "pink";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
 export type PlayMode = "order" | "shuffle" | "loop-one";
+export type PlaySourceType = "list" | "album" | "dailySongRecommend" | "userfm";
+export interface PlaySourceContext {
+  type: PlaySourceType;
+  id: number;
+}
 export type DynamicBgStyle = 1 | 2 | 3 | 4 | 5;
 export type DynamicBgSpeed = 1 | 2 | 3;
+export type StaticBgStyle = "normal" | "fullscreen";
+export interface StaticBgAlbumOverride {
+  /** 0..60 px blur; omitted means inherit the legacy global default. */
+  blur?: number;
+  /** 0..100 vertical crop position; omitted means centered (50). */
+  positionY?: number;
+}
 export type ImmersiveMarginMode = "balanced" | "wide";
 export type ImmersiveDockMode = "always-text" | "dynamic" | "icon-only";
 export type PlaylistHeroStyle = "full" | "classic";
+export type ArtistHeroStyle = "full" | "classic";
+export type PlaylistSortMode = "netease" | "create-time" | "update-time";
 export type KaraokeQuality = "standard" | "high";
 
 export interface UserProfile {
@@ -81,6 +104,10 @@ export interface PlaylistSummary {
   subscribed: boolean;
   description?: string | null;
   specialType: number;
+  createTime: number;
+  updateTime: number;
+  /** 适合作为缓存键的稳定更新时间；部分网易云特殊歌单的 trackUpdateTime 每次请求都会变。 */
+  stableUpdateTime?: number;
 }
 
 export interface PlaylistDetail {
@@ -95,6 +122,7 @@ export interface PlaylistDetail {
   playCount: number;
   subscribed: boolean;
   specialType: number;
+  updateTime: number;
   tracks: Track[];
 }
 
@@ -147,7 +175,12 @@ export interface ArtistDetail {
   musicSize: number;
   albumSize: number;
   hotSongs: Track[];
+}
+
+export interface ArtistAlbumsPage {
+  total: number;
   albums: AlbumSummary[];
+  hasMore: boolean;
 }
 
 export interface AlbumDetail {
@@ -163,19 +196,39 @@ export interface AlbumDetail {
 
 export interface AppSettings {
   theme: ThemeMode;
+  accentColor: AccentColor;
   audioLevel: AudioLevel;
   maxCacheMb: number;
   closeToTray: boolean;
+  keyboardMode: boolean;
   showLyricTranslation: boolean;
   showLyricRomaji: boolean;
   dynamicBackground: boolean;
   dynamicBgStyle: DynamicBgStyle;
   dynamicBgSpeed: DynamicBgSpeed;
   dynamicBgBpmSync: boolean;
+  staticBgStyle: StaticBgStyle;
+  staticBgScroll: boolean;
+  staticBgBlur: boolean;
+  /** 1 = original artwork, lower = dimmed (never fully black); 0.45..1 */
+  staticBgBrightness: number;
+  /** Hide the foreground album cover in the immersive player — applies to both
+      dynamic and static backgrounds. Key kept for settings-file compatibility. */
+  staticBgHideCover: boolean;
+  /** Full-bleed cover mode only: anchor frameless track info + auto-hiding
+      control pill in the bottom-left corner without a foreground cover card. */
+  staticBgCompactControls: boolean;
+  /** Full-bleed cover mode only: render only the active lyric line in the
+      bottom-right corner instead of the full right-side lyrics column. */
+  staticBgCornerLyrics: boolean;
   immersiveMarginMode: ImmersiveMarginMode;
   immersiveDockMode: ImmersiveDockMode;
   playlistHeroStyle: PlaylistHeroStyle;
+  artistHeroStyle: ArtistHeroStyle;
+  playlistSortMode: PlaylistSortMode;
   karaokeQuality: KaraokeQuality;
+  karaokePreRenderNext: boolean;
+  karaokeModelDir: string;
 }
 
 export interface TrackContextMenuState {
@@ -204,6 +257,8 @@ export interface PersistedPlaybackState {
   volume: number;
   playMode: PlayMode;
   fmMode: boolean;
+  sourceType?: PlaySourceType | null;
+  sourceId?: number | null;
 }
 
 export interface CacheStats {
@@ -211,14 +266,185 @@ export interface CacheStats {
   fileCount: number;
   maxBytes: number;
   cacheDir: string;
+  audioUsedBytes: number;
+  audioFileCount: number;
+  karaokeUsedBytes: number;
+  karaokeFileCount: number;
+}
+
+export interface LocalAlbumSummary {
+  key: string;
+  name: string;
+  albumArtist: string;
+  artists: ArtistBrief[];
+  picUrl: string;
+  year?: number | null;
+  addedAt: number;
+  trackCount: number;
+  totalDurationMs: number;
+  trackIds: number[];
+  folderPath?: string | null;
+  fileFormat: string;
 }
 
 export interface LocalLibrarySnapshot {
   root: string | null;
   scannedAt: number;
   tracks: Track[];
+  albums?: LocalAlbumSummary[];
   totalBytes: number;
   skippedFiles: number;
+}
+
+export interface CollectedAlbumOrigin {
+  id: number;
+  name: string;
+  picUrl: string;
+  artists: ArtistBrief[];
+}
+
+export interface PlaylistOriginRequest {
+  id: number;
+  fingerprint: string;
+}
+
+export interface PlaylistOriginContribution {
+  id: number;
+  fingerprint: string;
+  albums: CollectedAlbumOrigin[];
+}
+
+export interface PlaylistOriginBatchResult {
+  items: PlaylistOriginContribution[];
+  failedIds: number[];
+}
+
+export interface NcmSubAlbum {
+  id: number;
+  name: string;
+  picUrl: string;
+  artists: ArtistBrief[];
+  size: number;
+  subTime: number;
+  aliases: string[];
+  publishTime?: number | null;
+  albumType?: string | null;
+  isPurchased: boolean;
+  isSubscribed: boolean;
+}
+
+export interface NcmSubAlbumSyncResult {
+  albums: NcmSubAlbum[];
+  count: number;
+  paidCount: number;
+  headId: number;
+  headSubTime: number;
+  unchanged: boolean;
+}
+
+export interface ManualWallAlbum {
+  id: number;
+  name: string;
+  picUrl: string;
+  artists: ArtistBrief[];
+  size: number;
+  addedAt: number;
+  publishTime?: number | null;
+}
+
+export interface AlbumMetaCacheEntry {
+  publishTime?: number | null;
+  albumType?: string | null;
+  size?: number | null;
+}
+
+export interface AlbumColorCacheEntry {
+  hue?: number | null;
+  lightness: number;
+  saturation: number;
+}
+
+export type AlbumWallSortBy =
+  | "custom"
+  | "added"
+  | "title"
+  | "artist"
+  | "year"
+  | "tracks"
+  | "color";
+
+export type AlbumWallSortDir = "asc" | "desc";
+
+export type AlbumWallSourceFilter = "all" | "ncm" | "local";
+
+export interface AlbumWallState {
+  schemaVersion?: number;
+  showLocalAlbums: boolean;
+  pickedLocalKeys: string[];
+  customTitles: Record<string, string>;
+  manualAlbums: ManualWallAlbum[];
+  ncmSyncedAlbums: NcmSubAlbum[];
+  ncmSyncedUserId?: number | null;
+  ncmSyncCount?: number | null;
+  ncmSyncPaidCount?: number | null;
+  ncmSyncHeadId?: number | null;
+  ncmSyncHeadSubTime?: number | null;
+  ncmSyncedAt: number;
+  hiddenKeys: string[];
+  pinnedKeys: string[];
+  customOrder: string[];
+  metaCache: Record<string, AlbumMetaCacheEntry>;
+  colorCache: Record<string, AlbumColorCacheEntry>;
+  density: number;
+  coverOnly: boolean;
+  sortBy: AlbumWallSortBy;
+  sortDir: AlbumWallSortDir;
+  onlyCollectedAlbums: boolean;
+}
+
+export interface WallAlbumItem {
+  /** Stable unique key: "ncm:<id>" or "local:<hash>" */
+  key: string;
+  source: "ncm" | "local";
+  ncmId?: number;
+  localKey?: string;
+  name: string;
+  originalName: string;
+  artists: ArtistBrief[];
+  artistText: string;
+  picUrl: string;
+  trackCount: number;
+  addedAt: number;
+  year: number | null;
+  publishTime: number | null;
+  aliases: string[];
+  pinned: boolean;
+  isManual: boolean;
+  isNcmSubscribed: boolean;
+  isPurchased: boolean;
+  folderPath?: string | null;
+  fileFormat?: string;
+}
+
+export interface AlbumContextMenuState {
+  x: number;
+  y: number;
+  key: string;
+  source: "ncm" | "local";
+  ncmId?: number;
+  localKey?: string;
+  name: string;
+  originalName?: string;
+  artists: ArtistBrief[];
+  picUrl: string;
+  size: number;
+  publishTime?: number | null;
+  folderPath?: string | null;
+  /** Where the menu was triggered: on the wall vs outside (e.g. ArtistView) */
+  surface: "wall" | "catalog";
+  hold?: boolean;
+  /** Optional trigger button element so clicking the same button again closes the menu. */
+  triggerEl?: HTMLElement | null;
 }
 
 export interface ListenStats {
@@ -276,8 +502,10 @@ export type ActiveRoute =
   | { kind: "discover" }
   | { kind: "daily" }
   | { kind: "fm" }
+  | { kind: "albums" }
   | { kind: "local" }
   | { kind: "playlist"; id: number }
   | { kind: "artist"; id: number }
   | { kind: "album"; id: number }
+  | { kind: "local-album"; key: string }
   | { kind: "search"; keyword: string };

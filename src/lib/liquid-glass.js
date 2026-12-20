@@ -96,11 +96,11 @@ function profileTable(curvature, ior) {
  * Returns { canvas, width, height, scale } — usable by the SVG path (as a data URL) and by WebGL
  * (as a texture), so both renderers share one optical model.
  */
-export function renderLensMap(options = {}, scale = 1) {
+export function renderLensMap(options = {}, scale = 1, targetCanvas = null) {
   const p = { ...DEFAULTS, ...options };
   const w = Math.max(2, Math.round(p.width * scale));
   const h = Math.max(2, Math.round(p.height * scale));
-  const canvas = document.createElement('canvas');
+  const canvas = targetCanvas || document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
@@ -136,7 +136,7 @@ export function renderLensMap(options = {}, scale = 1) {
       const qy = -y - (hh - r);
       const ox = Math.max(qx, 0);
       const oy = Math.max(qy, 0);
-      const corner = Math.hypot(ox, oy);
+      const corner = Math.sqrt(ox * ox + oy * oy);
       const dist = corner + Math.min(Math.max(qx, qy), 0) - r; // < 0 inside
       const t = Math.min(1, Math.max(0, 0.5 - dist / aa));
       const alpha = t * t * (3 - 2 * t);
@@ -197,25 +197,58 @@ function write(px, o, r, g, b, a) {
 }
 
 const mapCache = new Map();
+let scratchCanvas = null;
 
 function mapKeyOf(p, scale) {
   return MAP_KEYS.map((k) => p[k]).join('|') + '|' + scale;
 }
 
-// Returns { key, url, decoded, ready }. The PNG is decoded through an <img> before the filter uses
-// it: feImage loads data URLs asynchronously, and WebKit caches whatever the filter produced while
-// the image was still missing (an empty result) until the filter id changes.
+function releaseEntryUrl(entry) {
+  if (entry?.objectUrl && entry.evicted && entry.refs <= 0) {
+    URL.revokeObjectURL(entry.objectUrl);
+    entry.objectUrl = '';
+  }
+}
+
+function encodeCanvasAsync(canvas) {
+  return new Promise((resolve) => {
+    if (typeof canvas.toBlob === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      // toBlob snapshots the bitmap synchronously and runs PNG zlib compression on Chromium's
+      // background worker pool instead of blocking the JS main thread like toDataURL does.
+      canvas.toBlob((blob) => {
+        if (blob) {
+          const objectUrl = URL.createObjectURL(blob);
+          resolve({ url: objectUrl, objectUrl });
+          return;
+        }
+        resolve({ url: canvas.toDataURL('image/png'), objectUrl: '' });
+      }, 'image/png');
+      return;
+    }
+    resolve({ url: canvas.toDataURL('image/png'), objectUrl: '' });
+  });
+}
+
+// Returns { key, url, decoded, ready }. The PNG is encoded off-thread via toBlob and decoded
+// through an <img> before the filter uses it: feImage loads URLs asynchronously, and WebKit caches
+// whatever the filter produced while the image was still missing (an empty result) until the
+// filter id changes.
 function lensMap(p, scale, key) {
   let entry = mapCache.get(key);
   if (entry) {
     mapCache.delete(key); // refresh LRU position
   } else {
-    const url = renderLensMap(p, scale).canvas.toDataURL('image/png');
-    entry = { key, url, decoded: false, failed: false, ready: null };
-    const img = new Image();
-    img.src = url;
-    entry.ready = img
-      .decode()
+    if (!scratchCanvas) scratchCanvas = document.createElement('canvas');
+    const { canvas } = renderLensMap(p, scale, scratchCanvas);
+    entry = { key, url: '', objectUrl: '', decoded: false, failed: false, evicted: false, refs: 0, ready: null };
+    entry.ready = encodeCanvasAsync(canvas)
+      .then(({ url, objectUrl }) => {
+        entry.url = url;
+        entry.objectUrl = objectUrl;
+        const img = new Image();
+        img.src = url;
+        return img.decode();
+      })
       .then(() => {
         entry.decoded = true;
       })
@@ -223,10 +256,20 @@ function lensMap(p, scale, key) {
         // A failed decode must never be cached as usable: evict it so the next flush rebuilds the
         // map, and leave the CSS fallback blur in place instead of rendering an empty lens forever.
         entry.failed = true;
+        entry.evicted = true;
         if (mapCache.get(key) === entry) mapCache.delete(key);
+        releaseEntryUrl(entry);
         console.warn('[liquid-glass] displacement map decode failed; using CSS fallback', err);
       });
-    if (mapCache.size >= MAP_CACHE_SIZE) mapCache.delete(mapCache.keys().next().value);
+    if (mapCache.size >= MAP_CACHE_SIZE) {
+      const oldestKey = mapCache.keys().next().value;
+      const oldest = mapCache.get(oldestKey);
+      mapCache.delete(oldestKey);
+      if (oldest) {
+        oldest.evicted = true;
+        releaseEntryUrl(oldest);
+      }
+    }
   }
   mapCache.set(key, entry);
   return entry;
@@ -421,7 +464,7 @@ export function createGlass(target, options = {}) {
   let structure = '';
   let wanted = ''; // key of the newest map requested
   let requested = 0; // request counter, so a slow decode never replaces a newer map
-  let shown = { key: '', seq: -1 }; // map currently referenced by feImage
+  let shown = { key: '', seq: -1, entry: null }; // map currently referenced by feImage
   let version = 0;
   let frame = 0;
   let settleTimers = [];
@@ -461,11 +504,23 @@ export function createGlass(target, options = {}) {
     settleTimers = [60, 250].map((ms) => setTimeout(schedule, ms));
   }
 
+  function releaseShown() {
+    if (shown.entry) {
+      shown.entry.refs = Math.max(0, shown.entry.refs - 1);
+      releaseEntryUrl(shown.entry);
+      shown.entry = null;
+    }
+  }
+
   function show(entry, seq) {
-    if (seq <= shown.seq || !graph) return false;
+    if (seq <= shown.seq || !graph || !entry.url) return false;
+    if (shown.entry !== entry) {
+      releaseShown();
+      entry.refs += 1;
+    }
     graph.image.setAttribute('href', entry.url);
     graph.image.setAttributeNS(XLINK, 'xlink:href', entry.url);
-    shown = { key: entry.key, seq };
+    shown = { key: entry.key, seq, entry };
     settle();
     return true;
   }
@@ -501,7 +556,8 @@ export function createGlass(target, options = {}) {
     if (s !== structure) {
       graph = buildGraph(filter, p, selfClipped);
       structure = s;
-      shown = { key: '', seq: -1 };
+      releaseShown();
+      shown = { key: '', seq: -1, entry: null };
       wanted = '';
     }
 
@@ -625,6 +681,7 @@ export function createGlass(target, options = {}) {
     },
     destroy() {
       destroyed = true;
+      releaseShown();
       if (frame) cancelAnimationFrame(frame);
       settleTimers.forEach(clearTimeout);
       observer?.disconnect();

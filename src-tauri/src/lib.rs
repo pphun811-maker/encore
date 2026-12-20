@@ -1,8 +1,10 @@
+pub mod audio_engine;
 pub mod audio_proxy;
 pub mod bpm;
 pub mod karaoke;
 pub mod local;
 pub mod ncm;
+pub mod smtc;
 pub mod state;
 pub mod storage;
 #[cfg(windows)]
@@ -17,22 +19,40 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::RwLock;
 
-use crate::audio_proxy::cache::{AudioCache, CacheStats};
+use crate::audio_engine::types::TrackSpec;
+use crate::audio_engine::{AudioEngine, TauriEventSink};
+use crate::audio_proxy::cache::{new_in_flight_downloads, AudioCache, CacheStats};
 use crate::audio_proxy::start_audio_proxy;
 use crate::karaoke::runtime::KaraokeRuntimeStatus;
 use crate::karaoke::{KaraokeManager, KaraokeStartResult};
 use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
-    AlbumDetail, ArtistDetail, ListenStats, LyricData, PlayReportResult, PlaylistDetail,
+    AlbumDetail, ArtistAlbumsPage, ArtistDetail, ListenStats, LyricData, NcmSubAlbumSyncResult,
+    PlayReportResult, PlaylistDetail, PlaylistOriginBatchResult, PlaylistOriginRequest,
     PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
 };
 use crate::ncm::NcmClient;
+use crate::smtc::{SmtcController, SmtcMetadata};
 use crate::state::AppState;
-use crate::storage::{AppSettings, PersistedPlaybackState, Storage};
+use crate::storage::{AlbumWallState, AppSettings, PersistedPlaybackState, Storage};
 
 #[tauri::command]
 fn get_local_library(state: State<'_, AppState>) -> LocalLibrarySnapshot {
     state.local_library.snapshot()
+}
+
+#[tauri::command]
+async fn pick_folder(title: Option<String>) -> Result<Option<String>, String> {
+    let title = title.unwrap_or_else(|| "选择文件夹".to_string());
+    let result = tokio::task::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .pick_folder()
+            .map(|path| path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|err| format!("打开文件夹选择器失败: {err}"))?;
+    Ok(result)
 }
 
 #[tauri::command]
@@ -189,8 +209,15 @@ async fn save_settings(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
+    let previous_model_dir = state.settings.read().await.karaoke_model_dir.clone();
     state.cache.set_max_mb(settings.max_cache_mb);
     state.storage.save_settings(&settings)?;
+    if previous_model_dir.trim() != settings.karaoke_model_dir.trim() {
+        let dir = state
+            .storage
+            .resolve_karaoke_runtime_dir(&settings.karaoke_model_dir);
+        state.karaoke.set_runtime_dir(dir);
+    }
     *state.settings.write().await = settings.clone();
     Ok(settings)
 }
@@ -209,13 +236,34 @@ fn save_playback_state(
 }
 
 #[tauri::command]
-fn set_taskbar_playing(app: tauri::AppHandle, playing: bool) {
+fn set_taskbar_playing(app: tauri::AppHandle, state: State<'_, AppState>, playing: bool) {
+    state.smtc.set_playing(playing);
     #[cfg(windows)]
     taskbar::set_playing(&app, playing);
     #[cfg(not(windows))]
     {
         let _ = (app, playing);
     }
+}
+
+#[tauri::command]
+fn set_taskbar_cover(
+    app: tauri::AppHandle,
+    width: u32,
+    height: u32,
+    rgba_base64: Option<String>,
+) {
+    #[cfg(windows)]
+    taskbar::set_cover(&app, width, height, rgba_base64.as_deref());
+    #[cfg(not(windows))]
+    {
+        let _ = (app, width, height, rgba_base64);
+    }
+}
+
+#[tauri::command]
+fn smtc_set_metadata(state: State<'_, AppState>, meta: Option<SmtcMetadata>) {
+    state.smtc.set_metadata(meta);
 }
 
 #[tauri::command]
@@ -233,6 +281,93 @@ fn get_cache_stats(state: State<'_, AppState>) -> CacheStats {
 #[tauri::command]
 fn clear_audio_cache(state: State<'_, AppState>) -> CacheStats {
     state.cache.clear_all()
+}
+
+#[tauri::command]
+async fn audio_load_track(
+    state: State<'_, AppState>,
+    spec: TrackSpec,
+    start_sec: f64,
+    auto_play: bool,
+) -> Result<(), String> {
+    state
+        .audio_engine
+        .load_track(spec, start_sec, auto_play)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn audio_set_next(state: State<'_, AppState>, spec: Option<TrackSpec>) {
+    state.audio_engine.set_next(spec);
+}
+
+#[tauri::command]
+fn audio_play(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.audio_engine.play().map_err(|e| e.to_string())?;
+    state.smtc.set_playing(true);
+    #[cfg(windows)]
+    taskbar::set_playing(&app, true);
+    #[cfg(not(windows))]
+    let _ = app;
+    Ok(())
+}
+
+#[tauri::command]
+fn audio_pause(app: tauri::AppHandle, state: State<'_, AppState>) {
+    state.audio_engine.pause();
+    state.smtc.set_playing(false);
+    #[cfg(windows)]
+    taskbar::set_playing(&app, false);
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+#[tauri::command]
+fn audio_seek(state: State<'_, AppState>, seconds: f64) -> Result<(), String> {
+    state
+        .audio_engine
+        .seek(seconds)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn audio_set_volume(state: State<'_, AppState>, volume: f32, muted: bool) {
+    state.audio_engine.set_volume(volume, muted);
+}
+
+#[tauri::command]
+fn audio_stop(app: tauri::AppHandle, state: State<'_, AppState>) {
+    state.audio_engine.stop();
+    state.smtc.set_stopped();
+    #[cfg(windows)]
+    taskbar::set_playing(&app, false);
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+#[tauri::command]
+fn audio_set_karaoke(
+    state: State<'_, AppState>,
+    stem_key: Option<String>,
+    vocal_level: f32,
+) -> Result<(), String> {
+    state
+        .audio_engine
+        .set_karaoke(stem_key, vocal_level)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn audio_set_karaoke_vocal_level(state: State<'_, AppState>, vocal_level: f32) {
+    state.audio_engine.set_karaoke_vocal_level(vocal_level);
+}
+
+#[tauri::command]
+fn audio_set_visualizer_active(state: State<'_, AppState>, active: bool) {
+    state.audio_engine.set_visualizer_active(active);
 }
 
 #[tauri::command]
@@ -496,6 +631,31 @@ async fn ncm_like_song(
 }
 
 #[tauri::command]
+async fn ncm_playlist_track_ids(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+) -> Result<Vec<u64>, String> {
+    state
+        .ncm
+        .playlist_track_ids(playlist_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_collected_album_origins(
+    state: State<'_, AppState>,
+    playlists: Vec<PlaylistOriginRequest>,
+    force: Option<bool>,
+) -> Result<PlaylistOriginBatchResult, String> {
+    state
+        .ncm
+        .collected_album_origins(&playlists, force.unwrap_or(false))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_playlist_add_track(
     state: State<'_, AppState>,
     playlist_id: u64,
@@ -504,6 +664,19 @@ async fn ncm_playlist_add_track(
     state
         .ncm
         .playlist_add_track(playlist_id, song_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_add_tracks(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    song_ids: Vec<u64>,
+) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_add_tracks(playlist_id, &song_ids)
         .await
         .map_err(|e| e.to_string())
 }
@@ -530,6 +703,74 @@ async fn ncm_playlist_reorder_tracks(
     state
         .ncm
         .playlist_reorder_tracks(playlist_id, &track_ids)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_create(state: State<'_, AppState>, name: String) -> Result<u64, String> {
+    state
+        .ncm
+        .playlist_create(&name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_delete(state: State<'_, AppState>, playlist_id: u64) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_delete(playlist_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_subscribe(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    subscribe: bool,
+) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_subscribe(playlist_id, subscribe)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_set_cover(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    image_base64: String,
+    file_name: String,
+) -> Result<(), String> {
+    use base64::Engine as _;
+    // 前端传 data URL 或纯 base64 都可以：只取逗号后的负载。
+    let payload = image_base64
+        .rsplit_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(&image_base64);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("封面图片解码失败: {e}"))?;
+    state
+        .ncm
+        .playlist_set_cover(playlist_id, &bytes, &file_name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_playlist_update(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    name: String,
+    description: String,
+) -> Result<(), String> {
+    state
+        .ncm
+        .playlist_update(playlist_id, &name, &description)
         .await
         .map_err(|e| e.to_string())
 }
@@ -579,6 +820,42 @@ async fn ncm_artist_detail(
 }
 
 #[tauri::command]
+async fn ncm_artist_albums(
+    state: State<'_, AppState>,
+    id: u64,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<ArtistAlbumsPage, String> {
+    let albums = state
+        .ncm
+        .artist_albums(id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let total = albums.len() as u64;
+    let offset = offset.unwrap_or(0) as usize;
+    let limit = limit.unwrap_or(12).max(1) as usize;
+    let page: Vec<_> = albums.into_iter().skip(offset).take(limit).collect();
+    let has_more = offset + page.len() < total as usize;
+    Ok(ArtistAlbumsPage {
+        total,
+        albums: page,
+        has_more,
+    })
+}
+
+#[tauri::command]
+async fn ncm_artist_songs(
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<Vec<Track>, String> {
+    state
+        .ncm
+        .artist_songs(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_album_detail(
     state: State<'_, AppState>,
     id: u64,
@@ -586,6 +863,100 @@ async fn ncm_album_detail(
     state
         .ncm
         .album_detail(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_album_subscribe(
+    state: State<'_, AppState>,
+    album_id: u64,
+    subscribe: bool,
+) -> Result<(), String> {
+    state
+        .ncm
+        .album_subscribe(album_id, subscribe)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ncm_sync_sub_albums(
+    state: State<'_, AppState>,
+    cached_count: Option<u64>,
+    cached_paid_count: Option<u64>,
+    cached_head_id: Option<u64>,
+    cached_head_sub_time: Option<i64>,
+    force: Option<bool>,
+) -> Result<NcmSubAlbumSyncResult, String> {
+    state
+        .ncm
+        .sync_subscribed_albums(
+            cached_count,
+            cached_paid_count,
+            cached_head_id,
+            cached_head_sub_time,
+            force.unwrap_or(false),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_album_wall_state(state: State<'_, AppState>) -> AlbumWallState {
+    state.storage.load_album_wall()
+}
+
+#[tauri::command]
+fn save_album_wall_state(
+    state: State<'_, AppState>,
+    wall: AlbumWallState,
+) -> Result<(), String> {
+    state.storage.save_album_wall(&wall)
+}
+
+#[tauri::command]
+fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let target = std::path::PathBuf::from(path.trim())
+        .canonicalize()
+        .map_err(|e| format!("无法访问路径: {e}"))?;
+    let Some(root_str) = state.local_library.root() else {
+        return Err("尚未配置本地音乐目录".to_string());
+    };
+    let root = std::path::PathBuf::from(root_str)
+        .canonicalize()
+        .map_err(|e| format!("无法访问本地音乐目录: {e}"))?;
+    if !target.starts_with(&root) {
+        return Err("路径不在本地音乐目录内".to_string());
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        if target.is_file() {
+            cmd.arg(format!("/select,{}", target.display()));
+        } else {
+            cmd.arg(&target);
+        }
+        cmd.spawn().map_err(|e| format!("打开资源管理器失败: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        Err("当前平台暂不支持".to_string())
+    }
+}
+
+#[tauri::command]
+async fn ncm_report_start_play(
+    state: State<'_, AppState>,
+    track: Track,
+    source: String,
+    source_id: u64,
+) -> Result<i64, String> {
+    state
+        .ncm
+        .report_start_play(&track, &source, source_id)
         .await
         .map_err(|e| e.to_string())
 }
@@ -599,6 +970,7 @@ async fn ncm_report_play(
     source: String,
     source_id: u64,
     end_reason: String,
+    send_startplay: Option<bool>,
 ) -> Result<PlayReportResult, String> {
     state
         .ncm
@@ -609,9 +981,36 @@ async fn ncm_report_play(
             &source,
             source_id,
             &end_reason,
+            send_startplay.unwrap_or(true),
         )
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn app_ready_to_quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+pub(crate) fn request_graceful_quit(app: &tauri::AppHandle) {
+    let already_quitting = app
+        .try_state::<AppState>()
+        .map(|s| s.quitting.swap(true, Ordering::SeqCst))
+        .unwrap_or(false);
+    if already_quitting {
+        return;
+    }
+
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.emit("app:before-quit", ());
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+            handle.exit(0);
+        });
+    } else {
+        app.exit(0);
+    }
 }
 
 #[tauri::command]
@@ -625,49 +1024,101 @@ pub fn run() {
         .with_max_level(tracing::Level::INFO)
         .try_init();
 
+    // Register AppUserModelID before creating windows / WebView2 / SMTC so Windows 11
+    // displays "Encore" instead of "Unknown App" / "未知应用" in the SMTC flyout.
+    smtc::register_process_app_identity(None);
+
     tauri::Builder::default()
         .setup(|app| {
             let data_dir = app
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("encore"));
+            let _ = std::fs::create_dir_all(&data_dir);
+            let app_icon_path = data_dir.join("app-icon.ico");
+            let icon_bytes = include_bytes!("../icons/icon.ico");
+            let needs_icon_write = std::fs::metadata(&app_icon_path)
+                .map(|m| m.len() != icon_bytes.len() as u64)
+                .unwrap_or(true);
+            if needs_icon_write {
+                let _ = std::fs::write(&app_icon_path, icon_bytes);
+            }
+            smtc::update_app_identity_icon(&app_icon_path);
             let storage = Arc::new(Storage::new(data_dir));
             let cookies = storage.load_cookies();
+            let device_id = storage
+                .load_or_create_device_id(cookies.get("deviceId").map(String::as_str));
             let settings = storage.load_settings();
-            let cache = Arc::new(AudioCache::new(
+            let karaoke_runtime_dir =
+                storage.resolve_karaoke_runtime_dir(&settings.karaoke_model_dir);
+            let karaoke_cache_dir = crate::karaoke::runtime::current_karaoke_cache_dir();
+            tracing::info!(
+                path = %karaoke_cache_dir.display(),
+                "karaoke accompaniment cache directory"
+            );
+            let cache = Arc::new(AudioCache::new_with_karaoke_dir(
                 storage.audio_cache_dir(),
+                karaoke_cache_dir,
                 settings.max_cache_mb,
             ));
-            let ncm = NcmClient::new(cookies);
+            cache.migrate_karaoke_stems_from(&storage.karaoke_runtime_dir().join("karaoke-cache"));
+            cache.migrate_karaoke_stems_from(&karaoke_runtime_dir.join("karaoke-cache"));
+            let ncm = NcmClient::new_with_device_id(cookies, Some(device_id));
             let local_library = Arc::new(LocalLibrary::new(
                 storage.local_library_path(),
                 storage.local_cover_dir(),
             ));
             let karaoke = Arc::new(KaraokeManager::new(
-                storage.karaoke_runtime_dir(),
+                karaoke_runtime_dir,
                 cache.clone(),
                 local_library.clone(),
                 ncm.clone(),
             ));
 
+            let in_flight = new_in_flight_downloads();
             let proxy_port = tauri::async_runtime::block_on(start_audio_proxy(
                 ncm.clone(),
                 cache.clone(),
                 local_library.clone(),
+                in_flight.clone(),
             ))
             .expect("failed to start local audio proxy");
+
+            let rt_handle = tauri::async_runtime::handle().inner().clone();
+            let audio_engine = Arc::new(
+                AudioEngine::new(
+                    ncm.clone(),
+                    cache.clone(),
+                    local_library.clone(),
+                    in_flight.clone(),
+                    rt_handle.clone(),
+                    Arc::new(TauriEventSink::new(app.handle().clone())),
+                )
+                .expect("failed to start native audio engine"),
+            );
+
+            let smtc = Arc::new(SmtcController::new(
+                app.handle(),
+                local_library.clone(),
+                ncm.clone(),
+                rt_handle.clone(),
+            ));
 
             let bpm_cache = storage.load_bpm_cache();
 
             app.manage(AppState {
                 ncm,
                 cache,
+                in_flight,
                 local_library,
                 karaoke,
+                audio_engine,
+                smtc,
                 proxy_port,
                 storage,
                 settings: RwLock::new(settings),
                 bpm_cache: RwLock::new(bpm_cache),
+                quitting: AtomicBool::new(false),
             });
 
             tray::setup_tray(app)?;
@@ -679,6 +1130,8 @@ pub fn run() {
         })
         .on_window_event({
             let last_visible = Arc::new(AtomicBool::new(true));
+            let last_maximized = Arc::new(AtomicBool::new(false));
+            let last_fullscreen = Arc::new(AtomicBool::new(false));
             move |window, event| {
                 if window.label() != "main" {
                     return;
@@ -700,18 +1153,55 @@ pub fn run() {
                                 let _ = window.emit("window:visibility", false);
                             }
                             let _ = window.hide();
+                        } else {
+                            let quitting = window
+                                .app_handle()
+                                .try_state::<AppState>()
+                                .map(|s| s.quitting.load(Ordering::SeqCst))
+                                .unwrap_or(false);
+                            if !quitting {
+                                api.prevent_close();
+                                request_graceful_quit(window.app_handle());
+                            }
                         }
                     }
                     WindowEvent::Resized(_) => {
                         let is_minimized = window.is_minimized().unwrap_or(false);
                         let is_visible = window.is_visible().unwrap_or(true);
                         let active = is_visible && !is_minimized;
-                        if last_visible.swap(active, Ordering::SeqCst) != active {
+                        let active_changed =
+                            last_visible.swap(active, Ordering::SeqCst) != active;
+                        if active_changed {
                             let _ = window.emit("window:visibility", active);
                         }
+
+                        let is_maximized = window.is_maximized().unwrap_or(false);
+                        let is_fullscreen = window.is_fullscreen().unwrap_or(false);
+                        let max_changed =
+                            last_maximized.swap(is_maximized, Ordering::SeqCst) != is_maximized;
+                        let fs_changed =
+                            last_fullscreen.swap(is_fullscreen, Ordering::SeqCst) != is_fullscreen;
+                        if max_changed || fs_changed {
+                            let _ = window.emit(
+                                "window:state",
+                                serde_json::json!({
+                                    "maximized": is_maximized,
+                                    "fullscreen": is_fullscreen,
+                                }),
+                            );
+                        }
+
                         // Fullscreen / maximize / restore rebuild the non-client
                         // frame, which drops the window's DWM transparency and
                         // turns the rounded app corners into black squares.
+                        // Plain drag-resizes do not rebuild the non-client frame,
+                        // so only re-apply DWM state on actual state transitions.
+                        #[cfg(windows)]
+                        if active_changed || max_changed || fs_changed {
+                            window_backdrop::schedule(window.app_handle().clone());
+                        }
+                    }
+                    WindowEvent::ScaleFactorChanged { .. } => {
                         #[cfg(windows)]
                         window_backdrop::schedule(window.app_handle().clone());
                     }
@@ -734,11 +1224,22 @@ pub fn run() {
             save_playback_state,
             get_cache_stats,
             clear_audio_cache,
+            audio_load_track,
+            audio_set_next,
+            audio_play,
+            audio_pause,
+            audio_seek,
+            audio_set_volume,
+            audio_stop,
+            audio_set_karaoke,
+            audio_set_karaoke_vocal_level,
+            audio_set_visualizer_active,
             karaoke_status,
             karaoke_start,
             karaoke_cancel,
             karaoke_release_session,
             get_local_library,
+            pick_folder,
             pick_local_music_folder,
             scan_local_music,
             local_lyric,
@@ -759,17 +1260,36 @@ pub fn run() {
             ncm_fm_trash,
             ncm_liked_ids,
             ncm_like_song,
+            ncm_playlist_track_ids,
+            ncm_collected_album_origins,
             ncm_playlist_add_track,
+            ncm_playlist_add_tracks,
             ncm_playlist_remove_track,
             ncm_playlist_reorder_tracks,
+            ncm_playlist_create,
+            ncm_playlist_update,
+            ncm_playlist_delete,
+            ncm_playlist_subscribe,
+            ncm_playlist_set_cover,
             ncm_search,
             ncm_lyric,
             ncm_song_url,
             ncm_artist_detail,
+            ncm_artist_albums,
+            ncm_artist_songs,
             ncm_album_detail,
+            ncm_album_subscribe,
+            ncm_sync_sub_albums,
+            get_album_wall_state,
+            save_album_wall_state,
+            reveal_in_explorer,
+            ncm_report_start_play,
             ncm_report_play,
             ncm_listen_stats,
+            app_ready_to_quit,
             set_taskbar_playing,
+            set_taskbar_cover,
+            smtc_set_metadata,
             set_locale,
         ])
         .run(tauri::generate_context!())

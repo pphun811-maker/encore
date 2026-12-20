@@ -14,13 +14,15 @@ import {
   type LyricPlayerRef,
 } from "@applemusic-like-lyrics/react";
 import { ChevronUp, Loader2, Trash2, X } from "lucide-react";
-import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import { useAmllLyricDriver } from "../hooks/useAmllLyricDriver";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
-import { useWindowActivity } from "../hooks/useWindowActivity";
+import { useVirtualQueueWindow } from "../hooks/useVirtualQueueWindow";
+import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
-import { useLyricAutoAlign } from "../lib/lyricAutoAlign";
+import { PLAYED_ROW_MUTED_CLASS } from "../lib/trackRowStyle";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
@@ -31,11 +33,16 @@ import { useUiStore } from "../store/useUiStore";
 import type { Track } from "../types/music";
 import { AmPauseIcon, AmPlayIcon } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
+import { NativeAutoHideScrollbar } from "./AutoHideScrollbar";
+import { GlassCloseButton } from "./GlassCloseButton";
 import { LiquidGlass } from "./LiquidGlass";
 
 // Same hairline for both section breaks (history → up next, and the manual
 // 下一首 block), mirroring the immersive queue so the two lists read alike.
 const QUEUE_DIVIDER_CLASS = "mx-2.5 my-1.5 h-px";
+const DRAWER_ROW_HEIGHT = 56;
+const DRAWER_ROW_STRIDE = 58; // 56px row + 2px gap (space-y-0.5)
+const DRAWER_DIVIDER_OFFSET = 15; // 1px line + 12px vertical margin + 2px gap
 
 // The panel hangs from a fixed top edge (60px) and leaves room for the player
 // bar below, so its full height is `100vh - 172px`. The bottom bar trims that
@@ -57,6 +64,13 @@ const DRAWER_MIN_HEIGHT = 235;
 const LYRIC_ANCHOR_RATIO = 0.2;
 const LYRIC_ANCHOR_MIN_PX = 44;
 
+const DRAWER_LYRIC_PLAYER_STYLE = {
+  "--amll-lp-color": "var(--text-primary)",
+  "--amll-lp-font-size": "19px",
+  "--amll-lp-hover-bg-color": "var(--lg-inset-bg-hover)",
+  "--amll-lp-line-padding-x": "0.35em",
+} as CSSProperties;
+
 
 function DrawerLyrics({
   track,
@@ -69,7 +83,7 @@ function DrawerLyrics({
   const lyrics = usePlayerStore((s) => s.lyrics);
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const currentTime = usePlayerStore((s) => s.currentTime);
+  const trackNonce = usePlayerStore((s) => s.trackNonce);
   const seekNonce = usePlayerStore((s) => s.seekNonce);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const setIsPlaying = usePlayerStore((s) => s.setIsPlaying);
@@ -78,14 +92,10 @@ function DrawerLyrics({
   );
   const showLyricRomaji = useUiStore((s) => s.settings.showLyricRomaji);
   const updateSettings = useUiStore((s) => s.updateSettings);
-  const { visible: windowVisible } = useWindowActivity();
+  const windowVisible = useWindowVisible();
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const maintainAutoAlign = useLyricAutoAlign(lyricPlayerRef, viewportRef);
-  const positionedTrackRef = useRef<number | null>(null);
-  const lastSeekRef = useRef(seekNonce);
-  const lastPausedTimeRef = useRef(currentTime);
 
   // The panel's height is written straight to the DOM while dragging (no state
   // change to react to), so the lyric viewport's own ResizeObserver is what
@@ -122,6 +132,11 @@ function DrawerLyrics({
   }, []);
 
   const displayLyrics = useMemo(() => structuredClone(lyrics), [lyrics]);
+  const initialLyricTimeMs = useMemo(
+    () => Math.max(0, Math.round(getLiveAudioTime() * 1000)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [displayLyrics],
+  );
   const hasTranslation = useMemo(
     () => lyrics.some((line) => Boolean(line.translatedLyric)),
     [lyrics],
@@ -131,67 +146,17 @@ function DrawerLyrics({
     [lyrics],
   );
 
-  useEffect(() => {
-    if (!active || !track) return;
-    const player = lyricPlayerRef.current?.lyricPlayer;
-    if (!player || positionedTrackRef.current === track.id) return;
-    player.setCurrentTime(
-      Math.max(0, Math.round(getLiveAudioTime() * 1000)),
-      true,
-    );
-    positionedTrackRef.current = track.id;
-  }, [active, track]);
-
-  useEffect(() => {
-    if (!active || !track || lastSeekRef.current === seekNonce) return;
-    lastSeekRef.current = seekNonce;
-    lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
-      Math.max(0, Math.round(getLiveAudioTime() * 1000)),
-      true,
-    );
-  }, [active, seekNonce, track]);
-
-  useEffect(() => {
-    if (!active || !track || isPlaying) return;
-    if (lastPausedTimeRef.current === currentTime) return;
-    lastPausedTimeRef.current = currentTime;
-    lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
-      Math.max(0, Math.round(currentTime * 1000)),
-      false,
-    );
-  }, [active, currentTime, isPlaying, track]);
-
-  useEffect(() => {
-    if (
-      !active ||
-      !track ||
-      !isPlaying ||
-      !windowVisible ||
-      displayLyrics.length === 0
-    ) {
-      return;
-    }
-    let rafId = 0;
-    const tick = () => {
-      lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
-        Math.max(0, Math.round(getLiveAudioTime() * 1000)),
-        false,
-      );
-      maintainAutoAlign();
-      rafId = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-    };
-  }, [
-    active,
-    displayLyrics,
-    isPlaying,
-    maintainAutoAlign,
-    track,
+  const { playing: lyricPlaying, wakeLyrics } = useAmllLyricDriver({
+    playerRef: lyricPlayerRef,
+    viewportRef,
+    active: active && Boolean(track),
     windowVisible,
-  ]);
+    isPlaying,
+    hasLyrics: displayLyrics.length > 0,
+    trackId: track ? trackNonce : null,
+    seekNonce,
+    lyricsKey: displayLyrics,
+  });
 
   const handleLineClick = useCallback(
     (event: LyricLineMouseEvent) => {
@@ -203,10 +168,9 @@ function DrawerLyrics({
       ) {
         return;
       }
-      lyricPlayerRef.current?.lyricPlayer?.setCurrentTime(
-        Math.round(targetMs),
-        true,
-      );
+      const player = lyricPlayerRef.current?.lyricPlayer;
+      player?.setCurrentTime(Math.round(targetMs), true);
+      player?.update(0);
       seekTo(targetMs / 1000);
       if (!usePlayerStore.getState().isPlaying) setIsPlaying(true);
     },
@@ -220,6 +184,15 @@ function DrawerLyrics({
         className="relative flex-1 min-h-0 am-lyrics-mask"
         data-show-translation={showLyricTranslation ? "true" : "false"}
         data-show-romaji={showLyricRomaji ? "true" : "false"}
+        onWheel={() => {
+          if (!isPlaying) wakeLyrics(2500);
+        }}
+        onPointerDown={() => {
+          if (!isPlaying) wakeLyrics(2500);
+        }}
+        onTouchStart={() => {
+          if (!isPlaying) wakeLyrics(2500);
+        }}
       >
         {lyricsLoading ? (
           <div
@@ -240,18 +213,12 @@ function DrawerLyrics({
           <LyricPlayer
             ref={lyricPlayerRef}
             className="w-full h-full am-amll-lyrics"
-            style={
-              {
-                "--amll-lp-color": "var(--text-primary)",
-                "--amll-lp-font-size": "19px",
-                "--amll-lp-hover-bg-color":
-                  "var(--lg-inset-bg-hover)",
-                "--amll-lp-line-padding-x": "0.35em",
-              } as CSSProperties
-            }
+            style={DRAWER_LYRIC_PLAYER_STYLE}
             lyricLines={displayLyrics}
-            playing={isPlaying}
-            disabled={!active || !windowVisible}
+            currentTime={initialLyricTimeMs}
+            isSeeking
+            playing={lyricPlaying}
+            disabled
             // 20% from the top at full height; rises with the shrinking panel
             // but stops ~44px from the top edge so the previous line stays
             // partly visible at the minimum height.
@@ -281,14 +248,15 @@ function DrawerLyrics({
           <div className="relative flex items-center gap-0.5">
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                wakeLyrics(2000);
                 void updateSettings({
                   showLyricTranslation: !showLyricTranslation,
-                })
-              }
+                });
+              }}
               aria-label={t("lyrics.translation")}
               aria-pressed={showLyricTranslation}
-              title={
+              data-tooltip={
                 showLyricTranslation
                   ? t("lyrics.hideTranslation")
                   : t("lyrics.showTranslation")
@@ -307,14 +275,15 @@ function DrawerLyrics({
             {hasRomaji && (
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  wakeLyrics(2000);
                   void updateSettings({
                     showLyricRomaji: !showLyricRomaji,
-                  })
-                }
+                  });
+                }}
                 aria-label={t("lyrics.romaji")}
                 aria-pressed={showLyricRomaji}
-                title={
+                data-tooltip={
                   showLyricRomaji
                     ? t("lyrics.hideRomaji")
                     : t("lyrics.showRomaji")
@@ -336,7 +305,34 @@ function DrawerLyrics({
   );
 }
 
-export function QueueDrawer() {
+export function QueueDrawer({ covered = false }: { covered?: boolean }) {
+  const queueOpen = useUiStore((s) => s.queueOpen);
+  const { mounted, visible, closing } = useAnimatedPresence(
+    queueOpen,
+    MOTION_MS.slow + MOTION_EXIT_BUFFER_MS,
+  );
+  if (!mounted) return null;
+  return (
+    <QueueDrawerContent
+      covered={covered}
+      mounted={mounted}
+      visible={visible}
+      closing={closing}
+    />
+  );
+}
+
+function QueueDrawerContent({
+  covered = false,
+  mounted,
+  visible,
+  closing,
+}: {
+  covered?: boolean;
+  mounted: boolean;
+  visible: boolean;
+  closing: boolean;
+}) {
   const { t } = useI18n();
   const queueOpen = useUiStore((s) => s.queueOpen);
   const queuePanelView = useUiStore((s) => s.queuePanelView);
@@ -359,15 +355,12 @@ export function QueueDrawer() {
   const clearQueue = usePlayerStore((s) => s.clearQueue);
   const isLyricsView = queuePanelView === "lyrics";
 
-  const { mounted, visible, closing } = useAnimatedPresence(
-    queueOpen,
-    MOTION_MS.slow + MOTION_EXIT_BUFFER_MS,
-  );
   const [rolledUp, setRolledUp] = useState(false);
   const [resizing, setResizing] = useState(false);
   const asideRef = useRef<HTMLElement | null>(null);
   const activeRowRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const upcomingListRef = useRef<HTMLDivElement | null>(null);
   const listScrollTopRef = useRef<number | null>(null);
   const positionedForRef = useRef<number | null>(null);
   const lastNonceRef = useRef(queueOrderNonce);
@@ -493,50 +486,62 @@ export function QueueDrawer() {
     isLyricsView,
   ]);
 
-  const idOccurrences = new Map<number, number>();
-  const queueRows = queue.slice(currentIndex).map((track, offset) => {
-    const idx = currentIndex + offset;
-    const occurrence = idOccurrences.get(track.id) ?? 0;
-    idOccurrences.set(track.id, occurrence + 1);
-    return { track, idx, flipKey: `${track.id}#${occurrence}` };
-  });
-  const currentRow = queueRows[0] ?? null;
-  const upcomingRows = queueRows.slice(1);
+  const { currentRow, upcomingRows, reorderItems } = useMemo(() => {
+    const idOccurrences = new Map<number, number>();
+    const rows = queue.slice(currentIndex).map((track, offset) => {
+      const idx = currentIndex + offset;
+      const occurrence = idOccurrences.get(track.id) ?? 0;
+      idOccurrences.set(track.id, occurrence + 1);
+      return { track, idx, flipKey: `${track.id}#${occurrence}` };
+    });
+    const upcoming = rows.slice(1);
+    return {
+      currentRow: rows[0] ?? null,
+      upcomingRows: upcoming,
+      reorderItems: upcoming.map(({ idx, flipKey }) => ({
+        key: flipKey,
+        index: idx,
+      })),
+    };
+  }, [queue, currentIndex]);
+
   // The history block is a pure log: every entry the store recorded keeps its
   // place, duplicates included, even when the same song is also queued below or
-  // is the one playing right now. It used to be filtered against the up-next
-  // rows, which made entries appear and disappear as the queue moved — that is
-  // what read as "the history reorders itself when I pick something".
-  // Oldest first, so the track that just finished sits directly above the
-  // current song — same descending reading order as the up-next list below.
-  // Duplicates are allowed in the log, so keys need an occurrence suffix.
-  const historyOccurrences = new Map<number, number>();
-  const historyRows = queueHistory
-    .slice(0, 15)
-    .reverse()
-    .map((track) => {
-      const occurrence = historyOccurrences.get(track.id) ?? 0;
-      historyOccurrences.set(track.id, occurrence + 1);
-      return { track, flipKey: `history-${track.id}#${occurrence}` };
-    });
+  // is the one playing right now. Oldest first, so the track that just finished
+  // sits directly above the current song.
+  const historyRows = useMemo(() => {
+    const historyOccurrences = new Map<number, number>();
+    return queueHistory
+      .slice(0, 15)
+      .reverse()
+      .map((track) => {
+        const occurrence = historyOccurrences.get(track.id) ?? 0;
+        historyOccurrences.set(track.id, occurrence + 1);
+        return { track, flipKey: `history-${track.id}#${occurrence}` };
+      });
+  }, [queueHistory]);
+
   const remainingCount = Math.max(queue.length - currentIndex, 0);
   // Songs added through "下一首播放" sit as one block right above the untouched
   // playlist, so a hairline marks where the user's picks end.
-  const manualBlockCount = manualNextBlockLength(
-    queue,
-    currentIndex,
-    insertedNextIds,
+  const manualBlockCount = useMemo(
+    () => manualNextBlockLength(queue, currentIndex, insertedNextIds),
+    [queue, currentIndex, insertedNextIds],
   );
-  const userBlockDivider = (offset: number) =>
-    manualBlockCount > 0 &&
-    offset === manualBlockCount &&
-    offset < queueRows.length - 1;
+
+  const virtualLayout = useMemo(
+    () => ({
+      listRef: upcomingListRef,
+      rowHeight: DRAWER_ROW_HEIGHT,
+      rowStride: DRAWER_ROW_STRIDE,
+      dividerAfterCount: manualBlockCount,
+      dividerOffset: DRAWER_DIVIDER_OFFSET,
+    }),
+    [manualBlockCount],
+  );
 
   const queueReorder = useLongPressReorder({
-    items: upcomingRows.map(({ idx, flipKey }) => ({
-      key: flipKey,
-      index: idx,
-    })),
+    items: reorderItems,
     containerRef: listRef,
     enabled:
       mounted &&
@@ -545,10 +550,31 @@ export function QueueDrawer() {
       !rolledUp &&
       !isLyricsView &&
       upcomingRows.length > 1,
-    variant: "drawer",
     onReorder: reorderQueue,
+    virtualLayout,
   });
   queueDragCancelRef.current = queueReorder.cancelDrag;
+
+  const visibleUpcomingRows = useMemo(() => {
+    if (!queueReorder.orderedKeys) return upcomingRows;
+    const byKey = new Map(upcomingRows.map((row) => [row.flipKey, row]));
+    return queueReorder.orderedKeys.flatMap((key) => {
+      const row = byKey.get(key);
+      return row ? [row] : [];
+    });
+  }, [upcomingRows, queueReorder.orderedKeys]);
+
+  const virtualWindow = useVirtualQueueWindow({
+    scrollerRef: listRef,
+    listRef: upcomingListRef,
+    totalCount: visibleUpcomingRows.length,
+    rowHeight: DRAWER_ROW_HEIGHT,
+    rowStride: DRAWER_ROW_STRIDE,
+    dividerAfterCount: manualBlockCount,
+    dividerOffset: DRAWER_DIVIDER_OFFSET,
+    enabled: mounted && !rolledUp && !isLyricsView && queue.length > 0,
+  });
+
   useFlipReorder(
     listRef,
     `${queueOrderNonce}:${queueReorder.previewNonce}`,
@@ -571,13 +597,6 @@ export function QueueDrawer() {
   if (!mounted) return null;
 
   const currentTrack = queue[currentIndex] ?? null;
-  const upcomingRowByKey = new Map(
-    upcomingRows.map((row) => [row.flipKey, row]),
-  );
-  const visibleUpcomingRows = queueReorder.orderedKeys.flatMap((key) => {
-    const row = upcomingRowByKey.get(key);
-    return row ? [row] : [];
-  });
 
   const renderRow = (
     track: Track,
@@ -585,9 +604,25 @@ export function QueueDrawer() {
     active: boolean,
     flipKey: string,
     reorderable = false,
+    topPx?: number,
   ) => {
     const isReordering =
       reorderable && queueReorder.activeKey === flipKey;
+    const rowStyle: CSSProperties | undefined =
+      topPx !== undefined
+        ? {
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: `${topPx}px`,
+            height: `${DRAWER_ROW_HEIGHT}px`,
+          }
+        : active
+          ? {
+              backgroundColor: "var(--lg-sidebar-active-bg)",
+              border: "1px solid var(--lg-sidebar-active-border)",
+            }
+          : undefined;
     return (
       <div
         key={flipKey}
@@ -612,19 +647,12 @@ export function QueueDrawer() {
             queueIndex: idx,
           });
         }}
-        className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-[14px] transition-colors duration-150 ${
+        className={`am-queue-drawer-row group flex items-center gap-2.5 px-2.5 py-2 rounded-[14px] transition-colors duration-150 ${
           active ? "" : "hover:bg-[var(--lg-inset-bg)]"
         } ${reorderable ? "cursor-grab" : ""} ${
           isReordering ? "am-queue-drag-placeholder" : ""
         }`}
-        style={
-          active
-            ? {
-                backgroundColor: "var(--lg-sidebar-active-bg)",
-                border: "1px solid var(--lg-sidebar-active-border)",
-              }
-            : undefined
-        }
+        style={rowStyle}
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1 text-left">
           <button
@@ -635,12 +663,19 @@ export function QueueDrawer() {
                 ? t("common.pauseTrack", { name: track.name })
                 : t("common.playTrack", { name: track.name })
             }
+            data-tooltip={
+              active && isPlaying
+                ? t("common.pauseTrack", { name: track.name })
+                : t("common.playTrack", { name: track.name })
+            }
             className="am-pressable am-cover-hairline relative w-10 h-10 rounded-[7px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-sm cursor-pointer"
           >
             <img
               src={resizeCover(track.album.picUrl, 96)}
               alt=""
               draggable={false}
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover"
             />
             <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center text-white">
@@ -677,6 +712,7 @@ export function QueueDrawer() {
           data-reorder-ignore="true"
           onClick={() => removeFromQueue(idx)}
           aria-label={t("queue.removeTrack", { name: track.name })}
+          data-tooltip={t("queue.removeTrack", { name: track.name })}
           className="am-pressable w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-[var(--lg-inset-bg-hover)] transition-opacity duration-150 cursor-pointer shrink-0"
           style={{ color: "var(--text-tertiary)" }}
         >
@@ -732,7 +768,7 @@ export function QueueDrawer() {
             type="button"
             onClick={() => setRolledUp((v) => !v)}
             className="min-w-0 flex-1 text-left cursor-pointer group"
-            title={
+            data-tooltip={
               rolledUp
                 ? isLyricsView
                   ? t("queue.expandLyrics")
@@ -780,7 +816,7 @@ export function QueueDrawer() {
                 onClick={clearQueue}
                 aria-hidden={rolledUp}
                 aria-label={t("queue.clearQueue")}
-                title={t("queue.clearQueue")}
+                data-tooltip={t("queue.clearQueue")}
                 tabIndex={rolledUp ? -1 : 0}
                 className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer transition-opacity duration-[var(--dur-slow)] ${
                   rolledUp ? "opacity-0 pointer-events-none" : "opacity-100"
@@ -802,7 +838,7 @@ export function QueueDrawer() {
                     ? t("queue.collapseLyricsAria")
                     : t("queue.collapseQueue")
               }
-              title={rolledUp ? t("queue.expand") : t("queue.collapse")}
+              data-tooltip={rolledUp ? t("queue.expand") : t("queue.collapse")}
               className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -812,18 +848,13 @@ export function QueueDrawer() {
                 }`}
               />
             </button>
-            <button
-              type="button"
+            <GlassCloseButton
               onClick={() => setQueueOpen(false)}
-              aria-label={
+              ariaLabel={
                 isLyricsView ? t("queue.closeLyrics") : t("queue.closeQueue")
               }
               title={t("common.close")}
-              className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <X className="w-4 h-4" />
-            </button>
+            />
           </div>
         </div>
 
@@ -839,20 +870,21 @@ export function QueueDrawer() {
           {isLyricsView ? (
             <DrawerLyrics
               track={currentTrack}
-              active={visible && !rolledUp}
+              active={!closing && !rolledUp && !covered}
             />
           ) : (
-            <div
-              ref={listRef}
-              onScroll={(e) => {
-                listScrollTopRef.current = e.currentTarget.scrollTop;
-              }}
-              data-at-top={listEdges.atTop ? "true" : "false"}
-              data-at-bottom={listEdges.atBottom ? "true" : "false"}
-              className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-scroll am-scroll-compact pl-2.5 pr-1.5 mr-1 py-2.5 space-y-4 ${
-                queueReorder.activeKey ? "am-queue-drag-list" : ""
-              }`}
-            >
+            <div className="relative flex-1 min-h-0 flex flex-col">
+              <div
+                ref={listRef}
+                onScroll={(e) => {
+                  listScrollTopRef.current = e.currentTarget.scrollTop;
+                }}
+                data-at-top={listEdges.atTop ? "true" : "false"}
+                data-at-bottom={listEdges.atBottom ? "true" : "false"}
+                className={`am-queue-mask flex-1 min-h-0 overflow-y-auto am-hide-native-scrollbar pl-2.5 pr-1.5 mr-1 py-2.5 space-y-4 ${
+                  queueReorder.activeKey ? "am-queue-drag-list" : ""
+                }`}
+              >
               {queue.length === 0 ? (
                 <div
                   className="py-16 text-center text-[13px]"
@@ -870,12 +902,15 @@ export function QueueDrawer() {
                           data-flip-key={flipKey}
                           type="button"
                           onClick={() => playTrackNow(track)}
-                          className="am-pressable-subtle group w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] text-left cursor-pointer opacity-55 hover:opacity-100 hover:bg-[var(--bg-hover)] transition-colors duration-200"
+                          className={`am-pressable-subtle group w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] text-left cursor-pointer ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-[var(--bg-hover)] transition-colors duration-200`}
                         >
                           <div className="am-cover-hairline relative w-8 h-8 rounded-[6px] overflow-hidden shrink-0 bg-[var(--bg-card)]">
                             <img
                               src={resizeCover(track.album.picUrl, 80)}
                               alt=""
+                              draggable={false}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                           </div>
@@ -912,31 +947,50 @@ export function QueueDrawer() {
                       true,
                       currentRow.flipKey,
                     )}
-                  {visibleUpcomingRows.map(
-                    ({ track, idx, flipKey }, position) => (
-                      <Fragment key={flipKey}>
-                        {renderRow(
-                          track,
-                          idx,
-                          false,
-                          flipKey,
-                          upcomingRows.length > 1,
-                        )}
-                        {userBlockDivider(position + 1) && (
+                  {visibleUpcomingRows.length > 0 && (
+                    <div
+                      ref={upcomingListRef}
+                      className="relative"
+                      style={{ height: `${virtualWindow.totalHeight}px` }}
+                    >
+                      {visibleUpcomingRows
+                        .slice(virtualWindow.start, virtualWindow.end)
+                        .map(({ track, idx, flipKey }, offset) => {
+                          const position = virtualWindow.start + offset;
+                          return renderRow(
+                            track,
+                            idx,
+                            false,
+                            flipKey,
+                            upcomingRows.length > 1,
+                            virtualWindow.slotTop(position),
+                          );
+                        })}
+                      {virtualWindow.hasDivider &&
+                        manualBlockCount >= virtualWindow.start &&
+                        manualBlockCount <= virtualWindow.end && (
                           <div
                             aria-hidden
                             data-queue-divider="inserted"
-                            className={QUEUE_DIVIDER_CLASS}
+                            className="mx-2.5 h-px"
                             style={{
+                              position: "absolute",
+                              left: 0,
+                              right: 0,
+                              top: `${virtualWindow.dividerTop + 6}px`,
                               backgroundColor: "var(--border-subtle)",
                             }}
                           />
                         )}
-                      </Fragment>
-                    ),
+                    </div>
                   )}
                 </div>
               )}
+              </div>
+              <NativeAutoHideScrollbar
+                scrollRef={listRef}
+                className="right-0 top-0 bottom-0 z-20"
+              />
             </div>
           )}
 
@@ -947,7 +1001,8 @@ export function QueueDrawer() {
             role="separator"
             aria-orientation="horizontal"
             aria-label={t("queue.resizeAria")}
-            title={t("queue.resizeTitle")}
+            data-tooltip={t("queue.resizeTitle")}
+            data-tooltip-anchor="cursor"
             onPointerDown={beginResize}
             onPointerMove={moveResize}
             onPointerUp={endResize}

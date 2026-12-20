@@ -83,6 +83,8 @@ export function useLyricAutoAlign(
         prev.removeEventListener("pointerleave", handlers.leave);
       }
       boundRef.current = host;
+      suspendedRef.current = false;
+      originLineRef.current = null;
       // The pointer can already be resting on the panel when it mounts, which
       // never produces an enter event.
       hoveredRef.current = host ? host.matches(":hover") : false;

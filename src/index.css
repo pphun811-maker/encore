@@ -43,6 +43,10 @@
   /* DPI-aware hairline stroke width (1px on 1x-1.75x avoids broken curved arcs, 0.5px on >=2x) */
   --am-hairline: 1px;
 
+  /* 应用窗口圆角（App shell 的 rounded-[28px]）；最大化/全屏时由 App.tsx 置为 0px。
+     顶层 <dialog> 的 ::backdrop 与退出用的 .am-dialog-scrim 也用它，避免模糊层露出直角。 */
+  --app-window-radius: 28px;
+
   /* Back-compat aliases for the public motion API above */
   --ease-apple: var(--ease-emphasized);
   --ease-apple-soft: var(--ease-standard);
@@ -68,6 +72,7 @@
   --bg-zebra-light: rgba(0, 0, 0, 0.022);
   --bg-active-light: rgba(250, 35, 59, 0.11);
   --bg-input-light: rgba(0, 0, 0, 0.055);
+  --bg-segment-active-light: rgba(255, 255, 255, 0.78);
   --border-subtle-light: rgba(0, 0, 0, 0.075);
   --window-edge-light: rgba(0, 0, 0, 0.14);
   --text-primary-light: #1d1d1f;
@@ -75,8 +80,14 @@
   --text-tertiary-light: #82828a;
   --accent-light: #fa233b;
   --accent-hover-light: #e31b32;
+  --accent-top-light: #ff475f;
   --scrollbar-thumb-light: rgba(0, 0, 0, 0.22);
-  --scrollbar-track-light: transparent;
+  --tooltip-bg-light: #1d1d1f;
+  --tooltip-border-light: rgba(255, 255, 255, 0.08);
+  --tooltip-shadow-light:
+    0 7px 18px -7px rgba(0, 0, 0, 0.26),
+    0 2px 5px -2px rgba(0, 0, 0, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
 
   /*
    * Liquid Glass Sheer Tints (Light) — calibrated per liquidglass.dev:
@@ -141,6 +152,7 @@
   --bg-zebra-dark: rgba(255, 255, 255, 0.024);
   --bg-active-dark: rgba(250, 45, 72, 0.19);
   --bg-input-dark: rgba(255, 255, 255, 0.085);
+  --bg-segment-active-dark: rgba(255, 255, 255, 0.16);
   --border-subtle-dark: rgba(255, 255, 255, 0.085);
   --window-edge-dark: rgba(255, 255, 255, 0.14);
   --text-primary-dark: #f5f5f7;
@@ -148,8 +160,14 @@
   --text-tertiary-dark: #72727b;
   --accent-dark: #fa2d48;
   --accent-hover-dark: #ff4760;
+  --accent-top-dark: #ff475f;
   --scrollbar-thumb-dark: rgba(255, 255, 255, 0.24);
-  --scrollbar-track-dark: transparent;
+  --tooltip-bg-dark: #2a2a2f;
+  --tooltip-border-dark: rgba(255, 255, 255, 0.13);
+  --tooltip-shadow-dark:
+    0 9px 22px -7px rgba(0, 0, 0, 0.58),
+    0 2px 6px -2px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
 
   /* Liquid Glass Sheer Tints (Dark) — ~26%-44% so SVG rim light & refraction pop clearly */
   --lg-sidebar-tint-dark: rgba(26, 26, 32, 0.42);
@@ -202,6 +220,7 @@
   --bg-zebra: var(--bg-zebra-light);
   --bg-active: var(--bg-active-light);
   --bg-input: var(--bg-input-light);
+  --bg-segment-active: var(--bg-segment-active-light);
   --border-subtle: var(--border-subtle-light);
   --window-edge: var(--window-edge-light);
   --text-primary: var(--text-primary-light);
@@ -209,8 +228,12 @@
   --text-tertiary: var(--text-tertiary-light);
   --accent: var(--accent-light);
   --accent-hover: var(--accent-hover-light);
+  --accent-top: var(--accent-top-light);
   --scrollbar-thumb: var(--scrollbar-thumb-light);
-  --scrollbar-track: var(--scrollbar-track-light);
+  --tooltip-bg: var(--tooltip-bg-light);
+  --tooltip-border: var(--tooltip-border-light);
+  --tooltip-shadow: var(--tooltip-shadow-light);
+  --tooltip-fg: #f5f5f7;
 
   --lg-sidebar-tint: var(--lg-sidebar-tint-light);
   --lg-dock-tint: var(--lg-dock-tint-light);
@@ -246,6 +269,7 @@
     --bg-zebra: var(--bg-zebra-dark);
     --bg-active: var(--bg-active-dark);
     --bg-input: var(--bg-input-dark);
+    --bg-segment-active: var(--bg-segment-active-dark);
     --border-subtle: var(--border-subtle-dark);
     --window-edge: var(--window-edge-dark);
     --text-primary: var(--text-primary-dark);
@@ -253,8 +277,11 @@
     --text-tertiary: var(--text-tertiary-dark);
     --accent: var(--accent-dark);
     --accent-hover: var(--accent-hover-dark);
+    --accent-top: var(--accent-top-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
-    --scrollbar-track: var(--scrollbar-track-dark);
+    --tooltip-bg: var(--tooltip-bg-dark);
+    --tooltip-border: var(--tooltip-border-dark);
+    --tooltip-shadow: var(--tooltip-shadow-dark);
 
     --lg-sidebar-tint: var(--lg-sidebar-tint-dark);
     --lg-dock-tint: var(--lg-dock-tint-dark);
@@ -291,6 +318,7 @@
     --bg-zebra: light-dark(var(--bg-zebra-light), var(--bg-zebra-dark));
     --bg-active: light-dark(var(--bg-active-light), var(--bg-active-dark));
     --bg-input: light-dark(var(--bg-input-light), var(--bg-input-dark));
+    --bg-segment-active: light-dark(var(--bg-segment-active-light), var(--bg-segment-active-dark));
     --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
     --window-edge: light-dark(var(--window-edge-light), var(--window-edge-dark));
     --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
@@ -298,8 +326,8 @@
     --text-tertiary: light-dark(var(--text-tertiary-light), var(--text-tertiary-dark));
     --accent: light-dark(var(--accent-light), var(--accent-dark));
     --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+    --accent-top: light-dark(var(--accent-top-light), var(--accent-top-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
-    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
 
     --lg-sidebar-tint: light-dark(var(--lg-sidebar-tint-light), var(--lg-sidebar-tint-dark));
     --lg-dock-tint: light-dark(var(--lg-dock-tint-light), var(--lg-dock-tint-dark));
@@ -323,6 +351,10 @@
     --lg-sidebar-active-border: light-dark(var(--lg-sidebar-active-border-light), var(--lg-sidebar-active-border-dark));
   }
 
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-glow: color-mix(in srgb, var(--accent) 50%, transparent);
+  --accent-glow-strong: color-mix(in srgb, var(--accent) 55%, transparent);
+  --accent-glow-soft: color-mix(in srgb, var(--accent) 45%, transparent);
   accent-color: var(--accent);
 }
 
@@ -344,6 +376,9 @@
   --lg-shadow-dock: var(--lg-shadow-dock-light);
   --lg-shadow-pill: var(--lg-shadow-pill-light);
   --ambient-aura-opacity: var(--ambient-aura-opacity-light);
+  --tooltip-bg: var(--tooltip-bg-light);
+  --tooltip-border: var(--tooltip-border-light);
+  --tooltip-shadow: var(--tooltip-shadow-light);
 }
 
 :root[data-theme="dark"] {
@@ -352,6 +387,9 @@
   --lg-shadow-dock: var(--lg-shadow-dock-dark);
   --lg-shadow-pill: var(--lg-shadow-pill-dark);
   --ambient-aura-opacity: var(--ambient-aura-opacity-dark);
+  --tooltip-bg: var(--tooltip-bg-dark);
+  --tooltip-border: var(--tooltip-border-dark);
+  --tooltip-shadow: var(--tooltip-shadow-dark);
 }
 
 html,
@@ -383,46 +421,20 @@ body,
   box-shadow: none !important;
 }
 
-/* macOS-style inset hover-reveal scrollbar (zero Windows arrow buttons, transparent at rest) */
-.am-scroll::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+/* Suppress focus rings unless keyboard Tab traversal is actively engaged
+   (and always suppress when Keyboard Mode is turned off in Settings). */
+html[data-keyboard-mode="off"] :focus-visible,
+html[data-focus-ring="off"] :focus-visible {
+  outline: none !important;
 }
 
-.am-scroll::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
+html[data-keyboard-mode="off"] .am-album-wall-card:focus-visible,
+html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
+  --tw-ring-shadow: 0 0 #0000 !important;
+  box-shadow: none !important;
 }
 
-.am-scroll::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 6px 0;
-}
-
-.am-scroll::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-.am-scroll::-webkit-scrollbar-thumb {
-  background-color: transparent;
-  border: 3px solid transparent;
-  border-radius: 999px;
-  background-clip: padding-box;
-  transition: background-color 180ms ease;
-}
-
-.am-scroll:hover::-webkit-scrollbar-thumb,
-.am-scroll:focus-within::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
-}
-
-.am-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in oklab, var(--text-secondary) 55%, transparent);
-  border-width: 2px;
-}
-
-/* Native-style overlay scrollbar: hidden until wheel movement or pointer proximity */
+/* Hide the native gutter wherever the overlay AutoHideScrollbar rail is mounted. */
 .am-hide-native-scrollbar {
   scrollbar-width: none !important;
   -ms-overflow-style: none;
@@ -444,8 +456,8 @@ body,
   pointer-events: auto;
   touch-action: none;
   transition:
-    opacity 160ms var(--ease-apple),
-    width 140ms var(--ease-apple);
+    opacity 420ms var(--ease-apple),
+    width 180ms var(--ease-apple);
   --am-auto-scroll-thumb: var(--scrollbar-thumb);
   --am-auto-scroll-thumb-hover: color-mix(
     in oklab,
@@ -497,11 +509,6 @@ body,
   background: var(--am-auto-scroll-thumb-hover);
 }
 
-/* Main workspace scrollbar stays strictly between TitleBar (58px) and PlayerBar (104px) */
-.am-main-scroll::-webkit-scrollbar-track {
-  margin: 58px 0 104px;
-}
-
 /* Full-window detail ambient: sidebar, gutter, and canvas share one color field */
 .am-route-ambient {
   position: absolute;
@@ -533,19 +540,6 @@ body,
   to {
     opacity: 1;
   }
-}
-
-/* Compact inset scrollbar for floating sidebar & modal panels */
-.am-scroll-compact::-webkit-scrollbar {
-  width: 8px;
-}
-
-.am-scroll-compact::-webkit-scrollbar-track {
-  margin: 4px 0 8px;
-}
-
-.am-scroll-compact::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
 }
 
 .tabular-nums {
@@ -757,7 +751,7 @@ body,
   transition: transform var(--dur-base) var(--ease-standard);
 }
 .lg-press-squish:active {
-  transform: scaleX(1.035) scaleY(0.955);
+  transform: scaleX(1.015) scaleY(0.985);
 }
 
 /*
@@ -907,6 +901,11 @@ body,
     color-mix(in oklab, var(--bg-window) 34%, transparent) 0%,
     transparent 100%
   );
+  transition: opacity var(--dur-slower) var(--ease-standard);
+}
+
+html[data-hero-expanded="true"] [data-app-workspace="true"] .am-bottom-veil {
+  opacity: 0;
 }
 
 /* Tactile Apple press feedback — long, monotonic travel. No spring rebound:
@@ -920,7 +919,7 @@ body,
 }
 
 .am-pressable:active:not(:disabled) {
-  transform: scale(0.93);
+  transform: scale(0.965);
 }
 
 /* Barely-there press for long list rows: the whole row should not visibly
@@ -934,7 +933,73 @@ body,
 }
 
 .am-pressable-subtle:active:not(:disabled) {
-  transform: scale(0.988);
+  transform: scale(0.994);
+}
+
+/* One frosted dock material shared by dynamic and static backgrounds. The
+   static bright-cover zone only retints it through these variables, so the
+   two modes never drift apart in blur, rim or elevation. */
+.am-immersive-dock-pill {
+  --fc-dock-tint: var(--fc-deep-rgb, 24, 26, 34);
+  --fc-dock-alpha: 0.36;
+  --fc-dock-rim: 0.22;
+  --fc-dock-shadow: 0.28;
+  --fc-dock-inset: 0.16;
+  --fc-dock-blur: 28px;
+  --fc-dock-saturate: 185%;
+  background-color: rgba(var(--fc-dock-tint), var(--fc-dock-alpha)) !important;
+  border-color: rgba(255, 255, 255, var(--fc-dock-rim)) !important;
+  box-shadow:
+    0 12px 32px rgba(var(--fc-deep-rgb, 24, 26, 34), var(--fc-dock-shadow)),
+    inset 0 1px 0 rgba(255, 255, 255, var(--fc-dock-inset)) !important;
+  backdrop-filter: blur(var(--fc-dock-blur)) saturate(var(--fc-dock-saturate));
+  -webkit-backdrop-filter: blur(var(--fc-dock-blur))
+    saturate(var(--fc-dock-saturate));
+  transition:
+    background-color 320ms ease,
+    border-color 320ms ease,
+    box-shadow 320ms ease;
+}
+
+/* Closing both lyrics and Up Next leaves the pure-artwork stage, where the
+   title/artist typography grows. Animate the real font metrics (the block FLIP
+   only moves/scales the container) and the player zoom so the whole player
+   eases into its larger layout instead of snapping. */
+.am-immersive-title,
+.am-immersive-artist {
+  transition:
+    font-size var(--dur-slower) var(--ease-standard),
+    letter-spacing var(--dur-slower) var(--ease-standard),
+    line-height var(--dur-slower) var(--ease-standard),
+    padding-bottom var(--dur-slower) var(--ease-standard);
+}
+
+.am-immersive-player-col {
+  transition:
+    zoom var(--dur-slower) var(--ease-standard),
+    gap var(--dur-slower) var(--ease-standard);
+}
+
+/* Player-only stage (lyrics/queue closed AND cover hidden): the details column
+   grows longer. Animate the real width alongside the block FLIP glide. */
+.am-immersive-details {
+  transition: width var(--dur-slower) var(--ease-standard);
+}
+
+/* Player-only stage: the title keeps its full-width box but wraps and centers
+   instead of scrolling. Fade the typography swap in so the change reads as a
+   style transition alongside the details column's width animation. */
+.am-immersive-title--wrap {
+  animation: am-immersive-wrap-in var(--dur-slower) var(--ease-fade) both;
+}
+
+@keyframes am-immersive-wrap-in {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* Immersive Dock controls: dynamic mode expands labels leftward from a right
@@ -980,7 +1045,7 @@ body,
 }
 
 .am-dock-btn:active:not(:disabled) {
-  transform: scale(0.93);
+  transform: scale(0.965);
 }
 
 .am-dock-btn-label {
@@ -1013,6 +1078,118 @@ body,
   display: inline-block;
   padding-left: 0.375rem;
   white-space: nowrap;
+}
+
+/* Immersive karaoke capsule: one capsule for every stage — idle (icon only),
+   preparing (icon + download/separate/prepare text), active (icon + vocal
+   slider). Reuses the dock button's expand (dur-slow emphasized) and collapse
+   (460ms ease-fade) motion plus its label fade so the whole flow stays in the
+   same material and rhythm. */
+.am-karaoke-capsule {
+  position: relative;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  inline-size: 2rem;
+  overflow: hidden;
+  white-space: nowrap;
+  transition:
+    inline-size 460ms var(--ease-fade),
+    transform var(--dur-base) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-emphasized),
+    color var(--dur-quick) var(--ease-emphasized),
+    opacity var(--dur-quick) var(--ease-emphasized);
+}
+
+.am-karaoke-capsule[data-karaoke="preparing"] {
+  inline-size: max-content;
+}
+
+.am-karaoke-capsule[data-karaoke="active"] {
+  inline-size: 8rem;
+}
+
+.am-karaoke-capsule:is([data-karaoke="preparing"], [data-karaoke="active"]) {
+  transition:
+    inline-size var(--dur-slow) var(--ease-emphasized),
+    transform var(--dur-base) var(--ease-standard),
+    background-color var(--dur-quick) var(--ease-emphasized),
+    color var(--dur-quick) var(--ease-emphasized),
+    opacity var(--dur-quick) var(--ease-emphasized);
+}
+
+.am-karaoke-icon-btn {
+  position: relative;
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.am-karaoke-icon-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 200ms var(--ease-fade);
+}
+
+.am-karaoke-icon-loader {
+  opacity: 0;
+}
+
+/* Stop the hidden karaoke spinner animation outside the preparing phase so an
+   invisible infinite @keyframes never locks Chromium's compositor at 165 Hz. */
+.am-karaoke-capsule:not([data-karaoke="preparing"])
+  .am-karaoke-icon-loader
+  .animate-spin {
+  animation: none !important;
+}
+
+.am-karaoke-capsule[data-karaoke="preparing"] .am-karaoke-icon-loader {
+  opacity: 1;
+}
+
+.am-karaoke-capsule[data-karaoke="preparing"] .am-karaoke-icon-sing {
+  opacity: 0;
+}
+
+.am-karaoke-status {
+  display: inline-block;
+  padding-left: 0.375rem;
+  padding-right: 0.875rem;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 220ms var(--ease-fade);
+}
+
+.am-karaoke-capsule[data-karaoke="preparing"] .am-karaoke-status {
+  opacity: 1;
+  transition: opacity 220ms var(--ease-fade) 40ms;
+}
+
+.am-karaoke-slider {
+  position: absolute;
+  top: 50%;
+  right: 0.875rem;
+  display: flex;
+  align-items: center;
+  width: 76px;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms var(--ease-fade);
+}
+
+.am-karaoke-capsule[data-karaoke="active"] .am-karaoke-slider {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 220ms var(--ease-fade) 40ms;
 }
 
 /* Zero-height counterweight mirroring the hovered button's width delta (16px + text)
@@ -1101,7 +1278,7 @@ body.am-queue-dragging * {
 }
 
 .am-transport-btn:active:not(:disabled) {
-  transform: scale(0.92);
+  transform: scale(0.96);
 }
 
 /* Heart pop on like — eased, no elastic overshoot */
@@ -1128,7 +1305,9 @@ body.am-queue-dragging * {
 }
 
 .am-route-stage {
-  animation: am-route-enter var(--dur-quick) var(--ease-standard) both;
+  /* 不用 forwards/both 保留终帧 transform：遗留的 translateY(0) 会让路由容器成为
+     fixed 后代的 containing block，导致关闭时脱离 top layer 的弹窗（如简介弹窗）错位。 */
+  animation: am-route-enter var(--dur-quick) var(--ease-standard) backwards;
 }
 
 /* Simple opacity fade-in for immersive stage panels (lyrics / up-next) */
@@ -1173,12 +1352,45 @@ dialog.am-dialog[open]::backdrop {
   animation: am-settings-fade-in var(--dur-base) var(--ease-standard) both;
 }
 
+/*
+ * Closing dialogs: `requestClose()` leaves the top layer at once (a modal dialog keeps the
+ * whole page inert until closed, which is why clicks behind used to be swallowed for the
+ * length of the fade). The sheet keeps animating as a plain fixed box, so it has to reproduce
+ * the modal placement and outrank the app's own layers. `::backdrop` only exists in the top
+ * layer, so `.am-dialog-scrim` — a sibling inserted by the hook — takes over its dim + blur
+ * and fades out with the sheet.
+ */
 dialog.am-dialog.is-closing {
+  /* A closed dialog is `display: none` by UA rule; keep painting the exit half. */
+  display: block;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 9999;
+  pointer-events: none;
   animation: am-dialog-fade-out var(--dur-quick) var(--ease-standard) both;
 }
 
-dialog.am-dialog.is-closing::backdrop {
-  animation: am-dialog-fade-out var(--dur-quick) var(--ease-standard) both;
+.am-dialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+  border-radius: var(--app-window-radius, 28px);
+  corner-shape: superellipse(1.25);
+  overflow: hidden;
+  animation: am-dialog-scrim-out var(--dur-quick) var(--ease-standard) both;
+}
+
+@keyframes am-dialog-scrim-out {
+  from {
+    opacity: var(--am-scrim-from, 1);
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 @keyframes am-menu-pop {
@@ -1196,6 +1408,85 @@ dialog.am-dialog.is-closing::backdrop {
   animation: am-menu-pop var(--dur-instant) var(--ease-standard) both;
 }
 
+/* Global opaque Tooltip bubble. It is a manual Popover, so it enters the top
+   layer above dialogs without adding any wrapper or Backdrop Root around
+   LiquidGlass hosts. No blur, refraction, arrow, or transparent fill. */
+.am-global-tooltip {
+  position: fixed;
+  inset: auto;
+  z-index: 10000;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 16px));
+  margin: 0;
+  padding: 4px 7px;
+  border: 1px solid var(--tooltip-border);
+  border-radius: 8px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-fg);
+  box-shadow: var(--tooltip-shadow);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(var(--am-tooltip-enter-x, 0), var(--am-tooltip-enter-y, 4px))
+    scale(0.97);
+  transition:
+    opacity 120ms var(--ease-fade),
+    transform var(--dur-instant) var(--ease-standard);
+}
+
+.am-global-tooltip:popover-open {
+  display: block;
+}
+
+.am-global-tooltip::backdrop {
+  background: transparent;
+}
+
+.am-global-tooltip[data-placement="bottom"] {
+  --am-tooltip-enter-y: -4px;
+}
+
+.am-global-tooltip[data-placement="left"] {
+  --am-tooltip-enter-x: 4px;
+  --am-tooltip-enter-y: 0px;
+}
+
+.am-global-tooltip[data-placement="right"] {
+  --am-tooltip-enter-x: -4px;
+  --am-tooltip-enter-y: 0px;
+}
+
+.am-global-tooltip[data-show="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-global-tooltip {
+    transform: none;
+    transition: none;
+  }
+}
+
+/*
+ * Right-click menu enter/exit. The wrapper only ever animates transform; the fade lives on the
+ * glass layers and content themselves (`.lg-body-*` / `.lg-content`), same as `.am-glass-fade` and
+ * the glass dialogs: an `opacity < 1` on an *ancestor* of `.lg-body-glass` would create a Backdrop
+ * Root and kill the blur mid-animation (guardrail 1), whereas each layer's own opacity composites
+ * after its backdrop-filter so the blur strength fades along with it.
+ *
+ * Exit mirrors the enter but with `--ease-fade` on both scale and opacity: `--ease-standard` front-
+ * loads almost all of the scale travel into the first frames and then holds, which read as the
+ * menu collapsing a little and vanishing. `--ease-fade` keeps shrinking and fading evenly until
+ * the last frame (opacity 0), so unmounting after the animation is imperceptible.
+ */
 @keyframes am-glass-menu-pop {
   from {
     transform: scale(0.97);
@@ -1205,8 +1496,54 @@ dialog.am-dialog.is-closing::backdrop {
   }
 }
 
+@keyframes am-glass-menu-pop-out {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(0.95);
+  }
+}
+
+@keyframes am-glass-menu-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes am-glass-menu-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 .am-glass-menu-pop {
   animation: am-glass-menu-pop var(--dur-instant) var(--ease-standard) both;
+}
+
+.am-glass-menu-pop .lg-body-shadow,
+.am-glass-menu-pop .lg-body-glass,
+.am-glass-menu-pop .lg-body-tint,
+.am-glass-menu-pop .lg-content {
+  animation: am-glass-menu-fade-in var(--dur-instant) var(--ease-fade) both;
+}
+
+.am-glass-menu-close {
+  animation: am-glass-menu-pop-out var(--dur-instant) var(--ease-fade) both;
+  pointer-events: none;
+}
+
+.am-glass-menu-close .lg-body-shadow,
+.am-glass-menu-close .lg-body-glass,
+.am-glass-menu-close .lg-body-tint,
+.am-glass-menu-close .lg-content {
+  animation: am-glass-menu-fade-out var(--dur-instant) var(--ease-fade) both;
 }
 
 /*
@@ -1284,8 +1621,91 @@ dialog.am-dialog:modal {
 dialog.am-dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(10px);
+  /* 顶层 backdrop 默认铺满整个视口且是直角，会盖住 App shell 的 28px 圆角；
+     跟随窗口圆角，最大化/全屏时变量为 0px。 */
+  border-radius: var(--app-window-radius, 28px);
+  corner-shape: superellipse(1.25);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+/*
+ * Glass sheets (all secondary dialogs: add to playlist, description, login, new/edit
+ * playlist, settings): the dialog body reuses the exact same
+ * `LiquidGlass variant="drawer"` surface as the home lyrics/queue panel (no separate
+ * glass recipe here), so only the native dialog box is made transparent and the
+ * scrim above keeps its blur. Enter/exit animates the dialog box with transform
+ * only — animating the dialog's own opacity would turn it into a Backdrop Root and
+ * kill the blur (guardrail 1). The fade lives on the glass layers themselves
+ * (`.lg-body-*` / `.lg-content`), same as `.am-glass-fade`: an element's own opacity
+ * is composited after its `backdrop-filter`, so the blur fades with the surface
+ * instead of snapping off when the dialog closes. The scrim fade comes from the `::backdrop`
+ * rules above while open and from `.am-dialog-scrim` during the exit half (the dialog already
+ * left the top layer by then).
+ */
+dialog.am-dialog.am-dialog-glass {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
+}
+
+dialog.am-dialog.am-dialog-glass[open] {
+  animation: am-glass-dialog-in var(--dur-base) var(--ease-standard) both;
+}
+
+dialog.am-dialog.am-dialog-glass.is-closing {
+  animation: am-glass-dialog-out var(--dur-quick) var(--ease-standard) both;
+}
+
+dialog.am-dialog.am-dialog-glass[open] .lg-body-shadow,
+dialog.am-dialog.am-dialog-glass[open] .lg-body-glass,
+dialog.am-dialog.am-dialog-glass[open] .lg-body-tint,
+dialog.am-dialog.am-dialog-glass[open] .lg-content {
+  animation: am-glass-dialog-fade-in var(--dur-base) var(--ease-standard) both;
+}
+
+dialog.am-dialog.am-dialog-glass.is-closing .lg-body-shadow,
+dialog.am-dialog.am-dialog-glass.is-closing .lg-body-glass,
+dialog.am-dialog.am-dialog-glass.is-closing .lg-body-tint,
+dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
+  animation: am-glass-dialog-fade-out var(--dur-quick) var(--ease-standard) both;
+}
+
+@keyframes am-glass-dialog-in {
+  from {
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes am-glass-dialog-out {
+  from {
+    transform: none;
+  }
+  to {
+    transform: scale(0.97) translateY(4px);
+  }
+}
+
+@keyframes am-glass-dialog-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes am-glass-dialog-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 .am-lyrics-mask {
@@ -1342,9 +1762,12 @@ dialog.am-dialog::backdrop {
     #000 var(--am-queue-fade-bottom),
     transparent 100%
   );
+  /* Gentle start AND gentle finish: the front-loaded `--ease-standard` reached
+     ~90% of the stop within the first 60ms, so the fade read as an instant flip
+     even though the custom property was technically transitioning. */
   transition:
-    --am-queue-fade-top var(--dur-base) var(--ease-standard),
-    --am-queue-fade-bottom var(--dur-base) var(--ease-standard);
+    --am-queue-fade-top var(--dur-base) var(--ease-fade),
+    --am-queue-fade-bottom var(--dur-base) var(--ease-fade);
 }
 
 /* At the top the solid band starts at 0%, so the top fade collapses to nothing */
@@ -1425,18 +1848,13 @@ dialog.am-dialog::backdrop {
   [data-amll-role="translation"]:not(:empty),
 .am-lyrics-mask[data-show-romaji="true"]
   [data-amll-role="romanization"]:not(:empty) {
-  animation: am-lyrics-subline-fade-in 180ms var(--ease-apple) both;
+  animation: am-lyrics-subline-fade-in var(--dur-slower) var(--ease-fade) both;
 }
 
-/* Playing mini equalizer bars */
-@keyframes am-eq {
-  0%, 100% { transform: scaleY(0.28); }
-  50% { transform: scaleY(1); }
-}
-
-.am-eq-bar {
-  transform-origin: bottom;
-  animation: am-eq 0.9s ease-in-out infinite;
+/* Keyboard focus reveals the play overlay over artwork. Using :focus-visible
+ * rather than group-focus-within avoids pinning the overlay after mouse clicks. */
+.am-cover-btn:focus-visible .am-cover-play {
+  opacity: 1;
 }
 
 /*
@@ -1460,10 +1878,24 @@ dialog.am-dialog::backdrop {
   corner-shape: squircle;
 }
 
-/* Apple Music physical album cover 1px specular hairline border */
+/*
+ * 窗口外壳沿用 28px 半径，用轻量超椭圆让长边到圆角的曲率连续过渡。
+ * squircle（superellipse(2)）在同半径下视觉收缩明显，会破坏外壳与 8px
+ * 内缩侧栏的同心关系；1.25 只柔化连接处，不改变既有圆角尺度。
+ */
+.am-window-corner {
+  corner-shape: superellipse(1.25);
+}
+
+/* Apple Music physical album cover 1px specular hairline border.
+ * No transform promotion here: every cover in the app carries this class
+ * (sidebar playlists, player dock, search results, dialogs, hero), so a
+ * `translateZ(0)` promoted each one into its own composited GPU layer and made
+ * PaintArtifactCompositor / Layerize and every animated frame pay for dozens
+ * (or hundreds) of tiny layers. The inset hairline paints crisply in the
+ * surrounding layer exactly the same way; dense rows already opted out before. */
 .am-cover-hairline {
   position: relative;
-  transform: translateZ(0);
 }
 .am-cover-hairline::after {
   content: "";
@@ -1476,17 +1908,66 @@ dialog.am-dialog::backdrop {
 }
 
 /*
- * Row covers opt out of the translateZ(0) promotion: a 1-2k row playlist otherwise creates one
- * composited layer per cover, and every content-visibility unlock/lock churns those layers.
- * The inset hairline still renders in the scroller's own raster.
+ * Row / dense-grid covers opt out of the translateZ(0) promotion: a 1-2k row playlist or low-density
+ * album wall otherwise creates hundreds/thousands of individual composited GPU layers, churning
+ * rasterization on every resize and content-visibility unlock. The inset hairline still renders
+ * crisply in the scroller's own raster.
  */
-.am-track-row .am-cover-hairline {
+.am-track-row .am-cover-hairline,
+.am-album-wall-card .am-cover-hairline,
+.am-manage-album-row .am-cover-hairline {
   transform: none;
 }
 
-.am-track-row {
+.am-artist-album-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
+/* Fade the material layers themselves so the glass host and every ancestor keep
+   opacity: 1 while Chromium composes their backdrop-filter. */
+.am-album-wall-control-glass .lg-body-shadow,
+.am-album-wall-control-glass .lg-body-glass,
+.am-album-wall-control-glass .lg-body-tint,
+.am-album-wall-control-glass .lg-content {
+  transition: opacity 200ms var(--ease-standard);
+}
+
+.am-album-wall-hover-controls .am-album-wall-control-highlight {
+  transition:
+    opacity 200ms var(--ease-standard),
+    background-color 150ms var(--ease-standard);
+}
+
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-highlight,
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-glass .lg-body-shadow,
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-glass .lg-body-glass,
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-glass .lg-body-tint,
+.am-album-wall-hover-controls[data-visible="false"] .am-album-wall-control-glass .lg-content {
+  opacity: 0;
+}
+
+.am-manage-album-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 56px;
+}
+
+.am-track-row {
+  /* Rows are windowed by TrackList itself (only the visible slice is in the
+   * DOM), so no content-visibility:auto IntersectionObserver work is needed.
+   * Containment keeps hover/paint invalidation inside a single row. */
+  contain: layout paint style;
+}
+
+/* Virtualized queue lists (drawer / immersive queue) only mount the visible
+ * window; keep containment per row so hover/paint invalidation stays local. */
+.am-queue-drawer-row,
+.am-queue-immersive-row {
+  contain: layout paint style;
+}
+
+.am-queue-history-row {
+  contain: layout paint style;
 }
 
 /* Playlist reorder: the pointer is captured by the row handle for the whole gesture, so any
@@ -1496,22 +1977,16 @@ dialog.am-dialog::backdrop {
   pointer-events: none;
 }
 
-/* Reorder: the grabbed row is lifted out as a floating copy (a plain DOM clone, so it keeps the
- * row's own look) and its box in the list is emptied — the destination is shown by the gap the
- * rest of the list opens up, not by a line drawn across it. Rows are moved with a transform on
- * the same inline style the gesture writes, so the transition has to live here.
- * The grabbed row itself is only emptied visually: its box stays in flow, which is what gives
- * `placeSlot` a fixed pitch to shift the neighbours by. */
+/* Reorder: the grabbed row is lifted out as the same frosted floating copy used by the queue
+ * drag (see `createDragGhost`), and its original box becomes the quiet placeholder that snaps to
+ * the destination slot while its neighbours FLIP around it. Rows are moved with a transform on
+ * the same inline style the gesture writes, so the transition has to live here. */
 [data-reordering="true"] .am-track-row {
-  transition: transform 180ms var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-standard);
 }
 
 [data-reordering="true"] .am-track-row[data-dragging="true"] {
-  opacity: 0;
-}
-
-.am-track-row[data-compact="true"] {
-  contain-intrinsic-size: auto 48px;
+  transition: none;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1662,7 +2137,9 @@ dialog.am-dialog::backdrop {
 }
 
 .am-cover-fade {
-  animation: am-cover-fade 320ms var(--ease-apple) both;
+  /* `backwards`, not `both`: after the enter finishes the filled final
+   * `transform: scale(1)` must not linger as a permanent composited layer. */
+  animation: am-cover-fade 320ms var(--ease-apple) backwards;
 }
 
 /* Subtle cinema grain over FluidMeshBackdrop to prevent 8-bit dark banding */
@@ -1882,11 +2359,418 @@ dialog.am-dialog::backdrop {
   letter-spacing: -0.02em;
 }
 
+/* `.am-lyrics-mask` applies `mask-image` (and `isolation: isolate`), which
+   isolates its descendants from the backdrop behind it. Keeping AMLL's outer
+   `mix-blend-mode: plus-lighter` blends only against transparent black (a
+   mathematical no-op) while forcing a full-height offscreen blend RenderPass
+   every frame. Keep per-line bright/dim cross-fade blending intact inside. */
+.am-lyrics-mask .am-amll-lyrics .amll-lyric-player {
+  mix-blend-mode: normal;
+}
+
+/* Cover-harmonized perceptual legibility — ONLY active in Static -> Full-Bleed
+   Cover (Experimental) mode (`data-fullscreen-cover="true"`). Dynamic
+   backgrounds and Static Normal ultra-blurred backgrounds stay untouched.
+   Each UI region (top grabber, left controls, right lyrics/queue, bottom Dock)
+   independently resolves its own zone ink (`data-fc-zone-ink="light"|"dark"`)
+   using OkLCH cover-derived tonal pigments instead of flat #000/#fff. */
+
+/* Disable AMLL `plus-lighter` compositing under Full-Bleed Cover so both
+   cover-pigment dark ink on bright covers and boosted upcoming lines on dark
+   covers render cleanly without washing out. */
+[data-fullscreen-cover="true"] .am-amll-lyrics [class*="lyricMainLineBright"],
+[data-fullscreen-cover="true"] .am-amll-lyrics [class*="lyricMainLineDim"] {
+  mix-blend-mode: normal !important;
+}
+
+/* Boost unsung word visibility inside the currently active karaoke line so
+   word-by-word sweep stays legible without flattening active-vs-upcoming depth. */
+[data-fullscreen-cover="true"] .am-amll-lyrics [class*="lyricLine"][class*="gradientMask"] {
+  --dark-mask-alpha: 0.48;
+}
+
+/* --- Full-Bleed Cover Zone: LIGHT INK (dark / mid-clutter regions) --- */
+/* A small per-glyph blur extension keeps lyrics readable without creating
+   visible edges around AMLL's paint-contained sentence rows. */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] {
+  color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-amll-lyrics .amll-lyric-player {
+  color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
+  /* AMLL paints each line inside a paint-contained box padded by only .2em;
+     keep the slightly wider glow close to each glyph to avoid row-edge halos. */
+  text-shadow: 0 1px 7px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.4) !important;
+  transition: color 320ms ease;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-amll-lyrics
+  [class*="lyricLine"]:not([class*="gradientMask"])
+  > [class*="lyricMainLineDim"] {
+  opacity: 0.5 !important;
+}
+
+/* Non-dynamic (LRC) lines use inline `opacity: 0.2` on the wrapper; boost only
+   that 0.2 value so hidden/offscreen lines (`opacity: 0` / `0.0001`) stay hidden. */
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-amll-lyrics
+  [data-amll-role="line-wrapper"][style*="opacity: 0.2"] {
+  opacity: 0.5 !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-amll-lyrics
+  [data-amll-role="translation"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-amll-lyrics
+  [data-amll-role="romanization"] {
+  opacity: 0.56;
+}
+
+/* Airy translucent unfilled groove — zero backdrop-filter so 6px sliders
+   never trigger live GPU readback passes during vertical cover pan. */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-slider-track {
+  background-color: rgba(255, 255, 255, 0.28) !important;
+  transition: background-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-slider-fill {
+  background-color: rgba(var(--fc-ink-light-rgb, 252, 252, 254), 0.92) !important;
+  transition: background-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .tabular-nums,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-marquee-track,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] a {
+  text-shadow:
+    0 2px 14px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.42),
+    0 1px 5px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.3);
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] button svg {
+  filter: drop-shadow(0 2px 8px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.34));
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .bg-white\/\[0\.08\] {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-immersive-dock-pill
+  button svg {
+  filter: none;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-immersive-grabber {
+  background-color: rgba(255, 255, 255, 0.48) !important;
+  box-shadow: 0 1px 8px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.36);
+}
+
+/* --- Full-Bleed Cover Zone: COVER-HARMONIZED PIGMENT INK (bright / pastel regions) --- */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-amll-lyrics .amll-lyric-player {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+  /* Match the modest per-glyph glow used for light ink, without a row-edge halo. */
+  text-shadow: 0 1px 7px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.48) !important;
+  transition: color 320ms ease;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [class*="lyricLine"][class*="gradientMask"] {
+  --dark-mask-alpha: 0.5;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [class*="lyricLine"]:not([class*="gradientMask"])
+  > [class*="lyricMainLineDim"] {
+  color: rgb(var(--fc-ink-dark-muted-rgb, 74, 80, 94));
+  opacity: 0.56 !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [data-amll-role="line-wrapper"][style*="opacity: 0.2"] {
+  color: rgb(var(--fc-ink-dark-muted-rgb, 74, 80, 94));
+  opacity: 0.56 !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [data-amll-role="translation"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-amll-lyrics
+  [data-amll-role="romanization"] {
+  color: rgb(var(--fc-ink-dark-muted-rgb, 74, 80, 94));
+  opacity: 0.6;
+}
+
+/* Translucent cover-tinted slider groove + pigment fill (no live backdrop-filter) */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-slider-track {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.17) !important;
+  transition: background-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-slider-fill {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.84) !important;
+  transition: background-color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/90:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/92:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-marquee-track,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] h2,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] h3,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] a {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+  text-shadow: 0 1px 10px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.44);
+  transition: color 320ms ease;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/72:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/78:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/65:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/62:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/58:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/55:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .text-white\/45:not(button),
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .tabular-nums {
+  color: rgba(var(--fc-ink-dark-muted-rgb, 74, 80, 94), 0.86) !important;
+  text-shadow: 0 1px 8px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.42);
+  transition: color 320ms ease;
+}
+
+/* The zone ink rules above restate `transition: color`, which would otherwise
+   override the title/artist size transition under the static full cover. */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-immersive-title,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-immersive-artist,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-title,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-artist {
+  transition:
+    color 320ms ease,
+    font-size var(--dur-slower) var(--ease-standard),
+    letter-spacing var(--dur-slower) var(--ease-standard),
+    line-height var(--dur-slower) var(--ease-standard),
+    padding-bottom var(--dur-slower) var(--ease-standard);
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  button:not([style*="var(--accent)"]) {
+  color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.84) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  button:not([style*="var(--accent)"]):hover {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-transport-btn[style*="rgba(255,255,255,0.22)"] {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.13) !important;
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] button svg {
+  filter: drop-shadow(0 1px 6px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.42));
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-grabber {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.34) !important;
+  box-shadow: 0 1px 6px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.45);
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .group:hover
+  .am-immersive-grabber,
+[data-fullscreen-cover="true"]
+  .group[data-fc-zone-ink="dark"]:hover
+  .am-immersive-grabber {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.68) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .bg-white\/\[0\.08\] {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.11) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .bg-white\/\[0\.08\]:hover,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .bg-white\/24 {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.16) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .bg-white\/12 {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.14) !important;
+}
+
+/* Bright artwork only retints the shared frosted dock. */
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-dock-pill {
+  --fc-dock-tint: var(--fc-glass-light-rgb, 244, 246, 250);
+  --fc-dock-alpha: 0.44;
+  --fc-dock-rim: 0.58;
+  --fc-dock-shadow: 0.12;
+  --fc-dock-inset: 0.5;
+  --fc-dock-blur: 30px;
+  --fc-dock-saturate: 195%;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-dock-btn,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-karaoke-capsule {
+  color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.78) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-dock-btn:hover,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-karaoke-capsule:hover {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.08) !important;
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-dock-btn[aria-pressed="true"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-dock-btn[aria-expanded="true"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  button[aria-pressed="true"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-karaoke-capsule[data-karaoke="active"],
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  .am-karaoke-capsule[data-karaoke="preparing"] {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.12) !important;
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-immersive-dock-pill
+  button svg {
+  filter: none;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-immersive-dock-sep {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.18) !important;
+}
+
+/* Compact bottom-left control pill: keep digits flat over glass and adapt
+   button hover/active states cleanly in bright-cover dark-ink regions. */
+[data-fullscreen-cover="true"] .am-fc-corner-pill .am-fc-pill-time {
+  text-shadow: none !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-fc-corner-pill
+  button:not([style*="var(--accent)"]):not(.am-transport-btn):hover {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.09) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-fc-corner-pill
+  button[aria-expanded="true"] {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.14) !important;
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-queue-immersive-row,
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-queue-history-row {
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
+}
+
+/* Keep queue-row hover fills tied to the active cover ink. The plain white
+   utility remains the dynamic-background fallback, not a static-cover frame. */
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-queue-immersive-row:hover > button:first-child,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="light"]
+  .am-queue-history-row:hover {
+  background-color: rgba(var(--fc-ink-light-rgb, 252, 252, 254), 0.04) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-immersive-row:hover,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-immersive-row:hover > button:first-child,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-history-row:hover {
+  background-color: rgba(var(--fc-ink-dark-rgb, 52, 56, 66), 0.08) !important;
+}
+
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-immersive-row
+  .text-white\/60,
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink="dark"]
+  .am-queue-history-row
+  .text-white\/60 {
+  color: rgba(var(--fc-ink-dark-muted-rgb, 74, 80, 94), 0.76) !important;
+}
+
+/* Queue list text stays flat on the full-bleed cover: the zone-ink rules above
+   add halo shadows to general text, but a dense list of titles reads cleaner
+   without a glow behind every glyph. */
+[data-fullscreen-cover="true"] .am-immersive-queue,
+[data-fullscreen-cover="true"] .am-immersive-queue * {
+  text-shadow: none !important;
+}
+
+[data-fullscreen-cover="true"] .am-immersive-queue svg {
+  filter: none !important;
+}
+
 /* Pause infinite decorative animations when window is hidden, unfocused, or covered by LyricsOverlay */
-[data-animations-paused="true"] .am-eq-bar,
 [data-animations-paused="true"] .am-marquee-run,
 [data-animations-paused="true"] .am-marquee-fade-run,
-[data-animations-paused="true"] .am-buffering-sheen {
+[data-animations-paused="true"] .am-buffering-sheen,
+[data-animations-paused="true"] .am-hero-center-title,
+[data-animations-paused="true"] .am-hero-title-char,
+[data-animations-paused="true"] .am-hero-lyric-line,
+[data-animations-paused="true"] .am-corner-lyric-line,
+[data-animations-paused="true"] .animate-spin {
   animation-play-state: paused !important;
 }
 
@@ -1908,10 +2792,478 @@ dialog.am-dialog::backdrop {
      must go too: at 0.01ms it would cycle thousands of times a second and the
      left edge would flicker, whereas its resting state (ramp cropped away) is
      exactly the correct no-motion rendering. */
-  .am-eq-bar,
   .am-marquee-run,
   .am-marquee-fade-run,
   .am-buffering-sheen {
     animation: none !important;
   }
+}
+
+
+/* Images cannot be dragged out of the app or selected as content. */
+img {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ============================================================================
+ * Full-bleed playlist/artist hero pull-open choreography
+ * ========================================================================== */
+.am-hero-expand {
+  transition: height var(--dur-slower) var(--ease-emphasized);
+}
+
+.am-hero-sticky {
+  transition:
+    bottom var(--dur-slower) var(--ease-emphasized),
+    opacity var(--dur-slower) var(--ease-fade),
+    transform var(--dur-slower) var(--ease-standard);
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-sticky {
+  opacity: 0;
+  transform: translateY(32px);
+  pointer-events: none;
+}
+
+/* Registered so the bottom fade can dissolve smoothly when the hero expands
+ * (the mask gradient stops read this factor; no unmasked duplicate layer). */
+@property --hero-bottom-fade {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
+.am-hero-cover-layer {
+  --hero-bottom-fade: 1;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: --hero-bottom-fade var(--dur-slower) var(--ease-standard);
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-cover-layer {
+  --hero-bottom-fade: 0;
+}
+
+.am-hero-cover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 50%;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  transition: filter var(--dur-slower) var(--ease-standard);
+}
+
+/* Pulled-up fullscreen hero: soften the full-bleed cover behind the centre title. */
+.am-hero-expand[data-expanded="true"] .am-hero-cover {
+  filter: blur(12px);
+  will-change: transform;
+}
+
+.am-hero-details {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--dur-slower) var(--ease-standard),
+    margin var(--dur-slower) var(--ease-standard),
+    opacity var(--dur-slower) var(--ease-fade),
+    transform var(--dur-slower) var(--ease-standard);
+}
+
+.am-hero-details > * {
+  transition: opacity var(--dur-slower) var(--ease-fade);
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-details {
+  grid-template-rows: 0fr;
+  margin-top: 0;
+  margin-bottom: 0;
+  opacity: 0;
+  transform: translateY(24px);
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-details > * {
+  opacity: 0;
+}
+
+
+/* ============================================================================
+ * Centered title overlay for fully expanded full-bleed heroes
+ * ========================================================================== */
+.am-hero-center-title-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--dur-slower) var(--ease-fade);
+}
+
+.am-hero-center-title-stage--leaving {
+  opacity: 0;
+}
+
+.am-hero-center-title-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.am-hero-center-title-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  white-space: nowrap;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.am-hero-center-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  transform-origin: center center;
+  animation: am-hero-title-breathe 3400ms ease-in-out infinite alternate;
+  will-change: transform, filter;
+}
+
+.am-hero-title-char {
+  display: inline-block;
+  white-space: pre;
+  opacity: 0;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  will-change: opacity, filter, transform, text-shadow;
+  animation-name: am-hero-title-char-in, am-hero-title-char-out;
+  animation-duration: 5000ms, 7000ms;
+  animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1), var(--ease-standard);
+  animation-fill-mode: forwards, forwards;
+}
+
+@keyframes am-hero-title-char-in {
+  0% {
+    opacity: 0;
+    filter: blur(18px);
+    transform: scale(0.97);
+    text-shadow:
+      0 1px 3px rgba(0, 0, 0, 0.6),
+      0 0 0 rgba(255, 255, 255, 0),
+      0 0 0 rgba(255, 255, 255, 0);
+  }
+  42% {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1.06);
+    text-shadow:
+      0 1px 3px rgba(0, 0, 0, 0.6),
+      0 0 22px rgba(255, 255, 255, 0.62),
+      0 0 48px rgba(255, 255, 255, 0.3);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+    text-shadow:
+      0 1px 3px rgba(0, 0, 0, 0.6),
+      0 0 0 rgba(255, 255, 255, 0),
+      0 0 0 rgba(255, 255, 255, 0);
+  }
+}
+
+@keyframes am-hero-title-char-out {
+  0% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(14px);
+  }
+}
+
+@keyframes am-hero-title-breathe {
+  0% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 0 rgba(255, 255, 255, 0));
+  }
+  100% {
+    transform: scale(1.015);
+    filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.32));
+  }
+}
+
+.am-hero-center-mode-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity var(--dur-slow) var(--ease-fade);
+}
+
+.am-hero-center-mode-layer.is-visible {
+  opacity: 1;
+}
+
+.am-hero-center-mode-layer.is-hidden {
+  opacity: 0;
+}
+
+.am-hero-lyric-stage {
+  position: relative;
+  width: 84%;
+  max-width: 960px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.am-hero-lyric-line {
+  position: absolute;
+  max-width: 100%;
+  text-align: center;
+  text-wrap: balance;
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.32;
+  padding: 0 0.5rem;
+  transform-origin: center center;
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
+}
+
+.am-hero-lyric-space {
+  display: inline-block;
+  white-space: pre;
+}
+
+.am-hero-lyric-emph-group {
+  display: inline-block;
+  white-space: pre-wrap;
+}
+
+.am-hero-lyric-word,
+.am-hero-lyric-char {
+  display: inline-block;
+  white-space: pre-wrap;
+  color: #fff;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 1) calc(var(--hero-word-p, -16%) - 14%),
+    rgba(0, 0, 0, 0.36) calc(var(--hero-word-p, -16%) + 14%)
+  );
+  mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 1) calc(var(--hero-word-p, -16%) - 14%),
+    rgba(0, 0, 0, 0.36) calc(var(--hero-word-p, -16%) + 14%)
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  will-change: transform;
+}
+
+.am-hero-lyric-line--exit .am-hero-lyric-word,
+.am-hero-lyric-line--exit .am-hero-lyric-char {
+  -webkit-mask-image: none;
+  mask-image: none;
+  color: #fff;
+}
+
+.am-hero-lyric-line--enter {
+  animation: am-hero-lyric-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.am-hero-lyric-line--enter-delayed {
+  animation-delay: 85ms;
+}
+
+.am-hero-lyric-line--exit {
+  animation: am-hero-lyric-out 460ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes am-hero-lyric-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    /* Blur dissolves together with the opacity so a new sentence materialises
+       instead of just fading in. Keep the base drop-shadow in the same filter
+       list — a bare `filter: blur()` here would drop the glyph shadow. */
+    filter: blur(10px) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
+  }
+}
+
+@keyframes am-hero-lyric-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-12px);
+    filter: blur(9px) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
+  }
+}
+
+/* Full-bleed cover bottom-right single-line lyric: same AMLL sweep, float,
+   emphasis glow, and blur-dissolve transitions as HeroLiveLyric, adapted to
+   right-aligned corner geometry and cover-harmonized light/dark ink zones. */
+.am-corner-lyric-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  min-height: 3.5rem;
+}
+
+.am-corner-lyric-line {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  max-width: 100%;
+  text-align: right;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+  padding-bottom: 0.06em;
+  transform-origin: right bottom;
+  --corner-lyric-shadow: 0 1px 7px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.42);
+  color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
+  filter: drop-shadow(var(--corner-lyric-shadow));
+}
+
+/* Single visual line aligns horizontally with the bottom-left song title
+   (sitting above the ~22px artist + audio quality row). */
+.am-corner-lyric-line[data-single-row="true"] {
+  bottom: 21px;
+}
+
+[data-fullscreen-cover="true"] [data-fc-zone-ink="dark"].am-corner-lyric-stage .am-corner-lyric-line {
+  --corner-lyric-shadow: 0 1px 7px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.48);
+  color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66));
+}
+
+.am-corner-lyric-word,
+.am-corner-lyric-char {
+  display: inline-block;
+  white-space: pre-wrap;
+  color: inherit;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 1) calc(var(--hero-word-p, -16%) - 14%),
+    rgba(0, 0, 0, 0.42) calc(var(--hero-word-p, -16%) + 14%)
+  );
+  mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 1) calc(var(--hero-word-p, -16%) - 14%),
+    rgba(0, 0, 0, 0.42) calc(var(--hero-word-p, -16%) + 14%)
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  will-change: transform;
+}
+
+.am-corner-lyric-line--exit .am-corner-lyric-word,
+.am-corner-lyric-line--exit .am-corner-lyric-char {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.am-corner-lyric-sub {
+  margin-top: 3px;
+  font-size: clamp(13px, 1.45vh, 15px);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  opacity: 0.7;
+}
+
+.am-corner-lyric-line--enter {
+  animation: am-corner-lyric-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.am-corner-lyric-line--enter-delayed {
+  animation-delay: 85ms;
+}
+
+.am-corner-lyric-line--exit {
+  animation: am-corner-lyric-out 460ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes am-corner-lyric-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(8px) drop-shadow(var(--corner-lyric-shadow));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0) drop-shadow(var(--corner-lyric-shadow));
+  }
+}
+
+@keyframes am-corner-lyric-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0) drop-shadow(var(--corner-lyric-shadow));
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-9px);
+    filter: blur(7px) drop-shadow(var(--corner-lyric-shadow));
+  }
+}
+
+
+/* ============================================================================
+ * Active-scroll pointer suspension (driven by src/lib/scrollActivity.ts)
+ *
+ * Once a scroller is moving, rows slide under a stationary cursor every frame.
+ * Chromium then re-hit-tests the new row, moves `:hover` + fires pointerover/out,
+ * and starts each row's background/colour/action-button transitions while the
+ * previous ones are still running — measured as the single largest scroll-frame
+ * cost on a long track list (roughly halved scrolling FPS). While the gesture is
+ * active, the scrolling container's content is pointer-inert; hovering and clicking
+ * work again as soon as scrolling stops.
+ * ========================================================================== */
+[data-scrolling="true"] > * {
+  pointer-events: none !important;
+}
+/* A reorder drag may auto-scroll its own list while the pointer is captured;
+ * keep that row's subtree interactive so the captured gesture is never dropped. */
+[data-scrolling="true"] [data-reordering="true"],
+[data-scrolling="true"] [data-reordering="true"] * {
+  pointer-events: auto !important;
 }

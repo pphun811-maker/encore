@@ -6,6 +6,7 @@ import { api, isTauriRuntime } from "../../lib/tauri";
 import { useUiStore } from "../../store/useUiStore";
 import type { SearchResult } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
+import { CapsuleTabs } from "../CapsuleTabs";
 import { TrackList } from "../TrackList";
 
 interface SearchViewProps {
@@ -105,7 +106,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                     className="w-full h-full flex items-center justify-center text-[40px] font-bold text-white"
                     style={{
                       background:
-                        "linear-gradient(145deg, rgba(250,35,59,0.9), rgba(80,80,90,0.95))",
+                        "linear-gradient(145deg, color-mix(in srgb, var(--accent) 90%, transparent), rgba(80,80,90,0.95))",
                     }}
                   >
                     {artist.name.slice(0, 1).toUpperCase()}
@@ -157,7 +158,10 @@ export function SearchView({ keyword }: SearchViewProps) {
               <div className="absolute inset-0 bg-black/0 group-hover:bg-black/18 transition-colors duration-200 flex items-end justify-end p-3">
                 <span
                   className="w-9 h-9 rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 translate-y-1.5 group-hover:translate-y-0 transition-[opacity,transform] duration-200 shadow-lg"
-                  style={{ backgroundColor: "rgba(250, 35, 59, 0.92)" }}
+                  style={{
+                    backgroundColor:
+                      "color-mix(in srgb, var(--accent) 92%, transparent)",
+                  }}
                 >
                   <AmPlayIcon className="w-4 h-4 ml-0.5" />
                 </span>
@@ -186,57 +190,21 @@ export function SearchView({ keyword }: SearchViewProps) {
   };
 
   return (
-    <div className="px-8 pt-2 pb-6 max-w-[1360px] mx-auto space-y-6">
+    <div className="px-8 pt-2 pb-0 max-w-[1360px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-[30px] font-bold tracking-[-0.03em]">
           {egg ?? t("search.heading", { keyword })}
         </h1>
 
-        <div
-          className="inline-grid grid-cols-3 p-1 rounded-full"
-          style={{ backgroundColor: "var(--bg-input)" }}
-          role="tablist"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "songs"}
-            onClick={() => setTab("songs")}
-            className={`px-5 h-[30px] text-[13px] font-semibold rounded-full transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
-              tab === "songs"
-                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            {t("search.tabSongs")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "artists"}
-            onClick={() => setTab("artists")}
-            className={`px-5 h-[30px] text-[13px] font-semibold rounded-full transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
-              tab === "artists"
-                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            {t("search.tabArtists")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "playlists"}
-            onClick={() => setTab("playlists")}
-            className={`px-5 h-[30px] text-[13px] font-semibold rounded-full transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
-              tab === "playlists"
-                ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            {t("search.tabPlaylists")}
-          </button>
-        </div>
+        <CapsuleTabs
+          items={[
+            { id: "songs", label: t("search.tabSongs") },
+            { id: "artists", label: t("search.tabArtists") },
+            { id: "playlists", label: t("search.tabPlaylists") },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
       </div>
 
       {loading ? (

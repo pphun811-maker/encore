@@ -10,18 +10,33 @@ import {
   MOTION_MS,
   prefersReducedMotion,
 } from "../lib/motion";
+import {
+  DRAG_GHOST_DRAG_SCALE,
+  DRAG_GHOST_SETTLED_SHADOW,
+  DRAG_GHOST_SHADOW,
+  createDragGhost,
+} from "../lib/dragGhost";
 
 interface ReorderableItem {
   key: string;
   index: number;
 }
 
+export interface VirtualReorderLayout {
+  listRef: RefObject<HTMLElement | null>;
+  rowHeight: number;
+  rowStride: number;
+  dividerAfterCount: number;
+  dividerOffset: number;
+}
+
 interface UseLongPressReorderOptions {
   items: ReorderableItem[];
   containerRef: RefObject<HTMLElement | null>;
   enabled: boolean;
-  variant: "drawer" | "immersive";
   onReorder: (fromIndex: number, toIndex: number) => void;
+  /** Optional fixed-pitch layout for virtualized lists (avoids scanning thousands of DOM nodes). */
+  virtualLayout?: VirtualReorderLayout;
 }
 
 interface PendingGesture {
@@ -32,6 +47,16 @@ interface PendingGesture {
   startY: number;
   rowEl: HTMLElement;
   timer: number | null;
+}
+
+interface VirtualGestureMetrics {
+  listOffsetInScroller: number;
+  rowHeight: number;
+  rowStride: number;
+  dividerAfterCount: number;
+  dividerOffset: number;
+  originPosition: number;
+  scale: number;
 }
 
 interface ActiveGesture {
@@ -49,7 +74,8 @@ interface ActiveGesture {
   ghostAnimation: Animation | null;
   cleanupTimer: number | null;
   scroller: HTMLElement;
-  centers: Map<string, number>;
+  centers: Map<string, number> | null;
+  virtualMetrics: VirtualGestureMetrics | null;
   originKeys: string[];
   itemIndexByKey: Map<string, number>;
   targetPosition: number;
@@ -66,10 +92,6 @@ const AUTO_SCROLL_EDGE = 48;
 const AUTO_SCROLL_MAX_PX = 12;
 const SETTLE_MS = MOTION_MS.quick;
 
-const GHOST_SHADOW =
-  "0 18px 42px -12px rgba(0, 0, 0, 0.46), 0 4px 12px -4px rgba(0, 0, 0, 0.22)";
-const GHOST_SETTLED_SHADOW =
-  "0 6px 18px -8px rgba(0, 0, 0, 0.28)";
 
 function isIgnoredTarget(target: EventTarget | null): boolean {
   return (
@@ -93,8 +115,8 @@ export function useLongPressReorder({
   items,
   containerRef,
   enabled,
-  variant,
   onReorder,
+  virtualLayout,
 }: UseLongPressReorderOptions) {
   const [orderedKeys, setOrderedKeysState] = useState<string[]>(() =>
     items.map((item) => item.key),
@@ -107,10 +129,10 @@ export function useLongPressReorder({
   itemsRef.current = items;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
-  const variantRef = useRef(variant);
-  variantRef.current = variant;
   const onReorderRef = useRef(onReorder);
   onReorderRef.current = onReorder;
+  const virtualLayoutRef = useRef(virtualLayout);
+  virtualLayoutRef.current = virtualLayout;
 
   const phaseRef = useRef<"idle" | "pending" | "dragging" | "settling">(
     "idle",
@@ -211,14 +233,38 @@ export function useLongPressReorder({
   const updateTarget = (gesture: ActiveGesture) => {
     const scrollDelta =
       gesture.scroller.scrollTop - gesture.startScrollTop;
+    const scale = gesture.virtualMetrics?.scale ?? 1;
     const desiredCenter =
       gesture.startCenterContent +
-      (gesture.lastClientY - gesture.startY) +
+      (gesture.lastClientY - gesture.startY) / (scale > 0 ? scale : 1) +
       scrollDelta;
     let targetPosition = 0;
-    for (const [key, center] of gesture.centers) {
-      if (key === gesture.key) continue;
-      if (desiredCenter > center) targetPosition += 1;
+    if (gesture.virtualMetrics) {
+      const v = gesture.virtualMetrics;
+      const n = gesture.originKeys.length;
+      const hasDivider = v.dividerAfterCount > 0 && v.dividerAfterCount < n;
+      const slotCenter = (pos: number) =>
+        v.listOffsetInScroller +
+        pos * v.rowStride +
+        (hasDivider && pos >= v.dividerAfterCount ? v.dividerOffset : 0) +
+        v.rowHeight / 2;
+      // Binary search for the exact count of slots whose center is < desiredCenter.
+      let lo = 0;
+      let hi = n;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (slotCenter(mid) < desiredCenter) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      targetPosition = v.originPosition < lo ? lo - 1 : lo;
+    } else if (gesture.centers) {
+      for (const [key, center] of gesture.centers) {
+        if (key === gesture.key) continue;
+        if (desiredCenter > center) targetPosition += 1;
+      }
     }
     targetPosition = Math.max(
       0,
@@ -245,7 +291,7 @@ export function useLongPressReorder({
     gesture.ghostEl.style.transition = "none";
     gesture.ghostEl.style.transform = `translate3d(0, ${
       clientY - gesture.startY
-    }px, 0) scale(1.018)`;
+    }px, 0) scale(${DRAG_GHOST_DRAG_SCALE})`;
     updateTarget(gesture);
   };
 
@@ -323,37 +369,56 @@ export function useLongPressReorder({
         : container
           ? findReorderRow(container, gesture.key)
           : null;
-    if (!landedRow || prefersReducedMotion()) {
+    if (prefersReducedMotion()) {
       cleanupGesture(gesture);
       return;
     }
 
-    const targetRect = landedRow.getBoundingClientRect();
-    const dx = targetRect.left - gesture.startLeft;
-    const dy = targetRect.top - gesture.startTop;
+    let dx = 0;
+    let dy = 0;
+    if (landedRow) {
+      const targetRect = landedRow.getBoundingClientRect();
+      dx = targetRect.left - gesture.startLeft;
+      dy = targetRect.top - gesture.startTop;
+    } else if (gesture.virtualMetrics && virtualLayoutRef.current?.listRef.current) {
+      const v = gesture.virtualMetrics;
+      const listRect = virtualLayoutRef.current.listRef.current.getBoundingClientRect();
+      const n = gesture.originKeys.length;
+      const hasDivider = v.dividerAfterCount > 0 && v.dividerAfterCount < n;
+      const slotTop =
+        gesture.targetPosition * v.rowStride +
+        (hasDivider && gesture.targetPosition >= v.dividerAfterCount
+          ? v.dividerOffset
+          : 0);
+      dx = listRect.left - gesture.startLeft;
+      dy = listRect.top + slotTop * v.scale - gesture.startTop;
+    } else {
+      cleanupGesture(gesture);
+      return;
+    }
     const fromTransform =
       gesture.ghostEl.style.transform ||
-      "translate3d(0, 0, 0) scale(1.018)";
+      `translate3d(0, 0, 0) scale(${DRAG_GHOST_DRAG_SCALE})`;
     gesture.ghostEl.style.transition = "none";
     const animation = gesture.ghostEl.animate(
       [
         {
           transform: fromTransform,
-          boxShadow: GHOST_SHADOW,
+          boxShadow: DRAG_GHOST_SHADOW,
           opacity: 0.98,
           offset: 0,
           easing: MOTION_EASE.emphasized,
         },
         {
           transform: `translate3d(${dx}px, ${dy}px, 0) scale(1)`,
-          boxShadow: GHOST_SETTLED_SHADOW,
+          boxShadow: DRAG_GHOST_SETTLED_SHADOW,
           opacity: 0.98,
           offset: 0.72,
           easing: "linear",
         },
         {
           transform: `translate3d(${dx}px, ${dy}px, 0) scale(1)`,
-          boxShadow: GHOST_SETTLED_SHADOW,
+          boxShadow: DRAG_GHOST_SETTLED_SHADOW,
           opacity: 0,
           offset: 1,
         },
@@ -544,68 +609,17 @@ export function useLongPressReorder({
     }
   };
 
-  const createGhost = (
-    row: HTMLElement,
-    rect: DOMRect,
-  ): HTMLElement => {
-    const ghost = row.cloneNode(true) as HTMLElement;
-    ghost.classList.add("am-queue-drag-ghost");
-    ghost.removeAttribute("id");
-    ghost.removeAttribute("data-flip-key");
-    ghost.removeAttribute("data-reorder-key");
-    ghost.removeAttribute("data-reordering");
-    ghost.removeAttribute("aria-current");
-    ghost.setAttribute("aria-hidden", "true");
-    ghost.setAttribute("inert", "");
-    ghost.tabIndex = -1;
-    ghost
-      .querySelectorAll("[id]")
-      .forEach((node) => node.removeAttribute("id"));
-    ghost
-      .querySelectorAll<HTMLElement>("[tabindex], button, a, input")
-      .forEach((node) => node.setAttribute("tabindex", "-1"));
-
-    const computed = window.getComputedStyle(row);
-    Object.assign(ghost.style, {
-      position: "fixed",
-      left: `${rect.left}px`,
-      top: `${rect.top}px`,
-      width: `${rect.width}px`,
-      height: `${rect.height}px`,
-      margin: "0",
-      zIndex: "1000",
-      pointerEvents: "none",
-      willChange: "transform",
-      transformOrigin: "center center",
-      transform: "translate3d(0, 0, 0) scale(1)",
-      boxSizing: "border-box",
-      color: computed.color,
-      fontFamily: computed.fontFamily,
-      fontSize: computed.fontSize,
-      lineHeight: computed.lineHeight,
-      borderRadius: computed.borderRadius,
-      backgroundColor:
-        variantRef.current === "immersive"
-          ? "rgba(30, 30, 36, 0.97)"
-          : "var(--bg-window)",
-      border:
-        variantRef.current === "immersive"
-          ? "1px solid rgba(255, 255, 255, 0.13)"
-          : "1px solid var(--border-subtle)",
-      boxShadow: "0 0 0 rgba(0, 0, 0, 0)",
+  const createGhost = (row: HTMLElement, rect: DOMRect): HTMLElement => {
+    // `aria-current` is set on the playing row by both queue surfaces. Read it from the source row
+    // (the copy drops its own inside `createDragGhost`): that row's resting paint is not a hover paint.
+    const isCurrent =
+      row.getAttribute("aria-current") === "true" ||
+      row.querySelector('[aria-current="true"]') !== null;
+    return createDragGhost(row, rect, {
+      isCurrent,
+      host: document.body,
+      zIndex: 1000,
     });
-    document.body.appendChild(ghost);
-
-    if (!prefersReducedMotion()) {
-      void ghost.offsetWidth;
-      ghost.style.transition = `transform ${MOTION_MS.instant}ms ${MOTION_EASE.emphasized}, box-shadow ${MOTION_MS.instant}ms ${MOTION_EASE.emphasized}`;
-      ghost.style.transform = "translate3d(0, 0, 0) scale(1.018)";
-      ghost.style.boxShadow = GHOST_SHADOW;
-    } else {
-      ghost.style.transform = "translate3d(0, 0, 0) scale(1.012)";
-      ghost.style.boxShadow = GHOST_SHADOW;
-    }
-    return ghost;
   };
 
   const activatePending = (
@@ -635,28 +649,65 @@ export function useLongPressReorder({
       return null;
     }
 
-    const rows = Array.from(
-      container.querySelectorAll<HTMLElement>("[data-reorder-key]"),
-    );
-    const containerRect = container.getBoundingClientRect();
-    const scrollTop = container.scrollTop;
-    const centers = new Map<string, number>();
-    for (const row of rows) {
-      const key = row.dataset.reorderKey;
-      if (!key) continue;
-      const rect = row.getBoundingClientRect();
-      centers.set(
-        key,
-        rect.top - containerRect.top + scrollTop + rect.height / 2,
-      );
-    }
     const originKeys = itemsNow.map((item) => item.key);
-    if (!centers.has(pending.key) || centers.size < 2) {
+    const originPosition = originKeys.indexOf(pending.key);
+    if (originPosition < 0) {
       cancelPending();
       return null;
     }
 
+    const containerRect = container.getBoundingClientRect();
+    const scrollTop = container.scrollTop;
     const rowRect = pending.rowEl.getBoundingClientRect();
+    const vLayout = virtualLayoutRef.current;
+    const vListEl = vLayout?.listRef.current ?? null;
+
+    let centers: Map<string, number> | null = null;
+    let virtualMetrics: VirtualGestureMetrics | null = null;
+    let startCenterContent =
+      rowRect.top - containerRect.top + scrollTop + rowRect.height / 2;
+
+    if (vLayout && vListEl) {
+      const scale =
+        container.clientHeight > 0 && containerRect.height > 0
+          ? containerRect.height / container.clientHeight
+          : 1;
+      const safeScale = scale > 0 ? scale : 1;
+      const listRect = vListEl.getBoundingClientRect();
+      virtualMetrics = {
+        listOffsetInScroller:
+          (listRect.top - containerRect.top) / safeScale + scrollTop,
+        rowHeight: vLayout.rowHeight,
+        rowStride: vLayout.rowStride,
+        dividerAfterCount: vLayout.dividerAfterCount,
+        dividerOffset: vLayout.dividerOffset,
+        originPosition,
+        scale: safeScale,
+      };
+      startCenterContent =
+        (rowRect.top - containerRect.top) / safeScale +
+        scrollTop +
+        rowRect.height / (2 * safeScale);
+    } else {
+      const rows = Array.from(
+        container.querySelectorAll<HTMLElement>("[data-reorder-key]"),
+      );
+      centers = new Map<string, number>();
+      for (const row of rows) {
+        const key = row.dataset.reorderKey;
+        if (!key) continue;
+        const rect = row.getBoundingClientRect();
+        centers.set(
+          key,
+          rect.top - containerRect.top + scrollTop + rect.height / 2,
+        );
+      }
+      if (!centers.has(pending.key) || centers.size < 2) {
+        cancelPending();
+        return null;
+      }
+    }
+
     const ghostEl = createGhost(pending.rowEl, rowRect);
     const handleScroll = () => {
       const active = gestureRef.current;
@@ -673,8 +724,7 @@ export function useLongPressReorder({
       key: pending.key,
       startY: pending.startY,
       startScrollTop: scrollTop,
-      startCenterContent:
-        rowRect.top - containerRect.top + scrollTop + rowRect.height / 2,
+      startCenterContent,
       startLeft: rowRect.left,
       startTop: rowRect.top,
       lastClientX: clientX ?? pending.startX,
@@ -685,11 +735,12 @@ export function useLongPressReorder({
       cleanupTimer: null,
       scroller: container,
       centers,
+      virtualMetrics,
       originKeys,
       itemIndexByKey: new Map(
         itemsNow.map((item) => [item.key, item.index]),
       ),
-      targetPosition: originKeys.indexOf(pending.key),
+      targetPosition: originPosition,
       autoScrollRaf: null,
       detachScrollerScroll: () =>
         container.removeEventListener("scroll", handleScroll),
@@ -762,9 +813,11 @@ export function useLongPressReorder({
     return () => window.removeEventListener("click", handleClickCapture, true);
   }, []);
 
-  const itemsSignature = items
-    .map((item) => `${item.key}\u0000${item.index}`)
-    .join("\u0001");
+  // Only build the membership signature while a drag is actively in flight so
+  // idle renders on a 2,000-track queue do not join thousands of strings.
+  const itemsSignature = activeKey
+    ? items.map((item) => `${item.key}\u0000${item.index}`).join("\u0001")
+    : "";
 
   useEffect(() => {
     if (!enabled) {
@@ -803,9 +856,7 @@ export function useLongPressReorder({
   );
 
   return {
-    orderedKeys: activeKeyRef.current
-      ? orderedKeys
-      : items.map((item) => item.key),
+    orderedKeys: activeKeyRef.current ? orderedKeys : null,
     previewNonce,
     activeKey,
     onPointerDown,
