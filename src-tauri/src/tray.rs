@@ -50,7 +50,7 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 show_main_window(app);
             }
             "quit" => {
-                app.exit(0);
+                crate::request_graceful_quit(app);
             }
             _ => {}
         })

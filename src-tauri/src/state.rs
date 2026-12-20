@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use tokio::sync::RwLock;
@@ -23,4 +24,5 @@ pub struct AppState {
     pub storage: Arc<Storage>,
     pub settings: RwLock<AppSettings>,
     pub bpm_cache: RwLock<HashMap<u64, u16>>,
+    pub quitting: AtomicBool,
 }

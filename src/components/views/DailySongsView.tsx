@@ -95,7 +95,12 @@ export function DailySongsView() {
               <button
                 type="button"
                 disabled={dailySongs.length === 0}
-                onClick={() => playTrackList(dailySongs, 0, false)}
+                onClick={() =>
+                  playTrackList(dailySongs, 0, false, null, {
+                    type: "dailySongRecommend",
+                    id: 0,
+                  })
+                }
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                 style={{
                   background:
@@ -110,7 +115,12 @@ export function DailySongsView() {
               <button
                 type="button"
                 disabled={dailySongs.length === 0}
-                onClick={() => playShuffled(dailySongs)}
+                onClick={() =>
+                  playShuffled(dailySongs, null, {
+                    type: "dailySongRecommend",
+                    id: 0,
+                  })
+                }
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-card)",
@@ -132,7 +142,11 @@ export function DailySongsView() {
             <span>{t("daily.loading")}</span>
           </div>
         ) : (
-          <TrackList tracks={dailySongs} showReason />
+          <TrackList
+            tracks={dailySongs}
+            showReason
+            playSource={{ type: "dailySongRecommend", id: 0 }}
+          />
         )}
       </div>
     </div>

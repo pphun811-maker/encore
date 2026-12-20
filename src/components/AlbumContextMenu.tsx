@@ -127,7 +127,19 @@ function AlbumContextMenuContent({
       key="play"
       type="button"
       role="menuitem"
-      onClick={() => runWithTracks((tracks) => playTrackList(tracks, 0, false))}
+      onClick={() =>
+        runWithTracks((tracks) =>
+          playTrackList(
+            tracks,
+            0,
+            false,
+            null,
+            !isLocal && menu.ncmId !== undefined && menu.ncmId > 0
+              ? { type: "album", id: menu.ncmId }
+              : null,
+          ),
+        )
+      }
       className={primaryItemClass}
     >
       <AmPlayIcon className="w-3.5 h-3.5 shrink-0 ml-0.5" />
@@ -140,7 +152,17 @@ function AlbumContextMenuContent({
       key="shuffle"
       type="button"
       role="menuitem"
-      onClick={() => runWithTracks((tracks) => playShuffled(tracks))}
+      onClick={() =>
+        runWithTracks((tracks) =>
+          playShuffled(
+            tracks,
+            null,
+            !isLocal && menu.ncmId !== undefined && menu.ncmId > 0
+              ? { type: "album", id: menu.ncmId }
+              : null,
+          ),
+        )
+      }
       className={itemClass}
     >
       <Shuffle className="w-4 h-4 shrink-0" />

@@ -29,8 +29,11 @@ const karaokeEngine = new KaraokeMixerEngine();
 let karaokeActiveGlobal = false;
 let reportFailureNotified = false;
 
-const MIN_REPORT_SECONDS = 10;
-const PAUSE_REPORT_DELAY_MS = 60_000;
+const STARTPLAY_DELAY_SECONDS = 5;
+const MIN_COMPLETE_REPORT_SECONDS = 10;
+const MIN_PARTIAL_REPORT_SECONDS = 30;
+const MIN_PAUSE_FLUSH_SECONDS = 60;
+const PAUSE_REPORT_DELAY_MS = 300_000;
 const CLOCK_HARD_RESYNC_SEC = 0.25;
 
 interface NativeClockAnchor {
@@ -143,14 +146,38 @@ interface PlaySession {
   trackNonce: number;
   playedSeconds: number;
   lastTime: number;
+  lastWallMs: number | null;
   source: string;
   sourceId: number;
+  startReported: boolean;
+  startReporting: boolean;
 }
 
 function resolvePlaySource(track: Track): { source: string; sourceId: number } {
-  const { fmMode, sourcePlaylistId } = usePlayerStore.getState();
+  const { fmMode, playSource, sourcePlaylistId } = usePlayerStore.getState();
   if (fmMode) return { source: "userfm", sourceId: track.id };
-  if (sourcePlaylistId) return { source: "list", sourceId: sourcePlaylistId };
+  if (playSource) {
+    if (playSource.type === "userfm") {
+      return { source: "userfm", sourceId: track.id };
+    }
+    if (playSource.type === "dailySongRecommend") {
+      return { source: "dailySongRecommend", sourceId: playSource.id || 0 };
+    }
+    if (playSource.type === "album" && playSource.id > 0) {
+      return { source: "album", sourceId: playSource.id };
+    }
+    if (playSource.type === "list" && playSource.id > 0) {
+      return { source: "list", sourceId: playSource.id };
+    }
+  }
+  if (sourcePlaylistId && sourcePlaylistId > 0) {
+    return { source: "list", sourceId: sourcePlaylistId };
+  }
+  // Never fabricate a bogus playlist ID out of `track.id`: fall back to the track's
+  // real NetEase album container so `source` and `sourceId` remain valid.
+  if (track.album?.id && track.album.id > 0) {
+    return { source: "album", sourceId: track.album.id };
+  }
   return { source: "list", sourceId: track.id };
 }
 
@@ -246,8 +273,11 @@ export function useAudioEngine() {
         trackNonce: nonce,
         playedSeconds: 0,
         lastTime: Math.max(0, initialTime),
+        lastWallMs: null,
         source,
         sourceId,
+        startReported: false,
+        startReporting: false,
       };
       playSessionRef.current = next;
       return next;
@@ -255,49 +285,123 @@ export function useAudioEngine() {
     [],
   );
 
-  const flushPlaySession = useCallback(async (reason: PlayEndReason) => {
-    const session = playSessionRef.current;
-    playSessionRef.current = null;
-    if (!session || !useAuthStore.getState().user) return;
+  const maybeReportStartPlay = useCallback((session: PlaySession) => {
+    if (session.startReported || session.startReporting) return;
+    if (!useAuthStore.getState().user) return;
     if (isLocalTrack(session.track)) return;
-
     const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
-    const playedSeconds = Math.max(0, Math.round(session.playedSeconds));
-    const minReportSeconds = Math.min(MIN_REPORT_SECONDS, totalSeconds);
-    if (playedSeconds < minReportSeconds) return;
+    const startThreshold = Math.min(STARTPLAY_DELAY_SECONDS, totalSeconds);
+    if (session.playedSeconds < startThreshold) return;
 
-    const reportSeconds = Math.min(playedSeconds, totalSeconds);
-    const endReason: PlayEndReason =
-      reason === "ui" && reportSeconds >= totalSeconds - 10 ? "playend" : reason;
-
-    try {
-      const result = await api.ncmReportPlay({
+    session.startReporting = true;
+    void api
+      .ncmReportStartPlay({
         track: session.track,
-        playedSeconds: reportSeconds,
-        totalSeconds,
         source: session.source,
         sourceId: session.sourceId,
-        endReason,
+      })
+      .then((code) => {
+        if (code === 200) {
+          session.startReported = true;
+        }
+      })
+      .catch((err) => {
+        console.warn("[listen-report] startplay failed", err);
+      })
+      .finally(() => {
+        session.startReporting = false;
       });
-      if (!result.accepted) {
+  }, []);
+
+  const advancePlaySession = useCallback(
+    (track: Track, nonce: number, positionSec: number) => {
+      const session = ensurePlaySession(track, nonce, positionSec);
+      const nowMs = performance.now();
+      const posDelta = positionSec - session.lastTime;
+      const wallDelta =
+        session.lastWallMs !== null
+          ? Math.max(0, (nowMs - session.lastWallMs) / 1000)
+          : 0;
+
+      if (posDelta > 0) {
+        if (wallDelta > 0 && Math.abs(posDelta - wallDelta) <= 3.0) {
+          // Real continuous playback (even if WebView2 was throttled >2.5s while hidden in tray).
+          session.playedSeconds += posDelta;
+        } else if (posDelta <= 2.5) {
+          session.playedSeconds += posDelta;
+        } else if (wallDelta > 0) {
+          // Explicit forward seek or sleep discontinuity: cap at elapsed wall time.
+          session.playedSeconds += Math.min(posDelta, wallDelta, 2.5);
+        }
+      }
+      session.lastTime = positionSec;
+      session.lastWallMs = nowMs;
+      maybeReportStartPlay(session);
+    },
+    [ensurePlaySession, maybeReportStartPlay],
+  );
+
+  const flushPlaySession = useCallback(
+    async (reason: PlayEndReason, options?: { minSecondsOverride?: number }) => {
+      const session = playSessionRef.current;
+      playSessionRef.current = null;
+      if (!session || !useAuthStore.getState().user) return;
+      if (isLocalTrack(session.track)) return;
+
+      const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
+      let accumulated = session.playedSeconds;
+      if (session.lastWallMs !== null && reason !== "playend") {
+        const liveTail = Math.max(0, (performance.now() - session.lastWallMs) / 1000);
+        const remaining = Math.max(0, totalSeconds - session.lastTime);
+        accumulated += Math.min(liveTail, remaining, 2.5);
+      }
+
+      const playedSeconds = Math.min(totalSeconds, Math.max(0, Math.round(accumulated)));
+      const endReason: PlayEndReason =
+        reason === "ui" && playedSeconds >= totalSeconds - 10 ? "playend" : reason;
+
+      const minReportSeconds =
+        options?.minSecondsOverride !== undefined
+          ? Math.min(options.minSecondsOverride, totalSeconds)
+          : endReason === "playend"
+            ? Math.min(MIN_COMPLETE_REPORT_SECONDS, totalSeconds)
+            : Math.min(
+                MIN_PARTIAL_REPORT_SECONDS,
+                Math.max(1, Math.ceil(totalSeconds * 0.5)),
+              );
+      if (playedSeconds < minReportSeconds) return;
+
+      try {
+        const result = await api.ncmReportPlay({
+          track: session.track,
+          playedSeconds,
+          totalSeconds,
+          source: session.source,
+          sourceId: session.sourceId,
+          endReason,
+          sendStartplay: !session.startReported,
+        });
+        if (!result.accepted) {
+          if (!reportFailureNotified) {
+            reportFailureNotified = true;
+            useUiStore.getState().showToast(t("playback.reportSyncFailed"));
+          }
+          console.warn(
+            `[listen-report] rejected startplay=${result.startplayCode} play=${result.playCode}`,
+          );
+        } else {
+          reportFailureNotified = false;
+        }
+      } catch (err) {
         if (!reportFailureNotified) {
           reportFailureNotified = true;
-          useUiStore.getState().showToast(t("playback.reportSyncFailed"));
+          useUiStore.getState().showToast(t("playback.reportSyncNetworkFailed"));
         }
-        console.warn(
-          `[listen-report] rejected startplay=${result.startplayCode} play=${result.playCode}`,
-        );
-      } else {
-        reportFailureNotified = false;
+        console.warn("[listen-report] failed", err);
       }
-    } catch (err) {
-      if (!reportFailureNotified) {
-        reportFailureNotified = true;
-        useUiStore.getState().showToast(t("playback.reportSyncNetworkFailed"));
-      }
-      console.warn("[listen-report] failed", err);
-    }
-  }, []);
+    },
+    [],
+  );
 
   const reportUnplayableAndMaybeSkip = useCallback(
     (track: Track, customMessage?: string) => {
@@ -405,8 +509,8 @@ export function useAudioEngine() {
     };
   }, [trackId, trackNonce, flushPlaySession]);
 
-  // A long pause is a natural checkpoint; report the listening time collected
-  // before pausing, then start a fresh session if playback resumes.
+  // A long pause (5 min) is a natural checkpoint; short pauses keep the active
+  // session intact so one song is not fragmented into duplicate startplay/play pairs.
   useEffect(() => {
     if (pauseReportTimerRef.current !== null) {
       window.clearTimeout(pauseReportTimerRef.current);
@@ -414,9 +518,21 @@ export function useAudioEngine() {
     }
     if (isPlaying || !trackId) return;
 
+    if (playSessionRef.current) {
+      playSessionRef.current.lastWallMs = null;
+    }
+
     pauseReportTimerRef.current = window.setTimeout(() => {
       pauseReportTimerRef.current = null;
-      void flushPlaySession("interrupt");
+      const cur = playSessionRef.current;
+      if (!cur) return;
+      const totalSeconds = Math.max(1, Math.round(cur.track.durationMs / 1000));
+      const minPauseSecs = Math.min(
+        MIN_PAUSE_FLUSH_SECONDS,
+        Math.max(MIN_PARTIAL_REPORT_SECONDS, Math.ceil(totalSeconds * 0.5)),
+      );
+      if (Math.round(cur.playedSeconds) < minPauseSecs) return;
+      void flushPlaySession("interrupt", { minSecondsOverride: minPauseSecs });
     }, PAUSE_REPORT_DELAY_MS);
 
     return () => {
@@ -468,16 +584,9 @@ export function useAudioEngine() {
 
         const track = store.currentTrack();
         if (track && payload.isPlaying && Number.isFinite(payload.positionSec)) {
-          const session = ensurePlaySession(
-            track,
-            payload.trackNonce,
-            payload.positionSec,
-          );
-          const delta = payload.positionSec - session.lastTime;
-          if (delta > 0 && delta <= 2.5) {
-            session.playedSeconds += delta;
-          }
-          session.lastTime = payload.positionSec;
+          advancePlaySession(track, payload.trackNonce, payload.positionSec);
+        } else if (!payload.isPlaying && playSessionRef.current) {
+          playSessionRef.current.lastWallMs = null;
         }
 
         const now = Date.now();
@@ -496,8 +605,16 @@ export function useAudioEngine() {
           if (existing && existing.trackNonce === fromTrackNonce) {
             const totalSec = existing.track.durationMs / 1000;
             const tail = totalSec - existing.lastTime;
-            if (tail > 0 && tail <= 2.5) {
-              existing.playedSeconds += tail;
+            const wallTail =
+              existing.lastWallMs !== null
+                ? Math.max(0, (performance.now() - existing.lastWallMs) / 1000)
+                : 0;
+            if (tail > 0) {
+              if (wallTail > 0 && Math.abs(tail - wallTail) <= 3.0) {
+                existing.playedSeconds += tail;
+              } else if (tail <= 2.5) {
+                existing.playedSeconds += tail;
+              }
             }
           }
           settledNonceRef.current = fromTrackNonce;
@@ -535,6 +652,11 @@ export function useAudioEngine() {
         } else {
           enginePlayingRef.current = false;
           nativeClock.playing = false;
+          // Non-gapless loop-one seeks back to 0 without changing `trackNonce`;
+          // clear `settledNonceRef` so the next full loop reports cleanly.
+          if (store.playMode === "loop-one" && !store.fmMode) {
+            settledNonceRef.current = null;
+          }
           void store.nextTrack(true);
         }
       }),
@@ -595,6 +717,18 @@ export function useAudioEngine() {
       listen("tray:play-pause", () => usePlayerStore.getState().togglePlay()),
       listen("tray:prev", () => usePlayerStore.getState().prevTrack()),
       listen("tray:next", () => void usePlayerStore.getState().nextTrack(false)),
+      listen("app:before-quit", () => {
+        void (async () => {
+          try {
+            usePlayerStore.getState().persistNow();
+            await flushPlaySession("interrupt");
+          } catch {
+            // Best-effort flush before shutdown.
+          } finally {
+            void api.appReadyToQuit().catch(() => {});
+          }
+        })();
+      }),
     ]).then((fns) => {
       if (cancelled) {
         fns.forEach((u) => u());
@@ -607,7 +741,7 @@ export function useAudioEngine() {
       cancelled = true;
       unsubs.forEach((u) => u());
     };
-  }, [nativeMode, ensurePlaySession, flushPlaySession, reportUnplayableAndMaybeSkip]);
+  }, [nativeMode, advancePlaySession, flushPlaySession, reportUnplayableAndMaybeSkip]);
 
   // 2. Native track loading (skips when `engineLoadedKeyRef` already matches a gapless transition).
   useEffect(() => {
@@ -806,6 +940,7 @@ export function useAudioEngine() {
     );
     if (playSessionRef.current && playSessionRef.current.trackNonce === trackNonce) {
       playSessionRef.current.lastTime = target;
+      playSessionRef.current.lastWallMs = store.isPlaying ? performance.now() : null;
     }
     void api.audioSeek(target).catch(() => {});
   }, [nativeMode, hydrated, seekNonce, pendingSeekTime, trackId, trackNonce]);
@@ -1306,12 +1441,7 @@ export function useAudioEngine() {
       !audio.paused &&
       !audio.seeking
     ) {
-      const session = ensurePlaySession(track, store.trackNonce, audio.currentTime);
-      const delta = audio.currentTime - session.lastTime;
-      if (delta > 0 && delta <= 2) {
-        session.playedSeconds += delta;
-      }
-      session.lastTime = audio.currentTime;
+      advancePlaySession(track, store.trackNonce, audio.currentTime);
     }
 
     const now = Date.now();

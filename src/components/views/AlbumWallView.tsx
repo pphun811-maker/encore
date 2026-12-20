@@ -981,7 +981,15 @@ export function AlbumWallView() {
           tracks = detail.tracks;
         }
         if (tracks.length > 0) {
-          playTrackList(tracks, 0, false);
+          playTrackList(
+            tracks,
+            0,
+            false,
+            null,
+            item.source === "ncm" && item.ncmId !== undefined && item.ncmId > 0
+              ? { type: "album", id: item.ncmId }
+              : null,
+          );
         } else {
           showToast(t("artist.albumNoPlayable"));
         }

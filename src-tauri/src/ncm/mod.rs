@@ -2,6 +2,7 @@ pub mod crypto;
 pub mod models;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -60,6 +61,7 @@ pub struct NcmClient {
     http: reqwest::Client,
     cookies: Arc<RwLock<HashMap<String, String>>>,
     device_id: String,
+    request_seq: Arc<AtomicU32>,
     playlist_origins_cache: Arc<RwLock<HashMap<u64, CachedPlaylistOrigins>>>,
     artist_albums_cache: Arc<RwLock<HashMap<u64, (Instant, Vec<AlbumSummary>)>>>,
     artist_songs_cache: Arc<RwLock<HashMap<u64, (Instant, Vec<Track>)>>>,
@@ -68,21 +70,30 @@ pub struct NcmClient {
 
 impl NcmClient {
     pub fn new(initial_cookies: HashMap<String, String>) -> Self {
+        Self::new_with_device_id(initial_cookies, None)
+    }
+
+    pub fn new_with_device_id(
+        initial_cookies: HashMap<String, String>,
+        persistent_device_id: Option<String>,
+    ) -> Self {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(10))
             .build()
             .expect("failed to build reqwest client");
 
-        let device_id = initial_cookies
-            .get("deviceId")
-            .cloned()
+        let device_id = persistent_device_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| initial_cookies.get("deviceId").cloned())
             .unwrap_or_else(generate_device_id);
 
         Self {
             http,
             cookies: Arc::new(RwLock::new(initial_cookies)),
             device_id,
+            request_seq: Arc::new(AtomicU32::new(1)),
             playlist_origins_cache: Arc::new(RwLock::new(HashMap::new())),
             artist_albums_cache: Arc::new(RwLock::new(HashMap::new())),
             artist_songs_cache: Arc::new(RwLock::new(HashMap::new())),
@@ -132,20 +143,19 @@ impl NcmClient {
         let guard = self.cookies.read().await;
         let mut pairs: Vec<String> = Vec::with_capacity(guard.len() + 4);
         if let Some((os, appver, osver)) = client {
-            if !guard.contains_key("os") {
-                pairs.push(format!("os={os}"));
-            }
-            if !guard.contains_key("appver") {
-                pairs.push(format!("appver={appver}"));
-            }
-            if !guard.contains_key("osver") {
-                pairs.push(format!("osver={osver}"));
-            }
-            if !guard.contains_key("channel") {
-                pairs.push("channel=netease".to_string());
-            }
+            // Always enforce the explicit client identity tuple so stale cookies
+            // absorbed from other endpoints cannot override `os=osx` on weblog calls.
+            pairs.push(format!("os={os}"));
+            pairs.push(format!("appver={appver}"));
+            pairs.push(format!("osver={osver}"));
+            pairs.push("channel=netease".to_string());
         }
         for (k, v) in guard.iter() {
+            if client.is_some()
+                && matches!(k.as_str(), "os" | "appver" | "osver" | "channel")
+            {
+                continue;
+            }
             pairs.push(format!("{k}={v}"));
         }
         pairs.join("; ")
@@ -269,10 +279,12 @@ impl NcmClient {
         client: (&str, &str, &str),
     ) -> NcmResult<Value> {
         let (client_os, client_appver, client_osver) = client;
-        let now_ms = SystemTime::now()
+        let now_dur = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
+            .unwrap_or_default();
+        let now_ms = now_dur.as_millis();
+        let now_secs = now_dur.as_secs();
+        let seq = self.request_seq.fetch_add(1, Ordering::Relaxed) % 10_000;
 
         let cookies_snapshot = self.cookies.read().await.clone();
         let mut eapi_header = json!({
@@ -282,11 +294,11 @@ impl NcmClient {
             "appver": client_appver,
             "versioncode": "140",
             "mobilename": "",
-            "buildver": now_ms.to_string(),
+            "buildver": now_secs.to_string(),
             "resolution": "1920x1080",
             "__csrf": cookies_snapshot.get("__csrf").cloned().unwrap_or_default(),
             "channel": "netease",
-            "requestId": format!("{now_ms}_0100")
+            "requestId": format!("{now_ms}_{seq:04}")
         });
 
         if let Some(music_u) = cookies_snapshot.get("MUSIC_U") {
@@ -2227,6 +2239,31 @@ impl NcmClient {
         check_code(&data)
     }
 
+    pub async fn report_start_play(
+        &self,
+        track: &Track,
+        source: &str,
+        source_id: u64,
+    ) -> NcmResult<i64> {
+        if !self.has_session().await {
+            return Err(NcmError::Unauthorized);
+        }
+
+        let (norm_source, norm_source_id) = resolve_weblog_source(track, source, source_id);
+        let now_ms = current_unix_ms();
+        let startplay = build_startplay_log(track, norm_source, norm_source_id, now_ms);
+
+        let resp = self
+            .post_eapi_client_at(
+                "https://clientlog.music.163.com",
+                "/api/feedback/weblog",
+                startplay,
+                ("osx", "3.1.10.5100", "15.5"),
+            )
+            .await?;
+        Ok(response_code(&resp))
+    }
+
     pub async fn report_play(
         &self,
         track: &Track,
@@ -2235,6 +2272,7 @@ impl NcmClient {
         source: &str,
         source_id: u64,
         end_reason: &str,
+        send_startplay: bool,
     ) -> NcmResult<PlayReportResult> {
         if !self.has_session().await {
             return Err(NcmError::Unauthorized);
@@ -2242,21 +2280,27 @@ impl NcmClient {
 
         let total = total_seconds.max(1);
         let played = played_seconds.clamp(1, total);
-        let source = normalize_play_source(source);
-        let source_id = if source_id == 0 { track.id } else { source_id };
+        let (norm_source, norm_source_id) = resolve_weblog_source(track, source, source_id);
         let end = normalize_end_reason(end_reason);
-        let (startplay, play) = build_weblog_logs(track, played, source, source_id, end);
+        let now_ms = current_unix_ms();
 
-        let startplay_resp = self
-            .post_eapi_client_at(
-                "https://clientlog.music.163.com",
-                "/api/feedback/weblog",
-                startplay,
-                ("osx", "3.1.10.5100", "15.5"),
-            )
-            .await?;
-        let startplay_code = response_code(&startplay_resp);
+        let startplay_code = if send_startplay {
+            let start_ts = now_ms.saturating_sub(played.saturating_mul(1000));
+            let startplay = build_startplay_log(track, norm_source, norm_source_id, start_ts);
+            let startplay_resp = self
+                .post_eapi_client_at(
+                    "https://clientlog.music.163.com",
+                    "/api/feedback/weblog",
+                    startplay,
+                    ("osx", "3.1.10.5100", "15.5"),
+                )
+                .await?;
+            response_code(&startplay_resp)
+        } else {
+            200
+        };
 
+        let play = build_play_log(track, played, norm_source, norm_source_id, end, now_ms);
         let play_resp = self
             .post_eapi_client_at(
                 "https://clientlog.music.163.com",
@@ -2278,64 +2322,65 @@ impl NcmClient {
     pub async fn listen_stats(&self) -> NcmResult<ListenStats> {
         let profile = self.account_info().await?.ok_or(NcmError::Unauthorized)?;
 
-        let total = self
-            .post_eapi_at(
-                "https://interfacepc.music.163.com",
-                "/api/content/activity/listen/data/total",
-                json!({}),
-            )
-            .await?;
+        let total_fut = self.post_eapi_at(
+            "https://interfacepc.music.163.com",
+            "/api/content/activity/listen/data/total",
+            json!({}),
+        );
+        let week_fut = self.post_eapi_at(
+            "https://interfacepc.music.163.com",
+            "/api/content/activity/listen/data/realtime/report",
+            json!({ "type": "week" }),
+        );
+        let month_fut = self.post_eapi_at(
+            "https://interfacepc.music.163.com",
+            "/api/content/activity/listen/data/realtime/report",
+            json!({ "type": "month" }),
+        );
+        let detail_path = format!("/weapi/v1/user/detail/{}", profile.user_id);
+        let detail_fut = self.post_weapi(&detail_path, json!({}));
+
+        let (total_res, week_res, month_res, detail_res) =
+            tokio::join!(total_fut, week_fut, month_fut, detail_fut);
+
+        let total = total_res?;
         check_code(&total)?;
         let total_duration_seconds = total
             .pointer("/data/totalDuration")
             .and_then(Value::as_u64)
             .unwrap_or(0);
 
-        let week = self
-            .post_eapi_at(
-                "https://interfacepc.music.163.com",
-                "/api/content/activity/listen/data/realtime/report",
-                json!({ "type": "week" }),
-            )
-            .await?;
+        let week = week_res?;
         check_code(&week)?;
         let week_duration_seconds = week
             .pointer("/data/listenTimeDistributionBlock/playDuration")
             .and_then(Value::as_u64)
             .unwrap_or(0)
             .saturating_mul(60);
-        let today_duration_seconds = week
-            .pointer("/data/listenTimeDistributionBlock/durationDetails")
-            .and_then(Value::as_array)
-            .and_then(|days| days.last())
-            .and_then(|day| day.get("duration"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            .saturating_mul(60);
 
-        let detail = self
-            .post_weapi(
-                &format!("/weapi/v1/user/detail/{}", profile.user_id),
-                json!({}),
-            )
-            .await?;
+        let month_opt = month_res.ok().filter(|v| check_code(v).is_ok());
+
+        let detail = detail_res?;
         check_code(&detail)?;
         let listen_songs = detail
             .get("listenSongs")
             .and_then(Value::as_u64)
             .unwrap_or(0);
 
-        let fetched_at = SystemTime::now()
+        let fetched_at_u64 = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
-            .as_secs() as i64;
+            .as_secs();
+        let today_period = beijing_date_from_unix_secs(fetched_at_u64);
+        let today_duration_seconds =
+            extract_today_duration_seconds(&week, month_opt.as_ref(), &today_period);
 
         Ok(ListenStats {
             total_duration_seconds,
             week_duration_seconds,
             today_duration_seconds,
             listen_songs,
-            fetched_at,
+            fetched_at: fetched_at_u64 as i64,
         })
     }
 
@@ -2385,6 +2430,160 @@ fn normalize_end_reason(reason: &str) -> &'static str {
     }
 }
 
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// Convert Unix epoch seconds to Beijing (`UTC+8`) civil date `"YYYY-MM-DD"`.
+fn beijing_date_from_unix_secs(unix_secs: u64) -> String {
+    let days = ((unix_secs.saturating_add(8 * 3600)) / 86_400) as i64;
+    // Howard Hinnant's civil_from_days algorithm (proleptic Gregorian calendar).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+fn find_period_duration_seconds(report: &Value, period: &str) -> Option<u64> {
+    report
+        .pointer("/data/listenTimeDistributionBlock/durationDetails")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|day| day.get("period").and_then(Value::as_str) == Some(period))
+        .and_then(|day| day.get("duration"))
+        .and_then(Value::as_u64)
+        .map(|mins| mins.saturating_mul(60))
+}
+
+fn extract_today_duration_seconds(
+    week: &Value,
+    month: Option<&Value>,
+    today_period: &str,
+) -> u64 {
+    if let Some(secs) = find_period_duration_seconds(week, today_period) {
+        return secs;
+    }
+    if let Some(month_val) = month {
+        if let Some(secs) = find_period_duration_seconds(month_val, today_period) {
+            return secs;
+        }
+    }
+    0
+}
+
+fn resolve_weblog_source(track: &Track, source: &str, source_id: u64) -> (&'static str, u64) {
+    let norm = normalize_play_source(source);
+    match norm {
+        "userfm" => ("userfm", if source_id > 0 { source_id } else { track.id }),
+        "dailySongRecommend" => ("dailySongRecommend", source_id),
+        "album" => {
+            if source_id > 0 {
+                ("album", source_id)
+            } else if track.album.id > 0 {
+                ("album", track.album.id)
+            } else {
+                ("album", track.id)
+            }
+        }
+        _ => {
+            // Avoid fabricating a bogus playlist ID out of `track.id`: when no real
+            // playlist ID is known, report the song's real NetEase album container.
+            if source_id > 0 {
+                ("list", source_id)
+            } else if track.album.id > 0 {
+                ("album", track.album.id)
+            } else {
+                ("list", track.id)
+            }
+        }
+    }
+}
+
+fn build_startplay_log(
+    track: &Track,
+    source: &str,
+    source_id: u64,
+    timestamp_ms: u64,
+) -> Value {
+    let source_id_str = if source_id > 0 {
+        source_id.to_string()
+    } else {
+        String::new()
+    };
+    let content = if source_id > 0 {
+        format!("id={source_id}")
+    } else {
+        String::new()
+    };
+    json!({
+        "logs": json!([{
+            "action": "startplay",
+            "time": timestamp_ms,
+            "json": {
+                "id": track.id,
+                "type": "song",
+                "source": source,
+                "sourceId": source_id_str,
+                "mainsite": "1",
+                "mainsiteWeb": "1",
+                "content": content,
+            }
+        }])
+        .to_string(),
+    })
+}
+
+fn build_play_log(
+    track: &Track,
+    played_seconds: u64,
+    source: &str,
+    source_id: u64,
+    end_reason: &str,
+    timestamp_ms: u64,
+) -> Value {
+    let source_id_str = if source_id > 0 {
+        source_id.to_string()
+    } else {
+        String::new()
+    };
+    let content = if source_id > 0 {
+        format!("id={source_id}")
+    } else {
+        String::new()
+    };
+    json!({
+        "logs": json!([{
+            "action": "play",
+            "time": timestamp_ms,
+            "json": {
+                "download": 0,
+                "end": end_reason,
+                "id": track.id,
+                "sourceId": source_id_str,
+                "time": played_seconds,
+                "type": "song",
+                "wifi": 0,
+                "source": source,
+                "mainsite": "1",
+                "mainsiteWeb": "1",
+                "content": content,
+            }
+        }])
+        .to_string(),
+    })
+}
+
+#[cfg(test)]
 fn build_weblog_logs(
     track: &Track,
     played_seconds: u64,
@@ -2392,40 +2591,12 @@ fn build_weblog_logs(
     source_id: u64,
     end_reason: &str,
 ) -> (Value, Value) {
-    let content = format!("id={source_id}");
-    let startplay = json!({
-        "logs": json!([{
-            "action": "startplay",
-            "json": {
-                "id": track.id,
-                "type": "song",
-                "mainsite": "1",
-                "mainsiteWeb": "1",
-                "content": content,
-            }
-        }])
-        .to_string(),
-    });
-    let play = json!({
-        "logs": json!([{
-            "action": "play",
-            "json": {
-                "download": 0,
-                "end": end_reason,
-                "id": track.id,
-                "sourceId": source_id.to_string(),
-                "time": played_seconds,
-                "type": "song",
-                "wifi": 0,
-                "source": source,
-                "mainsite": "1",
-                "mainsiteWeb": "1",
-                "content": content.clone(),
-            }
-        }])
-        .to_string(),
-    });
-    (startplay, play)
+    let end_ms = current_unix_ms();
+    let start_ms = end_ms.saturating_sub(played_seconds.saturating_mul(1000));
+    (
+        build_startplay_log(track, source, source_id, start_ms),
+        build_play_log(track, played_seconds, source, source_id, end_reason, end_ms),
+    )
 }
 
 #[cfg(test)]
@@ -2562,6 +2733,57 @@ mod report_tests {
         assert_eq!(normalize_play_source("album"), "album");
         assert_eq!(normalize_end_reason("anything"), "ui");
         assert_eq!(normalize_end_reason("playend"), "playend");
+    }
+
+    #[test]
+    fn missing_playlist_id_falls_back_to_track_album_container() {
+        let track = sample_track();
+        assert_eq!(resolve_weblog_source(&track, "list", 0), ("album", track.album.id));
+        assert_eq!(resolve_weblog_source(&track, "list", 999), ("list", 999));
+        assert_eq!(resolve_weblog_source(&track, "album", 0), ("album", track.album.id));
+        assert_eq!(
+            resolve_weblog_source(&track, "dailySongRecommend", 0),
+            ("dailySongRecommend", 0)
+        );
+    }
+
+    #[test]
+    fn today_duration_falls_back_to_month_on_sunday_rollover() {
+        // 2026-12-20 08:00:00 +08:00 == 2026-12-20 00:00:00 UTC == 1797724800
+        assert_eq!(beijing_date_from_unix_secs(1_797_724_800), "2026-12-20");
+
+        let week = json!({
+            "data": {
+                "listenTimeDistributionBlock": {
+                    "durationDetails": [
+                        { "period": "2026-12-18", "duration": 0 },
+                        { "period": "2026-12-19", "duration": 90 }
+                    ]
+                }
+            }
+        });
+        let month = json!({
+            "data": {
+                "listenTimeDistributionBlock": {
+                    "durationDetails": [
+                        { "period": "2026-12-19", "duration": 90 },
+                        { "period": "2026-12-20", "duration": 70 }
+                    ]
+                }
+            }
+        });
+        assert_eq!(
+            extract_today_duration_seconds(&week, Some(&month), "2026-12-20"),
+            70 * 60
+        );
+        assert_eq!(
+            extract_today_duration_seconds(&week, Some(&month), "2026-12-19"),
+            90 * 60
+        );
+        assert_eq!(
+            extract_today_duration_seconds(&week, None, "2026-12-20"),
+            0
+        );
     }
 
     #[test]
