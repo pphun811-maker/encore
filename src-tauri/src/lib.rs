@@ -29,7 +29,8 @@ use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
     AlbumDetail, ArtistAlbumsPage, ArtistDetail, ListenStats, LyricData, NcmSubAlbumSyncResult,
     PlayReportResult, PlaylistDetail, PlaylistOriginBatchResult, PlaylistOriginRequest,
-    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
+    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SearchSuggestResult,
+    SongUrlData, Track, UserProfile,
 };
 use crate::ncm::NcmClient;
 use crate::smtc::{SmtcController, SmtcMetadata};
@@ -790,6 +791,18 @@ async fn ncm_search(
 }
 
 #[tauri::command]
+async fn ncm_search_suggest(
+    state: State<'_, AppState>,
+    keyword: String,
+) -> Result<SearchSuggestResult, String> {
+    state
+        .ncm
+        .search_suggest(&keyword)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ncm_lyric(state: State<'_, AppState>, song_id: u64) -> Result<LyricData, String> {
     state.ncm.lyric(song_id).await.map_err(|e| e.to_string())
 }
@@ -1018,6 +1031,18 @@ async fn ncm_listen_stats(state: State<'_, AppState>) -> Result<ListenStats, Str
     state.ncm.listen_stats().await.map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn updater_is_configured(app: tauri::AppHandle) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|v| v.get("pubkey"))
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -1029,7 +1054,22 @@ pub fn run() {
     smtc::register_process_app_identity(None);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // 仅在配置了有效签名公钥时挂载官方更新插件；未配置密钥前不影响本地开发与启动。
+            let has_updater_pubkey = app
+                .config()
+                .plugins
+                .0
+                .get("updater")
+                .and_then(|v| v.get("pubkey"))
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if has_updater_pubkey {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let data_dir = app
                 .path()
                 .app_data_dir()
@@ -1272,6 +1312,7 @@ pub fn run() {
             ncm_playlist_subscribe,
             ncm_playlist_set_cover,
             ncm_search,
+            ncm_search_suggest,
             ncm_lyric,
             ncm_song_url,
             ncm_artist_detail,
@@ -1286,6 +1327,7 @@ pub fn run() {
             ncm_report_start_play,
             ncm_report_play,
             ncm_listen_stats,
+            updater_is_configured,
             app_ready_to_quit,
             set_taskbar_playing,
             set_taskbar_cover,

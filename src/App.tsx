@@ -31,6 +31,7 @@ import { SidebarAura } from "./components/SidebarAura";
 import { TitleBar } from "./components/TitleBar";
 import { Toast } from "./components/Toast";
 import { TrackContextMenu } from "./components/TrackContextMenu";
+import { UpdatePrompt } from "./components/UpdatePrompt";
 import { AlbumView } from "./components/views/AlbumView";
 import { AlbumWallView } from "./components/views/AlbumWallView";
 import { ArtistView } from "./components/views/ArtistView";
@@ -53,6 +54,7 @@ import { useAlbumWallStore } from "./store/useAlbumWallStore";
 import { useAuthStore } from "./store/useAuthStore";
 import { usePlayerStore } from "./store/usePlayerStore";
 import { useUiStore } from "./store/useUiStore";
+import { useUpdateStore } from "./store/useUpdateStore";
 
 // Keyboard mode: Tab focus traversal + Space/Enter activation of focused controls.
 // Text entry keeps normal Space/Enter behavior so search and dialog inputs stay usable.
@@ -200,6 +202,15 @@ export function App() {
     return () => {
       void unlistenPromise.then((u) => u());
     };
+  }, []);
+
+  // 启动后延迟 6 秒静默检查一次更新，避免与启动首屏和音频恢复争抢资源。
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const timer = window.setTimeout(() => {
+      void useUpdateStore.getState().checkForUpdates({ silent: true });
+    }, 6000);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // 把窗口圆角同步给 CSS 变量，供顶层弹窗的 ::backdrop / 退出 scrim 复用，
@@ -879,6 +890,7 @@ export function App() {
       <PlaylistCreateDialog />
       <PlaylistEditDialog />
       <ConfirmPrompt />
+      <UpdatePrompt />
       <SettingsDialog />
       <TrackContextMenu />
       <PlaylistContextMenu />

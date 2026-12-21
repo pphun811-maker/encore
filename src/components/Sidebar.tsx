@@ -3,7 +3,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type PointerEvent,
 } from "react";
 import {
@@ -15,7 +14,6 @@ import {
   Plus,
   Search,
   Settings,
-  X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { sortPlaylists } from "../lib/playlistOrder";
@@ -33,6 +31,7 @@ import {
   AmRadioIcon,
 } from "./AppleMusicIcons";
 import { LiquidGlass } from "./LiquidGlass";
+import { SidebarSearchBox } from "./SidebarSearchBox";
 
 /** Must match --dur-slower in index.css (the geometry transition below). */
 const SIDEBAR_MORPH_MS = 400;
@@ -44,9 +43,6 @@ export function Sidebar() {
 
   const route = useUiStore((s) => s.route);
   const setRoute = useUiStore((s) => s.setRoute);
-  const searchInput = useUiStore((s) => s.searchInput);
-  const setSearchInput = useUiStore((s) => s.setSearchInput);
-  const submitSearch = useUiStore((s) => s.submitSearch);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const setPlaylistCreateOpen = useUiStore((s) => s.setPlaylistCreateOpen);
@@ -180,11 +176,6 @@ export function Sidebar() {
     `${sidebarCollapsed}-${createdPlaylists.length}-${subscribedPlaylists.length}-${createdCollapsed}-${subscribedCollapsed}-${likedPlaylist ? 1 : 0}`,
   );
 
-  const handleSearch = (e: FormEvent) => {
-    e.preventDefault();
-    submitSearch(searchInput);
-  };
-
   const handlePlaylistPointerDown = (
     e: PointerEvent<HTMLButtonElement>,
     pl: PlaylistSummary,
@@ -291,42 +282,10 @@ export function Sidebar() {
           <ChevronUp className="w-4 h-4" strokeWidth={2.2} />
         </button>
 
-        <form onSubmit={handleSearch} className="flex-1 min-w-0">
-          <div
-            className="group relative flex items-center rounded-full h-[34px] px-3 transition-[background-color,border-color,box-shadow] duration-150"
-            style={{
-              backgroundColor: "var(--lg-inset-bg)",
-              border: "1px solid var(--lg-inset-border)",
-            }}
-          >
-            <Search
-              className="w-3.5 h-3.5 shrink-0 mr-2"
-              style={{ color: "var(--text-tertiary)" }}
-            />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={t("nav.search")}
-              aria-label={t("nav.searchAria")}
-              className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
-              style={{ color: "var(--text-primary)" }}
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput("")}
-                aria-label={t("nav.clearSearch")}
-                data-tooltip={t("nav.clearSearch")}
-                className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-        </form>
+        <SidebarSearchBox
+          inputRef={searchInputRef}
+          isCollapsed={sidebarCollapsed}
+        />
       </div>
 
       {/* Scrollable Apple Music Source List. Carries the drawer's own

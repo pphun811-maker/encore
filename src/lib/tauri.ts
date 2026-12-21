@@ -22,6 +22,7 @@ import type {
   QrCheckResponse,
   QrKeyResponse,
   SearchResult,
+  SearchSuggestResult,
   SongUrlData,
   Track,
   UserProfile,
@@ -221,6 +222,8 @@ export const api = {
     }),
   ncmSearch: (keyword: string, limit = 40, offset = 0) =>
     invoke<SearchResult>("ncm_search", { keyword, limit, offset }),
+  ncmSearchSuggest: (keyword: string) =>
+    invoke<SearchSuggestResult>("ncm_search_suggest", { keyword }),
   ncmLyric: (songId: number) => invoke<LyricData>("ncm_lyric", { songId }),
   ncmSongUrl: (songId: number, level: string) =>
     invoke<SongUrlData>("ncm_song_url", { songId, level }),
@@ -265,5 +268,6 @@ export const api = {
     sendStartplay?: boolean;
   }) => invoke<PlayReportResult>("ncm_report_play", payload),
   ncmListenStats: () => invoke<ListenStats>("ncm_listen_stats"),
+  updaterIsConfigured: () => invoke<boolean>("updater_is_configured"),
   appReadyToQuit: () => invoke<void>("app_ready_to_quit"),
 };

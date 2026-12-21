@@ -13,6 +13,7 @@ import {
   writeStaticBgAlbumOverrides,
   type StaticBgAlbumOverrides,
 } from "../lib/staticBgAlbum";
+import { recordSearchHistory } from "../lib/searchHistory";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type {
   ActiveRoute,
@@ -170,6 +171,7 @@ interface UiState {
   goForward: () => void;
   setSearchInput: (value: string) => void;
   submitSearch: (keyword: string) => void;
+  liveSearch: (keyword: string) => void;
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setStaticBgAlbumOverride: (
@@ -443,6 +445,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   submitSearch: (keyword) => {
     const trimmed = keyword.trim();
     if (!trimmed) return;
+    recordSearchHistory(trimmed);
     // The nonce goes up on every submit, including a repeat of the keyword already on screen.
     // `setRoute` treats an identical route as a no-op, so without this the search page would
     // just sit on its old result (or its error) and Enter would look broken.
@@ -450,6 +453,15 @@ export const useUiStore = create<UiState>((set, get) => ({
       searchInput: trimmed,
       searchNonce: state.searchNonce + 1,
     }));
+    get().setRoute({ kind: "search", keyword: trimmed });
+  },
+
+  // 在搜索页边打字边刷新结果：不把半截输入写入搜索历史，也不破坏输入焦点。
+  liveSearch: (keyword) => {
+    const trimmed = keyword.trim();
+    if (!trimmed) return;
+    const cur = get().route;
+    if (cur.kind === "search" && cur.keyword === trimmed) return;
     get().setRoute({ kind: "search", keyword: trimmed });
   },
 

@@ -151,10 +151,49 @@ export type LyricLine = AmllLyricLine;
 export interface SearchResult {
   songs: Track[];
   artists: ArtistSummary[];
+  albums: AlbumSummary[];
   playlists: PlaylistSummary[];
   totalSongs: number;
   totalArtists: number;
+  totalAlbums: number;
   totalPlaylists: number;
+}
+
+export interface SearchSuggestSong {
+  id: number;
+  name: string;
+  artistName: string;
+  albumName: string;
+  picUrl: string;
+  track?: Track | null;
+}
+
+export interface SearchSuggestArtist {
+  id: number;
+  name: string;
+  picUrl: string;
+}
+
+export interface SearchSuggestAlbum {
+  id: number;
+  name: string;
+  artistName: string;
+  picUrl: string;
+}
+
+export interface SearchSuggestPlaylist {
+  id: number;
+  name: string;
+  coverImgUrl: string;
+  trackCount: number;
+}
+
+export interface SearchSuggestResult {
+  keywords: string[];
+  songs: SearchSuggestSong[];
+  artists: SearchSuggestArtist[];
+  albums: SearchSuggestAlbum[];
+  playlists: SearchSuggestPlaylist[];
 }
 
 export interface AlbumSummary {

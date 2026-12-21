@@ -24,6 +24,7 @@ import { api, isTauriRuntime } from "../lib/tauri";
 import { useScrollEdges } from "../lib/useScrollEdges";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
+import { useUpdateStore } from "../store/useUpdateStore";
 import type {
   AccentColor,
   AudioLevel,
@@ -107,6 +108,20 @@ function SettingsDialogContent({
 
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+
+  const updateStatus = useUpdateStore((s) => s.status);
+  const currentVersion = useUpdateStore((s) => s.currentVersion);
+  const availableVersion = useUpdateStore((s) => s.availableVersion);
+  const releaseNotes = useUpdateStore((s) => s.releaseNotes);
+  const progressPercent = useUpdateStore((s) => s.progressPercent);
+  const updateError = useUpdateStore((s) => s.error);
+  const initVersion = useUpdateStore((s) => s.initVersion);
+  const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
+  const downloadAndInstall = useUpdateStore((s) => s.downloadAndInstall);
+
+  useEffect(() => {
+    void initVersion();
+  }, [initVersion]);
 
   // Closing is animated: the sheet fades out (same curve as the confirm sheet)
   // and only then is the dialog actually taken down.
@@ -1307,6 +1322,113 @@ function SettingsDialogContent({
                   label={t("settings.keyboardMode")}
                   size="md"
                 />
+              </div>
+
+              <div className="am-settings-divider" />
+
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium">
+                      {t("update.sectionTitle")}
+                    </div>
+                    <div
+                      className="text-[11.5px] mt-0.5 tabular-nums"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {updateStatus === "checking"
+                        ? t("update.checking")
+                        : updateStatus === "up-to-date"
+                          ? `${t("update.currentVersion", { version: currentVersion })}  ${t("update.upToDate")}`
+                          : updateStatus === "available" && availableVersion
+                            ? t("update.available", {
+                                version: availableVersion,
+                              })
+                            : updateStatus === "downloading"
+                              ? progressPercent !== null
+                                ? t("update.downloadingPct", {
+                                    pct: progressPercent,
+                                  })
+                                : t("update.downloading")
+                              : updateStatus === "installing"
+                                ? t("update.installing")
+                                : updateStatus === "unconfigured"
+                                  ? t("update.unconfigured")
+                                  : updateStatus === "error" && updateError
+                                    ? t("update.failed", { error: updateError })
+                                    : t("update.currentVersion", {
+                                        version: currentVersion,
+                                      })}
+                    </div>
+                  </div>
+                  <div className="shrink-0">
+                    {updateStatus === "available" ? (
+                      <button
+                        type="button"
+                        onClick={() => void downloadAndInstall()}
+                        className="am-pressable px-3.5 h-8 rounded-full text-[12.5px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-input)",
+                          border: "1px solid var(--border-subtle)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        {t("update.updateNow")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={
+                          updateStatus === "checking" ||
+                          updateStatus === "downloading" ||
+                          updateStatus === "installing"
+                        }
+                        onClick={() =>
+                          void checkForUpdates({ silent: false })
+                        }
+                        className="am-pressable px-3.5 h-8 rounded-full text-[12.5px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-55"
+                        style={{
+                          backgroundColor: "var(--bg-input)",
+                          border: "1px solid var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        {updateStatus === "checking"
+                          ? t("update.checking")
+                          : t("update.checkButton")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {(updateStatus === "downloading" ||
+                  updateStatus === "installing") && (
+                  <div
+                    className="h-1.5 rounded-full overflow-hidden"
+                    style={{ backgroundColor: "var(--bg-input)" }}
+                  >
+                    <div
+                      className="h-full transition-[width] duration-200"
+                      style={{
+                        width: `${progressPercent ?? 100}%`,
+                        backgroundColor: "var(--accent)",
+                      }}
+                    />
+                  </div>
+                )}
+
+                {updateStatus === "available" && releaseNotes && (
+                  <div
+                    className="px-3 py-2 rounded-[12px] text-[12px] leading-relaxed whitespace-pre-wrap max-h-32 overflow-y-auto select-text"
+                    style={{
+                      backgroundColor: "var(--bg-input)",
+                      border: "1px solid var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {releaseNotes}
+                  </div>
+                )}
               </div>
             </div>
           </section>

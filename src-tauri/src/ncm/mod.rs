@@ -20,7 +20,8 @@ use crate::ncm::models::{
     CollectedAlbumOrigin, ListenStats, LyricData, NcmSubAlbum, NcmSubAlbumSyncResult,
     PlayReportResult, PlaylistDetail, PlaylistOriginBatchResult, PlaylistOriginItem,
     PlaylistOriginRequest, PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult,
-    SongUrlData, Track, UserProfile,
+    SearchSuggestAlbum, SearchSuggestArtist, SearchSuggestPlaylist, SearchSuggestResult,
+    SearchSuggestSong, SongUrlData, Track, UserProfile,
 };
 
 use rand::Rng;
@@ -1208,14 +1209,51 @@ impl NcmClient {
     }
 
     pub async fn search(&self, keyword: &str, limit: u32, offset: u32) -> NcmResult<SearchResult> {
-        let (songs_res, artists_res, playlists_res) = tokio::join!(
+        // 加载更多单曲时只拉歌曲分页，避免重复请求歌手/专辑/歌单。
+        if offset > 0 {
+            let songs_json = self
+                .post_eapi(
+                    "/api/cloudsearch/pc",
+                    json!({
+                        "s": keyword,
+                        "type": 1,
+                        "limit": limit,
+                        "offset": offset,
+                        "total": true
+                    }),
+                )
+                .await?;
+            check_code(&songs_json)?;
+            let songs_result = songs_json.get("result");
+            let songs = songs_result
+                .and_then(|r| r.get("songs"))
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|t| parse_track(t, None)).collect())
+                .unwrap_or_default();
+            let total_songs = songs_result
+                .and_then(|r| r.get("songCount"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            return Ok(SearchResult {
+                songs,
+                artists: Vec::new(),
+                albums: Vec::new(),
+                playlists: Vec::new(),
+                total_songs,
+                total_artists: 0,
+                total_albums: 0,
+                total_playlists: 0,
+            });
+        }
+
+        let (songs_res, artists_res, albums_res, playlists_res) = tokio::join!(
             self.post_eapi(
                 "/api/cloudsearch/pc",
                 json!({
                     "s": keyword,
                     "type": 1,
                     "limit": limit,
-                    "offset": offset,
+                    "offset": 0,
                     "total": true
                 })
             ),
@@ -1233,8 +1271,18 @@ impl NcmClient {
                 "/api/cloudsearch/pc",
                 json!({
                     "s": keyword,
+                    "type": 10,
+                    "limit": 16,
+                    "offset": 0,
+                    "total": true
+                })
+            ),
+            self.post_eapi(
+                "/api/cloudsearch/pc",
+                json!({
+                    "s": keyword,
                     "type": 1000,
-                    "limit": 12,
+                    "limit": 16,
                     "offset": 0,
                     "total": true
                 })
@@ -1271,6 +1319,23 @@ impl NcmClient {
             _ => (Vec::new(), 0),
         };
 
+        let (albums, total_albums) = match albums_res {
+            Ok(album_json) if album_json.get("code").and_then(|v| v.as_i64()) == Some(200) => {
+                let res = album_json.get("result");
+                let list = res
+                    .and_then(|r| r.get("albums"))
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(parse_album_summary).collect())
+                    .unwrap_or_default();
+                let count = res
+                    .and_then(|r| r.get("albumCount"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                (list, count)
+            }
+            _ => (Vec::new(), 0),
+        };
+
         let (playlists, total_playlists) = match playlists_res {
             Ok(pl_json) if pl_json.get("code").and_then(|v| v.as_i64()) == Some(200) => {
                 let res = pl_json.get("result");
@@ -1291,11 +1356,75 @@ impl NcmClient {
         Ok(SearchResult {
             songs,
             artists,
+            albums,
             playlists,
             total_songs,
             total_artists,
+            total_albums,
             total_playlists,
         })
+    }
+
+    pub async fn search_suggest(&self, keyword: &str) -> NcmResult<SearchSuggestResult> {
+        let trimmed = keyword.trim();
+        if trimmed.is_empty() {
+            return Ok(SearchSuggestResult::default());
+        }
+
+        let (kw_res, web_res) = tokio::join!(
+            self.post_eapi(
+                "/api/search/suggest/keyword",
+                json!({
+                    "s": trimmed,
+                    "type": "mobile"
+                })
+            ),
+            self.post_eapi(
+                "/api/search/suggest/web",
+                json!({
+                    "s": trimmed
+                })
+            )
+        );
+
+        let mut out = SearchSuggestResult::default();
+        if let Ok(json) = kw_res {
+            if response_code(&json) == 200 {
+                out.keywords = parse_search_suggest_keywords(&json);
+            }
+        }
+        if let Ok(json) = web_res {
+            if response_code(&json) == 200 {
+                let (mut songs, artists, albums, playlists) = parse_search_suggest_web(&json);
+                // 顺手补齐联想单曲的专辑封面与完整 Track 元数据（短超时兜底，不拖慢联想响应）。
+                let song_ids: Vec<u64> = songs.iter().map(|s| s.id).collect();
+                if !song_ids.is_empty() {
+                    if let Ok(Ok(tracks)) = tokio::time::timeout(
+                        Duration::from_millis(900),
+                        self.song_details_chunk(&song_ids),
+                    )
+                    .await
+                    {
+                        let mut by_id: HashMap<u64, Track> =
+                            tracks.into_iter().map(|t| (t.id, t)).collect();
+                        for song in &mut songs {
+                            if let Some(track) = by_id.remove(&song.id) {
+                                if !track.album.pic_url.is_empty() {
+                                    song.pic_url = track.album.pic_url.clone();
+                                }
+                                song.track = Some(track);
+                            }
+                        }
+                    }
+                }
+                out.songs = songs;
+                out.artists = artists;
+                out.albums = albums;
+                out.playlists = playlists;
+            }
+        }
+
+        Ok(out)
     }
 
     pub async fn lyric(&self, song_id: u64) -> NcmResult<LyricData> {
@@ -2805,6 +2934,246 @@ mod report_tests {
         assert_eq!(artist.album_size, 248);
         assert_eq!(artist.music_size, 2971);
     }
+
+    #[test]
+    fn search_suggest_parsers_dedup_keywords_and_extract_entities() {
+        let kw_json = json!({
+            "code": 200,
+            "result": {
+                "allMatch": [
+                    { "keyword": "周杰伦" },
+                    { "keyword": " 周杰伦 " },
+                    { "keyword": "周杰伦 晴天" },
+                    { "keyword": "" }
+                ]
+            }
+        });
+        assert_eq!(
+            parse_search_suggest_keywords(&kw_json),
+            vec!["周杰伦", "周杰伦 晴天"]
+        );
+
+        let web_json = json!({
+            "code": 200,
+            "result": {
+                "songs": [{
+                    "id": 186016,
+                    "name": "晴天",
+                    "artists": [{ "id": 6452, "name": "周杰伦" }],
+                    "album": { "id": 18905, "name": "叶惠美" }
+                }],
+                "artists": [{
+                    "id": 6452,
+                    "name": "周杰伦",
+                    "img1v1Url": "http://p1.music.126.net/jay.jpg"
+                }],
+                "albums": [{
+                    "id": 18905,
+                    "name": "叶惠美",
+                    "artist": { "name": "周杰伦", "picUrl": "http://p1.music.126.net/al.jpg" }
+                }],
+                "playlists": [{
+                    "id": 999,
+                    "name": "周杰伦精选",
+                    "coverImgUrl": "http://p1.music.126.net/pl.jpg",
+                    "trackCount": 42
+                }]
+            }
+        });
+        let (songs, artists, albums, playlists) = parse_search_suggest_web(&web_json);
+        assert_eq!(songs.len(), 1);
+        assert_eq!(songs[0].name, "晴天");
+        assert_eq!(songs[0].artist_name, "周杰伦");
+        assert_eq!(songs[0].album_name, "叶惠美");
+        assert_eq!(artists[0].pic_url, "https://p1.music.126.net/jay.jpg");
+        assert_eq!(albums[0].pic_url, "https://p1.music.126.net/al.jpg");
+        assert_eq!(playlists[0].track_count, 42);
+    }
+}
+
+fn parse_search_suggest_keywords(json: &Value) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let Some(arr) = json
+        .get("result")
+        .and_then(|r| r.get("allMatch"))
+        .and_then(Value::as_array)
+    else {
+        return out;
+    };
+    for item in arr {
+        let Some(raw) = item.get("keyword").and_then(Value::as_str) else {
+            continue;
+        };
+        let kw = raw.trim();
+        if kw.is_empty() {
+            continue;
+        }
+        if seen.insert(kw.to_lowercase()) {
+            out.push(kw.to_string());
+            if out.len() >= 6 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn parse_search_suggest_web(
+    json: &Value,
+) -> (
+    Vec<SearchSuggestSong>,
+    Vec<SearchSuggestArtist>,
+    Vec<SearchSuggestAlbum>,
+    Vec<SearchSuggestPlaylist>,
+) {
+    let Some(res) = json.get("result") else {
+        return (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    };
+
+    let songs = res
+        .get("songs")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = item.get("id").and_then(Value::as_u64)?;
+                    let name = item.get("name").and_then(Value::as_str)?.trim().to_string();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let artist_name = item
+                        .get("artists")
+                        .and_then(Value::as_array)
+                        .map(|ar| {
+                            ar.iter()
+                                .filter_map(|a| a.get("name").and_then(Value::as_str))
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        })
+                        .unwrap_or_default();
+                    let album_name = item
+                        .get("album")
+                        .and_then(|al| al.get("name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let pic_url = item
+                        .get("album")
+                        .and_then(|al| al.get("picUrl"))
+                        .and_then(Value::as_str)
+                        .map(https_url)
+                        .unwrap_or_default();
+                    Some(SearchSuggestSong {
+                        id,
+                        name,
+                        artist_name,
+                        album_name,
+                        pic_url,
+                        track: None,
+                    })
+                })
+                .take(4)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let artists = res
+        .get("artists")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = item.get("id").and_then(Value::as_u64)?;
+                    let name = item.get("name").and_then(Value::as_str)?.trim().to_string();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let pic_url = item
+                        .get("picUrl")
+                        .or_else(|| item.get("img1v1Url"))
+                        .and_then(Value::as_str)
+                        .map(https_url)
+                        .unwrap_or_default();
+                    Some(SearchSuggestArtist { id, name, pic_url })
+                })
+                .take(3)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let albums = res
+        .get("albums")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = item.get("id").and_then(Value::as_u64)?;
+                    let name = item.get("name").and_then(Value::as_str)?.trim().to_string();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let artist_name = item
+                        .get("artist")
+                        .and_then(|a| a.get("name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let pic_url = item
+                        .get("picUrl")
+                        .or_else(|| item.get("artist").and_then(|a| a.get("picUrl")))
+                        .and_then(Value::as_str)
+                        .map(https_url)
+                        .unwrap_or_default();
+                    Some(SearchSuggestAlbum {
+                        id,
+                        name,
+                        artist_name,
+                        pic_url,
+                    })
+                })
+                .take(3)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let playlists = res
+        .get("playlists")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = item.get("id").and_then(Value::as_u64)?;
+                    let name = item.get("name").and_then(Value::as_str)?.trim().to_string();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let cover_img_url = item
+                        .get("coverImgUrl")
+                        .and_then(Value::as_str)
+                        .map(https_url)
+                        .unwrap_or_default();
+                    let track_count = item
+                        .get("trackCount")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    Some(SearchSuggestPlaylist {
+                        id,
+                        name,
+                        cover_img_url,
+                        track_count,
+                    })
+                })
+                .take(2)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    (songs, artists, albums, playlists)
 }
 
 fn generate_device_id() -> String {

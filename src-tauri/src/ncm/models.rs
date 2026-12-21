@@ -146,10 +146,63 @@ pub struct LyricData {
 pub struct SearchResult {
     pub songs: Vec<Track>,
     pub artists: Vec<ArtistSummary>,
+    #[serde(default)]
+    pub albums: Vec<AlbumSummary>,
     pub playlists: Vec<PlaylistSummary>,
     pub total_songs: u64,
     pub total_artists: u64,
+    #[serde(default)]
+    pub total_albums: u64,
     pub total_playlists: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchSuggestSong {
+    pub id: u64,
+    pub name: String,
+    pub artist_name: String,
+    pub album_name: String,
+    #[serde(default)]
+    pub pic_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchSuggestArtist {
+    pub id: u64,
+    pub name: String,
+    pub pic_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchSuggestAlbum {
+    pub id: u64,
+    pub name: String,
+    pub artist_name: String,
+    pub pic_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchSuggestPlaylist {
+    pub id: u64,
+    pub name: String,
+    pub cover_img_url: String,
+    pub track_count: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchSuggestResult {
+    pub keywords: Vec<String>,
+    pub songs: Vec<SearchSuggestSong>,
+    pub artists: Vec<SearchSuggestArtist>,
+    pub albums: Vec<SearchSuggestAlbum>,
+    pub playlists: Vec<SearchSuggestPlaylist>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
