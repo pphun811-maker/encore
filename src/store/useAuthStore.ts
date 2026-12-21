@@ -33,6 +33,10 @@ interface AuthState {
   isLiked: (trackId: number) => boolean;
 }
 
+// Monotonic epoch incremented on logout/bootstrap so stale in-flight
+// `refreshAccountData` responses can never restore a signed-out session.
+let authEpoch = 0;
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   initializing: true,
@@ -47,23 +51,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ initializing: false });
       return;
     }
+    const epoch = ++authEpoch;
     set({ initializing: true });
     try {
       const profile = await api.ncmAccountInfo();
+      if (epoch !== authEpoch) return;
       set({ user: profile, initializing: false });
       if (profile) {
         await get().refreshAccountData();
       }
     } catch {
+      if (epoch !== authEpoch) return;
       set({ user: null, initializing: false });
     }
   },
 
   refreshAccountData: async () => {
     if (!isTauriRuntime()) return;
+    const epoch = authEpoch;
     set({ discoverLoading: true });
     try {
       const profile = await api.ncmAccountInfo();
+      if (epoch !== authEpoch) {
+        set({ discoverLoading: false });
+        return;
+      }
       if (!profile) {
         setPlaylistMembershipOwner(null);
         clearCachedPlaylistDetails();
@@ -87,6 +99,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           api.ncmRecommendPlaylists().catch(() => []),
         ]);
 
+      if (epoch !== authEpoch) {
+        set({ discoverLoading: false });
+        return;
+      }
       set({
         playlists,
         likedIds: new Set(likedArr),
@@ -97,6 +113,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // 登录/刷新账号数据后，后台预热各歌单的曲目成员缓存，供添加弹窗即时判定。
       syncPlaylistMemberships(playlists, profile.userId);
     } catch (err) {
+      if (epoch !== authEpoch) {
+        set({ discoverLoading: false });
+        return;
+      }
       set({ discoverLoading: false });
       useUiStore.getState().showToast(t("auth.loadFailed", { error: String(err) }));
     }
@@ -122,6 +142,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    authEpoch += 1;
     if (isTauriRuntime()) {
       try {
         await api.ncmLogout();
@@ -166,8 +187,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         .getState()
         .showToast(nextLiked ? t("auth.liked") : t("auth.unliked"));
     } catch (err) {
-      // Revert on failure
-      set({ likedIds });
+      // Revert only this trackId so concurrent likes on other tracks are preserved.
+      set((state) => {
+        const reverted = new Set(state.likedIds);
+        if (currentlyLiked) {
+          reverted.add(trackId);
+        } else {
+          reverted.delete(trackId);
+        }
+        return { likedIds: reverted };
+      });
       useUiStore.getState().showToast(t("auth.actionFailed", { error: String(err) }));
     }
   },
@@ -188,7 +217,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       await api.ncmLikeSong(trackId, true);
     } catch (err) {
-      set({ likedIds });
+      set((state) => {
+        const reverted = new Set(state.likedIds);
+        reverted.delete(trackId);
+        return { likedIds: reverted };
+      });
       throw err;
     }
   },

@@ -21,8 +21,11 @@ pub struct AppState {
     pub audio_engine: Arc<AudioEngine>,
     pub smtc: Arc<SmtcController>,
     pub proxy_port: u16,
+    pub proxy_token: String,
     pub storage: Arc<Storage>,
     pub settings: RwLock<AppSettings>,
+    /// Lock-free mirror of `settings.close_to_tray` for synchronous Win32 `CloseRequested` checks.
+    pub close_to_tray: AtomicBool,
     pub bpm_cache: RwLock<HashMap<u64, u16>>,
     pub quitting: AtomicBool,
 }

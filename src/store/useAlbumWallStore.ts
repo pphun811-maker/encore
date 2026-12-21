@@ -659,9 +659,8 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
       const currentlySaved = Boolean(existing?.isSubscribed);
       const nextSaved = !currentlySaved;
 
-      const prevSynced = wall.ncmSyncedAlbums;
-      const prevHidden = wall.hiddenKeys;
-      const prevManual = wall.manualAlbums;
+      const prevWasHidden = wall.hiddenKeys.includes(key);
+      const prevManualEntry = wall.manualAlbums.find((a) => a.id === album.id) ?? null;
       const prevOwner = wall.ncmSyncedUserId;
 
       mutateWall((cur) => {
@@ -720,13 +719,28 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
             : t("albumWall.removedToast", { name: album.name }),
         );
       } catch (err) {
-        mutateWall((cur) => ({
-          ...cur,
-          ncmSyncedUserId: prevOwner,
-          ncmSyncedAlbums: prevSynced,
-          hiddenKeys: prevHidden,
-          manualAlbums: prevManual,
-        }));
+        // Surgically revert only this album's state so concurrent saves on other albums survive.
+        mutateWall((cur) => {
+          const filtered = cur.ncmSyncedAlbums.filter((a) => a.id !== album.id);
+          const restoredSynced = existing ? [existing, ...filtered] : filtered;
+          const restoredHidden = prevWasHidden
+            ? cur.hiddenKeys.includes(key)
+              ? cur.hiddenKeys
+              : [...cur.hiddenKeys, key]
+            : cur.hiddenKeys.filter((k) => k !== key);
+          const restoredManual = prevManualEntry
+            ? cur.manualAlbums.some((a) => a.id === album.id)
+              ? cur.manualAlbums
+              : [...cur.manualAlbums, prevManualEntry]
+            : cur.manualAlbums;
+          return {
+            ...cur,
+            ncmSyncedUserId: sameOwner ? cur.ncmSyncedUserId : prevOwner,
+            ncmSyncedAlbums: restoredSynced,
+            hiddenKeys: restoredHidden,
+            manualAlbums: restoredManual,
+          };
+        });
         useUiStore
           .getState()
           .showToast(

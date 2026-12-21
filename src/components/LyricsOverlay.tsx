@@ -640,17 +640,17 @@ function ImmersiveQueuePanel({
 
 export function LyricsOverlay() {
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
+  const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
   const hasTrack = usePlayerStore((s) => Boolean(s.queue[s.currentIndex]));
   const [stageMode, setStageMode] = useState<StageMode>("lyrics");
   const { mounted, visible } = useAnimatedPresence(
     lyricsOpen && hasTrack,
     MOTION_MS.base + MOTION_EXIT_BUFFER_MS,
   );
-  // Keep the stage mounted (but hidden) while a track exists so the dynamic
-  // WebGL backdrop stays warm with a painted frame. This makes entering the
-  // immersive page instant — identical to the static cover path — instead of
-  // waiting for a cold WebGL init behind an invisible overlay.
-  if (!hasTrack) return null;
+  // Keep the stage mounted (but hidden) only when dynamic WebGL background is
+  // enabled so its painted frame stays warm for instant open. In static cover
+  // mode, unmount when closed to honor Guardrail 10 (zero idle subscriptions).
+  if (!hasTrack || (!mounted && !dynamicBackground)) return null;
   return (
     <LyricsOverlayContent
       mounted={mounted}

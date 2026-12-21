@@ -1,6 +1,6 @@
 import { getLocale, t } from "../i18n";
 import type { AudioLevel, Track } from "../types/music";
-import { resolveLocalMediaUrl } from "./localMedia";
+import { getLocalMediaProxyToken, resolveLocalMediaUrl } from "./localMedia";
 
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0:00";
@@ -114,7 +114,9 @@ export function buildProxiedCoverUrl(
   if (url.startsWith("data:") || url.startsWith("blob:")) return url;
   const sized = resizeCover(url, size);
   if (proxyPort && proxyPort > 0) {
-    return `http://127.0.0.1:${proxyPort}/cover?url=${encodeURIComponent(sized)}`;
+    const token = getLocalMediaProxyToken();
+    const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
+    return `http://127.0.0.1:${proxyPort}/cover?url=${encodeURIComponent(sized)}${tokenParam}`;
   }
   return sized;
 }

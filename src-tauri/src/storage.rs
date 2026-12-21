@@ -486,7 +486,7 @@ impl Storage {
 
     pub fn save_cookies(&self, cookies: &HashMap<String, String>) -> Result<(), String> {
         let json = serde_json::to_string_pretty(cookies).map_err(|e| e.to_string())?;
-        fs::write(self.cookies_path(), json).map_err(|e| e.to_string())
+        atomic_write_string(&self.cookies_path(), &json)
     }
 
     pub fn load_settings(&self) -> AppSettings {
@@ -498,7 +498,7 @@ impl Storage {
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
         let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-        fs::write(self.settings_path(), json).map_err(|e| e.to_string())
+        atomic_write_string(&self.settings_path(), &json)
     }
 
     pub fn load_playback(&self) -> PersistedPlaybackState {
@@ -510,7 +510,7 @@ impl Storage {
 
     pub fn save_playback(&self, state: &PersistedPlaybackState) -> Result<(), String> {
         let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
-        fs::write(self.playback_path(), json).map_err(|e| e.to_string())
+        atomic_write_string(&self.playback_path(), &json)
     }
 
     pub fn load_bpm_cache(&self) -> HashMap<u64, u16> {
@@ -522,7 +522,7 @@ impl Storage {
 
     pub fn save_bpm_cache(&self, map: &HashMap<u64, u16>) -> Result<(), String> {
         let json = serde_json::to_string(map).map_err(|e| e.to_string())?;
-        fs::write(self.bpm_cache_path(), json).map_err(|e| e.to_string())
+        atomic_write_string(&self.bpm_cache_path(), &json)
     }
 
     pub fn load_album_wall(&self) -> AlbumWallState {
@@ -534,14 +534,48 @@ impl Storage {
 
     pub fn save_album_wall(&self, state: &AlbumWallState) -> Result<(), String> {
         let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
-        let path = self.album_wall_path();
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, json).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, &path).or_else(|_| {
-            let _ = fs::remove_file(&path);
-            fs::rename(&tmp, &path)
-        }).map_err(|e| e.to_string())
+        atomic_write_string(&self.album_wall_path(), &json)
     }
+}
+
+/// Atomically writes UTF-8 text to `path` via a sibling `.tmp` file + `sync_all` + rename,
+/// preventing truncated/zero-byte JSON files on crash or forced shutdown.
+pub fn atomic_write_string(path: &Path, content: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let tmp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.to_string());
+    }
+
+    if let Err(rename_err) = fs::rename(&tmp, path) {
+        // Windows `MoveFile` may fail if destination exists; replace cleanly.
+        let _ = fs::remove_file(path);
+        if let Err(err2) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("{rename_err}; retry: {err2}"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -131,6 +131,12 @@ struct SharedRenderState {
     park_cvar: Condvar,
     /// Swap-in SPSC ring pointer protected by a Mutex ONLY read when stream is parked/reopening.
     ring_slot: Mutex<Arc<AudioRingBuffer>>,
+    /// Monotonically incremented whenever `ring_slot` is replaced so the render thread always
+    /// adopts the latest ring even without an explicit park/open handshake.
+    ring_gen: AtomicU64,
+    /// Set to true if the WASAPI render thread exits (e.g. COM init failure) so callers never
+    /// deadlock waiting on `park_cvar` / `open_cvar`.
+    render_dead: AtomicBool,
     boundary_ring: Arc<BoundaryRing>,
 }
 
@@ -171,6 +177,8 @@ impl WasapiOutput {
             park_ack_seq: AtomicU64::new(0),
             park_cvar: Condvar::new(),
             ring_slot: Mutex::new(initial_ring),
+            ring_gen: AtomicU64::new(0),
+            render_dead: AtomicBool::new(false),
             boundary_ring,
         });
 
@@ -231,9 +239,10 @@ impl WasapiOutput {
         let req = self.shared.park_req_seq.fetch_add(1, Ordering::AcqRel) + 1;
         self.signal_wake();
 
-        let guard = self.shared.open_result.lock().unwrap_or_else(|e| e.into_inner());
-        let mut guard = guard;
-        while self.shared.park_ack_seq.load(Ordering::Acquire) < req {
+        let mut guard = self.shared.open_result.lock().unwrap_or_else(|e| e.into_inner());
+        while self.shared.park_ack_seq.load(Ordering::Acquire) < req
+            && !self.shared.render_dead.load(Ordering::Acquire)
+        {
             let (g, _) = self
                 .shared
                 .park_cvar
@@ -248,11 +257,18 @@ impl WasapiOutput {
         if let Ok(mut guard) = self.shared.ring_slot.lock() {
             *guard = ring;
         }
+        self.shared.ring_gen.fetch_add(1, Ordering::Release);
+        self.signal_wake();
     }
 
     /// Ensures the WASAPI device is initialized on the current system default endpoint and
     /// returns its exact `DeviceMixInfo` (`sample_rate`, `channels`, `layout`).
     pub fn ensure_device_open(&self) -> Result<DeviceMixInfo, EngineError> {
+        if self.shared.render_dead.load(Ordering::Acquire) {
+            return Err(EngineError::AudioOutput(
+                "WASAPI 渲染线程已停止运行".to_string(),
+            ));
+        }
         // Ensure render thread stays in `Ready` (not `Stopped`) so it won't drop the new handle.
         if self.shared.target_state.load(Ordering::Acquire) == RenderTargetState::Stopped as u8 {
             self.shared
@@ -268,6 +284,11 @@ impl WasapiOutput {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         while self.shared.open_ack_seq.load(Ordering::Acquire) < req {
+            if self.shared.render_dead.load(Ordering::Acquire) {
+                return Err(EngineError::AudioOutput(
+                    "WASAPI 渲染线程意外退出".to_string(),
+                ));
+            }
             let (g, _) = self
                 .shared
                 .open_cvar
@@ -591,11 +612,32 @@ impl Drop for ActiveWasapiDevice {
     }
 }
 
+struct RenderExitGuard {
+    shared: Arc<SharedRenderState>,
+}
+
+impl Drop for RenderExitGuard {
+    fn drop(&mut self) {
+        self.shared.render_dead.store(true, Ordering::Release);
+        let _g = self
+            .shared
+            .open_result
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.shared.park_cvar.notify_all();
+        self.shared.open_cvar.notify_all();
+    }
+}
+
 fn render_thread_main(
     shared: Arc<SharedRenderState>,
     wake_event: HANDLE,
     notify: Arc<dyn RenderNotify>,
 ) {
+    let _exit_guard = RenderExitGuard {
+        shared: shared.clone(),
+    };
+
     let _com = match ComGuard::init_mta() {
         Ok(g) => g,
         Err(err) => {
@@ -628,6 +670,7 @@ fn render_thread_main(
     };
 
     let mut device: Option<ActiveWasapiDevice> = None;
+    let mut local_ring_gen = shared.ring_gen.load(Ordering::Acquire);
     let mut ring: Arc<AudioRingBuffer> = shared
         .ring_slot
         .lock()
@@ -658,6 +701,7 @@ fn render_thread_main(
             fading_to_pause = false;
             eos_reached = false;
             paused_since = None;
+            local_ring_gen = shared.ring_gen.load(Ordering::Acquire);
             ring = shared
                 .ring_slot
                 .lock()
@@ -700,6 +744,7 @@ fn render_thread_main(
                 *res = Some(Ok(dev.mix));
             }
 
+            local_ring_gen = shared.ring_gen.load(Ordering::Acquire);
             ring = shared
                 .ring_slot
                 .lock()
@@ -710,6 +755,18 @@ fn render_thread_main(
                 shared.open_ack_seq.store(open_req, Ordering::Release);
                 shared.open_cvar.notify_all();
             }
+        }
+
+        // Always adopt a swapped ring buffer (e.g., sample rate change after `ensure_device_open`)
+        // before touching playback or wait loops.
+        let cur_ring_gen = shared.ring_gen.load(Ordering::Acquire);
+        if cur_ring_gen != local_ring_gen {
+            ring = shared
+                .ring_slot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            local_ring_gen = cur_ring_gen;
         }
 
         let target = RenderTargetState::from_u8(shared.target_state.load(Ordering::Acquire));

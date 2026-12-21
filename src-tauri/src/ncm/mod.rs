@@ -173,6 +173,7 @@ impl NcmClient {
 
     async fn absorb_set_cookies(&self, headers: &HeaderMap) {
         let mut updates: Vec<(String, String)> = Vec::new();
+        let mut removals: Vec<String> = Vec::new();
         for val in headers.get_all(reqwest::header::SET_COOKIE) {
             if let Ok(text) = val.to_str() {
                 let lower = text.to_ascii_lowercase();
@@ -183,15 +184,22 @@ impl NcmClient {
                     if let Some((k, v)) = first_part.split_once('=') {
                         let key = k.trim();
                         let val = v.trim();
-                        if !key.is_empty() && !is_delete && !val.is_empty() {
-                            updates.push((key.to_string(), val.to_string()));
+                        if !key.is_empty() {
+                            if is_delete || val.is_empty() {
+                                removals.push(key.to_string());
+                            } else {
+                                updates.push((key.to_string(), val.to_string()));
+                            }
                         }
                     }
                 }
             }
         }
-        if !updates.is_empty() {
+        if !updates.is_empty() || !removals.is_empty() {
             let mut guard = self.cookies.write().await;
+            for k in removals {
+                guard.remove(&k);
+            }
             for (k, v) in updates {
                 guard.insert(k, v);
             }
@@ -1009,40 +1017,14 @@ impl NcmClient {
             return Err(NcmError::Other("歌单名称不能为空".to_string()));
         }
         // 网易云新版没有 `/weapi/playlist/update`（会返回 404 接口未找到），
-        // 与官方网页端/NeteaseCloudMusicApi 一致改为 `/weapi/batch` 一次提交三个子接口；
-        // 每个子接口的 payload 是「JSON 字符串」而非对象。tags 是整包覆盖，先读一次
-        // 详情把已有标签原样带回去（读失败则退回空串）。
-        let tags = match self
-            .post_weapi(
-                "/weapi/v6/playlist/detail",
-                json!({ "id": playlist_id, "n": 0, "s": 0 }),
-            )
-            .await
-        {
-            Ok(detail) => detail
-                .get("playlist")
-                .and_then(|p| p.get("tags"))
-                .map(|v| match v {
-                    Value::Array(items) => items
-                        .iter()
-                        .filter_map(|x| x.as_str())
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    Value::String(s) => s.clone(),
-                    _ => String::new(),
-                })
-                .unwrap_or_default(),
-            Err(_) => String::new(),
-        };
+        // 改为 `/weapi/batch` 仅提交名称与简介两个子接口（不再携带 `/api/playlist/tags/update`，
+        // 避免编辑弹窗未修改标签时因预读失败而静默清空用户歌单原有标签）。
         let desc_payload =
             serde_json::to_string(&json!({ "id": playlist_id, "desc": description.trim() }))?;
-        let tags_payload =
-            serde_json::to_string(&json!({ "id": playlist_id, "tags": tags }))?;
         let name_payload =
             serde_json::to_string(&json!({ "id": playlist_id, "name": name }))?;
         let sub_keys = [
             "/api/playlist/desc/update",
-            "/api/playlist/tags/update",
             "/api/playlist/update/name",
         ];
         let data = self
@@ -1050,8 +1032,7 @@ impl NcmClient {
                 "/weapi/batch",
                 json!({
                     sub_keys[0]: desc_payload,
-                    sub_keys[1]: tags_payload,
-                    sub_keys[2]: name_payload,
+                    sub_keys[1]: name_payload,
                 }),
             )
             .await?;
@@ -1173,9 +1154,10 @@ impl NcmClient {
             v => v.clone(),
         };
 
-        // 2) 上传图片原始字节到 NOS
+        // 2) 上传图片原始字节到 NOS（官方 NOS 规范要求对 objectKey 中的 `/` 做 `%2F` 编码）
+        let encoded_object_key = object_key.replace('/', "%2F");
         let upload_url = format!(
-            "https://nosup-hz1.127.net/yyimgs/{object_key}?offset=0&complete=true&version=1.0"
+            "https://nosup-hz1.127.net/yyimgs/{encoded_object_key}?offset=0&complete=true&version=1.0"
         );
         let resp = self
             .http

@@ -30,15 +30,33 @@ interface UpdaterManifest {
 
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 
+function isSafeSegment(seg: string): boolean {
+  return (
+    seg.length > 0 &&
+    seg !== "." &&
+    seg !== ".." &&
+    !seg.includes("..") &&
+    SAFE_SEGMENT.test(seg)
+  );
+}
+
+function safeDecodeURIComponent(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 function rewriteDownloadUrl(rawUrl: string, origin: string, repo: string): string {
   const prefix = `https://github.com/${repo}/releases/download/`;
   if (!rawUrl.startsWith(prefix)) return rawUrl;
   const rest = rawUrl.slice(prefix.length);
   const slash = rest.indexOf("/");
   if (slash <= 0) return rawUrl;
-  const tag = decodeURIComponent(rest.slice(0, slash));
-  const file = decodeURIComponent(rest.slice(slash + 1));
-  if (!SAFE_SEGMENT.test(tag) || !SAFE_SEGMENT.test(file)) return rawUrl;
+  const tag = safeDecodeURIComponent(rest.slice(0, slash));
+  const file = safeDecodeURIComponent(rest.slice(slash + 1));
+  if (!tag || !file || !isSafeSegment(tag) || !isSafeSegment(file)) return rawUrl;
   return `${origin}/api/update/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
 }
 
@@ -99,9 +117,12 @@ export default {
       if (parts.length !== 2) {
         return new Response("Bad Request", { status: 400 });
       }
-      const tag = decodeURIComponent(parts[0]);
-      const file = decodeURIComponent(parts[1]);
-      if (!SAFE_SEGMENT.test(tag) || !SAFE_SEGMENT.test(file)) {
+      const tag = safeDecodeURIComponent(parts[0]);
+      const file = safeDecodeURIComponent(parts[1]);
+      if (tag === null || file === null) {
+        return new Response("Bad Request", { status: 400 });
+      }
+      if (!isSafeSegment(tag) || !isSafeSegment(file)) {
         return new Response("Forbidden", { status: 403 });
       }
 

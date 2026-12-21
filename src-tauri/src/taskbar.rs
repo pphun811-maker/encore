@@ -24,12 +24,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, IsWindowEnabled, ReleaseCapture, SetCapture,
 };
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, ITaskbarList3, SetWindowSubclass, THBF_ENABLED, THBN_CLICKED, THB_FLAGS,
-    THB_ICON, THB_TOOLTIP, THUMBBUTTON,
+    DefSubclassProc, ITaskbarList3, RemoveWindowSubclass, SetWindowSubclass, THBF_ENABLED,
+    THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THUMBBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetClientRect, GetForegroundWindow, GetWindow, IsWindow, LoadImageW,
-    PostMessageW, HICON, IMAGE_ICON, LR_LOADFROMFILE, GW_CHILD, GW_HWNDNEXT, WM_COMMAND,
+    DestroyIcon, GetClassNameW, GetClientRect, GetForegroundWindow, GetWindow, IsWindow,
+    LoadImageW, PostMessageW, RegisterWindowMessageW, HICON, IMAGE_ICON, LR_LOADFROMFILE,
+    GW_CHILD, GW_HWNDNEXT, WM_COMMAND,
 };
 
 const BUTTON_PREV: u32 = 1;
@@ -51,6 +52,7 @@ const HTTOP: u32 = 12;
 const HTTOPLEFT: u32 = 13;
 const HTTOPRIGHT: u32 = 14;
 const WM_NCHITTEST: u32 = 0x0084;
+const WM_NCDESTROY: u32 = 0x0082;
 /// Activate the window but discard the mouse press that caused the activation.
 const MA_ACTIVATEANDEAT: isize = 2;
 
@@ -103,6 +105,7 @@ thread_local! {
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static DESIRED_PLAYING: AtomicBool = AtomicBool::new(false);
 static IS_ENGLISH: AtomicBool = AtomicBool::new(false);
+static WM_TASKBAR_BUTTON_CREATED: AtomicU32 = AtomicU32::new(0);
 
 pub fn setup_taskbar(app: &App) {
     let Some(window) = app.get_webview_window("main") else {
@@ -114,6 +117,15 @@ pub fn setup_taskbar(app: &App) {
     let _ = APP_HANDLE.set(app.app_handle().clone());
 
     unsafe {
+        let msg_name: Vec<u16> = OsStr::new("TaskbarButtonCreated")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        WM_TASKBAR_BUTTON_CREATED.store(
+            RegisterWindowMessageW(PCWSTR(msg_name.as_ptr())),
+            Ordering::Relaxed,
+        );
+
         // Install the input consumer before touching the taskbar so the first
         // click on an inactive window only activates it even if taskbar setup
         // is unavailable.
@@ -178,7 +190,7 @@ pub fn setup_taskbar(app: &App) {
             });
         });
 
-        start_sync_timer(app.app_handle().clone());
+        start_startup_sync(app.app_handle().clone());
     }
 }
 
@@ -357,19 +369,23 @@ pub fn set_playing(app: &AppHandle, playing: bool) {
     });
 }
 
-fn start_sync_timer(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(2));
-        let app = app.clone();
-        let _ = app.run_on_main_thread(|| {
-            let playing = DESIRED_PLAYING.load(Ordering::Relaxed);
-            TASKBAR.with(|cell| {
-                if let Some(state) = cell.borrow_mut().as_mut() {
-                    state.playing = playing;
-                    update_play_button(state, playing);
-                }
+/// Finite cold-start sync (replaces the old infinite 2s polling loop that prevented 0% idle
+/// wakeups). Explorer restarts are handled reactively via `TaskbarButtonCreated` in `subclass_proc`.
+fn start_startup_sync(app: AppHandle) {
+    std::thread::spawn(move || {
+        for delay_ms in [500u64, 1500, 3000] {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+            let app = app.clone();
+            let _ = app.run_on_main_thread(|| {
+                let playing = DESIRED_PLAYING.load(Ordering::Relaxed);
+                TASKBAR.with(|cell| {
+                    if let Some(state) = cell.borrow_mut().as_mut() {
+                        state.playing = playing;
+                        update_play_button(state, playing);
+                    }
+                });
             });
-        });
+        }
     });
 }
 
@@ -665,6 +681,47 @@ unsafe extern "system" fn subclass_proc(
             }
             return LRESULT(0);
         }
+    }
+
+    let tb_created = WM_TASKBAR_BUTTON_CREATED.load(Ordering::Relaxed);
+    if tb_created != 0 && msg == tb_created {
+        let playing = DESIRED_PLAYING.load(Ordering::Relaxed);
+        TASKBAR.with(|cell| {
+            if let Some(state) = cell.borrow_mut().as_mut() {
+                let _ = state.taskbar.HrInit();
+                let is_en = IS_ENGLISH.load(Ordering::Relaxed);
+                let buttons = [
+                    make_button(BUTTON_PREV, state.prev_icon, if is_en { "Previous" } else { "上一首" }),
+                    make_button(
+                        BUTTON_PLAY_PAUSE,
+                        if playing { state.pause_icon } else { state.play_icon },
+                        if playing {
+                            if is_en { "Pause" } else { "暂停" }
+                        } else if is_en {
+                            "Play"
+                        } else {
+                            "播放"
+                        },
+                    ),
+                    make_button(BUTTON_NEXT, state.next_icon, if is_en { "Next" } else { "下一首" }),
+                ];
+                let _ = state.taskbar.ThumbBarAddButtons(state.hwnd, &buttons);
+                state.playing = playing;
+                update_all_buttons(state, playing);
+            }
+        });
+    }
+
+    if msg == WM_NCDESTROY {
+        TASKBAR.with(|cell| {
+            if let Some(state) = cell.borrow_mut().take() {
+                let _ = DestroyIcon(state.prev_icon);
+                let _ = DestroyIcon(state.play_icon);
+                let _ = DestroyIcon(state.pause_icon);
+                let _ = DestroyIcon(state.next_icon);
+            }
+        });
+        let _ = RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID);
     }
 
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }

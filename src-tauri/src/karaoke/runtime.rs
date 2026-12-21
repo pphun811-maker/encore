@@ -14,6 +14,16 @@ pub const MODEL_FILE_NAME: &str = "Kim_Vocal_2.onnx";
 pub const INST_HQ4_MODEL_FILE_NAME: &str = "UVR-MDX-NET-Inst_HQ_4.onnx";
 const LEGACY_MODEL_FILE_NAME: &str = "UVR_MDXNET_KARA_2.onnx";
 
+/// Exact expected metadata for pinned Microsoft NuGet runtime DLLs (verified Authenticode
+/// Microsoft-signed binaries from `Microsoft.ML.OnnxRuntime.DirectML 1.22.1` and
+/// `Microsoft.AI.DirectML 1.15.4`).
+pub const ORT_DLL_EXPECTED_SIZE: u64 = 16_468_024;
+pub const ORT_DLL_EXPECTED_SHA256: &str =
+    "f722dd91a311b9fa4b7f2341d22c379a72fb7bc5b639df18b64821f23cdde14b";
+pub const DML_DLL_EXPECTED_SIZE: u64 = 18_527_776;
+pub const DML_DLL_EXPECTED_SHA256: &str =
+    "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1";
+
 /// Exact expected metadata for Kim_Vocal_2.onnx (verified against official UVR5 `model_data.json`
 /// last-10MB MD5 `970b3f9492014d18fefeedfe4773cb42` & official TRvlvr release).
 pub const MODEL_EXPECTED_SIZE: u64 = 66_759_214;
@@ -181,16 +191,51 @@ mod path_tests {
     }
 }
 
-fn file_non_empty(path: &Path, min_bytes: u64) -> bool {
+fn has_exact_file(path: &Path, expected_size: u64) -> bool {
     fs::metadata(path)
-        .map(|m| m.is_file() && m.len() >= min_bytes)
+        .map(|m| m.is_file() && m.len() == expected_size)
         .unwrap_or(false)
 }
 
+/// Verifies exact file size and SHA-256 digest before persisting or dynamically loading a native DLL.
+pub fn verify_file_sha256(
+    path: &Path,
+    expected_size: u64,
+    expected_sha256: &str,
+    label: &str,
+) -> Result<(), String> {
+    let meta = fs::metadata(path)
+        .map_err(|e| format!("无法访问组件文件 {label}: {e}"))?;
+    if !meta.is_file() || meta.len() != expected_size {
+        return Err(format!(
+            "组件 {label} 大小校验失败（实际 {} 字节，期望 {expected_size} 字节），请重新下载",
+            meta.len()
+        ));
+    }
+    let mut file = File::open(path)
+        .map_err(|e| format!("无法打开组件文件 {label}: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("校验组件 {label} 读取失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let actual = hex::encode(hasher.finalize());
+    if !actual.eq_ignore_ascii_case(expected_sha256) {
+        return Err(format!(
+            "组件 {label} SHA-256 校验失败，已拒绝加载（可能已损坏或被篡改）"
+        ));
+    }
+    Ok(())
+}
+
 fn has_exact_model(runtime_dir: &Path, kind: ModelKind) -> bool {
-    fs::metadata(model_path(runtime_dir, kind))
-        .map(|m| m.is_file() && m.len() == kind.expected_size())
-        .unwrap_or(false)
+    has_exact_file(&model_path(runtime_dir, kind), kind.expected_size())
 }
 
 pub fn inspect_runtime(
@@ -198,8 +243,8 @@ pub fn inspect_runtime(
     quality: KaraokeQuality,
     provider: Option<String>,
 ) -> KaraokeRuntimeStatus {
-    let has_ort = file_non_empty(&ort_dll_path(runtime_dir), 1_000_000);
-    let has_dml = file_non_empty(&dml_dll_path(runtime_dir), 1_000_000);
+    let has_ort = has_exact_file(&ort_dll_path(runtime_dir), ORT_DLL_EXPECTED_SIZE);
+    let has_dml = has_exact_file(&dml_dll_path(runtime_dir), DML_DLL_EXPECTED_SIZE);
     let has_std_model = has_exact_model(runtime_dir, ModelKind::KimVocal2);
     let has_inst_hq4 = has_exact_model(runtime_dir, ModelKind::InstHq4);
     let models_ready = match quality {
@@ -264,6 +309,8 @@ where
             &ort_dll_path(runtime_dir),
             runtime_dir,
             "ort",
+            ORT_DLL_EXPECTED_SIZE,
+            ORT_DLL_EXPECTED_SHA256,
             cancel,
             |frac, dl, total| {
                 let overall = (completed_weight + weight_ort * frac) / total_weight;
@@ -291,6 +338,8 @@ where
             &dml_dll_path(runtime_dir),
             runtime_dir,
             "dml",
+            DML_DLL_EXPECTED_SIZE,
+            DML_DLL_EXPECTED_SHA256,
             cancel,
             |frac, dl, total| {
                 let overall = (completed_weight + weight_dml * frac) / total_weight;
@@ -378,6 +427,8 @@ async fn download_and_extract_nuget_dll<F>(
     dest_dll: &Path,
     runtime_dir: &Path,
     tag: &str,
+    expected_size: u64,
+    expected_sha256: &str,
     cancel: &AtomicBool,
     mut on_chunk: F,
 ) -> Result<(), String>
@@ -398,8 +449,14 @@ where
     let nupkg_path = nupkg_tmp.clone();
     let dll_tmp_path = dll_tmp.clone();
     let suffix = zip_entry_suffix.to_ascii_lowercase();
+    let label = dest_dll
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| tag.to_string());
+    let expected_sha = expected_sha256.to_string();
     let extract_res = tokio::task::spawn_blocking(move || {
-        extract_zip_entry(&nupkg_path, &suffix, &dll_tmp_path)
+        extract_zip_entry(&nupkg_path, &suffix, &dll_tmp_path)?;
+        verify_file_sha256(&dll_tmp_path, expected_size, &expected_sha, &label)
     })
     .await
     .map_err(|e| format!("解压组件线程异常: {e}"))?;

@@ -160,6 +160,7 @@ export function SidebarSearchBox({
   const submitSearch = useUiStore((s) => s.submitSearch);
   const liveSearch = useUiStore((s) => s.liveSearch);
   const setRoute = useUiStore((s) => s.setRoute);
+  const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const isOnSearchRoute = useUiStore((s) => s.route.kind === "search");
   const playTrackAfterCurrent = usePlayerStore(
     (s) => s.playTrackAfterCurrent,
@@ -184,13 +185,13 @@ export function SidebarSearchBox({
 
   useEffect(() => subscribeSearchHistory(setHistory), []);
 
-  // Collapse immediately dismisses any open suggestion popover.
+  // Collapse or entering immersive lyrics immediately dismisses any open suggestion popover.
   useEffect(() => {
-    if (isCollapsed) {
+    if (isCollapsed || lyricsOpen) {
       setFocused(false);
       setDismissed(true);
     }
-  }, [isCollapsed]);
+  }, [isCollapsed, lyricsOpen]);
 
   const trimmed = searchInput.trim();
   const cacheKey = trimmed.toLowerCase();
@@ -199,6 +200,7 @@ export function SidebarSearchBox({
     focused &&
     !dismissed &&
     !isCollapsed &&
+    !lyricsOpen &&
     (trimmed.length > 0 || history.length > 0);
 
   const presence = useAnimatedPresence(open, GLASS_FADE_MS);

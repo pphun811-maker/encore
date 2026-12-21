@@ -821,7 +821,7 @@ async fn fetch_http_range_with_refresh(
             return Err(EngineError::Cancelled);
         }
 
-        let resp = resolver
+        let mut resp = resolver
             .http_client()
             .get(&url)
             .header("Referer", "https://music.163.com")
@@ -832,11 +832,35 @@ async fn fetch_http_range_with_refresh(
 
         let status = resp.status();
         if status.is_success() {
-            let bytes = resp
-                .bytes()
+            if start > 0 && status != StatusCode::PARTIAL_CONTENT {
+                return Err(EngineError::Network(format!(
+                    "Range 请求未返回 206 Partial Content (HTTP {status})"
+                )));
+            }
+            let expected_len = end_inclusive.saturating_sub(start).saturating_add(1);
+            let max_bytes = expected_len.saturating_add(4096) as usize;
+            if let Some(cl) = resp.content_length() {
+                if cl > max_bytes as u64 {
+                    return Err(EngineError::Network(format!(
+                        "Range 响应长度超限 ({cl} > {max_bytes})"
+                    )));
+                }
+            }
+            let mut out = Vec::with_capacity((expected_len as usize).min(max_bytes));
+            while let Some(chunk) = resp
+                .chunk()
                 .await
-                .map_err(|err| EngineError::Network(format!("读取 Range 响应失败: {err}")))?;
-            return Ok(bytes.to_vec());
+                .map_err(|err| EngineError::Network(format!("读取 Range 响应失败: {err}")))?
+            {
+                if state.cancelled.load(Ordering::Acquire) {
+                    return Err(EngineError::Cancelled);
+                }
+                if out.len().saturating_add(chunk.len()) > max_bytes {
+                    return Err(EngineError::Network("Range 响应超出预期字节上限".to_string()));
+                }
+                out.extend_from_slice(&chunk);
+            }
+            return Ok(out);
         }
 
         if matches!(status, StatusCode::FORBIDDEN | StatusCode::GONE)

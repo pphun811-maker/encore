@@ -18,7 +18,7 @@ const LOCAL_TRACK_ID_BASE: u64 = 1_000_000_000_000_000;
 const LOCAL_TRACK_ID_SPACE: u64 = 8_000_000_000_000_000;
 const MP4_INSPECT_BYTES: u64 = 2 * 1024 * 1024;
 
-const AUDIO_EXTENSIONS: &[&str] = &["m4a", "mp4", "mp3", "flac", "wav", "aac", "ogg", "opus"];
+const AUDIO_EXTENSIONS: &[&str] = &["m4a", "mp4", "mp3", "flac", "wav", "aac", "ogg"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -170,7 +170,7 @@ impl LocalLibrary {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let json = serde_json::to_string_pretty(&snapshot).map_err(|e| e.to_string())?;
-        fs::write(&self.cache_path, json).map_err(|e| e.to_string())?;
+        crate::storage::atomic_write_string(&self.cache_path, &json)?;
         let mut inner = self
             .inner
             .write()
@@ -459,10 +459,10 @@ fn scan_file(
 
 fn parse_four_digit_year(raw: &str) -> Option<u32> {
     let trimmed = raw.trim();
-    if trimmed.len() < 4 {
+    let prefix = trimmed.get(..4)?;
+    if !prefix.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let prefix = &trimmed[..4];
     let parsed = prefix.parse::<u32>().ok()?;
     (1900..=2100).contains(&parsed).then_some(parsed)
 }
@@ -987,6 +987,17 @@ mod tests {
     fn mp4_box_matcher_is_literal() {
         assert!(contains(b"....alac....", b"alac"));
         assert!(!contains(b"alac", b"drms"));
+    }
+
+    #[test]
+    fn parse_four_digit_year_handles_utf8_safely() {
+        assert_eq!(super::parse_four_digit_year("2024"), Some(2024));
+        assert_eq!(super::parse_four_digit_year("2024-05-01"), Some(2024));
+        assert_eq!(super::parse_four_digit_year("  1999 "), Some(1999));
+        assert_eq!(super::parse_four_digit_year("未知"), None);
+        assert_eq!(super::parse_four_digit_year("二零二四年"), None);
+        assert_eq!(super::parse_four_digit_year("年2024"), None);
+        assert_eq!(super::parse_four_digit_year("1899"), None);
     }
 
     #[test]

@@ -5,7 +5,7 @@ import { getWindowActivity, useWindowVisible } from "./useWindowActivity";
 import { getCachedTrackBpm, setCachedTrackBpm } from "../lib/audioTempo";
 import { formatArtists, resizeCover } from "../lib/format";
 import { KaraokeMixerEngine } from "../lib/karaokeEngine";
-import { localAudioUrl } from "../lib/localMedia";
+import { getLocalMediaProxyToken, localAudioUrl } from "../lib/localMedia";
 import {
   api,
   isTauriRuntime,
@@ -942,7 +942,23 @@ export function useAudioEngine() {
       playSessionRef.current.lastTime = target;
       playSessionRef.current.lastWallMs = store.isPlaying ? performance.now() : null;
     }
-    void api.audioSeek(target).catch(() => {});
+    void api
+      .audioSeek(target)
+      .then(() => {
+        // Non-gapless loop-one fallback pauses the Rust engine on Ended while keeping
+        // `store.isPlaying === true`; resume playback cleanly once seek-to-0 finishes.
+        if (usePlayerStore.getState().isPlaying && !enginePlayingRef.current) {
+          enginePlayingRef.current = true;
+          return api.audioPlay().catch((err) => {
+            enginePlayingRef.current = false;
+            nativeClock.playing = false;
+            usePlayerStore.getState().setIsPlaying(false);
+            const msg = err instanceof Error ? err.message : String(err);
+            useUiStore.getState().showToast(msg);
+          });
+        }
+      })
+      .catch(() => {});
   }, [nativeMode, hydrated, seekNonce, pendingSeekTime, trackId, trackNonce]);
 
   // 7. Native Karaoke vocal level (15ms smooth ramp in Rust).
@@ -983,6 +999,12 @@ export function useAudioEngine() {
     }
 
     const gen = ++karaokeGenRef.current;
+    const expectedStemKey = `${isLocal ? "local" : "ncm"}_${trackId}${
+      karaokeQuality === "high" ? "_hq" : ""
+    }`;
+    // Clear previous track's jobId immediately so early events for the new track are never dropped.
+    karaokeJobIdRef.current = null;
+    let ownedJobId: number | null = null;
     let cancelled = false;
     let unlisten: (() => void) | null = null;
 
@@ -1026,10 +1048,9 @@ export function useAudioEngine() {
         (event) => {
           if (cancelled || gen !== karaokeGenRef.current) return;
           const payload = event.payload;
-          if (
-            karaokeJobIdRef.current !== null &&
-            payload.jobId !== karaokeJobIdRef.current
-          ) {
+          if (karaokeJobIdRef.current !== null) {
+            if (payload.jobId !== karaokeJobIdRef.current) return;
+          } else if (payload.stemKey !== expectedStemKey) {
             return;
           }
           const curStore = usePlayerStore.getState();
@@ -1068,7 +1089,12 @@ export function useAudioEngine() {
           audioLevel,
           karaokeQuality,
         );
-        if (cancelled || gen !== karaokeGenRef.current) return;
+        if (cancelled || gen !== karaokeGenRef.current) {
+          // If this effect was already superseded, only cancel the job if it belonged to us
+          // (leaving any reused next-track pre-render untouched if stemKey differs).
+          return;
+        }
+        ownedJobId = res.jobId;
         karaokeJobIdRef.current = res.jobId;
         if (res.ready) {
           void activateNativeStems(res.stemKey, res.provider);
@@ -1097,7 +1123,10 @@ export function useAudioEngine() {
         unlisten();
         unlisten = null;
       }
-      void api.karaokeCancel().catch(() => {});
+      // Cancel only our own jobId so an active next-track pre-render survives track switch.
+      if (ownedJobId !== null) {
+        void api.karaokeCancel(ownedJobId).catch(() => {});
+      }
     };
   }, [
     nativeMode,
@@ -1229,9 +1258,11 @@ export function useAudioEngine() {
       return;
     }
 
+    const token = getLocalMediaProxyToken();
+    const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
     const nextSrc = isLocal
       ? localAudioUrl(trackId)
-      : `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}`;
+      : `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}${tokenParam}`;
     if (!nextSrc) {
       karaokeActiveRef.current = false;
       karaokeActiveGlobal = false;

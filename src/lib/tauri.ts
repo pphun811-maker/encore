@@ -82,6 +82,7 @@ export function isTauriRuntime(): boolean {
 
 export const api = {
   getProxyPort: () => invoke<number>("get_proxy_port"),
+  getProxyToken: () => invoke<string>("get_proxy_token"),
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
     invoke<AppSettings>("save_settings", { settings }),
@@ -137,7 +138,8 @@ export const api = {
       level: level ?? null,
       quality: quality ?? null,
     }),
-  karaokeCancel: () => invoke<void>("karaoke_cancel"),
+  karaokeCancel: (jobId?: number | null) =>
+    invoke<void>("karaoke_cancel", { jobId: jobId ?? null }),
   karaokeReleaseSession: () => invoke<void>("karaoke_release_session"),
   getLocalLibrary: () => invoke<LocalLibrarySnapshot>("get_local_library"),
   pickFolder: (title?: string) =>

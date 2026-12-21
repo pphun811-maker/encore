@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { t } from "../i18n";
 import { parseLyrics } from "../lib/lyrics";
-import { setLocalMediaProxyPort } from "../lib/localMedia";
+import { setLocalMediaProxyConfig } from "../lib/localMedia";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { api, isTauriRuntime, type AudioTrackSpec } from "../lib/tauri";
 import { isLocalTrack } from "../lib/track";
@@ -440,8 +440,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
     try {
-      const [port, persisted] = await Promise.all([
+      const [port, token, persisted] = await Promise.all([
         api.getProxyPort(),
+        api.getProxyToken(),
         api.getPlaybackState(),
       ]);
       const validIndex =
@@ -460,7 +461,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
               id: typeof persisted.sourceId === "number" ? persisted.sourceId : 0,
             }
           : null;
-      setLocalMediaProxyPort(port);
+      setLocalMediaProxyConfig(port, token);
       set({
         proxyPort: port,
         queue: persisted.queue,
@@ -1279,12 +1280,57 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       fmMode,
       playSource,
     } = get();
+    const PERSIST_QUEUE_LIMIT = 300;
+    const clampedIdx =
+      queue.length > 0
+        ? Math.max(0, Math.min(currentIndex, queue.length - 1))
+        : 0;
+    let queueStart = 0;
+    if (queue.length > PERSIST_QUEUE_LIMIT) {
+      queueStart = Math.max(
+        0,
+        Math.min(
+          clampedIdx - Math.floor(PERSIST_QUEUE_LIMIT / 2),
+          queue.length - PERSIST_QUEUE_LIMIT,
+        ),
+      );
+    }
+    const persistedQueue = queue.slice(
+      queueStart,
+      queueStart + PERSIST_QUEUE_LIMIT,
+    );
+    const persistedIndex = Math.max(0, clampedIdx - queueStart);
+
+    let persistedOrderedQueue: Track[] | undefined;
+    if (orderedQueue && orderedQueue.length > 0) {
+      if (orderedQueue.length <= PERSIST_QUEUE_LIMIT) {
+        persistedOrderedQueue = orderedQueue;
+      } else {
+        const curTrack = queue[clampedIdx];
+        const ordIdx = curTrack
+          ? orderedQueue.findIndex((t) => t.id === curTrack.id)
+          : 0;
+        const center = ordIdx >= 0 ? ordIdx : 0;
+        const ordStart = Math.max(
+          0,
+          Math.min(
+            center - Math.floor(PERSIST_QUEUE_LIMIT / 2),
+            orderedQueue.length - PERSIST_QUEUE_LIMIT,
+          ),
+        );
+        persistedOrderedQueue = orderedQueue.slice(
+          ordStart,
+          ordStart + PERSIST_QUEUE_LIMIT,
+        );
+      }
+    }
+
     void api
       .savePlaybackState({
-        queue: queue.slice(0, 300),
-        orderedQueue: orderedQueue?.slice(0, 300),
+        queue: persistedQueue,
+        orderedQueue: persistedOrderedQueue,
         history: history.slice(0, HISTORY_LIMIT),
-        currentIndex,
+        currentIndex: persistedIndex,
         currentTime,
         volume,
         playMode,

@@ -89,15 +89,16 @@ function LoginDialogContent() {
     };
   }, [open, tab, loadQrCode]);
 
-  // Poll QR scan status every 2s
+  // Poll QR scan status every 2s (sequential setTimeout avoids overlapping requests)
   useEffect(() => {
     if (!open || tab !== "qr" || !qrKey || qrExpired || !isTauriRuntime()) {
       return;
     }
     let stopped = false;
+    let timerId: number | null = null;
     const activeKey = qrKey;
 
-    const timer = window.setInterval(async () => {
+    const poll = async () => {
       if (stopped) return;
       try {
         const res = await api.ncmQrCheck(activeKey);
@@ -106,6 +107,7 @@ function LoginDialogContent() {
         if (res.code === 800) {
           setQrExpired(true);
           setQrStatus(i18nT("login.qrExpired"));
+          return;
         } else if (res.code === 801) {
           setQrStatus(i18nT("login.qrScanPrompt"));
         } else if (res.code === 802) {
@@ -120,6 +122,7 @@ function LoginDialogContent() {
           await refreshAccountData();
           showToast(i18nT("login.successToast"));
           requestClose();
+          return;
         } else {
           // Surface any unexpected / risk-control code clearly (e.g. 8821, -462)
           setQrError(
@@ -133,11 +136,22 @@ function LoginDialogContent() {
         if (stopped) return;
         setQrError(i18nT("login.qrCheckFailed", { error: String(err) }));
       }
+      if (!stopped) {
+        timerId = window.setTimeout(() => {
+          void poll();
+        }, 2000);
+      }
+    };
+
+    timerId = window.setTimeout(() => {
+      void poll();
     }, 2000);
 
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
     };
   }, [
     open,
@@ -149,12 +163,13 @@ function LoginDialogContent() {
     showToast,
   ]);
 
-  // Poll WebView2 official login window cookies every 1.5s
+  // Poll WebView2 official login window cookies every 1.5s (non-reentrant)
   useEffect(() => {
     if (!open || !webListening || !isTauriRuntime()) return;
     let stopped = false;
+    let timerId: number | null = null;
 
-    const timer = window.setInterval(async () => {
+    const poll = async () => {
       if (stopped) return;
       try {
         const profile = await api.ncmCheckWebLogin();
@@ -166,15 +181,27 @@ function LoginDialogContent() {
           await refreshAccountData();
           showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
           requestClose();
+          return;
         }
       } catch {
         // Window may still be loading
       }
+      if (!stopped) {
+        timerId = window.setTimeout(() => {
+          void poll();
+        }, 1500);
+      }
+    };
+
+    timerId = window.setTimeout(() => {
+      void poll();
     }, 1500);
 
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
     };
   }, [open, webListening, refreshAccountData, requestClose, showToast]);
 
@@ -273,9 +300,11 @@ function LoginDialogContent() {
               {qrLoading ? (
                 <Loader2 className="w-7 h-7 animate-spin text-neutral-400" />
               ) : qrSvg ? (
-                <div
-                  className="w-full h-full [&>svg]:w-full [&>svg]:h-full"
-                  dangerouslySetInnerHTML={{ __html: qrSvg }}
+                <img
+                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrSvg)}`}
+                  alt="QR Code"
+                  draggable={false}
+                  className="w-full h-full object-contain"
                 />
               ) : (
                 <div className="text-[13px] text-neutral-500 text-center px-4">

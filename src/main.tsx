@@ -6,12 +6,15 @@ import {
   readStoredAccentColor,
 } from "./lib/accentColors";
 import { App } from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./index.css";
 
 applyAccentToDocument(readStoredAccentColor());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

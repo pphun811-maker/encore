@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,7 @@ pub struct AudioCache {
     /// 伴奏双轨缓存目录（默认位于可执行文件旁，与歌曲缓存完全分离）。
     karaoke_dir: PathBuf,
     max_bytes: AtomicU64,
+    evict_lock: StdMutex<()>,
 }
 
 impl AudioCache {
@@ -69,6 +70,7 @@ impl AudioCache {
             dir,
             karaoke_dir,
             max_bytes: AtomicU64::new(max_mb.saturating_mul(1024 * 1024)),
+            evict_lock: StdMutex::new(()),
         };
         cache.migrate_karaoke_stems_from(&cache.dir);
         cache
@@ -219,6 +221,10 @@ impl AudioCache {
         if max_bytes == 0 {
             return;
         }
+        let _evict_guard = self
+            .evict_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         let karaoke_dir = self.karaoke_dir();
         let mut dirs = vec![self.dir.clone()];
@@ -226,7 +232,16 @@ impl AudioCache {
             dirs.push(karaoke_dir);
         }
 
-        let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
+        // Group karaoke dual-stem pairs (`*_kara3_inst.wav` + `*_kara3_vocal.wav`) into a single
+        // eviction unit so LRU eviction never splits a stem pair and leaves an orphan half.
+        struct EvictGroup {
+            paths: Vec<PathBuf>,
+            bytes: u64,
+            mtime: SystemTime,
+            protected: bool,
+        }
+
+        let mut groups_map: HashMap<String, EvictGroup> = HashMap::new();
         let mut total: u64 = 0;
 
         for dir in &dirs {
@@ -236,15 +251,41 @@ impl AudioCache {
             for entry in entries.flatten() {
                 let path = entry.path();
                 let name = entry.file_name();
-                if name.to_string_lossy().starts_with(".tmp_") {
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with(".tmp_") {
                     continue;
                 }
                 if let Ok(meta) = entry.metadata() {
                     if meta.is_file() {
                         let len = meta.len();
                         let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                        let is_protected = protect.iter().any(|p| *p == path.as_path());
                         total = total.saturating_add(len);
-                        files.push((path, len, mtime));
+
+                        let group_key = if let Some(prefix) = name_str.strip_suffix("_kara3_inst.wav") {
+                            format!("kara3:{}::{prefix}", dir.display())
+                        } else if let Some(prefix) = name_str.strip_suffix("_kara3_vocal.wav") {
+                            format!("kara3:{}::{prefix}", dir.display())
+                        } else {
+                            format!("file:{}", path.display())
+                        };
+
+                        groups_map
+                            .entry(group_key)
+                            .and_modify(|g| {
+                                g.paths.push(path.clone());
+                                g.bytes = g.bytes.saturating_add(len);
+                                if mtime > g.mtime {
+                                    g.mtime = mtime;
+                                }
+                                g.protected |= is_protected;
+                            })
+                            .or_insert_with(|| EvictGroup {
+                                paths: vec![path],
+                                bytes: len,
+                                mtime,
+                                protected: is_protected,
+                            });
                     }
                 }
             }
@@ -254,18 +295,22 @@ impl AudioCache {
             return;
         }
 
+        let mut groups: Vec<EvictGroup> = groups_map.into_values().collect();
         // Oldest mtime first (LRU)
-        files.sort_by_key(|(_, _, mtime)| *mtime);
+        groups.sort_by_key(|g| g.mtime);
 
-        for (path, len, _) in files {
+        for group in groups {
             if total <= max_bytes {
                 break;
             }
-            if protect.iter().any(|p| *p == path.as_path()) {
+            if group.protected {
                 continue;
             }
-            if fs::remove_file(&path).is_ok() {
-                total = total.saturating_sub(len);
+            for path in group.paths {
+                let file_len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                if fs::remove_file(&path).is_ok() {
+                    total = total.saturating_sub(file_len);
+                }
             }
         }
     }

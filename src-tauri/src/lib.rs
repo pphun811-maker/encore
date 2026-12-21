@@ -201,6 +201,11 @@ fn get_proxy_port(state: State<'_, AppState>) -> u16 {
 }
 
 #[tauri::command]
+fn get_proxy_token(state: State<'_, AppState>) -> String {
+    state.proxy_token.clone()
+}
+
+#[tauri::command]
 async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     Ok(state.settings.read().await.clone())
 }
@@ -213,6 +218,9 @@ async fn save_settings(
     let previous_model_dir = state.settings.read().await.karaoke_model_dir.clone();
     state.cache.set_max_mb(settings.max_cache_mb);
     state.storage.save_settings(&settings)?;
+    state
+        .close_to_tray
+        .store(settings.close_to_tray, Ordering::Release);
     if previous_model_dir.trim() != settings.karaoke_model_dir.trim() {
         let dir = state
             .storage
@@ -406,8 +414,8 @@ async fn karaoke_start(
 }
 
 #[tauri::command]
-fn karaoke_cancel(state: State<'_, AppState>) {
-    state.karaoke.cancel_current();
+fn karaoke_cancel(state: State<'_, AppState>, job_id: Option<u64>) {
+    state.karaoke.cancel_job(job_id);
 }
 
 #[tauri::command]
@@ -944,11 +952,12 @@ fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), St
     }
     #[cfg(windows)]
     {
+        let display_target = strip_windows_verbatim_prefix(&target);
         let mut cmd = std::process::Command::new("explorer.exe");
         if target.is_file() {
-            cmd.arg(format!("/select,{}", target.display()));
+            cmd.arg(format!("/select,{}", display_target.display()));
         } else {
-            cmd.arg(&target);
+            cmd.arg(&display_target);
         }
         cmd.spawn().map_err(|e| format!("打开资源管理器失败: {e}"))?;
         return Ok(());
@@ -957,6 +966,40 @@ fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), St
     {
         let _ = target;
         Err("当前平台暂不支持".to_string())
+    }
+}
+
+#[cfg(windows)]
+fn strip_windows_verbatim_prefix(path: &std::path::Path) -> std::path::PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        std::path::PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        std::path::PathBuf::from(stripped)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod path_prefix_tests {
+    use super::strip_windows_verbatim_prefix;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn strips_windows_verbatim_and_unc_prefixes() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\E:\Music\Track.flac")),
+            PathBuf::from(r"E:\Music\Track.flac")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\nas\share\Track.flac")),
+            PathBuf::from(r"\\nas\share\Track.flac")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"E:\Music\Track.flac")),
+            PathBuf::from(r"E:\Music\Track.flac")
+        );
     }
 }
 
@@ -1108,15 +1151,16 @@ pub fn run() {
                 storage.local_library_path(),
                 storage.local_cover_dir(),
             ));
+            let in_flight = new_in_flight_downloads();
             let karaoke = Arc::new(KaraokeManager::new(
                 karaoke_runtime_dir,
                 cache.clone(),
+                in_flight.clone(),
                 local_library.clone(),
                 ncm.clone(),
             ));
 
-            let in_flight = new_in_flight_downloads();
-            let proxy_port = tauri::async_runtime::block_on(start_audio_proxy(
+            let (proxy_port, proxy_token) = tauri::async_runtime::block_on(start_audio_proxy(
                 ncm.clone(),
                 cache.clone(),
                 local_library.clone(),
@@ -1146,6 +1190,7 @@ pub fn run() {
 
             let bpm_cache = storage.load_bpm_cache();
 
+            let close_to_tray_initial = settings.close_to_tray;
             app.manage(AppState {
                 ncm,
                 cache,
@@ -1155,8 +1200,10 @@ pub fn run() {
                 audio_engine,
                 smtc,
                 proxy_port,
+                proxy_token,
                 storage,
                 settings: RwLock::new(settings),
+                close_to_tray: AtomicBool::new(close_to_tray_initial),
                 bpm_cache: RwLock::new(bpm_cache),
                 quitting: AtomicBool::new(false),
             });
@@ -1181,11 +1228,7 @@ pub fn run() {
                         let close_to_tray = window
                             .app_handle()
                             .try_state::<AppState>()
-                            .map(|s| {
-                                tauri::async_runtime::block_on(async {
-                                    s.settings.read().await.close_to_tray
-                                })
-                            })
+                            .map(|s| s.close_to_tray.load(Ordering::Acquire))
                             .unwrap_or(true);
                         if close_to_tray {
                             api.prevent_close();
@@ -1258,6 +1301,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_proxy_port,
+            get_proxy_token,
             get_settings,
             save_settings,
             get_playback_state,

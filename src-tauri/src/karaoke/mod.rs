@@ -16,10 +16,12 @@ use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::audio_proxy::cache::{sanitize_ext, AudioCache};
+use crate::audio_proxy::cache::{sanitize_ext, AudioCache, InFlightDownloads};
 use crate::karaoke::runtime::{
     dml_dll_path, ensure_runtime_ready, inspect_runtime, model_path, ort_dll_path,
-    KaraokeQuality, KaraokeRuntimeStatus, ModelKind,
+    verify_file_sha256, KaraokeQuality, KaraokeRuntimeStatus, ModelKind, DML_DLL_EXPECTED_SHA256,
+    DML_DLL_EXPECTED_SIZE, DML_DLL_NAME, ORT_DLL_EXPECTED_SHA256, ORT_DLL_EXPECTED_SIZE,
+    ORT_DLL_NAME,
 };
 use crate::local::LocalLibrary;
 use crate::ncm::NcmClient;
@@ -109,6 +111,7 @@ impl SessionPool {
 
 struct ActiveJob {
     job_id: u64,
+    stem_key: String,
     cancel: Arc<AtomicBool>,
 }
 
@@ -116,6 +119,7 @@ pub struct KaraokeManager {
     /// 模型与运行时 DLL 目录，可在设置中动态修改（默认 app_data_dir/karaoke-runtime）。
     runtime_dir: StdMutex<PathBuf>,
     cache: Arc<AudioCache>,
+    in_flight: InFlightDownloads,
     local: Arc<LocalLibrary>,
     ncm: NcmClient,
     ort_env: OnceLock<Arc<Environment>>,
@@ -131,12 +135,14 @@ impl KaraokeManager {
     pub fn new(
         runtime_dir: PathBuf,
         cache: Arc<AudioCache>,
+        in_flight: InFlightDownloads,
         local: Arc<LocalLibrary>,
         ncm: NcmClient,
     ) -> Self {
         Self {
             runtime_dir: StdMutex::new(runtime_dir),
             cache,
+            in_flight,
             local,
             ncm,
             ort_env: OnceLock::new(),
@@ -191,9 +197,22 @@ impl KaraokeManager {
     }
 
     pub fn cancel_current(&self) {
+        self.cancel_job(None);
+    }
+
+    /// Cancels the active job if `expected_job_id` is `None` or matches the active job's id.
+    /// Avoids cancelling an already-started pre-render job for the next track during track switch.
+    pub fn cancel_job(&self, expected_job_id: Option<u64>) {
         if let Ok(mut guard) = self.active_job.lock() {
-            if let Some(job) = guard.take() {
-                job.cancel.store(true, Ordering::SeqCst);
+            let should_cancel = match (guard.as_ref(), expected_job_id) {
+                (Some(_), None) => true,
+                (Some(job), Some(id)) => job.job_id == id,
+                (None, _) => false,
+            };
+            if should_cancel {
+                if let Some(job) = guard.take() {
+                    job.cancel.store(true, Ordering::SeqCst);
+                }
             }
         }
     }
@@ -217,16 +236,13 @@ impl KaraokeManager {
         quality: KaraokeQuality,
     ) -> KaraokeStartResult {
         let stem_key = Self::stem_key(track_id, is_local, quality);
-        let job_id = self.next_job_id.fetch_add(1, Ordering::SeqCst);
 
         // Keep ONNX session warm across songs while karaoke mode is active (Option A)
         self.keep_session_warm.store(true, Ordering::SeqCst);
 
-        // Cancel any previous in-flight separation or download immediately
-        self.cancel_current();
-
         // Fast path: both aligned WAV stems already cached in LRU audio-cache
         if self.cache.lookup_karaoke_stems(&stem_key).is_some() {
+            let job_id = self.next_job_id.fetch_add(1, Ordering::SeqCst);
             let provider = self
                 .last_provider
                 .lock()
@@ -241,10 +257,32 @@ impl KaraokeManager {
             };
         }
 
+        // Reuse an in-flight separation (e.g. next-track pre-render) for the exact same stem_key
+        // instead of cancelling it at 80% and restarting from 0%.
+        if let Ok(guard) = self.active_job.lock() {
+            if let Some(ref existing) = *guard {
+                if existing.stem_key == stem_key && !existing.cancel.load(Ordering::SeqCst) {
+                    return KaraokeStartResult {
+                        job_id: existing.job_id,
+                        stem_key,
+                        ready: false,
+                        cached: false,
+                        provider: None,
+                    };
+                }
+            }
+        }
+
+        let job_id = self.next_job_id.fetch_add(1, Ordering::SeqCst);
+
+        // Cancel any previous in-flight separation or download for a different track
+        self.cancel_current();
+
         let cancel = Arc::new(AtomicBool::new(false));
         if let Ok(mut guard) = self.active_job.lock() {
             *guard = Some(ActiveJob {
                 job_id,
+                stem_key: stem_key.clone(),
                 cancel: cancel.clone(),
             });
         }
@@ -622,8 +660,20 @@ impl KaraokeManager {
         if !ort_dll.is_file() {
             return Err("缺少 onnxruntime.dll，请重试下载".to_string());
         }
+        verify_file_sha256(
+            &ort_dll,
+            ORT_DLL_EXPECTED_SIZE,
+            ORT_DLL_EXPECTED_SHA256,
+            ORT_DLL_NAME,
+        )?;
 
         if dml.is_file() {
+            verify_file_sha256(
+                &dml,
+                DML_DLL_EXPECTED_SIZE,
+                DML_DLL_EXPECTED_SHA256,
+                DML_DLL_NAME,
+            )?;
             if let Err(err) = ort::util::preload_dylib(&dml) {
                 tracing::warn!(%err, "failed to preload DirectML.dll; will continue");
             }
@@ -756,16 +806,20 @@ impl KaraokeManager {
             }
         }
 
-        // If audio_proxy's background cache is actively downloading this track, wait briefly
-        // (short wait for huge Hi-Res tracks so karaoke doesn't stall behind a 100MB FLAC)
-        let proxy_tmp = self.cache.temp_path(track_id, level);
+        // If audio_engine / audio_proxy is actively downloading this track into cache, wait briefly
+        // via the shared `in_flight` registry instead of guessing a single `.tmp` filename.
+        let in_flight_key = (track_id, level.to_string());
         let max_wait = if level == "hires" {
             Duration::from_millis(1500)
         } else {
             Duration::from_secs(6)
         };
         let wait_started = Instant::now();
-        while proxy_tmp.exists() && wait_started.elapsed() < max_wait {
+        while wait_started.elapsed() < max_wait {
+            let downloading = self.in_flight.lock().await.contains(&in_flight_key);
+            if !downloading {
+                break;
+            }
             if cancel.load(Ordering::SeqCst) {
                 return Err("cancelled".to_string());
             }
@@ -879,7 +933,13 @@ mod tests {
             base.join("covers"),
         ));
         let ncm = NcmClient::new(Default::default());
-        let mgr = KaraokeManager::new(runtime_dir.clone(), cache, local, ncm);
+        let mgr = KaraokeManager::new(
+            runtime_dir.clone(),
+            cache,
+            crate::audio_proxy::cache::new_in_flight_downloads(),
+            local,
+            ncm,
+        );
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         let cancel = AtomicBool::new(false);
@@ -954,7 +1014,13 @@ mod tests {
             app_data.join("local-covers"),
         ));
         let ncm = NcmClient::new(Default::default());
-        let mgr = KaraokeManager::new(runtime_dir, cache, local, ncm);
+        let mgr = KaraokeManager::new(
+            runtime_dir,
+            cache,
+            crate::audio_proxy::cache::new_in_flight_downloads(),
+            local,
+            ncm,
+        );
 
         let t_sess = Instant::now();
         let mut cached_kim = mgr

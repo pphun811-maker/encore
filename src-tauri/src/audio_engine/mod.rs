@@ -146,6 +146,10 @@ enum DecoderCommand {
     Stop {
         done: Arc<(Mutex<bool>, Condvar)>,
     },
+    ClearRings {
+        ring: Arc<AudioRingBuffer>,
+        done: Arc<(Mutex<bool>, Condvar)>,
+    },
     SetKaraoke {
         reader: Option<DualStemWavReader>,
         stem_key: Option<String>,
@@ -252,6 +256,13 @@ impl ClockWake {
             self.cvar.notify_one();
         }
     }
+
+    fn clear_pending_events(&self) {
+        if let Ok(mut g) = self.mu.lock() {
+            g.pending_transitions.clear();
+            g.device_released_event = None;
+        }
+    }
 }
 
 struct NextSlotState {
@@ -282,6 +293,9 @@ struct EngineCore {
     anchor: Mutex<ActiveTrackAnchor>,
     has_loaded_track: AtomicBool,
     is_playing: AtomicBool,
+    /// Latest user/control-plane desired playback state (checked after async load/prefill
+    /// so pausing during slow-network load never gets overwritten by a stale `auto_play`).
+    desired_playing: AtomicBool,
     visualizer_active: AtomicBool,
     /// When true, WASAPI device was released (>5s pause or device invalidated) and `play()` must
     /// reopen WASAPI + seek decoder to `paused_source_sec` before starting.
@@ -527,6 +541,7 @@ impl AudioEngine {
             }),
             has_loaded_track: AtomicBool::new(false),
             is_playing: AtomicBool::new(false),
+            desired_playing: AtomicBool::new(false),
             visualizer_active: AtomicBool::new(false),
             needs_reopen_seek: AtomicBool::new(false),
             paused_source_sec: Mutex::new(0.0),
@@ -586,6 +601,7 @@ impl AudioEngine {
         auto_play: bool,
     ) -> Result<DecodedTrackInfo, EngineError> {
         let my_gen = self.core.load_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        self.core.desired_playing.store(auto_play, Ordering::Release);
 
         // Cancel any previous in-flight load and next-track preload immediately.
         let load_cancel = Arc::new(AtomicBool::new(false));
@@ -662,108 +678,146 @@ impl AudioEngine {
             return Err(EngineError::Cancelled);
         }
 
-        // Park WASAPI cleanly before resetting ring & decoder.
+        // Run blocking WASAPI park/open + decoder prefill off the Tokio worker pool so slow
+        // network prefill never stalls async tasks.
+        let core = self.core.clone();
         #[cfg(windows)]
-        {
-            self.wasapi.park_and_reset_stream();
-        }
-        self.core.decoder_wake.set_active(false);
+        let wasapi = self.wasapi.clone();
+        let spec_clone = spec.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), EngineError> {
+            if core.load_gen.load(Ordering::Acquire) != my_gen {
+                return Err(EngineError::Cancelled);
+            }
 
-        let device_sr = if auto_play {
+            // Park WASAPI cleanly and drop stale boundary transitions before resetting decoder.
             #[cfg(windows)]
             {
-                let mix = self.wasapi.ensure_device_open()?;
-                mix.sample_rate
+                wasapi.park_and_reset_stream();
             }
-            #[cfg(not(windows))]
-            {
-                48_000
-            }
-        } else {
-            #[cfg(windows)]
-            {
-                WasapiOutput::probe_default_mix_format()
-                    .map(|m| m.sample_rate)
-                    .unwrap_or(48_000)
-            }
-            #[cfg(not(windows))]
-            {
-                48_000
-            }
-        };
+            core.clock_wake.clear_pending_events();
+            core.decoder_wake.set_active(false);
 
-        let ring = self.prepare_ring_for_sr(device_sr);
-        ring.clear_quiescent();
-        self.core.boundary_ring.clear_quiescent();
-
-        let prefill_frames = if auto_play {
-            (device_sr as usize * 150) / 1000
-        } else {
-            0
-        };
-
-        let done = Arc::new((Mutex::new(false), Condvar::new()));
-        self.core.decoder_wake.push_command(DecoderCommand::Load {
-            spec: spec.clone(),
-            info,
-            decoder,
-            cancel_flag: load_cancel,
-            device_sr,
-            ring,
-            prefill_frames,
-            done: done.clone(),
-        });
-        wait_bool_done(&done);
-
-        let effective_duration = if info.duration_sec > 0.0 {
-            info.duration_sec
-        } else {
-            spec.duration_ms as f64 / 1000.0
-        };
-
-        {
-            let mut anchor = self.core.anchor.lock().unwrap_or_else(|e| e.into_inner());
-            *anchor = ActiveTrackAnchor {
-                track_nonce: spec.track_nonce,
-                start_device_frame: 0,
-                start_source_sec: actual_start,
-                duration_sec: effective_duration,
-                device_sr,
+            let want_play_before = core.desired_playing.load(Ordering::Acquire);
+            let mut device_opened = false;
+            let device_sr = if want_play_before {
+                #[cfg(windows)]
+                {
+                    let mix = wasapi.ensure_device_open()?;
+                    device_opened = true;
+                    mix.sample_rate
+                }
+                #[cfg(not(windows))]
+                {
+                    device_opened = true;
+                    48_000
+                }
+            } else {
+                #[cfg(windows)]
+                {
+                    WasapiOutput::probe_default_mix_format()
+                        .map(|m| m.sample_rate)
+                        .unwrap_or(48_000)
+                }
+                #[cfg(not(windows))]
+                {
+                    48_000
+                }
             };
-        }
-        *self
-            .core
-            .paused_source_sec
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = actual_start;
-        self.core.has_loaded_track.store(true, Ordering::Release);
-        self.core.needs_reopen_seek.store(!auto_play, Ordering::Release);
 
-        self.core.sink.emit_state(EngineStateEvent {
-            track_nonce: spec.track_nonce,
-            buffering: false,
-            error: None,
-        });
+            let ring = prepare_ring_for_sr_inner(
+                &core,
+                #[cfg(windows)]
+                &wasapi,
+                device_sr,
+            );
 
-        if auto_play {
-            self.core.is_playing.store(true, Ordering::Release);
-            self.core.decoder_wake.set_active(true);
-            #[cfg(windows)]
-            self.wasapi.play();
-            self.core.clock_wake.set_playing(true);
-        } else {
-            self.core.is_playing.store(false, Ordering::Release);
-            self.core.clock_wake.set_playing(false);
-            self.core.sink.emit_clock(ClockSnapshot {
-                track_nonce: spec.track_nonce,
-                position_sec: actual_start,
-                duration_sec: effective_duration,
-                is_playing: false,
+            let prefill_frames = if want_play_before {
+                (device_sr as usize * 150) / 1000
+            } else {
+                0
+            };
+
+            let done = Arc::new((Mutex::new(false), Condvar::new()));
+            core.decoder_wake.push_command(DecoderCommand::Load {
+                spec: spec_clone.clone(),
+                info,
+                decoder,
+                cancel_flag: load_cancel,
+                device_sr,
+                ring,
+                prefill_frames,
+                done: done.clone(),
             });
-        }
+            wait_bool_done(&done);
 
-        let remaining = (effective_duration - actual_start).max(0.0);
-        check_and_trigger_next_preload(&self.core, remaining, effective_duration);
+            if core.load_gen.load(Ordering::Acquire) != my_gen {
+                return Err(EngineError::Cancelled);
+            }
+
+            let effective_duration = if info.duration_sec > 0.0 {
+                info.duration_sec
+            } else {
+                spec_clone.duration_ms as f64 / 1000.0
+            };
+
+            {
+                let mut anchor = core.anchor.lock().unwrap_or_else(|e| e.into_inner());
+                *anchor = ActiveTrackAnchor {
+                    track_nonce: spec_clone.track_nonce,
+                    start_device_frame: 0,
+                    start_source_sec: actual_start,
+                    duration_sec: effective_duration,
+                    device_sr,
+                };
+            }
+            *core
+                .paused_source_sec
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = actual_start;
+            core.has_loaded_track.store(true, Ordering::Release);
+
+            // Re-check latest desired playback state in case user paused/played mid-load.
+            let should_play_now = core.desired_playing.load(Ordering::Acquire);
+            if should_play_now && !device_opened {
+                #[cfg(windows)]
+                {
+                    wasapi.ensure_device_open()?;
+                    device_opened = true;
+                }
+            }
+            let can_start = should_play_now && device_opened;
+            core.needs_reopen_seek.store(!can_start, Ordering::Release);
+
+            core.sink.emit_state(EngineStateEvent {
+                track_nonce: spec_clone.track_nonce,
+                buffering: false,
+                error: None,
+            });
+
+            if can_start {
+                core.is_playing.store(true, Ordering::Release);
+                core.decoder_wake.set_active(true);
+                #[cfg(windows)]
+                wasapi.play();
+                core.clock_wake.set_playing(true);
+            } else {
+                core.is_playing.store(false, Ordering::Release);
+                core.clock_wake.set_playing(false);
+                core.sink.emit_clock(ClockSnapshot {
+                    track_nonce: spec_clone.track_nonce,
+                    position_sec: actual_start,
+                    duration_sec: effective_duration,
+                    is_playing: false,
+                });
+            }
+
+            let remaining = (effective_duration - actual_start).max(0.0);
+            check_and_trigger_next_preload(&core, remaining, effective_duration);
+            Ok(())
+        })
+        .await
+        .map_err(|err| EngineError::AudioOutput(format!("提交音轨加载任务失败: {err}")))??;
+
         Ok(info)
     }
 
@@ -799,6 +853,7 @@ impl AudioEngine {
     }
 
     pub fn play(&self) -> Result<(), EngineError> {
+        self.core.desired_playing.store(true, Ordering::Release);
         if !self.core.has_loaded_track.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -827,10 +882,9 @@ impl AudioEngine {
             #[cfg(not(windows))]
             let device_sr = 48_000u32;
 
+            self.core.clock_wake.clear_pending_events();
             self.core.decoder_wake.set_active(false);
             let ring = self.prepare_ring_for_sr(device_sr);
-            ring.clear_quiescent();
-            self.core.boundary_ring.clear_quiescent();
 
             let prefill_frames = (device_sr as usize * 150) / 1000;
             let done = Arc::new((Mutex::new(None), Condvar::new()));
@@ -865,6 +919,7 @@ impl AudioEngine {
     }
 
     pub fn pause(&self) {
+        self.core.desired_playing.store(false, Ordering::Release);
         if !self.core.has_loaded_track.load(Ordering::Acquire) {
             return;
         }
@@ -897,6 +952,7 @@ impl AudioEngine {
 
         #[cfg(windows)]
         self.wasapi.park_and_reset_stream();
+        self.core.clock_wake.clear_pending_events();
         self.core.decoder_wake.set_active(false);
 
         let device_sr = if was_playing {
@@ -913,8 +969,6 @@ impl AudioEngine {
         };
 
         let ring = self.prepare_ring_for_sr(device_sr);
-        ring.clear_quiescent();
-        self.core.boundary_ring.clear_quiescent();
 
         let prefill_frames = if was_playing {
             (device_sr as usize * 150) / 1000
@@ -979,6 +1033,7 @@ impl AudioEngine {
         }
         self.invalidate_next_slot(true);
 
+        self.core.desired_playing.store(false, Ordering::Release);
         self.core.is_playing.store(false, Ordering::Release);
         self.core.has_loaded_track.store(false, Ordering::Release);
         self.core.needs_reopen_seek.store(false, Ordering::Release);
@@ -987,6 +1042,7 @@ impl AudioEngine {
         self.wasapi.park_and_reset_stream();
         #[cfg(windows)]
         self.wasapi.stop();
+        self.core.clock_wake.clear_pending_events();
 
         let done = Arc::new((Mutex::new(false), Condvar::new()));
         self.core
@@ -994,10 +1050,6 @@ impl AudioEngine {
             .push_command(DecoderCommand::Stop { done: done.clone() });
         wait_bool_done(&done);
 
-        if let Ok(ring) = self.core.current_ring.lock() {
-            ring.clear_quiescent();
-        }
-        self.core.boundary_ring.clear_quiescent();
         self.core.clock_wake.set_playing(false);
     }
 
@@ -1093,22 +1145,12 @@ impl AudioEngine {
     }
 
     fn prepare_ring_for_sr(&self, device_sr: u32) -> Arc<AudioRingBuffer> {
-        let needed_cap = ring_frames_for_sr(device_sr).next_power_of_two();
-        self.core.device_sr.store(device_sr, Ordering::Release);
-        let mut guard = self
-            .core
-            .current_ring
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if guard.capacity() != needed_cap {
-            let new_ring = Arc::new(AudioRingBuffer::new(needed_cap));
-            *guard = new_ring.clone();
+        prepare_ring_for_sr_inner(
+            &self.core,
             #[cfg(windows)]
-            self.wasapi.set_ring(new_ring.clone());
-            new_ring
-        } else {
-            guard.clone()
-        }
+            &self.wasapi,
+            device_sr,
+        )
     }
 
     fn invalidate_next_slot(&self, clear_desired: bool) {
@@ -1122,6 +1164,28 @@ impl AudioEngine {
                 slot.desired_spec = None;
             }
         }
+    }
+}
+
+fn prepare_ring_for_sr_inner(
+    core: &EngineCore,
+    #[cfg(windows)] wasapi: &WasapiOutput,
+    device_sr: u32,
+) -> Arc<AudioRingBuffer> {
+    let needed_cap = ring_frames_for_sr(device_sr).next_power_of_two();
+    core.device_sr.store(device_sr, Ordering::Release);
+    let mut guard = core
+        .current_ring
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if guard.capacity() != needed_cap {
+        let new_ring = Arc::new(AudioRingBuffer::new(needed_cap));
+        *guard = new_ring.clone();
+        #[cfg(windows)]
+        wasapi.set_ring(new_ring.clone());
+        new_ring
+    } else {
+        guard.clone()
     }
 }
 
@@ -1754,6 +1818,9 @@ fn decoder_thread_main(core: Arc<EngineCore>) {
                     if let Some(old) = state.take() {
                         old.active_cancel.store(true, Ordering::Release);
                     }
+                    // Safe quiescent point: WASAPI is parked and this thread is the sole producer.
+                    ring.clear_quiescent();
+                    core.boundary_ring.clear_quiescent();
                     dsp_meter.set_sample_rate(device_sr);
                     let resampler = StreamingSincResampler::new(info.sample_rate, device_sr);
                     let mut st = ActiveDecoderState {
@@ -1786,6 +1853,9 @@ fn decoder_thread_main(core: Arc<EngineCore>) {
                     prefill_frames,
                     done,
                 } => {
+                    // Safe quiescent point: WASAPI is parked and this thread is the sole producer.
+                    ring.clear_quiescent();
+                    core.boundary_ring.clear_quiescent();
                     dsp_meter.set_sample_rate(device_sr);
                     let res = if let Some(ref mut st) = state {
                         match st.decoder.seek(target_sec) {
@@ -1820,7 +1890,23 @@ fn decoder_thread_main(core: Arc<EngineCore>) {
                     if let Some(old) = state.take() {
                         old.active_cancel.store(true, Ordering::Release);
                     }
+                    if let Ok(ring) = core.current_ring.lock() {
+                        ring.clear_quiescent();
+                    }
+                    core.boundary_ring.clear_quiescent();
                     dsp_meter.reset();
+                    let mut dg = done.0.lock().unwrap_or_else(|e| e.into_inner());
+                    *dg = true;
+                    done.1.notify_all();
+                    continue;
+                }
+                DecoderCommand::ClearRings { ring, done } => {
+                    ring.clear_quiescent();
+                    core.boundary_ring.clear_quiescent();
+                    if let Some(ref mut st) = state {
+                        st.pending_out.clear();
+                        st.pending_offset = 0;
+                    }
                     let mut dg = done.0.lock().unwrap_or_else(|e| e.into_inner());
                     *dg = true;
                     done.1.notify_all();
@@ -2177,36 +2263,12 @@ fn clock_thread_main(core: Arc<EngineCore>, wasapi: Arc<WasapiOutput>) {
             };
 
             core.decoder_wake.set_active(false);
-            if let Ok(ring) = core.current_ring.lock() {
-                ring.clear_quiescent();
-            }
-            core.boundary_ring.clear_quiescent();
 
             if was_playing && core.has_loaded_track.load(Ordering::Acquire) {
                 match wasapi.ensure_device_open() {
                     Ok(mix) => {
                         let device_sr = mix.sample_rate;
-                        let needed_cap = ring_frames_for_sr(device_sr).next_power_of_two();
-                        core.device_sr.store(device_sr, Ordering::Release);
-                        let ring = {
-                            let mut guard = core
-                                .current_ring
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
-                            if guard.capacity() != needed_cap {
-                                let new_ring = Arc::new(AudioRingBuffer::new(needed_cap));
-                                *guard = new_ring.clone();
-                                wasapi.set_ring(new_ring.clone());
-                                drop(guard);
-                                // Ensure render thread adopts the swapped SPSC ring before play().
-                                wasapi.park_and_reset_stream();
-                                new_ring
-                            } else {
-                                guard.clone()
-                            }
-                        };
-                        ring.clear_quiescent();
-                        core.boundary_ring.clear_quiescent();
+                        let ring = prepare_ring_for_sr_inner(&core, &wasapi, device_sr);
 
                         let prefill_frames = (device_sr as usize * 150) / 1000;
                         let done = Arc::new((Mutex::new(None), Condvar::new()));
@@ -2245,6 +2307,15 @@ fn clock_thread_main(core: Arc<EngineCore>, wasapi: Arc<WasapiOutput>) {
                     Err(err) => {
                         core.needs_reopen_seek.store(true, Ordering::Release);
                         core.is_playing.store(false, Ordering::Release);
+                        core.desired_playing.store(false, Ordering::Release);
+                        if let Ok(ring) = core.current_ring.lock().map(|r| r.clone()) {
+                            let done = Arc::new((Mutex::new(false), Condvar::new()));
+                            core.decoder_wake.push_command(DecoderCommand::ClearRings {
+                                ring,
+                                done: done.clone(),
+                            });
+                            wait_bool_done(&done);
+                        }
                         if let Ok(mut g) = core.clock_wake.mu.lock() {
                             g.playing = false;
                         }
@@ -2263,6 +2334,14 @@ fn clock_thread_main(core: Arc<EngineCore>, wasapi: Arc<WasapiOutput>) {
                 }
             } else {
                 core.needs_reopen_seek.store(true, Ordering::Release);
+                if let Ok(ring) = core.current_ring.lock().map(|r| r.clone()) {
+                    let done = Arc::new((Mutex::new(false), Condvar::new()));
+                    core.decoder_wake.push_command(DecoderCommand::ClearRings {
+                        ring,
+                        done: done.clone(),
+                    });
+                    wait_bool_done(&done);
+                }
             }
         }
 
@@ -2287,12 +2366,17 @@ fn clock_thread_main(core: Arc<EngineCore>, wasapi: Arc<WasapiOutput>) {
             };
             core.needs_reopen_seek.store(true, Ordering::Release);
             core.is_playing.store(false, Ordering::Release);
+            core.desired_playing.store(false, Ordering::Release);
             core.decoder_wake.set_active(false);
 
-            if let Ok(ring) = core.current_ring.lock() {
-                ring.clear_quiescent();
+            if let Ok(ring) = core.current_ring.lock().map(|r| r.clone()) {
+                let done = Arc::new((Mutex::new(false), Condvar::new()));
+                core.decoder_wake.push_command(DecoderCommand::ClearRings {
+                    ring,
+                    done: done.clone(),
+                });
+                wait_bool_done(&done);
             }
-            core.boundary_ring.clear_quiescent();
 
             if let Some(msg) = invalidated_err {
                 core.sink.emit_state(EngineStateEvent {
@@ -2311,8 +2395,18 @@ fn clock_thread_main(core: Arc<EngineCore>, wasapi: Arc<WasapiOutput>) {
 
         // 2. Handle exact hardware-DAC boundary crossings.
         for marker in transitions {
+            let current_nonce = core
+                .anchor
+                .lock()
+                .map(|a| a.track_nonce)
+                .unwrap_or(0);
+            if marker.from_track_nonce != current_nonce {
+                // Stale boundary event left over from an earlier track/seek; ignore.
+                continue;
+            }
             if marker.is_end_of_stream {
                 core.is_playing.store(false, Ordering::Release);
+                core.desired_playing.store(false, Ordering::Release);
                 core.decoder_wake.set_active(false);
                 wasapi.pause();
                 if let Ok(mut g) = core.clock_wake.mu.lock() {
@@ -2664,6 +2758,7 @@ mod phase_c_tests {
             anchor: Mutex::new(ActiveTrackAnchor::default()),
             has_loaded_track: AtomicBool::new(true),
             is_playing: AtomicBool::new(true),
+            desired_playing: AtomicBool::new(true),
             visualizer_active: AtomicBool::new(false),
             needs_reopen_seek: AtomicBool::new(false),
             paused_source_sec: Mutex::new(0.0),

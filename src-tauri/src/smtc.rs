@@ -200,7 +200,19 @@ mod win_impl {
         let lnk_path = programs_dir.join("Encore.lnk");
 
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let com_hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            struct StaGuard(bool);
+            impl Drop for StaGuard {
+                fn drop(&mut self) {
+                    if self.0 {
+                        unsafe {
+                            CoUninitialize();
+                        }
+                    }
+                }
+            }
+            let _com_guard = StaGuard(com_hr.is_ok());
+
             let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
             else {
                 return;
