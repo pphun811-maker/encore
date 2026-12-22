@@ -265,6 +265,17 @@ impl NcmClient {
             .await
     }
 
+    async fn post_eapi_anonymous(&self, api_path: &str, payload: Value) -> NcmResult<Value> {
+        self.post_eapi_client_at_with_auth(
+            "https://interface.music.163.com",
+            api_path,
+            payload,
+            ("pc", "3.0.18.203152", "10.0.26100"),
+            false,
+        )
+        .await
+    }
+
     async fn post_eapi_at(
         &self,
         domain: &str,
@@ -284,8 +295,20 @@ impl NcmClient {
         &self,
         domain: &str,
         api_path: &str,
+        payload: Value,
+        client: (&str, &str, &str),
+    ) -> NcmResult<Value> {
+        self.post_eapi_client_at_with_auth(domain, api_path, payload, client, true)
+            .await
+    }
+
+    async fn post_eapi_client_at_with_auth(
+        &self,
+        domain: &str,
+        api_path: &str,
         mut payload: Value,
         client: (&str, &str, &str),
+        include_auth: bool,
     ) -> NcmResult<Value> {
         let (client_os, client_appver, client_osver) = client;
         let now_dur = SystemTime::now()
@@ -295,7 +318,11 @@ impl NcmClient {
         let now_secs = now_dur.as_secs();
         let seq = self.request_seq.fetch_add(1, Ordering::Relaxed) % 10_000;
 
-        let cookies_snapshot = self.cookies.read().await.clone();
+        let cookies_snapshot = if include_auth {
+            self.cookies.read().await.clone()
+        } else {
+            HashMap::new()
+        };
         let mut eapi_header = json!({
             "osver": client_osver,
             "deviceId": self.device_id,
@@ -310,9 +337,11 @@ impl NcmClient {
             "requestId": format!("{now_ms}_{seq:04}")
         });
 
-        if let Some(music_u) = cookies_snapshot.get("MUSIC_U") {
-            if let Some(obj) = eapi_header.as_object_mut() {
-                obj.insert("MUSIC_U".to_string(), Value::String(music_u.clone()));
+        if include_auth {
+            if let Some(music_u) = cookies_snapshot.get("MUSIC_U") {
+                if let Some(obj) = eapi_header.as_object_mut() {
+                    obj.insert("MUSIC_U".to_string(), Value::String(music_u.clone()));
+                }
             }
         }
 
@@ -326,9 +355,12 @@ impl NcmClient {
         let eapi_path = api_path.replacen("/api/", "/eapi/", 1);
         let url = format!("{domain}{eapi_path}");
 
-        let cookie_header = self
-            .build_client_cookie_header(Some((client_os, client_appver, client_osver)))
-            .await;
+        let cookie_header = if include_auth {
+            self.build_client_cookie_header(Some((client_os, client_appver, client_osver)))
+                .await
+        } else {
+            format!("os={client_os}; appver={client_appver}; osver={client_osver}; channel=netease")
+        };
         let mut headers = HeaderMap::new();
         headers.insert(
             USER_AGENT,
@@ -353,7 +385,9 @@ impl NcmClient {
             .send()
             .await?;
 
-        self.absorb_set_cookies(resp.headers()).await;
+        if include_auth {
+            self.absorb_set_cookies(resp.headers()).await;
+        }
         let text = resp.text().await?;
         let json: Value = serde_json::from_str(&text)?;
         Ok(json)
@@ -1192,10 +1226,12 @@ impl NcmClient {
     }
 
     pub async fn search(&self, keyword: &str, limit: u32, offset: u32) -> NcmResult<SearchResult> {
+        // 网易云 /api/cloudsearch/pc 携带 MUSIC_U 时会触发服务端登录态重排/实验降权，
+        // 可能把精准命中的原唱沉底到后页；搜索结果解析本身不依赖登录态，走匿名请求更稳。
         // 加载更多单曲时只拉歌曲分页，避免重复请求歌手/专辑/歌单。
         if offset > 0 {
             let songs_json = self
-                .post_eapi(
+                .post_eapi_anonymous(
                     "/api/cloudsearch/pc",
                     json!({
                         "s": keyword,
@@ -1230,7 +1266,7 @@ impl NcmClient {
         }
 
         let (songs_res, artists_res, albums_res, playlists_res) = tokio::join!(
-            self.post_eapi(
+            self.post_eapi_anonymous(
                 "/api/cloudsearch/pc",
                 json!({
                     "s": keyword,
@@ -1240,7 +1276,7 @@ impl NcmClient {
                     "total": true
                 })
             ),
-            self.post_eapi(
+            self.post_eapi_anonymous(
                 "/api/cloudsearch/pc",
                 json!({
                     "s": keyword,
@@ -1250,7 +1286,7 @@ impl NcmClient {
                     "total": true
                 })
             ),
-            self.post_eapi(
+            self.post_eapi_anonymous(
                 "/api/cloudsearch/pc",
                 json!({
                     "s": keyword,
@@ -1260,7 +1296,7 @@ impl NcmClient {
                     "total": true
                 })
             ),
-            self.post_eapi(
+            self.post_eapi_anonymous(
                 "/api/cloudsearch/pc",
                 json!({
                     "s": keyword,
@@ -1275,11 +1311,12 @@ impl NcmClient {
         let songs_json = songs_res?;
         check_code(&songs_json)?;
         let songs_result = songs_json.get("result");
-        let songs = songs_result
+        let mut songs: Vec<Track> = songs_result
             .and_then(|r| r.get("songs"))
             .and_then(|v| v.as_array())
             .map(|arr| arr.iter().filter_map(|t| parse_track(t, None)).collect())
             .unwrap_or_default();
+        rerank_search_songs(keyword, &mut songs);
         let total_songs = songs_result
             .and_then(|r| r.get("songCount"))
             .and_then(|v| v.as_u64())
@@ -2987,6 +3024,128 @@ mod report_tests {
         assert_eq!(albums[0].pic_url, "https://p1.music.126.net/al.jpg");
         assert_eq!(playlists[0].track_count, 42);
     }
+
+    #[test]
+    fn rerank_search_songs_promotes_full_title_and_artist_matches() {
+        let make_track = |id: u64, name: &str, artist: &str, album: &str| Track {
+            id,
+            name: name.to_string(),
+            artists: vec![ArtistBrief {
+                id: 1,
+                name: artist.to_string(),
+                mid: None,
+            }],
+            album: AlbumBrief {
+                id: 1,
+                name: album.to_string(),
+                pic_url: String::new(),
+                mid: None,
+            },
+            duration_ms: 0,
+            fee: 0,
+            reason: None,
+            source: "ncm".to_string(),
+            source_id: None,
+            media_mid: None,
+            local_path: None,
+            file_format: String::new(),
+            bit_depth: 0,
+            sample_rate: 0,
+            size_bytes: 0,
+        };
+
+        // Combined title + artist query: full matches (American Football) beat partial cover (Merlin)
+        // while keeping NetEase's relative order within each tier.
+        let mut songs = vec![
+            make_track(1, "The Summer Ends", "Merlin", "夏の終わり The Summer Ends"),
+            make_track(2, "The Summer Ends", "American Football", "American Football"),
+            make_track(3, "The Summer Ends (日语版)", "池立澤", ""),
+            make_track(4, "The Summer Ends", "American Football", "American Football (Deluxe Edition)"),
+            make_track(5, "The Summer Ends (Demo)", "American Football", "Year One Demos"),
+        ];
+        rerank_search_songs("the summer ends american football", &mut songs);
+        let ids: Vec<u64> = songs.iter().map(|s| s.id).collect();
+        assert_eq!(ids, vec![2, 4, 5, 1, 3]);
+
+        // Title-only multi-word query: a band named "THE SUMMER ENDS" singing "Summer"
+        // must NOT leapfrog songs literally titled "The Summer Ends".
+        let mut title_only = vec![
+            make_track(10, "The Summer Ends", "Merlin", "The Summer Ends"),
+            make_track(11, "Summer", "THE SUMMER ENDS", "Stay Home"),
+        ];
+        rerank_search_songs("the summer ends", &mut title_only);
+        let ids2: Vec<u64> = title_only.iter().map(|s| s.id).collect();
+        assert_eq!(ids2, vec![10, 11]);
+
+        // Single-token query stays untouched.
+        let mut single = vec![
+            make_track(20, "Other", "Other", ""),
+            make_track(21, "晴天", "周杰伦", "叶惠美"),
+        ];
+        rerank_search_songs("晴天", &mut single);
+        let ids3: Vec<u64> = single.iter().map(|s| s.id).collect();
+        assert_eq!(ids3, vec![20, 21]);
+    }
+}
+
+/// 对多词搜索首屏结果做轻量稳定纠偏：当查询同时包含歌名与歌手关键词时，
+/// 优先把同时命中歌名与歌手的曲目提至前排（每档内部保持网易云原始顺序）。
+fn rerank_search_songs(keyword: &str, songs: &mut [Track]) {
+    if songs.len() < 2 {
+        return;
+    }
+    let mut tokens: Vec<String> = Vec::new();
+    for raw in keyword.split_whitespace() {
+        let lower = raw.to_lowercase();
+        if !lower.is_empty() && !tokens.iter().any(|existing| existing == &lower) {
+            tokens.push(lower);
+        }
+    }
+    if tokens.len() < 2 {
+        return;
+    }
+
+    songs.sort_by_key(|track| {
+        let name = track.name.to_lowercase();
+        let artists = track
+            .artists
+            .iter()
+            .map(|a| a.name.to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let album = track.album.name.to_lowercase();
+
+        let mut all_in_name_or_artists = true;
+        let mut all_in_any = true;
+        let mut has_name_only = false;
+        let mut has_artist_only = false;
+
+        for tok in &tokens {
+            let in_name = name.contains(tok.as_str());
+            let in_artists = artists.contains(tok.as_str());
+            if !in_name && !in_artists {
+                all_in_name_or_artists = false;
+                if !album.contains(tok.as_str()) {
+                    all_in_any = false;
+                }
+            } else {
+                if in_name && !in_artists {
+                    has_name_only = true;
+                }
+                if in_artists && !in_name {
+                    has_artist_only = true;
+                }
+            }
+        }
+
+        if all_in_name_or_artists && has_name_only && has_artist_only {
+            0u8
+        } else if all_in_any {
+            1u8
+        } else {
+            2u8
+        }
+    });
 }
 
 fn parse_search_suggest_keywords(json: &Value) -> Vec<String> {
