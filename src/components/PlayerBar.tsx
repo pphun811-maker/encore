@@ -3,7 +3,7 @@ import { ChevronDown, Loader2, Maximize2, ThumbsDown } from "lucide-react";
 import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
-import { isLocalTrack } from "../lib/track";
+import { isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -123,7 +123,8 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const trashCurrentFm = usePlayerStore((s) => s.trashCurrentFm);
 
   const likedIds = useAuthStore((s) => s.likedIds);
-  const toggleLike = useAuthStore((s) => s.toggleLike);
+  const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
@@ -145,7 +146,12 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const [volBumpKey, setVolBumpKey] = useState(0);
 
   const localTrack = isLocalTrack(track);
-  const liked = track && !localTrack ? likedIds.has(track.id) : false;
+  const liked =
+    track && !localTrack
+      ? isQqTrack(track)
+        ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
+        : likedIds.has(track.id)
+      : false;
   // The marquee needs a string for its reset key; it is built from the same names
   // `<ArtistLinks>` renders, so the key changes exactly when the visible text does.
   const artistLabel = track
@@ -155,7 +161,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const handleToggleLike = () => {
     if (!track || localTrack) return;
     setHeartPopKey((k) => k + 1);
-    void toggleLike(track.id);
+    void toggleLikeTrack(track);
   };
 
   const handleOpenMore = (e: MouseEvent<HTMLButtonElement>) => {

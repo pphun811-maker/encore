@@ -210,6 +210,10 @@ pub struct ManualWallAlbum {
     pub added_at: i64,
     #[serde(default)]
     pub publish_time: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -429,6 +433,10 @@ impl Storage {
         self.base_dir.join("cookies.json")
     }
 
+    fn qq_cookies_path(&self) -> PathBuf {
+        self.base_dir.join("qq-cookies.json")
+    }
+
     fn settings_path(&self) -> PathBuf {
         self.base_dir.join("settings.json")
     }
@@ -487,6 +495,18 @@ impl Storage {
     pub fn save_cookies(&self, cookies: &HashMap<String, String>) -> Result<(), String> {
         let json = serde_json::to_string_pretty(cookies).map_err(|e| e.to_string())?;
         atomic_write_string(&self.cookies_path(), &json)
+    }
+
+    pub fn load_qq_cookies(&self) -> HashMap<String, String> {
+        fs::read_to_string(self.qq_cookies_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_qq_cookies(&self, cookies: &HashMap<String, String>) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(cookies).map_err(|e| e.to_string())?;
+        atomic_write_string(&self.qq_cookies_path(), &json)
     }
 
     pub fn load_settings(&self) -> AppSettings {

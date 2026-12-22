@@ -27,7 +27,7 @@ import { MOTION_EASE, MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
 import { useFlipReorder } from "../lib/useFlipReorder";
 import { useScrollEdges } from "../lib/useScrollEdges";
-import { isLocalTrack } from "../lib/track";
+import { isLocalTrack, isQqTrack } from "../lib/track";
 import { reducedMotion } from "../lib/liquid-glass.js";
 import { staticBgAlbumKey } from "../lib/staticBgAlbum";
 import { useAuthStore } from "../store/useAuthStore";
@@ -813,7 +813,8 @@ function LyricsOverlayContent({
   const setKaraokeVocalLevel = usePlayerStore((s) => s.setKaraokeVocalLevel);
 
   const likedIds = useAuthStore((s) => s.likedIds);
-  const toggleLike = useAuthStore((s) => s.toggleLike);
+  const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const windowVisible = useWindowVisible();
   const [detectedBpm, setDetectedBpm] = useState<number | null>(null);
@@ -1937,7 +1938,11 @@ function LyricsOverlayContent({
   if (!track) return null;
 
   const localTrack = isLocalTrack(track);
-  const liked = !localTrack && likedIds.has(track.id);
+  const liked =
+    !localTrack &&
+    (isQqTrack(track)
+      ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
+      : likedIds.has(track.id));
   const isArtworkOnly = isSingleColumnStage;
   const isBalancedMargin = immersiveMarginMode === "balanced";
   const stageSideMargin = isBalancedMargin
@@ -2279,7 +2284,7 @@ function LyricsOverlayContent({
                       type="button"
                       onClick={() => {
                         setHeartPopKey((k) => k + 1);
-                        void toggleLike(track.id);
+                        void toggleLikeTrack(track);
                       }}
                       aria-label={liked ? t("common.unlike") : t("common.like")}
                       data-tooltip={liked ? t("common.unlike") : t("common.like")}

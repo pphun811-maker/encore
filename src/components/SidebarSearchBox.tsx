@@ -232,12 +232,46 @@ export function SidebarSearchBox({
 
     const seq = ++requestSeqRef.current;
     const timer = window.setTimeout(() => {
-      void api
-        .ncmSearchSuggest(trimmed)
-        .then((res) => {
+      void Promise.all([
+        api.ncmSearchSuggest(trimmed).catch(() => null),
+        api.qqSearchSuggest(trimmed).catch(() => null),
+      ])
+        .then(([ncmRes, qqRes]) => {
           if (requestSeqRef.current !== seq) return;
-          writeCachedSuggest(cacheKey, res);
-          setSuggest(res);
+          if (!ncmRes && !qqRes) {
+            setSuggest(null);
+            return;
+          }
+          const kwSeen = new Set<string>();
+          const keywords: string[] = [];
+          for (const kw of [
+            ...(ncmRes?.keywords ?? []),
+            ...(qqRes?.keywords ?? []),
+          ]) {
+            const key = kw.toLowerCase();
+            if (!kwSeen.has(key) && keywords.length < 6) {
+              kwSeen.add(key);
+              keywords.push(kw);
+            }
+          }
+          const merged: SearchSuggestResult = {
+            keywords,
+            songs: [
+              ...(ncmRes?.songs ?? []).slice(0, 3),
+              ...(qqRes?.songs ?? []).slice(0, 2),
+            ],
+            artists: [
+              ...(ncmRes?.artists ?? []).slice(0, 2),
+              ...(qqRes?.artists ?? []).slice(0, 2),
+            ],
+            albums: [
+              ...(ncmRes?.albums ?? []).slice(0, 2),
+              ...(qqRes?.albums ?? []).slice(0, 2),
+            ],
+            playlists: ncmRes?.playlists ?? [],
+          };
+          writeCachedSuggest(cacheKey, merged);
+          setSuggest(merged);
         })
         .catch(() => {
           if (requestSeqRef.current !== seq) return;
@@ -288,16 +322,32 @@ export function SidebarSearchBox({
         out.push({ key: `kw:${kw}`, kind: "keyword", keyword: kw });
       }
       for (const artist of suggest.artists) {
-        out.push({ key: `ar:${artist.id}`, kind: "artist", artist });
+        out.push({
+          key: `ar:${artist.source ?? "ncm"}:${artist.mid || artist.id}`,
+          kind: "artist",
+          artist,
+        });
       }
       for (const album of suggest.albums) {
-        out.push({ key: `al:${album.id}`, kind: "album", album });
+        out.push({
+          key: `al:${album.source ?? "ncm"}:${album.mid || album.id}`,
+          kind: "album",
+          album,
+        });
       }
       for (const song of suggest.songs) {
-        out.push({ key: `sg:${song.id}`, kind: "song", song });
+        out.push({
+          key: `sg:${song.source ?? "ncm"}:${song.mid || song.id}`,
+          kind: "song",
+          song,
+        });
       }
       for (const playlist of suggest.playlists) {
-        out.push({ key: `pl:${playlist.id}`, kind: "playlist", playlist });
+        out.push({
+          key: `pl:${playlist.source ?? "ncm"}:${playlist.id}`,
+          kind: "playlist",
+          playlist,
+        });
       }
     }
 
@@ -421,6 +471,15 @@ export function SidebarSearchBox({
           submitSearch(item.keyword);
           return;
         case "artist":
+          if (item.artist.source === "qq" && item.artist.mid) {
+            setRoute({
+              kind: "artist",
+              id: item.artist.id,
+              source: "qq",
+              mid: item.artist.mid,
+            });
+            return;
+          }
           recordSearchVisit({
             kind: "artist",
             artistId: item.artist.id,
@@ -430,6 +489,15 @@ export function SidebarSearchBox({
           setRoute({ kind: "artist", id: item.artist.id });
           return;
         case "album":
+          if (item.album.source === "qq" && item.album.mid) {
+            setRoute({
+              kind: "album",
+              id: item.album.id,
+              source: "qq",
+              mid: item.album.mid,
+            });
+            return;
+          }
           recordSearchVisit({
             kind: "album",
             albumId: item.album.id,

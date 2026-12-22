@@ -25,7 +25,7 @@ import {
 } from "../lib/dragGhost";
 import { formatDuration, resizeCover } from "../lib/format";
 import { MOTION_EASE, prefersReducedMotion } from "../lib/motion";
-import { isLocalTrack } from "../lib/track";
+import { getTrackUid, isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -97,8 +97,8 @@ export const TrackList = memo(function TrackList({
   onRemoveFromPlaylist,
 }: TrackListProps) {
   const { t, locale } = useI18n();
-  const activeTrackId = usePlayerStore(
-    (s) => s.queue[s.currentIndex]?.id ?? null,
+  const activeTrackUid = usePlayerStore((s) =>
+    getTrackUid(s.queue[s.currentIndex]),
   );
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playTrackList = usePlayerStore((s) => s.playTrackList);
@@ -109,7 +109,8 @@ export const TrackList = memo(function TrackList({
   );
 
   const likedIds = useAuthStore((s) => s.likedIds);
-  const toggleLike = useAuthStore((s) => s.toggleLike);
+  const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const setRoute = useUiStore((s) => s.setRoute);
   const openTrackMenu = useUiStore((s) => s.openTrackMenu);
@@ -421,7 +422,7 @@ export const TrackList = memo(function TrackList({
         const rect = el.getBoundingClientRect();
         session.ghost = liftRow(
           el,
-          tracks[session.index]?.id === activeTrackId,
+          getTrackUid(tracks[session.index]) === activeTrackUid,
         );
         session.ghostTop = rect.top;
       }
@@ -585,9 +586,10 @@ export const TrackList = memo(function TrackList({
   // scroll-window shift keeps every already-mounted row's element identical.
   const rowDeps = [
     tracks,
-    activeTrackId,
+    activeTrackUid,
     isPlaying,
     likedIds,
+    qqLikedMids,
     canReorder,
     dragIndex,
     onReorder,
@@ -609,7 +611,7 @@ export const TrackList = memo(function TrackList({
     setAddToPlaylistTrack,
     setRoute,
     openTrackMenu,
-    toggleLike,
+    toggleLikeTrack,
   ];
   const prevRowDeps = rowDepsRef.current;
   if (
@@ -666,9 +668,14 @@ export const TrackList = memo(function TrackList({
           const idx = sliceStart + offset;
           const cached = rowCacheRef.current.get(idx);
           if (cached) return cached;
-          const isCurrent = track.id === activeTrackId;
+          const isCurrent = getTrackUid(track) === activeTrackUid;
           const local = mode === "local" || isLocalTrack(track);
-          const liked = !local && likedIds.has(track.id);
+          const qq = !local && isQqTrack(track);
+          const liked =
+            !local &&
+            (qq
+              ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
+              : likedIds.has(track.id));
 
           const handlePlayClick = () => {
             if (isCurrent) {
@@ -901,7 +908,27 @@ export const TrackList = memo(function TrackList({
                   className="text-[13px] truncate"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  {track.album.id > 0 ? (
+                  {qq ? (
+                    track.album.mid ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRoute({
+                            kind: "album",
+                            id: track.album.id,
+                            source: "qq",
+                            mid: track.album.mid,
+                          });
+                        }}
+                        className="max-w-full truncate text-left hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+                      >
+                        {track.album.name}
+                      </button>
+                    ) : (
+                      <span>{track.album.name}</span>
+                    )
+                  ) : track.album.id > 0 ? (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -923,7 +950,7 @@ export const TrackList = memo(function TrackList({
                 {!local && (
                   <button
                     type="button"
-                    onClick={() => void toggleLike(track.id)}
+                    onClick={() => void toggleLikeTrack(track)}
                     aria-label={liked ? t("common.unlike") : t("common.like")}
                   data-tooltip={liked ? t("common.unlike") : t("common.like")}
                     className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer ${
@@ -951,7 +978,7 @@ export const TrackList = memo(function TrackList({
                 >
                   <ListPlus className="w-3.5 h-3.5" />
                 </button>
-                {!local && (
+                {!local && !qq && (
                   <button
                     type="button"
                     onClick={() => setAddToPlaylistTrack(track)}

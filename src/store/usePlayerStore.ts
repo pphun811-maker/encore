@@ -4,7 +4,7 @@ import { parseLyrics } from "../lib/lyrics";
 import { setLocalMediaProxyConfig } from "../lib/localMedia";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { api, isTauriRuntime, type AudioTrackSpec } from "../lib/tauri";
-import { isLocalTrack } from "../lib/track";
+import { getTrackSource, getTrackUid, isLocalTrack, isQqTrack } from "../lib/track";
 import type {
   AudioLevel,
   KaraokePhase,
@@ -140,14 +140,15 @@ function allocateTrackNonce(): number {
 }
 
 const LYRICS_CACHE_LIMIT = 24;
-const lyricsCache = new Map<number, LyricLine[]>();
-const inFlightLyricPrefetch = new Set<number>();
+const lyricsCache = new Map<string, LyricLine[]>();
+const inFlightLyricPrefetch = new Set<string>();
+let activeLyricsUid = "";
 
-function rememberCachedLyrics(trackId: number, lines: LyricLine[]) {
-  if (lyricsCache.has(trackId)) {
-    lyricsCache.delete(trackId);
+function rememberCachedLyrics(trackUid: string, lines: LyricLine[]) {
+  if (lyricsCache.has(trackUid)) {
+    lyricsCache.delete(trackUid);
   }
-  lyricsCache.set(trackId, lines);
+  lyricsCache.set(trackUid, lines);
   while (lyricsCache.size > LYRICS_CACHE_LIMIT) {
     const oldestKey = lyricsCache.keys().next().value;
     if (oldestKey === undefined) break;
@@ -205,7 +206,8 @@ export function resolveNextTrackSpec(
   const track = queue[nextIndex];
   if (!track) return null;
 
-  const key = `${trackNonce}:${nextIndex}:${track.id}:${playMode}:${fmMode ? 1 : 0}:${audioLevel}`;
+  const source = getTrackSource(track);
+  const key = `${trackNonce}:${nextIndex}:${source}:${track.sourceId ?? track.id}:${playMode}:${fmMode ? 1 : 0}:${audioLevel}`;
   if (lastNextSlotMemo && lastNextSlotMemo.key === key) {
     return lastNextSlotMemo.resolved;
   }
@@ -218,6 +220,9 @@ export function resolveNextTrackSpec(
       isLocal: isLocalTrack(track),
       audioLevel,
       durationMs: Math.max(0, Math.round(track.durationMs || 0)),
+      source,
+      sourceId: track.sourceId ?? null,
+      mediaMid: track.mediaMid ?? null,
     },
     track,
     nextIndex,
@@ -1129,7 +1134,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const nextTrack = queue[nextIdx];
     if (!nextTrack) return false;
 
-    const cachedLyrics = lyricsCache.get(nextTrack.id);
+    const nextTrackUid = getTrackUid(nextTrack);
+    const cachedLyrics = lyricsCache.get(nextTrackUid);
+    if (cachedLyrics) {
+      activeLyricsUid = nextTrackUid;
+    }
     set({
       history: pushHistory(state.history, prevTrack),
       currentIndex: nextIdx,
@@ -1221,26 +1230,31 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   loadLyricsForTrack: async (track) => {
     if (!isTauriRuntime()) return;
     const trackId = track.id;
-    if (get().lyricsTrackId === trackId && get().lyrics.length > 0) return;
-    const cached = lyricsCache.get(trackId);
+    const trackUid = getTrackUid(track);
+    if (activeLyricsUid === trackUid && get().lyrics.length > 0) return;
+    const cached = lyricsCache.get(trackUid);
     if (cached) {
+      activeLyricsUid = trackUid;
       set({ lyrics: cached, lyricsTrackId: trackId, lyricsLoading: false });
       return;
     }
+    activeLyricsUid = trackUid;
     set({ lyricsLoading: true, lyricsTrackId: trackId, lyrics: [] });
     try {
       const data = isLocalTrack(track)
         ? await api.localLyric(trackId)
-        : await api.ncmLyric(trackId);
+        : isQqTrack(track)
+          ? await api.qqLyric(trackId, track.sourceId ?? "")
+          : await api.ncmLyric(trackId);
       const parsed = parseLyrics(data);
-      rememberCachedLyrics(trackId, parsed);
-      if (get().lyricsTrackId !== trackId) return;
+      rememberCachedLyrics(trackUid, parsed);
+      if (activeLyricsUid !== trackUid) return;
       set({
         lyrics: parsed,
         lyricsLoading: false,
       });
     } catch {
-      if (get().lyricsTrackId === trackId) {
+      if (activeLyricsUid === trackUid) {
         set({ lyrics: [], lyricsLoading: false });
       }
     }
@@ -1249,17 +1263,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   prefetchLyricsForTrack: async (track) => {
     if (!isTauriRuntime()) return;
     const trackId = track.id;
-    if (lyricsCache.has(trackId) || inFlightLyricPrefetch.has(trackId)) return;
-    inFlightLyricPrefetch.add(trackId);
+    const trackUid = getTrackUid(track);
+    if (lyricsCache.has(trackUid) || inFlightLyricPrefetch.has(trackUid)) return;
+    inFlightLyricPrefetch.add(trackUid);
     try {
       const data = isLocalTrack(track)
         ? await api.localLyric(trackId)
-        : await api.ncmLyric(trackId);
-      rememberCachedLyrics(trackId, parseLyrics(data));
+        : isQqTrack(track)
+          ? await api.qqLyric(trackId, track.sourceId ?? "")
+          : await api.ncmLyric(trackId);
+      rememberCachedLyrics(trackUid, parseLyrics(data));
     } catch {
       // Best-effort prefetch; active load handles fallback cleanly
     } finally {
-      inFlightLyricPrefetch.delete(trackId);
+      inFlightLyricPrefetch.delete(trackUid);
     }
   },
 

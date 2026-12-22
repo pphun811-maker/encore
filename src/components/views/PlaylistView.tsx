@@ -30,6 +30,7 @@ import { TrackList } from "../TrackList";
 
 interface PlaylistViewProps {
   playlistId: number;
+  source?: "ncm" | "qq";
 }
 
 /* The hero carries two independent masks: the left fade on the wrapper, the bottom
@@ -117,8 +118,9 @@ function PlaylistSkeleton({ fullBleed }: { fullBleed: boolean }) {
   );
 }
 
-export function PlaylistView({ playlistId }: PlaylistViewProps) {
+export function PlaylistView({ playlistId, source = "ncm" }: PlaylistViewProps) {
   const { t } = useI18n();
+  const isQq = source === "qq";
   // 进入歌单先渲染轻量骨架屏，避免缓存中的大歌单同步渲染卡住路由切换动画；
   // 校验完更新时间后再决定直接展示缓存还是继续加载新详情。
   const [detail, setDetail] = useState<PlaylistDetail | null>(null);
@@ -167,6 +169,26 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
     let raf2: number | null = null;
     setError("");
     setLoading(true);
+
+    if (isQq) {
+      void api
+        .qqPlaylistDetail(playlistId)
+        .then((res) => {
+          if (cancelled) return;
+          setDetail(res);
+          setError("");
+          setLoading(false);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setError(String(err));
+          setLoading(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const cached =
       reloadNonce === 0 ? getCachedPlaylistDetail(playlistId) : undefined;
 
@@ -250,7 +272,7 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
       if (raf1 !== null) window.cancelAnimationFrame(raf1);
       if (raf2 !== null) window.cancelAnimationFrame(raf2);
     };
-  }, [playlistId, reloadNonce, refreshPlaylists]);
+  }, [playlistId, isQq, reloadNonce, refreshPlaylists]);
 
   // 侧栏右键「编辑」/ 收藏状态变化时，由全局弹窗或菜单广播补丁，当前歌单页同步更新；
   // 封面上传后若摘要里暂时拿不到新地址，则重新拉一次详情。
@@ -344,10 +366,10 @@ export function PlaylistView({ playlistId }: PlaylistViewProps) {
   }, [detail?.tracks, query]);
 
   const isOwnPlaylist =
-    detail !== null && user !== null && detail.creatorId === user.userId;
+    !isQq && detail !== null && user !== null && detail.creatorId === user.userId;
   const canReorderPlaylist =
-    isOwnPlaylist && (detail.specialType === 0 || detail.specialType === 5);
-  const canRemoveFromPlaylist = isOwnPlaylist && detail.specialType === 0;
+    !isQq && isOwnPlaylist && (detail.specialType === 0 || detail.specialType === 5);
+  const canRemoveFromPlaylist = !isQq && isOwnPlaylist && detail.specialType === 0;
   const canEditInfo = canRemoveFromPlaylist;
   const playlistSaving = savingAction !== null;
 

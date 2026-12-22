@@ -32,6 +32,8 @@ pub struct QrCheckResponse {
 pub struct ArtistBrief {
     pub id: u64,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +42,8 @@ pub struct AlbumBrief {
     pub id: u64,
     pub name: String,
     pub pic_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,6 +58,10 @@ pub struct Track {
     pub reason: Option<String>,
     #[serde(default = "default_track_source")]
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_mid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_path: Option<String>,
     #[serde(default)]
@@ -93,6 +101,8 @@ pub struct PlaylistSummary {
     /// 每次都变化，因此这类歌单只使用 updateTime。
     #[serde(default)]
     pub stable_update_time: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +123,8 @@ pub struct PlaylistDetail {
     #[serde(default)]
     pub update_time: u64,
     pub tracks: Vec<Track>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,6 +151,9 @@ pub struct LyricData {
     /// 逐行罗马音（与 `lrc` 时间轴对应的 LRC 文本）
     #[serde(default)]
     pub romalrc: String,
+    /// QQ 音乐 QRC 逐字歌词（可能是十六进制加密串或明文 XML）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub qrc: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,6 +182,10 @@ pub struct SearchSuggestSong {
     pub pic_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<Track>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +194,10 @@ pub struct SearchSuggestArtist {
     pub id: u64,
     pub name: String,
     pub pic_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,6 +207,10 @@ pub struct SearchSuggestAlbum {
     pub name: String,
     pub artist_name: String,
     pub pic_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,6 +220,8 @@ pub struct SearchSuggestPlaylist {
     pub name: String,
     pub cover_img_url: String,
     pub track_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -214,6 +243,10 @@ pub struct ArtistSummary {
     pub aliases: Vec<String>,
     pub album_size: u64,
     pub music_size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -225,6 +258,10 @@ pub struct AlbumSummary {
     pub publish_time: i64,
     pub size: u64,
     pub artist_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -238,6 +275,10 @@ pub struct ArtistDetail {
     pub music_size: u64,
     pub album_size: u64,
     pub hot_songs: Vec<Track>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +300,10 @@ pub struct AlbumDetail {
     pub company: String,
     pub description: String,
     pub tracks: Vec<Track>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

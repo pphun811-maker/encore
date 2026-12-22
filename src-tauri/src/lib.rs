@@ -4,6 +4,7 @@ pub mod bpm;
 pub mod karaoke;
 pub mod local;
 pub mod ncm;
+pub mod qq;
 pub mod smtc;
 pub mod state;
 pub mod storage;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::RwLock;
 
+use crate::audio_engine::source::MultiSourceUrlResolver;
 use crate::audio_engine::types::TrackSpec;
 use crate::audio_engine::{AudioEngine, TauriEventSink};
 use crate::audio_proxy::cache::{new_in_flight_downloads, AudioCache, CacheStats};
@@ -33,6 +35,7 @@ use crate::ncm::models::{
     SongUrlData, Track, UserProfile,
 };
 use crate::ncm::NcmClient;
+use crate::qq::{has_qq_auth_cookies, QqClient};
 use crate::smtc::{SmtcController, SmtcMetadata};
 use crate::state::AppState;
 use crate::storage::{AlbumWallState, AppSettings, PersistedPlaybackState, Storage};
@@ -101,13 +104,29 @@ async fn get_track_bpm(
     track_id: u64,
     is_local: bool,
     level: Option<String>,
+    source: Option<String>,
+    source_id: Option<String>,
+    media_mid: Option<String>,
 ) -> Result<Option<u16>, String> {
+    let eff_source = if is_local || source.as_deref() == Some("local") {
+        "local"
+    } else if source.as_deref() == Some("qq") {
+        "qq"
+    } else {
+        "ncm"
+    };
+    let bpm_key = if eff_source == "qq" {
+        track_id ^ 0x5151_0000_0000_0000
+    } else {
+        track_id
+    };
+
     // 1. Instant persistent cache hit (0ms)
-    if let Some(&cached_bpm) = state.bpm_cache.read().await.get(&track_id) {
+    if let Some(&cached_bpm) = state.bpm_cache.read().await.get(&bpm_key) {
         return Ok(Some(cached_bpm));
     }
 
-    let detected = if is_local {
+    let detected = if eff_source == "local" {
         let Some(entry) = state.local_library.resolve(track_id) else {
             return Ok(None);
         };
@@ -121,19 +140,39 @@ async fn get_track_bpm(
         let candidate_levels = [preferred, "standard", "exhigh", "lossless", "hires"];
         let cached_path = candidate_levels
             .iter()
-            .find_map(|lvl| state.cache.lookup(track_id, lvl).map(|c| c.path));
+            .find_map(|lvl| state.cache.lookup_for(eff_source, track_id, lvl).map(|c| c.path));
 
         if let Some(path) = cached_path {
             tokio::task::spawn_blocking(move || bpm::analyze_file_bpm(&path))
                 .await
                 .map_err(|err| format!("BPM 分析线程失败: {err}"))?
         } else {
-            // 3. Fast path for uncached NetEase tracks (even 200MB Hi-Res FLAC):
-            //    request a lightweight ~960KB slice of the 128kbps MP3 stream (~60s of audio)
-            //    so BPM resolves in ~150-350ms instead of waiting for real-time playback.
-            let url_info = match state.ncm.song_url(track_id, "standard").await {
-                Ok(info) if info.url.is_some() => Ok(info),
-                _ => state.ncm.song_url(track_id, preferred).await,
+            // 3. Fast path for uncached online tracks: request a lightweight ~960KB slice
+            let (url_info, http_client, referer) = if eff_source == "qq" {
+                let Some(mid) = source_id.as_deref().filter(|s| !s.trim().is_empty()) else {
+                    return Ok(None);
+                };
+                let info = match state
+                    .qq
+                    .song_url(track_id, mid, media_mid.as_deref(), "standard")
+                    .await
+                {
+                    Ok(info) if info.url.is_some() => Ok(info),
+                    _ => {
+                        state
+                            .qq
+                            .song_url(track_id, mid, media_mid.as_deref(), preferred)
+                            .await
+                    }
+                };
+                (info, state.qq.http_client(), "https://y.qq.com/")
+            } else {
+                let info = match state.ncm.song_url(track_id, "standard").await {
+                    Ok(info) if info.url.is_some() => Ok(info),
+                    _ => state.ncm.song_url(track_id, preferred).await,
+                }
+                .map_err(|e| e.to_string());
+                (info, state.ncm.http_client(), "https://music.163.com")
             };
             let Ok(info) = url_info else {
                 return Ok(None);
@@ -142,11 +181,9 @@ async fn get_track_bpm(
                 return Ok(None);
             };
 
-            let resp = state
-                .ncm
-                .http_client()
+            let resp = http_client
                 .get(&url)
-                .header("Referer", "https://music.163.com")
+                .header("Referer", referer)
                 .header("Range", "bytes=0-983039")
                 .send()
                 .await;
@@ -182,7 +219,7 @@ async fn get_track_bpm(
         if guard.len() > 2000 {
             guard.clear();
         }
-        guard.insert(track_id, bpm_val);
+        guard.insert(bpm_key, bpm_val);
         let snapshot = guard.clone();
         drop(guard);
         let storage = state.storage.clone();
@@ -394,6 +431,7 @@ async fn karaoke_status(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn karaoke_start(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -401,6 +439,9 @@ async fn karaoke_start(
     is_local: bool,
     level: Option<String>,
     quality: Option<String>,
+    source: Option<String>,
+    source_id: Option<String>,
+    media_mid: Option<String>,
 ) -> Result<KaraokeStartResult, String> {
     let lvl = level.unwrap_or_else(|| "lossless".to_string());
     let q_str = match quality {
@@ -408,9 +449,9 @@ async fn karaoke_start(
         None => state.settings.read().await.karaoke_quality.clone(),
     };
     let q = crate::karaoke::runtime::KaraokeQuality::from_str_lossy(&q_str);
-    Ok(state
-        .karaoke
-        .start_separation(app, track_id, is_local, lvl, q))
+    Ok(state.karaoke.start_separation(
+        app, track_id, is_local, source, source_id, media_mid, lvl, q,
+    ))
 }
 
 #[tauri::command]
@@ -454,27 +495,108 @@ async fn ncm_qr_check(
     Ok(resp)
 }
 
-#[tauri::command]
-async fn ncm_open_web_login(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(existing) = app.get_webview_window("ncm-web-login") {
+const NCM_COOKIE_DOMAINS: &[&str] = &["163.com", "126.net", "netease.com"];
+const QQ_COOKIE_DOMAINS: &[&str] = &["qq.com"];
+
+fn cookie_domain_matches(domain: &str, targets: &[&str]) -> bool {
+    let normalized = domain.trim().trim_start_matches('.').to_ascii_lowercase();
+    if normalized.is_empty() {
+        return false;
+    }
+    targets.iter().any(|target| {
+        normalized == *target
+            || normalized
+                .strip_suffix(target)
+                .map(|prefix| prefix.ends_with('.'))
+                .unwrap_or(false)
+    })
+}
+
+async fn clear_webview_cookies_for_domains(
+    app: &tauri::AppHandle,
+    domains: &'static [&'static str],
+) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = tokio::task::spawn_blocking(move || {
+        // Run off the main thread on Windows WebView2 to avoid deadlock.
+        let Ok(cookies) = win.cookies() else {
+            return;
+        };
+        for cookie in cookies {
+            if let Some(domain) = cookie.domain() {
+                if cookie_domain_matches(domain, domains) {
+                    let _ = win.delete_cookie(cookie);
+                }
+            }
+        }
+    })
+    .await;
+}
+
+async fn build_web_login_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    url: &str,
+    title: &str,
+    width: f64,
+    height: f64,
+    cookie_domains: &'static [&'static str],
+    err_prefix: &str,
+) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(label) {
         let _ = existing.unminimize();
         let _ = existing.show();
         let _ = existing.set_focus();
         return Ok(());
     }
 
-    let url = "https://music.163.com/"
-        .parse()
-        .map_err(|e| format!("无效 URL: {e}"))?;
+    // Clear stale WebView2 cookies for this platform before navigating so
+    // reopening the login window after logout does not silently auto-login.
+    clear_webview_cookies_for_domains(app, cookie_domains).await;
 
-    WebviewWindowBuilder::new(&app, "ncm-web-login", WebviewUrl::External(url))
-        .title("登录网易云音乐 — 登录后会自动同步")
-        .inner_size(980.0, 680.0)
-        .center()
+    let parsed_url = url.parse().map_err(|e| format!("无效 URL: {e}"))?;
+
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(parsed_url))
+        .title(title)
+        .inner_size(width, height)
+        .center();
+
+    // Match the main window's WebView2 browser args so Windows does not reject
+    // creating a second webview in the shared user data directory with 0x8007139F.
+    #[cfg(windows)]
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .and_then(|w| w.additional_browser_args.as_deref())
+    {
+        builder = builder.additional_browser_args(args);
+    }
+
+    builder
         .build()
-        .map_err(|e| format!("打开官方登录窗口失败: {e}"))?;
+        .map_err(|e| format!("{err_prefix}: {e}"))?;
 
     Ok(())
+}
+
+#[tauri::command]
+async fn ncm_open_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    build_web_login_window(
+        &app,
+        "ncm-web-login",
+        "https://music.163.com/",
+        "登录网易云音乐 — 登录后会自动同步",
+        980.0,
+        680.0,
+        NCM_COOKIE_DOMAINS,
+        "打开官方登录窗口失败",
+    )
+    .await
 }
 
 #[tauri::command]
@@ -560,8 +682,12 @@ async fn ncm_login_cookie(
 }
 
 #[tauri::command]
-async fn ncm_logout(state: State<'_, AppState>) -> Result<(), String> {
+async fn ncm_logout(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.ncm.clear_cookies().await;
+    if let Some(w) = app.get_webview_window("ncm-web-login") {
+        let _ = w.close();
+    }
+    clear_webview_cookies_for_domains(&app, NCM_COOKIE_DOMAINS).await;
     let empty = std::collections::HashMap::new();
     state.storage.save_cookies(&empty)
 }
@@ -1074,6 +1200,237 @@ async fn ncm_listen_stats(state: State<'_, AppState>) -> Result<ListenStats, Str
     state.ncm.listen_stats().await.map_err(|e| e.to_string())
 }
 
+// ==================== QQ Music Commands ====================
+
+#[tauri::command]
+async fn qq_open_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    build_web_login_window(
+        &app,
+        "qq-web-login",
+        "https://y.qq.com/",
+        "登录 QQ 音乐 — 登录后会自动同步",
+        1020.0,
+        720.0,
+        QQ_COOKIE_DOMAINS,
+        "打开 QQ 音乐登录窗口失败",
+    )
+    .await
+}
+
+#[tauri::command]
+async fn qq_check_web_login(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<UserProfile>, String> {
+    let Some(win) = app.get_webview_window("qq-web-login") else {
+        return Ok(None);
+    };
+
+    let y_url: tauri::Url = "https://y.qq.com/"
+        .parse()
+        .map_err(|e| format!("无效 URL: {e}"))?;
+    let u_url: tauri::Url = "https://u.y.qq.com/"
+        .parse()
+        .map_err(|e| format!("无效 URL: {e}"))?;
+
+    let cookies = tokio::task::spawn_blocking(move || {
+        let mut all = win.cookies_for_url(y_url).unwrap_or_default();
+        if let Ok(extra) = win.cookies_for_url(u_url) {
+            all.extend(extra);
+        }
+        all
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut map = std::collections::HashMap::<String, String>::new();
+    for c in cookies {
+        let name = c.name().trim().to_string();
+        let value = c.value().trim().to_string();
+        if !name.is_empty() && !value.is_empty() {
+            map.insert(name, value);
+        }
+    }
+
+    if !has_qq_auth_cookies(&map) {
+        return Ok(None);
+    }
+
+    let raw_cookie = map
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    state.qq.import_cookie_string(&raw_cookie).await;
+    match state.qq.account_info().await {
+        Ok(Some(profile)) => {
+            let exported = state.qq.export_cookies().await;
+            let _ = state.storage.save_qq_cookies(&exported);
+            if let Some(w) = app.get_webview_window("qq-web-login") {
+                let _ = w.close();
+            }
+            Ok(Some(profile))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[tauri::command]
+async fn qq_close_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("qq-web-login") {
+        let _ = w.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn qq_login_cookie(
+    state: State<'_, AppState>,
+    raw_cookie: String,
+) -> Result<UserProfile, String> {
+    state.qq.import_cookie_string(&raw_cookie).await;
+    match state.qq.account_info().await {
+        Ok(Some(profile)) => {
+            let exported = state.qq.export_cookies().await;
+            let _ = state.storage.save_qq_cookies(&exported);
+            Ok(profile)
+        }
+        Ok(None) => {
+            state.qq.clear_cookies().await;
+            Err("Cookie 无效或已过期，请确认包含 uin（或 wxuin）和 qqmusic_key / qm_keyst".to_string())
+        }
+        Err(err) => {
+            state.qq.clear_cookies().await;
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+async fn qq_logout(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.qq.clear_cookies().await;
+    if let Some(w) = app.get_webview_window("qq-web-login") {
+        let _ = w.close();
+    }
+    clear_webview_cookies_for_domains(&app, QQ_COOKIE_DOMAINS).await;
+    state.storage.save_qq_cookies(&std::collections::HashMap::new())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn qq_account_info(state: State<'_, AppState>) -> Result<Option<UserProfile>, String> {
+    state.qq.account_info().await
+}
+
+#[tauri::command]
+async fn qq_user_playlists(state: State<'_, AppState>) -> Result<Vec<PlaylistSummary>, String> {
+    state.qq.user_playlists().await
+}
+
+#[tauri::command]
+async fn qq_playlist_detail(
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<PlaylistDetail, String> {
+    state.qq.playlist_detail(id).await
+}
+
+#[tauri::command]
+async fn qq_liked_mids(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state.qq.liked_song_mids().await
+}
+
+#[tauri::command]
+async fn qq_like_song(
+    state: State<'_, AppState>,
+    song_id: u64,
+    song_mid: String,
+    like: bool,
+) -> Result<(), String> {
+    state.qq.like_song(song_id, &song_mid, like).await
+}
+
+#[tauri::command]
+async fn qq_search(
+    state: State<'_, AppState>,
+    keyword: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<SearchResult, String> {
+    state
+        .qq
+        .search(&keyword, limit.unwrap_or(40), offset.unwrap_or(0))
+        .await
+}
+
+#[tauri::command]
+async fn qq_search_suggest(
+    state: State<'_, AppState>,
+    keyword: String,
+) -> Result<SearchSuggestResult, String> {
+    state.qq.search_suggest(&keyword).await
+}
+
+#[tauri::command]
+async fn qq_lyric(
+    state: State<'_, AppState>,
+    song_id: u64,
+    song_mid: String,
+) -> Result<LyricData, String> {
+    state.qq.lyric(song_id, &song_mid).await
+}
+
+#[tauri::command]
+async fn qq_song_url(
+    state: State<'_, AppState>,
+    song_id: u64,
+    song_mid: String,
+    media_mid: Option<String>,
+    level: String,
+) -> Result<SongUrlData, String> {
+    state
+        .qq
+        .song_url(song_id, &song_mid, media_mid.as_deref(), &level)
+        .await
+}
+
+#[tauri::command]
+async fn qq_artist_detail(
+    state: State<'_, AppState>,
+    mid: String,
+) -> Result<ArtistDetail, String> {
+    state.qq.artist_detail(&mid).await
+}
+
+#[tauri::command]
+async fn qq_artist_albums(
+    state: State<'_, AppState>,
+    mid: String,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<ArtistAlbumsPage, String> {
+    state
+        .qq
+        .artist_albums(&mid, offset.unwrap_or(0), limit.unwrap_or(12))
+        .await
+}
+
+#[tauri::command]
+async fn qq_artist_songs(
+    state: State<'_, AppState>,
+    mid: String,
+) -> Result<Vec<Track>, String> {
+    state.qq.artist_songs(&mid).await
+}
+
+#[tauri::command]
+async fn qq_album_detail(
+    state: State<'_, AppState>,
+    mid: String,
+) -> Result<AlbumDetail, String> {
+    state.qq.album_detail(&mid).await
+}
+
 #[tauri::command]
 fn updater_is_configured(app: tauri::AppHandle) -> bool {
     app.config()
@@ -1147,6 +1504,8 @@ pub fn run() {
             cache.migrate_karaoke_stems_from(&storage.karaoke_runtime_dir().join("karaoke-cache"));
             cache.migrate_karaoke_stems_from(&karaoke_runtime_dir.join("karaoke-cache"));
             let ncm = NcmClient::new_with_device_id(cookies, Some(device_id));
+            let qq = QqClient::new(storage.load_qq_cookies());
+
             let local_library = Arc::new(LocalLibrary::new(
                 storage.local_library_path(),
                 storage.local_cover_dir(),
@@ -1158,6 +1517,7 @@ pub fn run() {
                 in_flight.clone(),
                 local_library.clone(),
                 ncm.clone(),
+                qq.clone(),
             ));
 
             let (proxy_port, proxy_token) = tauri::async_runtime::block_on(start_audio_proxy(
@@ -1169,12 +1529,13 @@ pub fn run() {
             .expect("failed to start local audio proxy");
 
             let rt_handle = tauri::async_runtime::handle().inner().clone();
+            let resolver = Arc::new(MultiSourceUrlResolver::new(ncm.clone(), qq.clone()));
             let audio_engine = Arc::new(
-                AudioEngine::new(
-                    ncm.clone(),
+                AudioEngine::with_resolver(
                     cache.clone(),
                     local_library.clone(),
                     in_flight.clone(),
+                    resolver,
                     rt_handle.clone(),
                     Arc::new(TauriEventSink::new(app.handle().clone())),
                 )
@@ -1193,6 +1554,7 @@ pub fn run() {
             let close_to_tray_initial = settings.close_to_tray;
             app.manage(AppState {
                 ncm,
+                qq,
                 cache,
                 in_flight,
                 local_library,
@@ -1371,6 +1733,24 @@ pub fn run() {
             ncm_report_start_play,
             ncm_report_play,
             ncm_listen_stats,
+            qq_open_web_login,
+            qq_check_web_login,
+            qq_close_web_login,
+            qq_login_cookie,
+            qq_logout,
+            qq_account_info,
+            qq_user_playlists,
+            qq_playlist_detail,
+            qq_liked_mids,
+            qq_like_song,
+            qq_search,
+            qq_search_suggest,
+            qq_lyric,
+            qq_song_url,
+            qq_artist_detail,
+            qq_artist_albums,
+            qq_artist_songs,
+            qq_album_detail,
             updater_is_configured,
             app_ready_to_quit,
             set_taskbar_playing,

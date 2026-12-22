@@ -157,6 +157,7 @@ impl LocalLibrary {
             yrc: String::new(),
             ytlrc: String::new(),
             romalrc: String::new(),
+            qrc: String::new(),
         })
     }
 
@@ -405,6 +406,7 @@ fn scan_file(
             } else {
                 artist.clone()
             },
+            mid: None,
         }],
         album: AlbumBrief {
             id: 0,
@@ -414,11 +416,14 @@ fn scan_file(
                 album.clone()
             },
             pic_url: format!("local://local-cover/{track_id}?v={version}"),
+            mid: None,
         },
         duration_ms,
         fee: 0,
         reason: None,
         source: "local".to_string(),
+        source_id: None,
+        media_mid: None,
         local_path: Some(canonical.to_string_lossy().to_string()),
         file_format: file_format.to_string(),
         bit_depth,
@@ -516,6 +521,7 @@ fn build_local_albums_from_scanned(scanned: &[ScannedTrack]) -> Vec<LocalAlbumSu
                 artists: vec![ArtistBrief {
                     id: 0,
                     name: album_artist.clone(),
+                    mid: None,
                 }],
                 pic_url: item.track.album.pic_url.clone(),
                 year: item.year,
@@ -593,6 +599,7 @@ fn build_local_albums_from_tracks(tracks: &[Track]) -> Vec<LocalAlbumSummary> {
                 artists: vec![ArtistBrief {
                     id: 0,
                     name: album_artist.clone(),
+                    mid: None,
                 }],
                 pic_url: track.album.pic_url.clone(),
                 year: None,
@@ -952,6 +959,7 @@ fn empty_lyrics() -> LyricData {
         yrc: String::new(),
         ytlrc: String::new(),
         romalrc: String::new(),
+        qrc: String::new(),
     }
 }
 

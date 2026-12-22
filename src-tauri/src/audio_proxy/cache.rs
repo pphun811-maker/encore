@@ -131,6 +131,10 @@ impl AudioCache {
     }
 
     pub fn lookup(&self, song_id: u64, level: &str) -> Option<CachedFile> {
+        self.lookup_for("ncm", song_id, level)
+    }
+
+    pub fn lookup_for(&self, source: &str, song_id: u64, level: &str) -> Option<CachedFile> {
         let exts = [
             ("flac", "audio/flac"),
             ("mp3", "audio/mpeg"),
@@ -140,7 +144,7 @@ impl AudioCache {
             ("wav", "audio/wav"),
         ];
         for (ext, mime) in exts {
-            let path = self.file_path(song_id, level, ext);
+            let path = self.file_path_for(source, song_id, level, ext);
             if let Ok(meta) = fs::metadata(&path) {
                 if meta.is_file() && meta.len() > 0 {
                     // Refresh mtime so LRU retains recently played tracks
@@ -157,10 +161,19 @@ impl AudioCache {
     }
 
     pub fn file_path(&self, song_id: u64, level: &str, ext: &str) -> PathBuf {
+        self.file_path_for("ncm", song_id, level, ext)
+    }
+
+    pub fn file_path_for(&self, source: &str, song_id: u64, level: &str, ext: &str) -> PathBuf {
         let clean_ext = sanitize_ext(ext);
         let clean_level = sanitize_level(level);
-        self.dir
-            .join(format!("{song_id}_{clean_level}.{clean_ext}"))
+        if source == "qq" {
+            self.dir
+                .join(format!("qq_{song_id}_{clean_level}.{clean_ext}"))
+        } else {
+            self.dir
+                .join(format!("{song_id}_{clean_level}.{clean_ext}"))
+        }
     }
 
     pub fn temp_path(&self, song_id: u64, level: &str) -> PathBuf {
@@ -169,9 +182,24 @@ impl AudioCache {
     }
 
     pub fn temp_path_with_nonce(&self, song_id: u64, level: &str, nonce: u64) -> PathBuf {
+        self.temp_path_with_nonce_for("ncm", song_id, level, nonce)
+    }
+
+    pub fn temp_path_with_nonce_for(
+        &self,
+        source: &str,
+        song_id: u64,
+        level: &str,
+        nonce: u64,
+    ) -> PathBuf {
         let clean_level = sanitize_level(level);
-        self.dir
-            .join(format!(".tmp_{song_id}_{clean_level}_{nonce}"))
+        if source == "qq" {
+            self.dir
+                .join(format!(".tmp_qq_{song_id}_{clean_level}_{nonce}"))
+        } else {
+            self.dir
+                .join(format!(".tmp_{song_id}_{clean_level}_{nonce}"))
+        }
     }
 
     pub fn karaoke_stem_path(&self, stem_key: &str, stem: &str) -> PathBuf {

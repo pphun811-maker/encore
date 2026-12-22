@@ -9,7 +9,11 @@ import {
 import { ChevronRight, Loader2, MoreHorizontal } from "lucide-react";
 import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
 import { useI18n } from "../../i18n";
-import { getDensityPreset, ncmAlbumWallKey } from "../../lib/albumWall";
+import {
+  getDensityPreset,
+  ncmAlbumWallKey,
+  qqAlbumWallKey,
+} from "../../lib/albumWall";
 import {
   formatDuration,
   formatPlayCount,
@@ -42,6 +46,9 @@ interface SearchViewProps {
 }
 
 type SearchTab = "all" | "local" | "songs" | "artists" | "albums" | "playlists";
+type SearchSource = "ncm" | "qq";
+
+let lastSearchSource: SearchSource = "ncm";
 
 const SEARCH_PAGE_SIZE = 50;
 const SEARCH_CACHE_LIMIT = 16;
@@ -336,7 +343,14 @@ function SearchArtistCard({
 
 export function SearchView({ keyword }: SearchViewProps) {
   const { t } = useI18n();
-  const cacheKey = keyword.trim().toLowerCase();
+  const [searchSource, setSearchSourceState] = useState<SearchSource>(
+    () => lastSearchSource,
+  );
+  const setSearchSource = useCallback((next: SearchSource) => {
+    lastSearchSource = next;
+    setSearchSourceState(next);
+  }, []);
+  const cacheKey = `${searchSource}:${keyword.trim().toLowerCase()}`;
 
   const setRoute = useUiStore((s) => s.setRoute);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
@@ -431,8 +445,11 @@ export function SearchView({ keyword }: SearchViewProps) {
     let cancelled = false;
     setLoading(true);
     setError("");
-    void api
-      .ncmSearch(keyword, SEARCH_PAGE_SIZE, 0)
+    const req =
+      searchSource === "qq"
+        ? api.qqSearch(keyword, SEARCH_PAGE_SIZE, 0)
+        : api.ncmSearch(keyword, SEARCH_PAGE_SIZE, 0);
+    void req
       .then((res) => {
         if (!cancelled) {
           writeSearchCache(cacheKey, { result: res, nonce: searchNonce });
@@ -450,7 +467,7 @@ export function SearchView({ keyword }: SearchViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [keyword, cacheKey, searchNonce, retrySeq]);
+  }, [keyword, searchSource, cacheKey, searchNonce, retrySeq]);
 
   const albumByKeyRef = useRef<Map<string, AlbumSummary>>(new Map());
   useEffect(() => {
@@ -462,11 +479,15 @@ export function SearchView({ keyword }: SearchViewProps) {
   }, [result?.albums]);
 
   const handleQuickPlayAlbum = useCallback(
-    async (albumId: number) => {
+    async (albumId: number, albumMid?: string, source?: "ncm" | "qq") => {
       if (quickPlayingAlbumId === albumId) return;
       setQuickPlayingAlbumId(albumId);
       try {
-        const detail = await api.ncmAlbumDetail(albumId);
+        const isQq = source === "qq" || searchSource === "qq";
+        const detail =
+          isQq && albumMid
+            ? await api.qqAlbumDetail(albumMid)
+            : await api.ncmAlbumDetail(albumId);
         if (detail.tracks.length > 0) {
           playTrackList(detail.tracks, 0, false, null, {
             type: "album",
@@ -479,15 +500,18 @@ export function SearchView({ keyword }: SearchViewProps) {
         setQuickPlayingAlbumId((cur) => (cur === albumId ? null : cur));
       }
     },
-    [playTrackList, quickPlayingAlbumId, showToast],
+    [playTrackList, quickPlayingAlbumId, searchSource, showToast],
   );
 
   const handleQuickPlayPlaylist = useCallback(
-    async (playlistId: number) => {
+    async (playlistId: number, source?: "ncm" | "qq") => {
       if (quickPlayingPlaylistId === playlistId) return;
       setQuickPlayingPlaylistId(playlistId);
       try {
-        const detail = await api.ncmPlaylistDetail(playlistId);
+        const isQq = source === "qq" || searchSource === "qq";
+        const detail = isQq
+          ? await api.qqPlaylistDetail(playlistId)
+          : await api.ncmPlaylistDetail(playlistId);
         if (detail.tracks.length > 0) {
           playTrackList(detail.tracks, 0, false, playlistId, {
             type: "list",
@@ -500,7 +524,7 @@ export function SearchView({ keyword }: SearchViewProps) {
         setQuickPlayingPlaylistId((cur) => (cur === playlistId ? null : cur));
       }
     },
-    [playTrackList, quickPlayingPlaylistId, showToast],
+    [playTrackList, quickPlayingPlaylistId, searchSource, showToast],
   );
 
   const openSearchAlbumMenuByKey = useCallback(
@@ -514,12 +538,14 @@ export function SearchView({ keyword }: SearchViewProps) {
       if (!cardKey) return;
       const al = albumByKeyRef.current.get(cardKey);
       if (!al) return;
+      const alIsQq = al.source === "qq" || searchSource === "qq";
       openAlbumMenu({
         x,
         y,
-        key: ncmAlbumWallKey(al.id),
-        source: "ncm",
-        ncmId: al.id,
+        key: alIsQq && al.mid ? qqAlbumWallKey(al.mid) : ncmAlbumWallKey(al.id),
+        source: alIsQq ? "qq" : "ncm",
+        ncmId: alIsQq ? undefined : al.id,
+        qqMid: alIsQq ? al.mid : undefined,
         name: al.name,
         artists: al.artistName ? [{ id: 0, name: al.artistName }] : [],
         picUrl: al.picUrl,
@@ -530,15 +556,19 @@ export function SearchView({ keyword }: SearchViewProps) {
         triggerEl,
       });
     },
-    [openAlbumMenu],
+    [openAlbumMenu, searchSource],
   );
 
   const handleAlbumCardOpen = useCallback(
     (cardKey?: string) => {
       if (!cardKey) return;
+      const al = albumByKeyRef.current.get(cardKey);
       const id = Number(cardKey);
+      if (al && (al.source === "qq" || searchSource === "qq") && al.mid) {
+        setRoute({ kind: "album", id: al.id, source: "qq", mid: al.mid });
+        return;
+      }
       if (Number.isFinite(id) && id > 0) {
-        const al = albumByKeyRef.current.get(cardKey);
         if (al) {
           recordSearchVisit({
             kind: "album",
@@ -551,7 +581,7 @@ export function SearchView({ keyword }: SearchViewProps) {
         setRoute({ kind: "album", id });
       }
     },
-    [setRoute],
+    [searchSource, setRoute],
   );
 
   const handleOpenLocalAlbum = useCallback(
@@ -588,37 +618,52 @@ export function SearchView({ keyword }: SearchViewProps) {
 
   const openArtistFromSearch = useCallback(
     (artist: ArtistSummary) => {
-      recordSearchVisit({
-        kind: "artist",
-        artistId: artist.id,
-        name: artist.name,
-        picUrl: artist.picUrl,
-      });
-      setRoute({ kind: "artist", id: artist.id });
+      const isQq = artist.source === "qq" || searchSource === "qq";
+      if (!isQq) {
+        recordSearchVisit({
+          kind: "artist",
+          artistId: artist.id,
+          name: artist.name,
+          picUrl: artist.picUrl,
+        });
+      }
+      setRoute(
+        isQq
+          ? { kind: "artist", id: artist.id, source: "qq", mid: artist.mid }
+          : { kind: "artist", id: artist.id },
+      );
     },
-    [setRoute],
+    [searchSource, setRoute],
   );
 
   const openPlaylistFromSearch = useCallback(
     (pl: PlaylistSummary) => {
-      recordSearchVisit({
-        kind: "playlist",
-        playlistId: pl.id,
-        name: pl.name,
-        picUrl: pl.coverImgUrl,
-        trackCount: pl.trackCount,
-      });
-      setRoute({ kind: "playlist", id: pl.id });
+      const isQq = pl.source === "qq" || searchSource === "qq";
+      if (!isQq) {
+        recordSearchVisit({
+          kind: "playlist",
+          playlistId: pl.id,
+          name: pl.name,
+          picUrl: pl.coverImgUrl,
+          trackCount: pl.trackCount,
+        });
+      }
+      setRoute(
+        isQq
+          ? { kind: "playlist", id: pl.id, source: "qq" }
+          : { kind: "playlist", id: pl.id },
+      );
     },
-    [setRoute],
+    [searchSource, setRoute],
   );
 
   const handleAlbumCardQuickPlay = useCallback(
     (cardKey?: string) => {
       if (!cardKey) return;
+      const al = albumByKeyRef.current.get(cardKey);
       const id = Number(cardKey);
       if (Number.isFinite(id) && id > 0) {
-        void handleQuickPlayAlbum(id);
+        void handleQuickPlayAlbum(id, al?.mid, al?.source);
       }
     },
     [handleQuickPlayAlbum],
@@ -652,15 +697,16 @@ export function SearchView({ keyword }: SearchViewProps) {
     if (result.songs.length >= result.totalSongs) return;
     setLoadingMore(true);
     try {
-      const next = await api.ncmSearch(
-        keyword,
-        SEARCH_PAGE_SIZE,
-        result.songs.length,
-      );
+      const next =
+        searchSource === "qq"
+          ? await api.qqSearch(keyword, SEARCH_PAGE_SIZE, result.songs.length)
+          : await api.ncmSearch(keyword, SEARCH_PAGE_SIZE, result.songs.length);
       setResult((prev) => {
         if (!prev) return prev;
-        const seen = new Set(prev.songs.map((s) => s.id));
-        const appended = next.songs.filter((s) => !seen.has(s.id));
+        const seen = new Set(prev.songs.map((s) => `${s.source ?? "ncm"}:${s.sourceId ?? s.id}`));
+        const appended = next.songs.filter(
+          (s) => !seen.has(`${s.source ?? "ncm"}:${s.sourceId ?? s.id}`),
+        );
         const merged: SearchResult = {
           ...prev,
           songs: [...prev.songs, ...appended],
@@ -674,7 +720,7 @@ export function SearchView({ keyword }: SearchViewProps) {
     } finally {
       setLoadingMore(false);
     }
-  }, [cacheKey, keyword, loadingMore, result, searchNonce, showToast]);
+  }, [cacheKey, keyword, loadingMore, result, searchNonce, searchSource, showToast]);
 
   const topMatch = useMemo(
     () => (result ? pickTopMatch(keyword, result) : null),
@@ -752,16 +798,24 @@ export function SearchView({ keyword }: SearchViewProps) {
 
     if (topMatch.kind === "album") {
       const { album } = topMatch;
+      const openTopAlbum = () => {
+        const isQq = album.source === "qq" || searchSource === "qq";
+        setRoute(
+          isQq && album.mid
+            ? { kind: "album", id: album.id, source: "qq", mid: album.mid }
+            : { kind: "album", id: album.id },
+        );
+      };
       return (
         <div
           role="button"
           tabIndex={0}
-          onClick={() => setRoute({ kind: "album", id: album.id })}
+          onClick={openTopAlbum}
           onKeyDown={(e) => {
             if (e.target !== e.currentTarget) return;
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              setRoute({ kind: "album", id: album.id });
+              openTopAlbum();
             }
           }}
           className="group w-full h-full min-h-[196px] rounded-[20px] p-5 text-left flex flex-col justify-between gap-4 cursor-pointer transition-colors duration-150 hover:bg-[var(--bg-hover)]"
@@ -1446,9 +1500,50 @@ export function SearchView({ keyword }: SearchViewProps) {
   return (
     <div className="px-8 pt-2 pb-0 max-w-[1360px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-[30px] font-bold tracking-[-0.03em] truncate">
-          {headingText}
-        </h1>
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <h1 className="text-[30px] font-bold tracking-[-0.03em] truncate">
+            {headingText}
+          </h1>
+          <div
+            role="tablist"
+            aria-label="搜索音乐平台"
+            className="inline-flex items-center p-[3px] rounded-full shrink-0"
+            style={{
+              backgroundColor: "var(--bg-input)",
+              border: "1px solid var(--border-subtle)",
+            }}
+          >
+            {(
+              [
+                { id: "ncm", label: "网易云" },
+                { id: "qq", label: "QQ 音乐" },
+              ] as Array<{ id: SearchSource; label: string }>
+            ).map((opt) => {
+              const active = searchSource === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSearchSource(opt.id)}
+                  className="am-pressable px-3 h-[26px] rounded-full text-[12px] transition-colors duration-150 cursor-pointer"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--bg-segment-active)"
+                      : "transparent",
+                    color: active
+                      ? "var(--text-primary)"
+                      : "var(--text-secondary)",
+                    fontWeight: active ? 600 : 500,
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <CapsuleTabs
           items={[

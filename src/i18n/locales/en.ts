@@ -254,6 +254,9 @@ export const en: Record<MessageKey, string> = {
 
   // Login Dialog
   "login.title": "Sign In to NetEase Cloud Music",
+  "login.qqTitle": "Sign In to QQ Music",
+  "login.platformNcm": "NetEase",
+  "login.platformQq": "QQ Music",
   "login.closeAria": "Close sign-in dialog",
   "login.tabQr": "QR Code",
   "login.tabWeb": "Web Sign-In",
@@ -277,19 +280,37 @@ export const en: Record<MessageKey, string> = {
   "login.qrRefresh": "Refresh QR Code",
   "login.qrSwitchWeb": "QR not working? Try Web Sign-In",
   "login.webInitial":
-    "Open the official NetEase Cloud Music web page to sign in. Your account will sync automatically once signed in.",
+    "Open the official NetEase Cloud Music web page, sign in (or switch accounts), then click \"I'm Signed In, Sync Account\" below.",
   "login.webSynced": "Account synced: {nickname}, loading playlists…",
   "login.welcomeBack": "Welcome back, {nickname}",
   "login.webOpened":
-    "Complete sign-in in the NetEase window. It will close automatically once detected…",
+    "Sign in in the NetEase window (sign out first if switching accounts), then click the sync button below.",
   "login.webOpenFailed": "Failed to open window: {error}",
   "login.webReopenBtn": "Reopen NetEase Sign-In Window",
   "login.webOpenBtn": "Open NetEase Sign-In Window",
+  "login.qqWebInitial":
+    "Open the official QQ Music web page to sign in with QQ or WeChat, then click \"I'm Signed In, Sync Account\" below.",
+  "login.qqWebOpened":
+    "Sign in in the QQ Music window (sign out first if switching accounts), then click the sync button below.",
+  "login.qqWebReopenBtn": "Reopen QQ Music Sign-In Window",
+  "login.qqWebOpenBtn": "Open QQ Music Sign-In Window",
+  "login.webSyncBtn": "I'm Signed In, Sync Account",
+  "login.webSyncing": "Checking sign-in status…",
+  "login.webNotLoggedIn":
+    "No sign-in detected yet. Please finish signing in on the web page and try again.",
+  "login.webSyncFailed": "Failed to sync sign-in status: {error}",
   "login.webWaiting": "Waiting for you to sign in on the web page…",
   "login.cookieMissing": "Paste a Cookie string containing MUSIC_U",
+  "login.qqCookieMissing":
+    "Paste a Cookie string containing uin (or wxuin) and qqmusic_key",
   "login.cookieHelpPrefix":
     "Paste the full NetEase Cloud Music web Cookie from your browser (must include",
   "login.cookieHelpSuffix": "). Stored locally in your app data folder only.",
+  "login.qqCookieHelpPrefix":
+    "Sign in at y.qq.com in your browser, then paste the full Cookie containing",
+  "login.qqCookieHelpMiddle": "(or",
+  "login.qqCookieHelpAnd": ") and",
+  "login.qqCookieHelpSuffix": ". Stored locally in your app data folder only.",
   "login.cookieSubmitting": "Verifying Cookie…",
   "login.cookieSubmit": "Verify & Sign In",
 

@@ -9,11 +9,13 @@ use crate::audio_proxy::cache::{AudioCache, InFlightDownloads};
 use crate::karaoke::KaraokeManager;
 use crate::local::LocalLibrary;
 use crate::ncm::NcmClient;
+use crate::qq::QqClient;
 use crate::smtc::SmtcController;
 use crate::storage::{AppSettings, Storage};
 
 pub struct AppState {
     pub ncm: NcmClient,
+    pub qq: QqClient,
     pub cache: Arc<AudioCache>,
     pub in_flight: InFlightDownloads,
     pub local_library: Arc<LocalLibrary>,

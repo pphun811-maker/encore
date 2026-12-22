@@ -96,6 +96,18 @@ export function resizeCover(url: string | undefined, size = 300): string {
   if (local !== url) return local;
   if (url.startsWith("data:") || url.startsWith("blob:")) return url;
   const safe = url.startsWith("http://") ? `https://${url.slice(7)}` : url;
+  if (safe.includes("y.gtimg.cn/music/photo_new/")) {
+    const qqSize = size <= 150 ? 150 : size <= 300 ? 300 : size <= 500 ? 500 : 800;
+    return safe.replace(/R\d+x\d+M000/, `R${qqSize}x${qqSize}M000`);
+  }
+  if (
+    safe.includes("qpic.cn") ||
+    safe.includes("qlogo.cn") ||
+    safe.includes("gtimg.cn") ||
+    safe.includes("y.qq.com")
+  ) {
+    return safe;
+  }
   if (safe.includes("?param=")) return safe;
   return `${safe}?param=${size}y${size}`;
 }

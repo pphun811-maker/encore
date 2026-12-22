@@ -125,9 +125,23 @@ function readGaussianGlass(): boolean {
 
 function routesEqual(a: ActiveRoute, b: ActiveRoute): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "playlist" && b.kind === "playlist") return a.id === b.id;
-  if (a.kind === "artist" && b.kind === "artist") return a.id === b.id;
-  if (a.kind === "album" && b.kind === "album") return a.id === b.id;
+  if (a.kind === "playlist" && b.kind === "playlist") {
+    return a.id === b.id && (a.source ?? "ncm") === (b.source ?? "ncm");
+  }
+  if (a.kind === "artist" && b.kind === "artist") {
+    return (
+      a.id === b.id &&
+      (a.source ?? "ncm") === (b.source ?? "ncm") &&
+      (a.mid ?? "") === (b.mid ?? "")
+    );
+  }
+  if (a.kind === "album" && b.kind === "album") {
+    return (
+      a.id === b.id &&
+      (a.source ?? "ncm") === (b.source ?? "ncm") &&
+      (a.mid ?? "") === (b.mid ?? "")
+    );
+  }
   if (a.kind === "local-album" && b.kind === "local-album") return a.key === b.key;
   if (a.kind === "search" && b.kind === "search") return a.keyword === b.keyword;
   return true;
@@ -152,6 +166,7 @@ interface UiState {
   queuePanelView: QueuePanelView;
   lyricsOpen: boolean;
   loginOpen: boolean;
+  loginPlatform: "ncm" | "qq";
   settingsOpen: boolean;
   playlistCreateOpen: boolean;
   playlistEditTarget: PlaylistEditTarget | null;
@@ -189,7 +204,7 @@ interface UiState {
   toggleQueuePanel: (view: QueuePanelView) => void;
   setLyricsOpen: (open: boolean) => void;
   toggleLyrics: () => void;
-  setLoginOpen: (open: boolean) => void;
+  setLoginOpen: (open: boolean, platform?: "ncm" | "qq") => void;
   setSettingsOpen: (open: boolean) => void;
   setPlaylistCreateOpen: (open: boolean) => void;
   setPlaylistEditTarget: (target: PlaylistEditTarget | null) => void;
@@ -367,6 +382,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   queuePanelView: "queue",
   lyricsOpen: false,
   loginOpen: false,
+  loginPlatform: "ncm",
   settingsOpen: false,
   playlistCreateOpen: false,
   playlistEditTarget: null,
@@ -585,7 +601,11 @@ export const useUiStore = create<UiState>((set, get) => ({
         ? { lyricsOpen: false }
         : { lyricsOpen: true, queueOpen: false },
     ),
-  setLoginOpen: (loginOpen) => set({ loginOpen }),
+  setLoginOpen: (loginOpen, platform) =>
+    set((s) => ({
+      loginOpen,
+      loginPlatform: platform ?? s.loginPlatform,
+    })),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setPlaylistCreateOpen: (playlistCreateOpen) =>
     set({ playlistCreateOpen }),

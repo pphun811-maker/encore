@@ -34,6 +34,9 @@ export interface AudioTrackSpec {
   isLocal: boolean;
   audioLevel: AudioLevel;
   durationMs: number;
+  source?: "ncm" | "local" | "qq";
+  sourceId?: string | null;
+  mediaMid?: string | null;
 }
 
 export interface SmtcMetadataPayload {
@@ -131,12 +134,18 @@ export const api = {
     isLocal: boolean,
     level?: string,
     quality?: string,
+    source?: string,
+    sourceId?: string | null,
+    mediaMid?: string | null,
   ) =>
     invoke<KaraokeStartResult>("karaoke_start", {
       trackId,
       isLocal,
       level: level ?? null,
       quality: quality ?? null,
+      source: source ?? null,
+      sourceId: sourceId ?? null,
+      mediaMid: mediaMid ?? null,
     }),
   karaokeCancel: (jobId?: number | null) =>
     invoke<void>("karaoke_cancel", { jobId: jobId ?? null }),
@@ -150,11 +159,21 @@ export const api = {
     invoke<LocalLibrarySnapshot>("scan_local_music", { folder: folder ?? null }),
   localLyric: (trackId: number) =>
     invoke<LyricData>("local_lyric", { trackId }),
-  getTrackBpm: (trackId: number, isLocal: boolean, level?: string) =>
+  getTrackBpm: (
+    trackId: number,
+    isLocal: boolean,
+    level?: string,
+    source?: string,
+    sourceId?: string | null,
+    mediaMid?: string | null,
+  ) =>
     invoke<number | null>("get_track_bpm", {
       trackId,
       isLocal,
       level: level ?? null,
+      source: source ?? null,
+      sourceId: sourceId ?? null,
+      mediaMid: mediaMid ?? null,
     }),
 
   ncmQrKey: () => invoke<QrKeyResponse>("ncm_qr_key"),
@@ -270,6 +289,44 @@ export const api = {
     sendStartplay?: boolean;
   }) => invoke<PlayReportResult>("ncm_report_play", payload),
   ncmListenStats: () => invoke<ListenStats>("ncm_listen_stats"),
+  qqOpenWebLogin: () => invoke<void>("qq_open_web_login"),
+  qqCheckWebLogin: () => invoke<UserProfile | null>("qq_check_web_login"),
+  qqCloseWebLogin: () => invoke<void>("qq_close_web_login"),
+  qqLoginCookie: (rawCookie: string) =>
+    invoke<UserProfile>("qq_login_cookie", { rawCookie }),
+  qqLogout: () => invoke<void>("qq_logout"),
+  qqAccountInfo: () => invoke<UserProfile | null>("qq_account_info"),
+  qqUserPlaylists: () => invoke<PlaylistSummary[]>("qq_user_playlists"),
+  qqPlaylistDetail: (id: number) =>
+    invoke<PlaylistDetail>("qq_playlist_detail", { id }),
+  qqLikedMids: () => invoke<string[]>("qq_liked_mids"),
+  qqLikeSong: (songId: number, songMid: string, like: boolean) =>
+    invoke<void>("qq_like_song", { songId, songMid, like }),
+  qqSearch: (keyword: string, limit = 40, offset = 0) =>
+    invoke<SearchResult>("qq_search", { keyword, limit, offset }),
+  qqSearchSuggest: (keyword: string) =>
+    invoke<SearchSuggestResult>("qq_search_suggest", { keyword }),
+  qqLyric: (songId: number, songMid: string) =>
+    invoke<LyricData>("qq_lyric", { songId, songMid }),
+  qqSongUrl: (
+    songId: number,
+    songMid: string,
+    level: string,
+    mediaMid?: string | null,
+  ) =>
+    invoke<SongUrlData>("qq_song_url", {
+      songId,
+      songMid,
+      mediaMid: mediaMid ?? null,
+      level,
+    }),
+  qqArtistDetail: (mid: string) =>
+    invoke<ArtistDetail>("qq_artist_detail", { mid }),
+  qqArtistAlbums: (mid: string, offset = 0, limit = 12) =>
+    invoke<ArtistAlbumsPage>("qq_artist_albums", { mid, offset, limit }),
+  qqArtistSongs: (mid: string) => invoke<Track[]>("qq_artist_songs", { mid }),
+  qqAlbumDetail: (mid: string) =>
+    invoke<AlbumDetail>("qq_album_detail", { mid }),
   updaterIsConfigured: () => invoke<boolean>("updater_is_configured"),
   appReadyToQuit: () => invoke<void>("app_ready_to_quit"),
 };

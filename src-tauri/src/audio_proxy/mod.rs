@@ -840,7 +840,15 @@ fn is_allowed_cover_url(raw: &str) -> Option<reqwest::Url> {
     let allowed = host == "music.126.net"
         || host.ends_with(".music.126.net")
         || host == "126.net"
-        || host.ends_with(".126.net");
+        || host.ends_with(".126.net")
+        || host == "y.gtimg.cn"
+        || host.ends_with(".gtimg.cn")
+        || host == "y.qq.com"
+        || host.ends_with(".y.qq.com")
+        || host == "qpic.cn"
+        || host.ends_with(".qpic.cn")
+        || host == "qlogo.cn"
+        || host.ends_with(".qlogo.cn");
     if allowed {
         Some(parsed)
     } else {
@@ -962,6 +970,8 @@ mod tests {
         assert!(is_allowed_cover_url("https://p1.music.126.net/abc/123.jpg?param=256y256").is_some());
         assert!(is_allowed_cover_url("http://p4.music.126.net/xyz.png").is_some());
         assert!(is_allowed_cover_url("https://img.126.net/cover.jpg").is_some());
+        assert!(is_allowed_cover_url("https://y.gtimg.cn/music/photo_new/T002R500x500M000000MkMni19ClKG.jpg").is_some());
+        assert!(is_allowed_cover_url("https://p.qpic.cn/music_cover/abc/300").is_some());
         assert!(is_allowed_cover_url("https://evil.example.com/music.126.net/a.jpg").is_none());
         assert!(is_allowed_cover_url("file:///C:/Windows/win.ini").is_none());
     }

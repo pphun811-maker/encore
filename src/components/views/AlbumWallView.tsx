@@ -926,6 +926,13 @@ export function AlbumWallView() {
     (item: WallAlbumItem) => {
       if (item.source === "local" && item.localKey) {
         setRoute({ kind: "local-album", key: item.localKey });
+      } else if (item.source === "qq" && item.qqMid) {
+        setRoute({
+          kind: "album",
+          id: item.ncmId ?? 0,
+          source: "qq",
+          mid: item.qqMid,
+        });
       } else if (item.ncmId !== undefined) {
         setRoute({ kind: "album", id: item.ncmId });
       }
@@ -947,7 +954,14 @@ export function AlbumWallView() {
       if (!cardKey) return;
       const item = itemByKeyRef.current.get(cardKey);
       const primaryArtist = item?.artists[0];
-      if (item?.source === "ncm" && primaryArtist && primaryArtist.id > 0) {
+      if (item?.source === "qq" && primaryArtist?.mid) {
+        setRoute({
+          kind: "artist",
+          id: primaryArtist.id,
+          source: "qq",
+          mid: primaryArtist.mid,
+        });
+      } else if (item?.source === "ncm" && primaryArtist && primaryArtist.id > 0) {
         setRoute({ kind: "artist", id: primaryArtist.id });
       }
     },
@@ -972,6 +986,9 @@ export function AlbumWallView() {
               .map((id) => byId.get(id))
               .filter((tr): tr is Track => Boolean(tr));
           }
+        } else if (item.source === "qq" && item.qqMid && isTauriRuntime()) {
+          const detail = await api.qqAlbumDetail(item.qqMid);
+          tracks = detail.tracks;
         } else if (item.ncmId !== undefined && isTauriRuntime()) {
           const detail = await api.ncmAlbumDetail(item.ncmId);
           useAlbumWallStore.getState().recordAlbumMeta(item.ncmId, {
@@ -1283,6 +1300,9 @@ export function AlbumWallView() {
   const sourceOptions: Array<{ id: AlbumWallSourceFilter; label: string; count: number }> = [
     { id: "all", label: t("albumWall.sourceAll"), count: counts.all },
     { id: "ncm", label: t("albumWall.sourceNcm"), count: counts.ncm },
+    ...(counts.qq > 0
+      ? [{ id: "qq" as const, label: "QQ 音乐", count: counts.qq }]
+      : []),
     { id: "local", label: t("albumWall.sourceLocal"), count: counts.local },
   ];
 

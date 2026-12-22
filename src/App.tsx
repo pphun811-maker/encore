@@ -328,11 +328,11 @@ export function App() {
   // handled by re-applying the target until it can be reached or the user scrolls.
   const routeKey =
     route.kind === "playlist"
-      ? `playlist-${route.id}`
+      ? `playlist-${route.source ?? "ncm"}-${route.id}`
       : route.kind === "artist"
-        ? `artist-${route.id}`
+        ? `artist-${route.source ?? "ncm"}-${route.mid || route.id}`
         : route.kind === "album"
-          ? `album-${route.id}`
+          ? `album-${route.source ?? "ncm"}-${route.mid || route.id}`
           : route.kind === "local-album"
             ? `local-album-${route.key}`
             : route.kind === "search"
@@ -429,9 +429,23 @@ export function App() {
         {route.kind === "daily" && <DailySongsView />}
         {route.kind === "fm" && <PersonalFmView />}
         {route.kind === "albums" && <AlbumWallView />}
-        {route.kind === "playlist" && <PlaylistView playlistId={route.id} />}
-        {route.kind === "artist" && <ArtistView artistId={route.id} />}
-        {route.kind === "album" && <AlbumView albumId={route.id} />}
+        {route.kind === "playlist" && (
+          <PlaylistView playlistId={route.id} source={route.source} />
+        )}
+        {route.kind === "artist" && (
+          <ArtistView
+            artistId={route.id}
+            source={route.source}
+            artistMid={route.mid}
+          />
+        )}
+        {route.kind === "album" && (
+          <AlbumView
+            albumId={route.id}
+            source={route.source}
+            albumMid={route.mid}
+          />
+        )}
         {route.kind === "local-album" && <AlbumView localAlbumKey={route.key} />}
         {route.kind === "local" && <LocalMusicView />}
         {route.kind === "search" && <SearchView keyword={route.keyword} />}

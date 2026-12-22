@@ -582,6 +582,7 @@ impl NcmClient {
                 .max(json_timestamp(pl.get("trackUpdateTime")))
                 .max(0) as u64,
             tracks,
+            source: Some("ncm".to_string()),
         })
     }
 
@@ -1464,6 +1465,7 @@ impl NcmClient {
             yrc,
             ytlrc,
             romalrc,
+            qrc: String::new(),
         })
     }
 
@@ -1582,6 +1584,8 @@ impl NcmClient {
             music_size,
             album_size,
             hot_songs,
+            source: Some("ncm".to_string()),
+            mid: None,
         })
     }
 
@@ -1901,6 +1905,8 @@ impl NcmClient {
                             publish_time: 0,
                             size: 1,
                             artist_name: artist_name.to_string(),
+                            source: Some("ncm".to_string()),
+                            mid: None,
                         },
                     );
                 }
@@ -1983,6 +1989,8 @@ impl NcmClient {
                                 .and_then(Value::as_str)
                                 .unwrap_or(artist_name)
                                 .to_string(),
+                            source: Some("ncm".to_string()),
+                            mid: None,
                         });
                     }
                 }
@@ -2095,6 +2103,7 @@ impl NcmClient {
                             .and_then(|v| v.as_str())
                             .unwrap_or("未知艺人")
                             .to_string(),
+                        mid: None,
                     })
                     .collect()
             })
@@ -2110,6 +2119,7 @@ impl NcmClient {
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("未知艺人")
                                 .to_string(),
+                            mid: None,
                         }]
                     })
                     .unwrap_or_default()
@@ -2155,6 +2165,8 @@ impl NcmClient {
                 .unwrap_or("")
                 .to_string(),
             tracks,
+            source: Some("ncm".to_string()),
+            mid: None,
         })
     }
 
@@ -2802,16 +2814,20 @@ mod report_tests {
             artists: vec![ArtistBrief {
                 id: 1,
                 name: "Artist".to_string(),
+                mid: None,
             }],
             album: AlbumBrief {
                 id: 2,
                 name: "Album".to_string(),
                 pic_url: String::new(),
+                mid: None,
             },
             duration_ms: 240_000,
             fee: 0,
             reason: None,
             source: "ncm".to_string(),
+            source_id: None,
+            media_mid: None,
             local_path: None,
             file_format: String::new(),
             bit_depth: 0,
@@ -3056,6 +3072,8 @@ fn parse_search_suggest_web(
                         album_name,
                         pic_url,
                         track: None,
+                        source: Some("ncm".to_string()),
+                        mid: None,
                     })
                 })
                 .take(4)
@@ -3080,7 +3098,13 @@ fn parse_search_suggest_web(
                         .and_then(Value::as_str)
                         .map(https_url)
                         .unwrap_or_default();
-                    Some(SearchSuggestArtist { id, name, pic_url })
+                    Some(SearchSuggestArtist {
+                        id,
+                        name,
+                        pic_url,
+                        source: Some("ncm".to_string()),
+                        mid: None,
+                    })
                 })
                 .take(3)
                 .collect()
@@ -3116,6 +3140,8 @@ fn parse_search_suggest_web(
                         name,
                         artist_name,
                         pic_url,
+                        source: Some("ncm".to_string()),
+                        mid: None,
                     })
                 })
                 .take(3)
@@ -3148,6 +3174,7 @@ fn parse_search_suggest_web(
                         name,
                         cover_img_url,
                         track_count,
+                        source: Some("ncm".to_string()),
                     })
                 })
                 .take(2)
@@ -3241,6 +3268,7 @@ fn parse_track(item: &Value, reason: Option<String>) -> Option<Track> {
                         .and_then(|v| v.as_str())
                         .unwrap_or("未知歌手")
                         .to_string(),
+                    mid: None,
                 })
                 .collect()
         })
@@ -3259,6 +3287,7 @@ fn parse_track(item: &Value, reason: Option<String>) -> Option<Track> {
             .and_then(|v| v.as_str())
             .map(https_url)
             .unwrap_or_default(),
+        mid: None,
     };
 
     let duration_ms = item
@@ -3277,6 +3306,8 @@ fn parse_track(item: &Value, reason: Option<String>) -> Option<Track> {
         fee,
         reason,
         source: "ncm".to_string(),
+        source_id: None,
+        media_mid: None,
         local_path: None,
         file_format: String::new(),
         bit_depth: 0,
@@ -3342,6 +3373,8 @@ fn parse_artist_summary(item: &Value) -> Option<ArtistSummary> {
             .get("musicSize")
             .and_then(Value::as_u64)
             .unwrap_or(0),
+        source: Some("ncm".to_string()),
+        mid: None,
     })
 }
 
@@ -3395,6 +3428,7 @@ fn parse_playlist_summary(item: &Value) -> Option<PlaylistSummary> {
         create_time: json_timestamp(item.get("createTime")),
         update_time: update_time.max(track_update_time),
         stable_update_time,
+        source: Some("ncm".to_string()),
     })
 }
 
@@ -3436,6 +3470,7 @@ fn parse_sub_album(item: &Value) -> Option<NcmSubAlbum> {
                     Some(ArtistBrief {
                         id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
                         name: aname.to_string(),
+                        mid: None,
                     })
                 })
                 .collect()
@@ -3448,6 +3483,7 @@ fn parse_sub_album(item: &Value) -> Option<NcmSubAlbum> {
                     artists.push(ArtistBrief {
                         id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
                         name: aname.trim().to_string(),
+                        mid: None,
                     });
                 }
             }
@@ -3527,6 +3563,7 @@ fn parse_purchased_digital_album(item: &Value) -> Option<NcmSubAlbum> {
                     Some(ArtistBrief {
                         id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
                         name: aname.to_string(),
+                        mid: None,
                     })
                 })
                 .collect()
@@ -3543,12 +3580,14 @@ fn parse_purchased_digital_album(item: &Value) -> Option<NcmSubAlbum> {
                 artists.push(ArtistBrief {
                     id: a.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
                     name: aname.to_string(),
+                    mid: None,
                 });
             } else if let Some(artist_str) = a.as_str().map(str::trim).filter(|s| !s.is_empty()) {
                 for n in artist_str.split('/').map(str::trim).filter(|s| !s.is_empty()) {
                     artists.push(ArtistBrief {
                         id: 0,
                         name: n.to_string(),
+                        mid: None,
                     });
                 }
             }
@@ -3611,6 +3650,8 @@ fn parse_album_summary(item: &Value) -> Option<AlbumSummary> {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string(),
+        source: Some("ncm".to_string()),
+        mid: None,
     })
 }
 
@@ -3721,6 +3762,7 @@ fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {
         create_time: json_timestamp(item.get("createTime")),
         update_time: update_time.max(track_update_time),
         stable_update_time: update_time.max(track_update_time),
+        source: Some("ncm".to_string()),
     })
 }
 

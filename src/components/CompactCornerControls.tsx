@@ -11,7 +11,7 @@ import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useI18n } from "../i18n";
 import { formatSeconds } from "../lib/format";
 import { MOTION_MS } from "../lib/motion";
-import { isLocalTrack } from "../lib/track";
+import { isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -163,10 +163,15 @@ export function CompactCornerControls({
   const toggleLoopOne = usePlayerStore((s) => s.toggleLoopOne);
 
   const likedIds = useAuthStore((s) => s.likedIds);
-  const toggleLike = useAuthStore((s) => s.toggleLike);
+  const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const localTrack = isLocalTrack(track);
-  const liked = !localTrack && likedIds.has(track.id);
+  const liked =
+    !localTrack &&
+    (isQqTrack(track)
+      ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
+      : likedIds.has(track.id));
 
   const [pillVisible, setPillVisible] = useState(true);
   const [entered, setEntered] = useState(false);
@@ -748,7 +753,7 @@ export function CompactCornerControls({
                       type="button"
                       onClick={() => {
                         setHeartPopKey((k) => k + 1);
-                        void toggleLike(track.id);
+                        void toggleLikeTrack(track);
                       }}
                       aria-label={liked ? t("common.unlike") : t("common.like")}
                       data-tooltip={

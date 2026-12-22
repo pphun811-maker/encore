@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { formatArtists } from "../lib/format";
-import { isLocalTrack } from "../lib/track";
+import { isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -39,7 +39,8 @@ function TrackContextMenuContent({
   const showToast = useUiStore((s) => s.showToast);
 
   const likedIds = useAuthStore((s) => s.likedIds);
-  const toggleLike = useAuthStore((s) => s.toggleLike);
+  const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const playNextInQueue = usePlayerStore((s) => s.playNextInQueue);
   const appendToInsertedNext = usePlayerStore((s) => s.appendToInsertedNext);
@@ -50,10 +51,15 @@ function TrackContextMenuContent({
 
   const { track, queueIndex, onRemoveFromPlaylist } = menu;
   const local = isLocalTrack(track);
-  const liked = !local && likedIds.has(track.id);
+  const qq = !local && isQqTrack(track);
+  const liked =
+    !local &&
+    (qq
+      ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
+      : likedIds.has(track.id));
   const clickableArtists = local
     ? []
-    : track.artists.filter((a) => a.id > 0);
+    : track.artists.filter((a) => (qq ? Boolean(a.mid) : a.id > 0));
 
   const itemClass =
     "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[14px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";
@@ -119,28 +125,30 @@ function TrackContextMenuContent({
 
   if (!local) {
     rows.push(separator("sep-library"));
-    rows.push(
-      <button
-        key="add-to-playlist"
-        type="button"
-        role="menuitem"
-        onClick={() => {
-          setAddToPlaylistTrack(track);
-          closeTrackMenu();
-        }}
-        className={itemClass}
-      >
-        <Plus className="w-4 h-4 shrink-0" />
-        <span>{t("menu.addToPlaylist")}</span>
-      </button>,
-    );
+    if (!qq) {
+      rows.push(
+        <button
+          key="add-to-playlist"
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setAddToPlaylistTrack(track);
+            closeTrackMenu();
+          }}
+          className={itemClass}
+        >
+          <Plus className="w-4 h-4 shrink-0" />
+          <span>{t("menu.addToPlaylist")}</span>
+        </button>,
+      );
+    }
     rows.push(
       <button
         key="like"
         type="button"
         role="menuitem"
         onClick={() => {
-          void toggleLike(track.id);
+          void toggleLikeTrack(track);
           closeTrackMenu();
         }}
         className={itemClass}
@@ -155,16 +163,21 @@ function TrackContextMenuContent({
     );
   }
 
-  if (clickableArtists.length > 0 || track.album.id > 0) {
+  const canOpenAlbum = qq ? Boolean(track.album.mid) : track.album.id > 0;
+  if (clickableArtists.length > 0 || canOpenAlbum) {
     rows.push(separator("sep-links"));
     for (const artist of clickableArtists.slice(0, 3)) {
       rows.push(
         <button
-          key={`artist-${artist.id}`}
+          key={`artist-${artist.mid || artist.id}`}
           type="button"
           role="menuitem"
           onClick={() => {
-            setRoute({ kind: "artist", id: artist.id });
+            setRoute(
+              qq && artist.mid
+                ? { kind: "artist", id: artist.id, source: "qq", mid: artist.mid }
+                : { kind: "artist", id: artist.id },
+            );
             closeTrackMenu();
           }}
           className={itemClass}
@@ -176,14 +189,23 @@ function TrackContextMenuContent({
         </button>,
       );
     }
-    if (track.album.id > 0) {
+    if (canOpenAlbum) {
       rows.push(
         <button
           key="album"
           type="button"
           role="menuitem"
           onClick={() => {
-            setRoute({ kind: "album", id: track.album.id });
+            setRoute(
+              qq && track.album.mid
+                ? {
+                    kind: "album",
+                    id: track.album.id,
+                    source: "qq",
+                    mid: track.album.mid,
+                  }
+                : { kind: "album", id: track.album.id },
+            );
             closeTrackMenu();
           }}
           className={itemClass}

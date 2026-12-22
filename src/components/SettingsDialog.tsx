@@ -108,6 +108,8 @@ function SettingsDialogContent({
 
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const qqUser = useAuthStore((s) => s.qqUser);
+  const logoutQq = useAuthStore((s) => s.logoutQq);
 
   const updateStatus = useUpdateStore((s) => s.status);
   const currentVersion = useUpdateStore((s) => s.currentVersion);
@@ -347,19 +349,90 @@ function SettingsDialogContent({
                 </button>
               </div>
             ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    requestClose();
+                    setLoginOpen(true, "ncm");
+                  }}
+                  className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold text-white cursor-pointer"
+                  style={{
+                    background:
+                      "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
+                  }}
+                >
+                  {t("settings.signInNcm")}
+                </button>
+              )}
+
+            {/* QQ Music Account */}
+            {qqUser ? (
+              <div
+                className="flex items-center justify-between gap-3 px-4 py-3 rounded-[18px]"
+                style={{
+                  backgroundColor: "var(--bg-input)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {qqUser.avatarUrl ? (
+                    <div className="am-cover-hairline w-10 h-10 rounded-full overflow-hidden shrink-0">
+                      <img
+                        src={resizeCover(qqUser.avatarUrl, 96)}
+                        alt={qqUser.nickname}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center text-[13px] font-bold"
+                      style={{
+                        backgroundColor: "var(--lg-inset-bg)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      QQ
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold truncate">
+                      {qqUser.nickname}
+                    </div>
+                    <div
+                      className="text-[11.5px]"
+                      style={{ color: "var(--text-tertiary)" }}
+                    >
+                      QQ 音乐
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void logoutQq();
+                  }}
+                  className="am-pressable px-3 h-8 rounded-full text-[12.5px] font-semibold flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                  style={{ color: "var(--accent)" }}
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{t("settings.signOut")}</span>
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
                 onClick={() => {
                   requestClose();
-                  setLoginOpen(true);
+                  setLoginOpen(true, "qq");
                 }}
-                className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold text-white cursor-pointer"
+                className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold cursor-pointer"
                 style={{
-                  background:
-                    "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
+                  backgroundColor: "var(--bg-input)",
+                  border: "1px solid var(--border-subtle)",
+                  color: "var(--text-primary)",
                 }}
               >
-                {t("settings.signInNcm")}
+                登录 QQ 音乐
               </button>
             )}
           </section>

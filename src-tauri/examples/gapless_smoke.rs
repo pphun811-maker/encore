@@ -97,16 +97,20 @@ fn build_local_entry(id: u64, path: PathBuf) -> LocalEntry {
             artists: vec![ArtistBrief {
                 id: 0,
                 name: "Smoke Test".to_string(),
+                mid: None,
             }],
             album: AlbumBrief {
                 id: 0,
                 name: "Gapless Smoke".to_string(),
                 pic_url: String::new(),
+                mid: None,
             },
             duration_ms: 0,
             fee: 0,
             reason: None,
             source: "local".to_string(),
+            source_id: None,
+            media_mid: None,
             local_path: Some(path.to_string_lossy().to_string()),
             file_format: String::new(),
             bit_depth: 0,
@@ -222,6 +226,9 @@ async fn main() {
             is_local: true,
             audio_level: "lossless".to_string(),
             duration_ms: 0,
+            source: "local".to_string(),
+            source_id: None,
+            media_mid: None,
         });
     }
     local_library
@@ -230,6 +237,7 @@ async fn main() {
                 root: Some(tmp_root.to_string_lossy().to_string()),
                 scanned_at: 0,
                 tracks,
+                albums: Vec::new(),
                 total_bytes: 0,
                 skipped_files: 0,
             },

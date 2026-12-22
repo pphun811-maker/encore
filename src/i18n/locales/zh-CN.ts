@@ -249,6 +249,9 @@ export const zhCN = {
 
   // Login Dialog
   "login.title": "登录网易云音乐",
+  "login.qqTitle": "登录 QQ 音乐",
+  "login.platformNcm": "网易云音乐",
+  "login.platformQq": "QQ 音乐",
   "login.closeAria": "关闭登录窗口",
   "login.tabQr": "二维码扫码",
   "login.tabWeb": "官方网页登录",
@@ -270,19 +273,35 @@ export const zhCN = {
   "login.qrRefresh": "刷新二维码",
   "login.qrSwitchWeb": "扫码失败？改用官方网页登录",
   "login.webInitial":
-    "点击下方按钮打开网易云音乐官方网页，登录成功后会自动同步账号并关闭窗口。",
+    "点击下方按钮打开网易云音乐官方网页，确认账号后回到这里点击「我已完成登录，同步账号」。",
   "login.webSynced": "已同步账号：{nickname}，正在加载歌单…",
   "login.welcomeBack": "欢迎回来，{nickname}",
   "login.webOpened":
-    "请在弹出的网易云官网窗口中完成登录，登录成功后将自动识别并关闭窗口…",
+    "请在弹出的网易云官网窗口中完成登录（如需切换账号可先在网页内退出），完成后点击下方按钮同步…",
   "login.webOpenFailed": "打开窗口失败：{error}",
   "login.webReopenBtn": "重新唤起网易云官网窗口",
   "login.webOpenBtn": "打开网易云音乐官方登录窗口",
+  "login.qqWebInitial":
+    "点击下方按钮打开 QQ 音乐官方网页，支持 QQ 或微信扫码登录，确认账号后回到这里点击「我已完成登录，同步账号」。",
+  "login.qqWebOpened":
+    "请在弹出的 QQ 音乐官网窗口中完成登录（如需切换账号可先在网页内退出），完成后点击下方按钮同步…",
+  "login.qqWebReopenBtn": "重新唤起 QQ 音乐官网窗口",
+  "login.qqWebOpenBtn": "打开 QQ 音乐官方登录窗口",
+  "login.webSyncBtn": "我已完成登录，同步账号",
+  "login.webSyncing": "正在读取登录状态…",
+  "login.webNotLoggedIn":
+    "尚未检测到登录态，请先在官方网页完成登录后再点击同步。",
+  "login.webSyncFailed": "同步登录状态失败：{error}",
   "login.webWaiting": "正在等待你在官方页面完成登录…",
   "login.cookieMissing": "请粘贴包含 MUSIC_U 的 Cookie 字符串",
+  "login.qqCookieMissing": "请粘贴包含 uin（或 wxuin）和 qqmusic_key 的 Cookie",
   "login.cookieHelpPrefix":
     "粘贴浏览器中网易云音乐网页版的完整 Cookie（至少需包含",
   "login.cookieHelpSuffix": "），仅保存在本地应用数据目录。",
+  "login.qqCookieHelpPrefix": "在浏览器登录 y.qq.com 后复制包含",
+  "login.qqCookieHelpMiddle": "（或",
+  "login.qqCookieHelpAnd": "）与",
+  "login.qqCookieHelpSuffix": "的完整 Cookie 粘贴到下方，仅保存在本地应用数据目录。",
   "login.cookieSubmitting": "正在验证 Cookie…",
   "login.cookieSubmit": "验证并登录",
 

@@ -23,6 +23,8 @@ import { TrackList } from "../TrackList";
 
 interface AlbumViewProps {
   albumId?: number;
+  source?: "ncm" | "qq";
+  albumMid?: string;
   localAlbumKey?: string;
 }
 
@@ -55,9 +57,15 @@ function DetailSkeleton() {
   );
 }
 
-export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
+export function AlbumView({
+  albumId,
+  source = "ncm",
+  albumMid,
+  localAlbumKey,
+}: AlbumViewProps) {
   const { t } = useI18n();
   const isLocalMode = Boolean(localAlbumKey);
+  const isQqMode = !isLocalMode && source === "qq";
   const [ncmDetail, setNcmDetail] = useState<AlbumDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
@@ -74,6 +82,7 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
   const bootstrapWall = useAlbumWallStore((s) => s.bootstrap);
   const syncNcm = useAlbumWallStore((s) => s.syncNcm);
   const toggleNcmAlbumSaved = useAlbumWallStore((s) => s.toggleNcmAlbumSaved);
+  const toggleQqAlbumOnWall = useAlbumWallStore((s) => s.toggleQqAlbumOnWall);
   const toggleLocalAlbumOnWall = useAlbumWallStore((s) => s.toggleLocalAlbumOnWall);
   const recordAlbumMeta = useAlbumWallStore((s) => s.recordAlbumMeta);
   const authUser = useAuthStore((s) => s.user);
@@ -121,6 +130,33 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
       setPalette(null);
       return;
     }
+    if (isQqMode) {
+      if (!albumMid || !isTauriRuntime()) {
+        setLoading(false);
+        return;
+      }
+      let cancelled = false;
+      setLoading(true);
+      setError("");
+      setPalette(null);
+      void api
+        .qqAlbumDetail(albumMid)
+        .then((res) => {
+          if (!cancelled) {
+            setNcmDetail(res);
+            setLoading(false);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setError(String(err));
+            setLoading(false);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
     if (!albumId || !isTauriRuntime()) {
       setLoading(false);
       return;
@@ -150,11 +186,11 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [albumId, isLocalMode, localLoaded, recordAlbumMeta]);
+  }, [albumId, albumMid, isQqMode, isLocalMode, localLoaded, recordAlbumMeta]);
 
   // 打开网易云专辑页时轻量校验收藏状态（未登录或无变化时不会重新拉取）
   useEffect(() => {
-    if (isLocalMode || !albumId || !authUser) return;
+    if (isLocalMode || isQqMode || !albumId || !authUser) return;
     const elapsed = Date.now() - wallNcmSyncedAt;
     if (
       wallNcmSyncedUserId !== authUser.userId ||
@@ -163,21 +199,27 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
       void syncNcm(authUser.userId, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLocalMode, albumId, authUser?.userId, wallNcmSyncedUserId, wallNcmSyncedAt, syncNcm]);
+  }, [isLocalMode, isQqMode, albumId, authUser?.userId, wallNcmSyncedUserId, wallNcmSyncedAt, syncNcm]);
 
   const detail = isLocalMode ? (localResolved?.detail ?? null) : ncmDetail;
   const localSummary = localResolved?.summary ?? null;
   const wallKey = isLocalMode
     ? (localAlbumKey ?? "")
-    : detail && detail.id > 0
-      ? `ncm:${detail.id}`
-      : "";
+    : isQqMode
+      ? (detail?.mid || albumMid ? `qq:${detail?.mid || albumMid}` : "")
+      : detail && detail.id > 0
+        ? `ncm:${detail.id}`
+        : "";
   const customAlbumTitle = useAlbumWallStore((s) =>
     wallKey ? s.wall.customTitles?.[wallKey] ?? "" : "",
   );
   const onAlbumWall = useAlbumWallStore((s) => {
     if (isLocalMode) {
       return localAlbumKey ? s.isLocalAlbumOnWall(localAlbumKey) : false;
+    }
+    if (isQqMode) {
+      const mid = detail?.mid || albumMid || "";
+      return mid ? s.isQqAlbumSaved(mid) : false;
     }
     return detail && detail.id > 0 ? s.isNcmAlbumSaved(detail.id) : false;
   });
@@ -356,12 +398,27 @@ export function AlbumView({ albumId, localAlbumKey }: AlbumViewProps) {
                 <Shuffle className="w-4 h-4" />
                 <span>{t("common.shuffle")}</span>
               </button>
-              {((!isLocalMode && detail.id > 0) || (isLocalMode && localAlbumKey)) && (
+              {((!isLocalMode && (detail.id > 0 || Boolean(detail.mid || albumMid))) || (isLocalMode && localAlbumKey)) && (
                 <button
                   type="button"
                   onClick={() => {
                     if (isLocalMode && localAlbumKey) {
                       toggleLocalAlbumOnWall(localAlbumKey, displayAlbumName);
+                    } else if (isQqMode) {
+                      const mid = detail.mid || albumMid || "";
+                      if (mid) {
+                        toggleQqAlbumOnWall({
+                          id: detail.id,
+                          name: detail.name,
+                          picUrl: detail.picUrl,
+                          artists: detail.artists,
+                          size: detail.tracks.length,
+                          publishTime:
+                            detail.publishTime > 0 ? detail.publishTime : null,
+                          source: "qq",
+                          mid,
+                        });
+                      }
                     } else if (detail.id > 0) {
                       void toggleNcmAlbumSaved({
                         id: detail.id,

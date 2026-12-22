@@ -14,7 +14,7 @@ import {
   type AudioTrackTransitionEvent,
   type SmtcControlEvent,
 } from "../lib/tauri";
-import { isLocalTrack } from "../lib/track";
+import { getTrackSource, isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import {
   peekNextTrackForNonce,
@@ -288,7 +288,7 @@ export function useAudioEngine() {
   const maybeReportStartPlay = useCallback((session: PlaySession) => {
     if (session.startReported || session.startReporting) return;
     if (!useAuthStore.getState().user) return;
-    if (isLocalTrack(session.track)) return;
+    if (isLocalTrack(session.track) || isQqTrack(session.track)) return;
     const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
     const startThreshold = Math.min(STARTPLAY_DELAY_SECONDS, totalSeconds);
     if (session.playedSeconds < startThreshold) return;
@@ -346,7 +346,7 @@ export function useAudioEngine() {
       const session = playSessionRef.current;
       playSessionRef.current = null;
       if (!session || !useAuthStore.getState().user) return;
-      if (isLocalTrack(session.track)) return;
+      if (isLocalTrack(session.track) || isQqTrack(session.track)) return;
 
       const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
       let accumulated = session.playedSeconds;
@@ -477,6 +477,9 @@ export function useAudioEngine() {
   const trackId = currentTrack?.id ?? null;
   const trackNonce = usePlayerStore((s) => s.trackNonce);
   const isLocal = isLocalTrack(currentTrack);
+  const trackSource = getTrackSource(currentTrack);
+  const trackSourceId = currentTrack?.sourceId ?? null;
+  const trackMediaMid = currentTrack?.mediaMid ?? null;
 
   // Prefetch track BPM via Rust Symphonia on track change so opening immersive view is instant (0ms)
   useEffect(() => {
@@ -484,7 +487,14 @@ export function useAudioEngine() {
     if (getCachedTrackBpm(trackId) !== null) return;
     let cancelled = false;
     void api
-      .getTrackBpm(trackId, isLocal, audioLevel)
+      .getTrackBpm(
+        trackId,
+        isLocal,
+        audioLevel,
+        trackSource,
+        trackSourceId,
+        trackMediaMid,
+      )
       .then((bpm) => {
         if (!cancelled && bpm !== null && Number.isFinite(bpm)) {
           setCachedTrackBpm(trackId, bpm);
@@ -494,7 +504,17 @@ export function useAudioEngine() {
     return () => {
       cancelled = true;
     };
-  }, [trackId, isLocal, audioLevel, dynamicBackground, dynamicBgBpmSync, nativeMode]);
+  }, [
+    trackId,
+    isLocal,
+    audioLevel,
+    trackSource,
+    trackSourceId,
+    trackMediaMid,
+    dynamicBackground,
+    dynamicBgBpmSync,
+    nativeMode,
+  ]);
 
   // Flush the previous playback slot's real listening time when switching away manually.
   // Gapless/natural end marks `settledNonceRef.current = fromTrackNonce` before advancing
@@ -634,9 +654,7 @@ export function useAudioEngine() {
           engineActiveNonceRef.current = toTrackNonce;
           enginePlayingRef.current = true;
           if (nextTrack) {
-            engineLoadedKeyRef.current = `${toTrackNonce}:${nextTrack.id}:${
-              isLocalTrack(nextTrack) ? 1 : 0
-            }:${level}`;
+            engineLoadedKeyRef.current = `${toTrackNonce}:${getTrackSource(nextTrack)}:${nextTrack.id}:${level}`;
           }
           snapNativeClock(
             toTrackNonce,
@@ -764,7 +782,7 @@ export function useAudioEngine() {
       return;
     }
 
-    const nextKey = `${trackNonce}:${trackId}:${isLocal ? 1 : 0}:${audioLevel}`;
+    const nextKey = `${trackNonce}:${trackSource}:${trackId}:${audioLevel}`;
     if (engineLoadedKeyRef.current === nextKey) return;
 
     const store = usePlayerStore.getState();
@@ -805,6 +823,9 @@ export function useAudioEngine() {
           isLocal,
           audioLevel,
           durationMs: Math.max(0, Math.round(currentTrack.durationMs || 0)),
+          source: trackSource,
+          sourceId: trackSourceId,
+          mediaMid: trackMediaMid,
         },
         startSec,
         autoPlay,
@@ -1088,6 +1109,9 @@ export function useAudioEngine() {
           isLocal,
           audioLevel,
           karaokeQuality,
+          trackSource,
+          trackSourceId,
+          trackMediaMid,
         );
         if (cancelled || gen !== karaokeGenRef.current) {
           // If this effect was already superseded, only cancel the job if it belonged to us
@@ -1178,9 +1202,8 @@ export function useAudioEngine() {
     }
 
     const nextIsLocal = isLocalTrack(resolved.track);
-    const preRenderKey = `${activeKey}:${resolved.nextIndex}:${resolved.spec.trackNonce}:${resolved.track.id}:${
-      nextIsLocal ? 1 : 0
-    }:${audioLevel}`;
+    const nextSource = getTrackSource(resolved.track);
+    const preRenderKey = `${activeKey}:${resolved.nextIndex}:${resolved.spec.trackNonce}:${nextSource}:${resolved.track.id}:${audioLevel}`;
     if (karaokePreRenderKeyRef.current === preRenderKey) return;
 
     karaokePreRenderKeyRef.current = preRenderKey;
@@ -1190,6 +1213,9 @@ export function useAudioEngine() {
         nextIsLocal,
         audioLevel,
         karaokeQuality,
+        nextSource,
+        resolved.track.sourceId ?? null,
+        resolved.track.mediaMid ?? null,
       )
       .catch(() => {
         if (karaokePreRenderKeyRef.current === preRenderKey) {
