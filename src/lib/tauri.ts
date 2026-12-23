@@ -278,6 +278,8 @@ export const api = {
     track: Track;
     source: string;
     sourceId: number;
+    sessionId?: string;
+    audioLevel?: AudioLevel;
   }) => invoke<number>("ncm_report_start_play", payload),
   ncmReportPlay: (payload: {
     track: Track;
@@ -287,6 +289,8 @@ export const api = {
     sourceId: number;
     endReason: "playend" | "ui" | "interrupt" | "exception";
     sendStartplay?: boolean;
+    sessionId?: string;
+    audioLevel?: AudioLevel;
   }) => invoke<PlayReportResult>("ncm_report_play", payload),
   ncmListenStats: () => invoke<ListenStats>("ncm_listen_stats"),
   qqOpenWebLogin: () => invoke<void>("qq_open_web_login"),

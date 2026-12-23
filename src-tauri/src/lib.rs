@@ -1135,10 +1135,18 @@ async fn ncm_report_start_play(
     track: Track,
     source: String,
     source_id: u64,
+    session_id: Option<String>,
+    audio_level: Option<String>,
 ) -> Result<i64, String> {
     state
         .ncm
-        .report_start_play(&track, &source, source_id)
+        .report_start_play(
+            &track,
+            &source,
+            source_id,
+            session_id.as_deref(),
+            audio_level.as_deref(),
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -1153,6 +1161,8 @@ async fn ncm_report_play(
     source_id: u64,
     end_reason: String,
     send_startplay: Option<bool>,
+    session_id: Option<String>,
+    audio_level: Option<String>,
 ) -> Result<PlayReportResult, String> {
     state
         .ncm
@@ -1164,6 +1174,8 @@ async fn ncm_report_play(
             source_id,
             &end_reason,
             send_startplay.unwrap_or(true),
+            session_id.as_deref(),
+            audio_level.as_deref(),
         )
         .await
         .map_err(|e| e.to_string())

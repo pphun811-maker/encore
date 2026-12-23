@@ -15,7 +15,12 @@ export type AccentColor =
   | "pink";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
 export type PlayMode = "order" | "shuffle" | "loop-one";
-export type PlaySourceType = "list" | "album" | "dailySongRecommend" | "userfm";
+export type PlaySourceType =
+  | "list"
+  | "album"
+  | "artist"
+  | "dailySongRecommend"
+  | "userfm";
 export interface PlaySourceContext {
   type: PlaySourceType;
   id: number;

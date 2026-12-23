@@ -367,7 +367,11 @@ export function ArtistView({
       coverUrl: detail.picUrl,
       onPlay:
         detail.hotSongs.length > 0
-          ? () => playTrackList(detail.hotSongs, 0, false)
+          ? () =>
+              playTrackList(detail.hotSongs, 0, false, null, {
+                type: "artist",
+                id: detail.id,
+              })
           : undefined,
     });
     return () => setPageHeader(null);
@@ -540,7 +544,12 @@ export function ArtistView({
                   <button
                     type="button"
                     disabled={detail.hotSongs.length === 0}
-                    onClick={() => playTrackList(detail.hotSongs, 0, false)}
+                    onClick={() =>
+                      playTrackList(detail.hotSongs, 0, false, null, {
+                        type: "artist",
+                        id: detail.id,
+                      })
+                    }
                     className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                     style={{
                       background:
@@ -555,7 +564,12 @@ export function ArtistView({
                   <button
                     type="button"
                     disabled={detail.hotSongs.length === 0}
-                    onClick={() => playShuffled(detail.hotSongs)}
+                    onClick={() =>
+                      playShuffled(detail.hotSongs, null, {
+                        type: "artist",
+                        id: detail.id,
+                      })
+                    }
                     className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                     style={{
                       ...SOLID_CAPSULE_GLOSS,
@@ -769,7 +783,10 @@ export function ArtistView({
                 {t("playlist.noMatches", { query: songQuery.trim() })}
               </div>
             ) : (
-              <TrackList tracks={filteredSongs} />
+              <TrackList
+                tracks={filteredSongs}
+                playSource={{ type: "artist", id: detail.id }}
+              />
             )}
           </section>
         )}

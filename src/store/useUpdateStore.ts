@@ -2,6 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { create } from "zustand";
+import { flushActivePlaySession } from "../hooks/useAudioEngine";
 import { api, isTauriRuntime } from "../lib/tauri";
 
 export type UpdateStatus =
@@ -200,6 +201,8 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       });
 
       set({ status: "installing" });
+      // 重启安装前先结算当前听歌上报会话，避免丢失最后一段播放时长。
+      await flushActivePlaySession("interrupt").catch(() => {});
       // 提前停止原生音频输出，避免重装/重启瞬间音频设备占用。
       await api.audioStop().catch(() => {});
       await relaunch();

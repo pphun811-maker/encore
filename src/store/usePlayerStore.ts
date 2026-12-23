@@ -163,6 +163,24 @@ interface NextSlotMemo {
 
 let lastNextSlotMemo: NextSlotMemo | null = null;
 const recentNextByNonce = new Map<number, ResolvedNextTrack>();
+const nonceSourceOverrides = new Map<number, PlaySourceContext | null>();
+
+function rememberPlaySourceOverride(
+  nonce: number,
+  source: PlaySourceContext | null,
+) {
+  nonceSourceOverrides.set(nonce, source);
+  if (nonceSourceOverrides.size > 16) {
+    const oldestKey = nonceSourceOverrides.keys().next().value;
+    if (oldestKey !== undefined) nonceSourceOverrides.delete(oldestKey);
+  }
+}
+
+export function peekPlaySourceOverride(
+  nonce: number,
+): PlaySourceContext | null | undefined {
+  return nonceSourceOverrides.get(nonce);
+}
 
 function rememberNextSlot(resolved: ResolvedNextTrack) {
   recentNextByNonce.set(resolved.spec.trackNonce, resolved);
@@ -459,6 +477,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         ? { type: "userfm", id: 0 }
         : persisted.sourceType === "list" ||
             persisted.sourceType === "album" ||
+            persisted.sourceType === "artist" ||
             persisted.sourceType === "dailySongRecommend" ||
             persisted.sourceType === "userfm"
           ? {
@@ -983,11 +1002,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (at >= 0) nextOrdered[at] = track;
     }
 
+    const nextNonce = allocateTrackNonce();
+    // Replacing the current slot from history should not inherit the surrounding playlist context.
+    rememberPlaySourceOverride(
+      nextNonce,
+      track.album?.id && track.album.id > 0
+        ? { type: "album", id: track.album.id }
+        : null,
+    );
+
     set({
       queue: nextQueue,
       orderedQueue: nextOrdered,
       currentIndex,
-      trackNonce: allocateTrackNonce(),
+      trackNonce: nextNonce,
       history: pushHistory(get().history, prevTrack),
       isPlaying: true,
       currentTime: 0,

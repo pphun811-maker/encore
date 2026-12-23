@@ -1,5 +1,6 @@
 pub mod crypto;
 pub mod models;
+pub mod ncbl;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -12,7 +13,7 @@ use qrcode::QrCode;
 use reqwest::header::{HeaderMap, HeaderValue, COOKIE, ORIGIN, REFERER, USER_AGENT};
 use serde_json::{json, Value};
 use thiserror::Error;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::ncm::crypto::{encrypt_eapi, encrypt_weapi};
 use crate::ncm::models::{
@@ -26,10 +27,15 @@ use crate::ncm::models::{
 
 use rand::Rng;
 
-const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
-const MAC_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
-(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+pub(crate) const CLIENT_OS: &str = "pc";
+pub(crate) const CLIENT_APPVER: &str = "3.1.35.205293";
+pub(crate) const CLIENT_OSVER: &str = "Microsoft-Windows-10-Professional-build-19045-64bit";
+pub(crate) const CLIENT_CHANNEL: &str = "netease";
+pub(crate) const CLIENT_VERSIONCODE: &str = "205293";
+pub(crate) const CLIENT_BUILDVER: &str = "205293";
+
+pub(crate) const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 \
+(KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.35";
 const ARTIST_ALBUMS_PAGE_SIZE: u64 = 100;
 const ARTIST_ALBUMS_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const SONG_DETAILS_CHUNK_SIZE: usize = 400;
@@ -57,11 +63,32 @@ struct CachedPlaylistOrigins {
     albums: Vec<CollectedAlbumOrigin>,
 }
 
+const MAX_PLAY_SESSIONS: usize = 64;
+const MAX_TRACK_AUDIO_META_CACHE: usize = 512;
+
+#[derive(Clone)]
+struct CachedTrackAudioMeta {
+    br: u64,
+    level: String,
+}
+
+struct PlaySessionRecord {
+    music_u: String,
+    plv_sent: bool,
+    pld_sent: bool,
+    created_at: Instant,
+}
+
 #[derive(Clone)]
 pub struct NcmClient {
     http: reqwest::Client,
     cookies: Arc<RwLock<HashMap<String, String>>>,
     device_id: String,
+    wnmcid: String,
+    ntes_nuid: String,
+    vip_type: Arc<RwLock<Option<i64>>>,
+    track_audio_meta_cache: Arc<RwLock<HashMap<u64, CachedTrackAudioMeta>>>,
+    play_sessions: Arc<RwLock<HashMap<String, Arc<Mutex<PlaySessionRecord>>>>>,
     request_seq: Arc<AtomicU32>,
     playlist_origins_cache: Arc<RwLock<HashMap<u64, CachedPlaylistOrigins>>>,
     artist_albums_cache: Arc<RwLock<HashMap<u64, (Instant, Vec<AlbumSummary>)>>>,
@@ -75,7 +102,7 @@ impl NcmClient {
     }
 
     pub fn new_with_device_id(
-        initial_cookies: HashMap<String, String>,
+        mut initial_cookies: HashMap<String, String>,
         persistent_device_id: Option<String>,
     ) -> Self {
         let http = reqwest::Client::builder()
@@ -89,11 +116,17 @@ impl NcmClient {
             .filter(|s| !s.is_empty())
             .or_else(|| initial_cookies.get("deviceId").cloned())
             .unwrap_or_else(generate_device_id);
+        initial_cookies.insert("deviceId".to_string(), device_id.clone());
 
         Self {
             http,
             cookies: Arc::new(RwLock::new(initial_cookies)),
             device_id,
+            wnmcid: ncbl::generate_wnmcid(),
+            ntes_nuid: ncbl::generate_ntes_nuid(),
+            vip_type: Arc::new(RwLock::new(None)),
+            track_audio_meta_cache: Arc::new(RwLock::new(HashMap::new())),
+            play_sessions: Arc::new(RwLock::new(HashMap::new())),
             request_seq: Arc::new(AtomicU32::new(1)),
             playlist_origins_cache: Arc::new(RwLock::new(HashMap::new())),
             artist_albums_cache: Arc::new(RwLock::new(HashMap::new())),
@@ -103,11 +136,15 @@ impl NcmClient {
     }
 
     pub async fn export_cookies(&self) -> HashMap<String, String> {
-        self.cookies.read().await.clone()
+        let mut out = self.cookies.read().await.clone();
+        out.insert("deviceId".to_string(), self.device_id.clone());
+        out
     }
 
     pub async fn clear_cookies(&self) {
         self.cookies.write().await.clear();
+        *self.vip_type.write().await = None;
+        self.play_sessions.write().await.clear();
     }
 
     pub async fn import_cookie_string(&self, raw: &str) {
@@ -130,7 +167,7 @@ impl NcmClient {
 
     async fn build_cookie_header(&self, for_eapi: bool) -> String {
         let client = if for_eapi {
-            Some(("pc", "3.0.18.203152", "10.0.26100"))
+            Some((CLIENT_OS, CLIENT_APPVER, CLIENT_OSVER))
         } else {
             None
         };
@@ -142,24 +179,7 @@ impl NcmClient {
         client: Option<(&str, &str, &str)>,
     ) -> String {
         let guard = self.cookies.read().await;
-        let mut pairs: Vec<String> = Vec::with_capacity(guard.len() + 4);
-        if let Some((os, appver, osver)) = client {
-            // Always enforce the explicit client identity tuple so stale cookies
-            // absorbed from other endpoints cannot override `os=osx` on weblog calls.
-            pairs.push(format!("os={os}"));
-            pairs.push(format!("appver={appver}"));
-            pairs.push(format!("osver={osver}"));
-            pairs.push("channel=netease".to_string());
-        }
-        for (k, v) in guard.iter() {
-            if client.is_some()
-                && matches!(k.as_str(), "os" | "appver" | "osver" | "channel")
-            {
-                continue;
-            }
-            pairs.push(format!("{k}={v}"));
-        }
-        pairs.join("; ")
+        format_client_cookie_header(&guard, &self.device_id, client)
     }
 
     async fn csrf_token(&self) -> String {
@@ -270,7 +290,7 @@ impl NcmClient {
             "https://interface.music.163.com",
             api_path,
             payload,
-            ("pc", "3.0.18.203152", "10.0.26100"),
+            (CLIENT_OS, CLIENT_APPVER, CLIENT_OSVER),
             false,
         )
         .await
@@ -286,7 +306,7 @@ impl NcmClient {
             domain,
             api_path,
             payload,
-            ("pc", "3.0.18.203152", "10.0.26100"),
+            (CLIENT_OS, CLIENT_APPVER, CLIENT_OSVER),
         )
         .await
     }
@@ -311,11 +331,7 @@ impl NcmClient {
         include_auth: bool,
     ) -> NcmResult<Value> {
         let (client_os, client_appver, client_osver) = client;
-        let now_dur = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let now_ms = now_dur.as_millis();
-        let now_secs = now_dur.as_secs();
+        let now_ms = ncbl::current_unix_ms();
         let seq = self.request_seq.fetch_add(1, Ordering::Relaxed) % 10_000;
 
         let cookies_snapshot = if include_auth {
@@ -323,27 +339,16 @@ impl NcmClient {
         } else {
             HashMap::new()
         };
-        let mut eapi_header = json!({
-            "osver": client_osver,
-            "deviceId": self.device_id,
-            "os": client_os,
-            "appver": client_appver,
-            "versioncode": "140",
-            "mobilename": "",
-            "buildver": now_secs.to_string(),
-            "resolution": "1920x1080",
-            "__csrf": cookies_snapshot.get("__csrf").cloned().unwrap_or_default(),
-            "channel": "netease",
-            "requestId": format!("{now_ms}_{seq:04}")
-        });
-
-        if include_auth {
-            if let Some(music_u) = cookies_snapshot.get("MUSIC_U") {
-                if let Some(obj) = eapi_header.as_object_mut() {
-                    obj.insert("MUSIC_U".to_string(), Value::String(music_u.clone()));
-                }
-            }
-        }
+        let eapi_header = build_eapi_header_json(
+            &self.device_id,
+            client_os,
+            client_appver,
+            client_osver,
+            &cookies_snapshot,
+            include_auth,
+            now_ms,
+            seq,
+        );
 
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("header".to_string(), Value::String(eapi_header.to_string()));
@@ -359,17 +364,13 @@ impl NcmClient {
             self.build_client_cookie_header(Some((client_os, client_appver, client_osver)))
                 .await
         } else {
-            format!("os={client_os}; appver={client_appver}; osver={client_osver}; channel=netease")
+            format!(
+                "os={client_os}; appver={client_appver}; osver={client_osver}; channel={CLIENT_CHANNEL}; deviceId={}",
+                self.device_id
+            )
         };
         let mut headers = HeaderMap::new();
-        headers.insert(
-            USER_AGENT,
-            HeaderValue::from_static(if client_os == "osx" {
-                MAC_UA
-            } else {
-                DESKTOP_UA
-            }),
-        );
+        headers.insert(USER_AGENT, HeaderValue::from_static(DESKTOP_UA));
         headers.insert(REFERER, HeaderValue::from_static("https://music.163.com"));
         if !cookie_header.is_empty() {
             if let Ok(v) = HeaderValue::from_str(&cookie_header) {
@@ -481,6 +482,7 @@ impl NcmClient {
             .get("vipType")
             .and_then(|v| v.as_i64())
             .unwrap_or(account_vip);
+        *self.vip_type.write().await = Some(profile_vip);
 
         Ok(Some(UserProfile {
             user_id,
@@ -1552,6 +1554,20 @@ impl NcmClient {
             .map(|v| !v.is_null())
             .unwrap_or(false);
 
+        if url.is_some() && br > 0 {
+            let mut cache = self.track_audio_meta_cache.write().await;
+            if cache.len() >= MAX_TRACK_AUDIO_META_CACHE {
+                cache.clear();
+            }
+            cache.insert(
+                song_id,
+                CachedTrackAudioMeta {
+                    br,
+                    level: actual_level.clone(),
+                },
+            );
+        }
+
         Ok(SongUrlData {
             id: song_id,
             url,
@@ -2399,31 +2415,126 @@ impl NcmClient {
         check_code(&data)
     }
 
+    async fn play_metadata_for(
+        &self,
+        song_id: u64,
+        fallback_level: Option<&str>,
+    ) -> ncbl::PlayMetadata {
+        let cached = self.track_audio_meta_cache.read().await.get(&song_id).cloned();
+        let vip_type = *self.vip_type.read().await;
+        match cached {
+            Some(meta) => ncbl::PlayMetadata {
+                bitrate_bps_or_kbps: Some(meta.br),
+                bitrate_level: Some(meta.level),
+                vip_type,
+            },
+            None => ncbl::PlayMetadata {
+                bitrate_bps_or_kbps: None,
+                bitrate_level: fallback_level.map(str::to_string),
+                vip_type,
+            },
+        }
+    }
+
+    async fn get_or_create_play_session(
+        &self,
+        session_id: &str,
+        music_u: &str,
+    ) -> Arc<Mutex<PlaySessionRecord>> {
+        let mut sessions = self.play_sessions.write().await;
+        if let Some(existing) = sessions.get(session_id) {
+            return existing.clone();
+        }
+        if sessions.len() >= MAX_PLAY_SESSIONS {
+            if let Some(oldest_key) = sessions
+                .iter()
+                .filter_map(|(k, v)| v.try_lock().ok().map(|g| (k.clone(), g.created_at)))
+                .min_by_key(|(_, ts)| *ts)
+                .map(|(k, _)| k)
+            {
+                sessions.remove(&oldest_key);
+            }
+        }
+        let record = Arc::new(Mutex::new(PlaySessionRecord {
+            music_u: music_u.to_string(),
+            plv_sent: false,
+            pld_sent: false,
+            created_at: Instant::now(),
+        }));
+        sessions.insert(session_id.to_string(), record.clone());
+        record
+    }
+
+    async fn upload_ncbl_event(
+        &self,
+        cookies: &HashMap<String, String>,
+        music_u: &str,
+        unix_sec: u64,
+        event: &str,
+        payload: &Value,
+    ) -> ncbl::UploadOutcome {
+        let encoded = ncbl::build_meta_and_cookie(
+            cookies,
+            music_u,
+            &self.device_id,
+            &self.wnmcid,
+            &self.ntes_nuid,
+        );
+        let record_bytes = ncbl::format_record(unix_sec, event, payload);
+        let packet = ncbl::encode_ncbl_v3(&encoded.meta_json, &record_bytes);
+        ncbl::upload_ncbl_packet(&self.http, &packet, &encoded.cookie_header).await
+    }
+
     pub async fn report_start_play(
         &self,
         track: &Track,
         source: &str,
         source_id: u64,
+        session_id: Option<&str>,
+        audio_level: Option<&str>,
     ) -> NcmResult<i64> {
-        if !self.has_session().await {
-            return Err(NcmError::Unauthorized);
+        let cookies = self.cookies.read().await.clone();
+        let music_u = cookies
+            .get("MUSIC_U")
+            .cloned()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or(NcmError::Unauthorized)?;
+
+        let session_lock = match session_id.filter(|s| !s.trim().is_empty()) {
+            Some(sid) => Some(self.get_or_create_play_session(sid, &music_u).await),
+            None => None,
+        };
+        let mut session_guard = match &session_lock {
+            Some(lock) => Some(lock.lock().await),
+            None => None,
+        };
+        if let Some(ref session) = session_guard {
+            if session.music_u != music_u {
+                tracing::warn!(track_id = track.id, "ignoring start_play after account switch");
+                return Ok(0);
+            }
+            if session.plv_sent {
+                return Ok(200);
+            }
         }
 
-        let (norm_source, norm_source_id) = resolve_weblog_source(track, source, source_id);
-        let now_ms = current_unix_ms();
-        let startplay = build_startplay_log(track, norm_source, norm_source_id, now_ms);
+        let meta = self.play_metadata_for(track.id, audio_level).await;
+        let now_secs = ncbl::current_unix_secs();
+        let plv = ncbl::build_plv_payload(track, source, source_id, 0, &meta);
+        let outcome = self
+            .upload_ncbl_event(&cookies, &music_u, now_secs, "_plv", &plv)
+            .await;
 
-        let resp = self
-            .post_eapi_client_at(
-                "https://clientlog.music.163.com",
-                "/api/feedback/weblog",
-                startplay,
-                ("osx", "3.1.10.5100", "15.5"),
-            )
-            .await?;
-        Ok(response_code(&resp))
+        if outcome.accepted {
+            if let Some(ref mut session) = session_guard {
+                session.plv_sent = true;
+            }
+            return Ok(outcome.code);
+        }
+        Ok(if outcome.code == 200 { -1 } else { outcome.code })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn report_play(
         &self,
         track: &Track,
@@ -2433,46 +2544,131 @@ impl NcmClient {
         source_id: u64,
         end_reason: &str,
         send_startplay: bool,
+        session_id: Option<&str>,
+        audio_level: Option<&str>,
     ) -> NcmResult<PlayReportResult> {
-        if !self.has_session().await {
-            return Err(NcmError::Unauthorized);
+        let cookies = self.cookies.read().await.clone();
+        let music_u = cookies
+            .get("MUSIC_U")
+            .cloned()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or(NcmError::Unauthorized)?;
+
+        let total = if total_seconds > 0 {
+            total_seconds
+        } else if track.duration_ms > 0 {
+            track.duration_ms.div_ceil(1_000).max(1)
+        } else {
+            0
+        };
+        let played = if total > 0 {
+            played_seconds.min(total)
+        } else {
+            played_seconds
+        };
+        let clean_sid = session_id.filter(|s| !s.trim().is_empty());
+
+        if played == 0 {
+            if let Some(sid) = clean_sid {
+                self.play_sessions.write().await.remove(sid);
+            }
+            return Ok(PlayReportResult {
+                accepted: false,
+                startplay_code: 0,
+                play_code: 0,
+                played_seconds: 0,
+            });
         }
 
-        let total = total_seconds.max(1);
-        let played = played_seconds.clamp(1, total);
-        let (norm_source, norm_source_id) = resolve_weblog_source(track, source, source_id);
-        let end = normalize_end_reason(end_reason);
-        let now_ms = current_unix_ms();
+        let session_lock = match clean_sid {
+            Some(sid) => Some(self.get_or_create_play_session(sid, &music_u).await),
+            None => None,
+        };
+        let mut session_guard = match &session_lock {
+            Some(lock) => Some(lock.lock().await),
+            None => None,
+        };
+        if let Some(ref session) = session_guard {
+            if session.music_u != music_u {
+                tracing::warn!(
+                    track_id = track.id,
+                    "skipping NCBL _pld settlement: account changed since start"
+                );
+                drop(session_guard);
+                if let Some(sid) = clean_sid {
+                    self.play_sessions.write().await.remove(sid);
+                }
+                return Ok(PlayReportResult {
+                    accepted: false,
+                    startplay_code: 0,
+                    play_code: 0,
+                    played_seconds: 0,
+                });
+            }
+            if session.pld_sent {
+                return Ok(PlayReportResult {
+                    accepted: true,
+                    startplay_code: 200,
+                    play_code: 200,
+                    played_seconds: played,
+                });
+            }
+        }
 
-        let startplay_code = if send_startplay {
-            let start_ts = now_ms.saturating_sub(played.saturating_mul(1000));
-            let startplay = build_startplay_log(track, norm_source, norm_source_id, start_ts);
-            let startplay_resp = self
-                .post_eapi_client_at(
-                    "https://clientlog.music.163.com",
-                    "/api/feedback/weblog",
-                    startplay,
-                    ("osx", "3.1.10.5100", "15.5"),
-                )
-                .await?;
-            response_code(&startplay_resp)
-        } else {
-            200
+        let meta = self.play_metadata_for(track.id, audio_level).await;
+        let now_secs = ncbl::current_unix_secs();
+
+        let should_send_plv = match &session_guard {
+            Some(session) => !session.plv_sent && send_startplay,
+            None => send_startplay,
         };
 
-        let play = build_play_log(track, played, norm_source, norm_source_id, end, now_ms);
-        let play_resp = self
-            .post_eapi_client_at(
-                "https://clientlog.music.163.com",
-                "/api/feedback/weblog",
-                play,
-                ("osx", "3.1.10.5100", "15.5"),
-            )
-            .await?;
-        let play_code = response_code(&play_resp);
+        let (startplay_accepted, startplay_code) = if should_send_plv {
+            let start_sec = now_secs.saturating_sub(played);
+            let plv = ncbl::build_plv_payload(track, source, source_id, total, &meta);
+            let outcome = self
+                .upload_ncbl_event(&cookies, &music_u, start_sec, "_plv", &plv)
+                .await;
+            if outcome.accepted {
+                if let Some(ref mut session) = session_guard {
+                    session.plv_sent = true;
+                }
+            }
+            let code = if !outcome.accepted && outcome.code == 200 {
+                -1
+            } else {
+                outcome.code
+            };
+            (outcome.accepted, code)
+        } else {
+            (true, 200)
+        };
+
+        let pld = ncbl::build_pld_payload(track, played, total, source, source_id, end_reason, &meta);
+        let pld_outcome = self
+            .upload_ncbl_event(&cookies, &music_u, now_secs, "_pld", &pld)
+            .await;
+        let play_accepted = pld_outcome.accepted;
+        let play_code = if !play_accepted && pld_outcome.code == 200 {
+            -1
+        } else {
+            pld_outcome.code
+        };
+
+        if let Some(ref mut session) = session_guard {
+            if play_accepted {
+                session.pld_sent = true;
+            }
+        }
+        drop(session_guard);
+        if play_accepted {
+            if let Some(sid) = clean_sid {
+                self.play_sessions.write().await.remove(sid);
+            }
+        }
 
         Ok(PlayReportResult {
-            accepted: startplay_code == 200 && play_code == 200,
+            accepted: startplay_accepted && play_accepted,
             startplay_code,
             play_code,
             played_seconds: played,
@@ -2566,35 +2762,72 @@ fn check_code(data: &Value) -> NcmResult<()> {
     Err(NcmError::Api { code, message })
 }
 
+fn format_client_cookie_header(
+    cookies: &HashMap<String, String>,
+    device_id: &str,
+    client: Option<(&str, &str, &str)>,
+) -> String {
+    let mut pairs: Vec<String> = Vec::with_capacity(cookies.len() + 5);
+    if let Some((os, appver, osver)) = client {
+        // Enforce the unified Windows PC identity tuple and persistent deviceId so stale
+        // cookies absorbed from other endpoints cannot cause platform/device split-brain.
+        pairs.push(format!("os={os}"));
+        pairs.push(format!("appver={appver}"));
+        pairs.push(format!("osver={osver}"));
+        pairs.push(format!("channel={CLIENT_CHANNEL}"));
+        pairs.push(format!("deviceId={device_id}"));
+    }
+    for (k, v) in cookies.iter() {
+        if client.is_some()
+            && matches!(k.as_str(), "os" | "appver" | "osver" | "channel" | "deviceId")
+        {
+            continue;
+        }
+        pairs.push(format!("{k}={v}"));
+    }
+    pairs.join("; ")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_eapi_header_json(
+    device_id: &str,
+    client_os: &str,
+    client_appver: &str,
+    client_osver: &str,
+    cookies: &HashMap<String, String>,
+    include_auth: bool,
+    now_ms: u64,
+    seq: u32,
+) -> Value {
+    let mut eapi_header = json!({
+        "osver": client_osver,
+        "deviceId": device_id,
+        "os": client_os,
+        "appver": client_appver,
+        "versioncode": CLIENT_VERSIONCODE,
+        "mobilename": "",
+        "buildver": CLIENT_BUILDVER,
+        "resolution": "1920x1080",
+        "__csrf": cookies.get("__csrf").cloned().unwrap_or_default(),
+        "channel": CLIENT_CHANNEL,
+        "requestId": format!("{now_ms}_{seq:04}")
+    });
+
+    if include_auth {
+        if let Some(music_u) = cookies.get("MUSIC_U") {
+            if let Some(obj) = eapi_header.as_object_mut() {
+                obj.insert("MUSIC_U".to_string(), Value::String(music_u.clone()));
+            }
+        }
+    }
+
+    eapi_header
+}
+
 fn response_code(data: &Value) -> i64 {
     data.get("code")
         .and_then(Value::as_i64)
         .unwrap_or(-1)
-}
-
-fn normalize_play_source(source: &str) -> &'static str {
-    match source {
-        "userfm" => "userfm",
-        "album" => "album",
-        "dailySongRecommend" => "dailySongRecommend",
-        _ => "list",
-    }
-}
-
-fn normalize_end_reason(reason: &str) -> &'static str {
-    match reason {
-        "playend" => "playend",
-        "interrupt" => "interrupt",
-        "exception" => "exception",
-        _ => "ui",
-    }
-}
-
-fn current_unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
 }
 
 /// Convert Unix epoch seconds to Beijing (`UTC+8`) civil date `"YYYY-MM-DD"`.
@@ -2639,124 +2872,6 @@ fn extract_today_duration_seconds(
         }
     }
     0
-}
-
-fn resolve_weblog_source(track: &Track, source: &str, source_id: u64) -> (&'static str, u64) {
-    let norm = normalize_play_source(source);
-    match norm {
-        "userfm" => ("userfm", if source_id > 0 { source_id } else { track.id }),
-        "dailySongRecommend" => ("dailySongRecommend", source_id),
-        "album" => {
-            if source_id > 0 {
-                ("album", source_id)
-            } else if track.album.id > 0 {
-                ("album", track.album.id)
-            } else {
-                ("album", track.id)
-            }
-        }
-        _ => {
-            // Avoid fabricating a bogus playlist ID out of `track.id`: when no real
-            // playlist ID is known, report the song's real NetEase album container.
-            if source_id > 0 {
-                ("list", source_id)
-            } else if track.album.id > 0 {
-                ("album", track.album.id)
-            } else {
-                ("list", track.id)
-            }
-        }
-    }
-}
-
-fn build_startplay_log(
-    track: &Track,
-    source: &str,
-    source_id: u64,
-    timestamp_ms: u64,
-) -> Value {
-    let source_id_str = if source_id > 0 {
-        source_id.to_string()
-    } else {
-        String::new()
-    };
-    let content = if source_id > 0 {
-        format!("id={source_id}")
-    } else {
-        String::new()
-    };
-    json!({
-        "logs": json!([{
-            "action": "startplay",
-            "time": timestamp_ms,
-            "json": {
-                "id": track.id,
-                "type": "song",
-                "source": source,
-                "sourceId": source_id_str,
-                "mainsite": "1",
-                "mainsiteWeb": "1",
-                "content": content,
-            }
-        }])
-        .to_string(),
-    })
-}
-
-fn build_play_log(
-    track: &Track,
-    played_seconds: u64,
-    source: &str,
-    source_id: u64,
-    end_reason: &str,
-    timestamp_ms: u64,
-) -> Value {
-    let source_id_str = if source_id > 0 {
-        source_id.to_string()
-    } else {
-        String::new()
-    };
-    let content = if source_id > 0 {
-        format!("id={source_id}")
-    } else {
-        String::new()
-    };
-    json!({
-        "logs": json!([{
-            "action": "play",
-            "time": timestamp_ms,
-            "json": {
-                "download": 0,
-                "end": end_reason,
-                "id": track.id,
-                "sourceId": source_id_str,
-                "time": played_seconds,
-                "type": "song",
-                "wifi": 0,
-                "source": source,
-                "mainsite": "1",
-                "mainsiteWeb": "1",
-                "content": content,
-            }
-        }])
-        .to_string(),
-    })
-}
-
-#[cfg(test)]
-fn build_weblog_logs(
-    track: &Track,
-    played_seconds: u64,
-    source: &str,
-    source_id: u64,
-    end_reason: &str,
-) -> (Value, Value) {
-    let end_ms = current_unix_ms();
-    let start_ms = end_ms.saturating_sub(played_seconds.saturating_mul(1000));
-    (
-        build_startplay_log(track, source, source_id, start_ms),
-        build_play_log(track, played_seconds, source, source_id, end_reason, end_ms),
-    )
 }
 
 #[cfg(test)]
@@ -2874,41 +2989,92 @@ mod report_tests {
     }
 
     #[test]
-    fn weblog_payload_keeps_actual_seconds_and_source() {
-        let (start, play) =
-            build_weblog_logs(&sample_track(), 137, "userfm", 123456, "playend");
+    fn unified_eapi_header_has_stable_buildver_and_pc_identity() {
+        let mut cookies = HashMap::new();
+        cookies.insert("MUSIC_U".to_string(), "tok123".to_string());
+        cookies.insert("__csrf".to_string(), "csrf456".to_string());
 
-        let start_logs: Value =
-            serde_json::from_str(start.get("logs").and_then(Value::as_str).unwrap()).unwrap();
-        assert_eq!(start_logs[0]["action"], "startplay");
-        assert_eq!(start_logs[0]["json"]["content"], "id=123456");
-
-        let play_logs: Value =
-            serde_json::from_str(play.get("logs").and_then(Value::as_str).unwrap()).unwrap();
-        assert_eq!(play_logs[0]["action"], "play");
-        assert_eq!(play_logs[0]["json"]["time"], 137);
-        assert_eq!(play_logs[0]["json"]["source"], "userfm");
-        assert_eq!(play_logs[0]["json"]["end"], "playend");
-    }
-
-    #[test]
-    fn report_sources_and_end_reasons_are_whitelisted() {
-        assert_eq!(normalize_play_source("unknown"), "list");
-        assert_eq!(normalize_play_source("album"), "album");
-        assert_eq!(normalize_end_reason("anything"), "ui");
-        assert_eq!(normalize_end_reason("playend"), "playend");
-    }
-
-    #[test]
-    fn missing_playlist_id_falls_back_to_track_album_container() {
-        let track = sample_track();
-        assert_eq!(resolve_weblog_source(&track, "list", 0), ("album", track.album.id));
-        assert_eq!(resolve_weblog_source(&track, "list", 999), ("list", 999));
-        assert_eq!(resolve_weblog_source(&track, "album", 0), ("album", track.album.id));
-        assert_eq!(
-            resolve_weblog_source(&track, "dailySongRecommend", 0),
-            ("dailySongRecommend", 0)
+        let h1 = build_eapi_header_json(
+            "DEV52",
+            CLIENT_OS,
+            CLIENT_APPVER,
+            CLIENT_OSVER,
+            &cookies,
+            true,
+            1_700_000_001_000,
+            1,
         );
+        let h2 = build_eapi_header_json(
+            "DEV52",
+            CLIENT_OS,
+            CLIENT_APPVER,
+            CLIENT_OSVER,
+            &cookies,
+            true,
+            1_700_000_999_000,
+            2,
+        );
+
+        assert_eq!(h1["os"], "pc");
+        assert_eq!(h1["appver"], "3.1.35.205293");
+        assert_eq!(h1["osver"], "Microsoft-Windows-10-Professional-build-19045-64bit");
+        assert_eq!(h1["versioncode"], "205293");
+        assert_eq!(h1["channel"], "netease");
+        assert_eq!(h1["deviceId"], "DEV52");
+        assert_eq!(h1["buildver"], CLIENT_BUILDVER);
+        assert_eq!(h1["buildver"], h2["buildver"]);
+        assert_eq!(h1["MUSIC_U"], "tok123");
+        assert_eq!(h1["__csrf"], "csrf456");
+    }
+
+    #[test]
+    fn client_cookie_header_overrides_stale_os_and_injects_device_id() {
+        let mut cookies = HashMap::new();
+        cookies.insert("os".to_string(), "osx".to_string());
+        cookies.insert("appver".to_string(), "3.1.10.5100".to_string());
+        cookies.insert("osver".to_string(), "15.5".to_string());
+        cookies.insert("channel".to_string(), "legacy".to_string());
+        cookies.insert("deviceId".to_string(), "STALE".to_string());
+        cookies.insert("MUSIC_U".to_string(), "abc+def".to_string());
+
+        let header = format_client_cookie_header(
+            &cookies,
+            "PERSISTENT52",
+            Some((CLIENT_OS, CLIENT_APPVER, CLIENT_OSVER)),
+        );
+        assert!(header.contains("os=pc"));
+        assert!(header.contains("appver=3.1.35.205293"));
+        assert!(header.contains("osver=Microsoft-Windows-10-Professional-build-19045-64bit"));
+        assert!(header.contains("channel=netease"));
+        assert!(header.contains("deviceId=PERSISTENT52"));
+        assert!(header.contains("MUSIC_U=abc+def"));
+        assert!(!header.contains("os=osx"));
+        assert!(!header.contains("deviceId=STALE"));
+    }
+
+    #[tokio::test]
+    async fn report_play_skips_zero_duration_and_account_mismatch() {
+        let mut cookies = HashMap::new();
+        cookies.insert("MUSIC_U".to_string(), "acct_a".to_string());
+        let client = NcmClient::new_with_device_id(cookies, Some("DEV52".to_string()));
+        let track = sample_track();
+
+        let zero = client
+            .report_play(&track, 0, 240, "list", 1, "ui", false, Some("s1"), None)
+            .await
+            .unwrap();
+        assert!(!zero.accepted);
+        assert_eq!(zero.played_seconds, 0);
+
+        // Bind session "s2" to acct_a, then switch account to acct_b
+        let _ = client.get_or_create_play_session("s2", "acct_a").await;
+        client.cookies.write().await.insert("MUSIC_U".to_string(), "acct_b".to_string());
+        let mismatched = client
+            .report_play(&track, 60, 240, "list", 1, "playend", false, Some("s2"), None)
+            .await
+            .unwrap();
+        assert!(!mismatched.accepted);
+        assert_eq!(mismatched.played_seconds, 0);
     }
 
     #[test]
