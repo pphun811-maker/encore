@@ -5,6 +5,7 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from "react";
+import { useIsDarkTheme } from "../hooks/useIsDarkTheme";
 import { subscribeGlassResync } from "../lib/glassResync";
 import {
   createGlass,
@@ -43,6 +44,8 @@ interface LiquidGlassProps extends HTMLAttributes<HTMLDivElement> {
    * re-initializes the refraction at the final, stable size.
    */
   suspendRefraction?: boolean;
+  /** Use the pre-refinement classic Dock glass optics and frost (only applies to `variant="dock"`). */
+  classic?: boolean;
   children: ReactNode;
 }
 
@@ -78,8 +81,32 @@ interface VariantPreset {
       | "lightAngle"
       | "mapScale"
     >
-  >;
+  > & { rimModel?: "lifelike" | "classic" };
+  lightSpecular: number;
 }
+
+const CLASSIC_DOCK_PRESET: VariantPreset = {
+  tier: "refract",
+  radius: 24,
+  backdropPrefix: "blur(3px) saturate(1.55)",
+  frostedFilter: "blur(18px) saturate(185%)",
+  gaussianFilter: "blur(10px) saturate(175%)",
+  fallback: "blur(18px) saturate(185%)",
+  lightSpecular: 0.82,
+  optics: {
+    refraction: 22,
+    bezel: 0.58,
+    curvature: 3.2,
+    ior: 1.52,
+    chroma: 0,
+    blur: 0,
+    specular: 0.82,
+    specularWidth: 2.2,
+    lightAngle: -120,
+    rimModel: "classic",
+    mapScale: 0,
+  },
+};
 
 /**
  * Performance-calibrated Liquid Glass presets for Chromium/WebView2:
@@ -94,9 +121,10 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
     tier: "frosted",
     radius: 20,
     backdropPrefix: "",
-    frostedFilter: "blur(22px) saturate(185%)",
+    frostedFilter: "blur(10px) saturate(165%)",
     gaussianFilter: "blur(14px) saturate(180%)",
-    fallback: "blur(22px) saturate(185%)",
+    fallback: "blur(10px) saturate(165%)",
+    lightSpecular: 0.24,
     optics: {
       refraction: 20,
       bezel: 0.24,
@@ -113,19 +141,20 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
   dock: {
     tier: "refract",
     radius: 24,
-    backdropPrefix: "blur(3px) saturate(1.55)",
-    frostedFilter: "blur(18px) saturate(185%)",
+    backdropPrefix: "blur(1.8px) saturate(1.45)",
+    frostedFilter: "blur(5px) saturate(1.5)",
     gaussianFilter: "blur(10px) saturate(175%)",
-    fallback: "blur(18px) saturate(185%)",
+    fallback: "blur(5px) saturate(1.5)",
+    lightSpecular: 0.54,
     optics: {
-      refraction: 22,
-      bezel: 0.58,
+      refraction: 18,
+      bezel: 0.56,
       curvature: 3.2,
       ior: 1.52,
       chroma: 0,
       blur: 0,
-      specular: 0.82,
-      specularWidth: 2.2,
+      specular: 0.62,
+      specularWidth: 1.35,
       lightAngle: -120,
       mapScale: 0,
     },
@@ -133,19 +162,20 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
   pill: {
     tier: "refract",
     radius: 999,
-    backdropPrefix: "blur(1.5px) saturate(1.45)",
-    frostedFilter: "blur(14px) saturate(180%)",
+    backdropPrefix: "blur(1.2px) saturate(1.42)",
+    frostedFilter: "blur(4px) saturate(1.45)",
     gaussianFilter: "blur(8px) saturate(175%)",
-    fallback: "blur(14px) saturate(180%)",
+    fallback: "blur(4px) saturate(1.45)",
+    lightSpecular: 0.56,
     optics: {
-      refraction: 18,
-      bezel: 0.92,
-      curvature: 2.6,
+      refraction: 14,
+      bezel: 0.72,
+      curvature: 2.7,
       ior: 1.52,
       chroma: 0,
       blur: 0,
-      specular: 0.86,
-      specularWidth: 2,
+      specular: 0.64,
+      specularWidth: 1.25,
       lightAngle: -120,
       mapScale: 0,
     },
@@ -154,9 +184,10 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
     tier: "frosted",
     radius: 20,
     backdropPrefix: "",
-    frostedFilter: "blur(28px) saturate(190%)",
+    frostedFilter: "blur(14px) saturate(175%)",
     gaussianFilter: "blur(16px) saturate(180%)",
-    fallback: "blur(28px) saturate(190%)",
+    fallback: "blur(14px) saturate(175%)",
+    lightSpecular: 0.26,
     optics: {
       refraction: 20,
       bezel: 0.22,
@@ -173,19 +204,20 @@ const VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
   menu: {
     tier: "refract",
     radius: 16,
-    backdropPrefix: "blur(10px) saturate(1.65)",
-    frostedFilter: "blur(18px) saturate(185%)",
+    backdropPrefix: "blur(4.5px) saturate(1.5)",
+    frostedFilter: "blur(6px) saturate(1.5)",
     gaussianFilter: "blur(10px) saturate(175%)",
-    fallback: "blur(18px) saturate(185%)",
+    fallback: "blur(6px) saturate(1.5)",
+    lightSpecular: 0.50,
     optics: {
       refraction: 16,
-      bezel: 0.3,
-      curvature: 4,
-      ior: 1.5,
+      bezel: 0.36,
+      curvature: 3.2,
+      ior: 1.52,
       chroma: 0,
       blur: 0,
-      specular: 0.72,
-      specularWidth: 1.8,
+      specular: 0.58,
+      specularWidth: 1.3,
       lightAngle: -120,
       mapScale: 0,
     },
@@ -200,12 +232,16 @@ export function LiquidGlass({
   reducedTransparency = false,
   gaussianGlass = false,
   suspendRefraction = false,
+  classic = false,
   className = "",
   style,
   children,
   ...rest
 }: LiquidGlassProps) {
-  const preset = VARIANT_PRESETS[variant];
+  const useClassicDock = variant === "dock" && classic;
+  const preset = useClassicDock ? CLASSIC_DOCK_PRESET : VARIANT_PRESETS[variant];
+  const isDark = useIsDarkTheme();
+  const defaultSpecular = isDark ? preset.optics.specular : preset.lightSpecular;
   const targetRadius = radius ?? preset.radius;
   const useSvgRefraction = preset.tier === "refract";
   // Gaussian-glass mode is the low-cost path: it must not build the SVG graph at all. Previously it
@@ -242,7 +278,9 @@ export function LiquidGlass({
     (typeof styleRadius === "string" && parseFloat(styleRadius) > 0);
 
   const mergedOptics = (): GlassOptics => ({
+    rimModel: "lifelike",
     ...preset.optics,
+    specular: defaultSpecular,
     ...(opticsKey ? (JSON.parse(opticsKey) as Partial<GlassOptics>) : {}),
   });
 
@@ -378,7 +416,7 @@ export function LiquidGlass({
     });
     syncRef.current?.(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetRadius, opticsKey, preset.backdropPrefix, preset.fallback]);
+  }, [targetRadius, opticsKey, preset.backdropPrefix, preset.fallback, defaultSpecular, useClassicDock]);
 
   // Re-verify geometry after hidden round trips (minimize, tray, immersive cover) and after a
   // window resize settles: an element can return from a hidden state at a new size without the
@@ -449,6 +487,7 @@ export function LiquidGlass({
       ref={hostRef}
       data-lg-variant={variant}
       data-lg-tier={preset.tier}
+      data-lg-classic={useClassicDock ? "true" : undefined}
       data-lg-reduced={reducedTransparency ? "true" : undefined}
       data-lg-gaussian={gaussianGlass ? "true" : undefined}
       className={`lg-host lg-host-${variant} ${pressSquish ? "lg-press-squish" : ""} ${className}`}

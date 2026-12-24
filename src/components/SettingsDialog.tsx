@@ -103,6 +103,8 @@ function SettingsDialogContent({
   const setReducedTransparency = useUiStore((s) => s.setReducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const setGaussianGlass = useUiStore((s) => s.setGaussianGlass);
+  const dockGlassStyle = useUiStore((s) => s.dockGlassStyle);
+  const setDockGlassStyle = useUiStore((s) => s.setDockGlassStyle);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
 
@@ -683,6 +685,46 @@ function SettingsDialogContent({
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              <div className="am-settings-divider" />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.dockGlassStyle")}
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {t("settings.dockGlassStyleDesc")}
+                  </div>
+                </div>
+                <div
+                  className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {(
+                    [
+                      { value: "liquid", label: t("settings.dockGlassLiquid") },
+                      { value: "classic", label: t("settings.dockGlassClassic") },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setDockGlassStyle(opt.value)}
+                      className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                        dockGlassStyle === opt.value
+                          ? "bg-[var(--bg-segment-active)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 

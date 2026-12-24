@@ -345,6 +345,10 @@ export const zhCN = {
   "settings.themeSystem": "跟随系统",
   "settings.themeLight": "浅色",
   "settings.themeDark": "深色",
+  "settings.dockGlassStyle": "底栏玻璃样式",
+  "settings.dockGlassStyleDesc": "切换底部播放栏的液态玻璃风格",
+  "settings.dockGlassLiquid": "晶透",
+  "settings.dockGlassClassic": "经典",
   "settings.reducedTransparency": "降低UI透明度",
   "settings.reducedTransparencyDesc":
     "关闭边缘折射并提高面板不透明度，增强对比度",

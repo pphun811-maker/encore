@@ -92,20 +92,22 @@
 
   /*
    * Liquid Glass Sheer Tints (Light) — calibrated per liquidglass.dev:
-   * Keep tints airy (18%-38%) so the SVG lens refraction, chroma fringe, and
+   * Keep tints airy (6%-32%) so the SVG lens refraction, chroma fringe, and
    * blue-channel directional specular rim stay luminous instead of flat frosted paint.
    */
-  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.38);
-  --lg-dock-tint-light: rgba(255, 255, 255, 0.26);
-  --lg-pill-tint-light: rgba(255, 255, 255, 0.28);
-  --lg-drawer-tint-light: rgba(250, 250, 253, 0.52);
-  --lg-menu-tint-light: rgba(252, 252, 255, 0.56);
+  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.14);
+  --lg-dock-tint-light: rgba(255, 255, 255, 0.05);
+  --lg-dock-classic-tint-light: rgba(255, 255, 255, 0.26);
+  --lg-dock-classic-inner-rim-light: rgba(255, 255, 255, 0.62);
+  --lg-pill-tint-light: rgba(255, 255, 255, 0.06);
+  --lg-drawer-tint-light: rgba(250, 250, 253, 0.28);
+  --lg-menu-tint-light: rgba(252, 252, 255, 0.26);
   --lg-reduced-bg-light: rgba(246, 246, 249, 0.96);
 
   /* Ultra-delicate edge hairline so clear glass reads cleanly even on pure white canvas */
-  --lg-hairline-light: rgba(0, 0, 0, 0.065);
-  --lg-hairline-dock-light: rgba(0, 0, 0, 0.045);
-  --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
+  --lg-hairline-light: rgba(0, 0, 0, 0.06);
+  --lg-hairline-dock-light: rgba(0, 0, 0, 0.065);
+  --lg-inner-rim-light: rgba(255, 255, 255, 0.42);
   /* Gaussian-glass mode: the material rim is gone, so the panel boundary needs a firmer
      definition of its own — a dark outer line for separation plus a bright inner line for depth.
      That pair only works on the dark surface: there the bright line is a highlight on a panel that
@@ -115,12 +117,12 @@
      alone. Dark is untouched — one dark line there would just disappear into the veil. */
   --lg-gaussian-edge-dark-light: rgba(0, 0, 0, 0.15);
   --lg-gaussian-edge-bright-light: transparent;
-  --lg-frosted-border-light: rgba(255, 255, 255, 0.68);
-  --lg-frosted-top-light: rgba(255, 255, 255, 0.88);
-  --lg-frosted-side-light: rgba(255, 255, 255, 0.46);
-  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.28);
-  --lg-sheen-start-light: rgba(255, 255, 255, 0.26);
-  --lg-sheen-end-light: rgba(255, 255, 255, 0.06);
+  --lg-frosted-border-light: rgba(255, 255, 255, 0.16);
+  --lg-frosted-top-light: rgba(255, 255, 255, 0.34);
+  --lg-frosted-side-light: rgba(0, 0, 0, 0.03);
+  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.18);
+  --lg-sheen-start-light: transparent;
+  --lg-sheen-end-light: transparent;
 
   /* Internal inset controls inside Liquid Glass (zero nested backdrop-filter) */
   --lg-inset-bg-light: rgba(0, 0, 0, 0.045);
@@ -130,16 +132,20 @@
   --lg-sidebar-active-border-light: transparent;
 
   --lg-shadow-sidebar-light:
-    0 12px 34px -10px rgba(0, 0, 0, 0.12),
-    0 2px 8px -2px rgba(0, 0, 0, 0.06),
+    0 10px 30px -10px rgba(0, 0, 0, 0.09),
+    0 2px 8px -2px rgba(0, 0, 0, 0.045),
     0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --lg-shadow-dock-light:
+    0 12px 32px -10px rgba(0, 0, 0, 0.11),
+    0 2px 8px -2px rgba(0, 0, 0, 0.05),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dock-light);
+  --lg-shadow-dock-classic-light:
     0 18px 46px -10px rgba(0, 0, 0, 0.16),
     0 4px 14px -4px rgba(0, 0, 0, 0.08),
-    0 0 0 var(--am-hairline) var(--lg-hairline-dock-light);
+    0 0 0 var(--am-hairline) rgba(0, 0, 0, 0.045);
   --lg-shadow-pill-light:
-    0 8px 22px -6px rgba(0, 0, 0, 0.12),
-    0 2px 6px -2px rgba(0, 0, 0, 0.06),
+    0 6px 18px -6px rgba(0, 0, 0, 0.09),
+    0 1px 4px -1px rgba(0, 0, 0, 0.045),
     0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --ambient-aura-opacity-light: 0.22;
 
@@ -171,25 +177,27 @@
     0 2px 6px -2px rgba(0, 0, 0, 0.32),
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
 
-  /* Liquid Glass Sheer Tints (Dark) — ~26%-44% so SVG rim light & refraction pop clearly */
-  --lg-sidebar-tint-dark: rgba(26, 26, 32, 0.42);
-  --lg-dock-tint-dark: rgba(24, 24, 30, 0.32);
-  --lg-pill-tint-dark: rgba(28, 28, 35, 0.30);
-  --lg-drawer-tint-dark: rgba(24, 24, 30, 0.56);
-  --lg-menu-tint-dark: rgba(28, 28, 34, 0.58);
+  /* Liquid Glass Sheer Tints (Dark) — ~12%-36% so SVG rim light & refraction pop clearly */
+  --lg-sidebar-tint-dark: rgba(22, 22, 28, 0.22);
+  --lg-dock-tint-dark: rgba(20, 20, 26, 0.12);
+  --lg-dock-classic-tint-dark: rgba(24, 24, 30, 0.32);
+  --lg-dock-classic-inner-rim-dark: rgba(255, 255, 255, 0.10);
+  --lg-pill-tint-dark: rgba(22, 22, 28, 0.14);
+  --lg-drawer-tint-dark: rgba(22, 22, 28, 0.36);
+  --lg-menu-tint-dark: rgba(22, 22, 28, 0.34);
   --lg-reduced-bg-dark: rgba(30, 30, 34, 0.96);
 
-  --lg-hairline-dark: rgba(0, 0, 0, 0.42);
-  --lg-hairline-dock-dark: rgba(0, 0, 0, 0.3);
+  --lg-hairline-dark: rgba(0, 0, 0, 0.34);
+  --lg-hairline-dock-dark: rgba(0, 0, 0, 0.30);
   --lg-inner-rim-dark: rgba(255, 255, 255, 0.10);
   --lg-gaussian-edge-dark-dark: rgba(0, 0, 0, 0.62);
   --lg-gaussian-edge-bright-dark: rgba(255, 255, 255, 0.26);
-  --lg-frosted-border-dark: rgba(255, 255, 255, 0.11);
-  --lg-frosted-top-dark: rgba(255, 255, 255, 0.22);
-  --lg-frosted-side-dark: rgba(255, 255, 255, 0.09);
-  --lg-frosted-bottom-dark: rgba(255, 255, 255, 0.05);
-  --lg-sheen-start-dark: rgba(255, 255, 255, 0.055);
-  --lg-sheen-end-dark: rgba(255, 255, 255, 0.02);
+  --lg-frosted-border-dark: rgba(255, 255, 255, 0.05);
+  --lg-frosted-top-dark: rgba(255, 255, 255, 0.14);
+  --lg-frosted-side-dark: rgba(0, 0, 0, 0.16);
+  --lg-frosted-bottom-dark: rgba(255, 255, 255, 0.08);
+  --lg-sheen-start-dark: transparent;
+  --lg-sheen-end-dark: transparent;
 
   --lg-inset-bg-dark: rgba(255, 255, 255, 0.075);
   --lg-inset-bg-hover-dark: rgba(255, 255, 255, 0.13);
@@ -198,16 +206,20 @@
   --lg-sidebar-active-border-dark: transparent;
 
   --lg-shadow-sidebar-dark:
-    0 18px 44px -10px rgba(0, 0, 0, 0.62),
-    0 4px 14px -4px rgba(0, 0, 0, 0.38),
+    0 14px 38px -10px rgba(0, 0, 0, 0.48),
+    0 3px 10px -3px rgba(0, 0, 0, 0.28),
     0 0 0 var(--am-hairline) var(--lg-hairline-dark);
   --lg-shadow-dock-dark:
+    0 18px 46px -12px rgba(0, 0, 0, 0.56),
+    0 4px 12px -4px rgba(0, 0, 0, 0.32),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dock-dark);
+  --lg-shadow-dock-classic-dark:
     0 24px 56px -10px rgba(0, 0, 0, 0.72),
     0 6px 18px -4px rgba(0, 0, 0, 0.44),
-    0 0 0 var(--am-hairline) var(--lg-hairline-dock-dark);
+    0 0 0 var(--am-hairline) rgba(0, 0, 0, 0.3);
   --lg-shadow-pill-dark:
-    0 10px 28px -6px rgba(0, 0, 0, 0.56),
-    0 2px 8px -2px rgba(0, 0, 0, 0.34),
+    0 8px 22px -6px rgba(0, 0, 0, 0.44),
+    0 2px 6px -2px rgba(0, 0, 0, 0.24),
     0 0 0 var(--am-hairline) var(--lg-hairline-dark);
   --ambient-aura-opacity-dark: 0.32;
 
@@ -240,6 +252,8 @@
 
   --lg-sidebar-tint: var(--lg-sidebar-tint-light);
   --lg-dock-tint: var(--lg-dock-tint-light);
+  --lg-dock-classic-tint: var(--lg-dock-classic-tint-light);
+  --lg-dock-classic-inner-rim: var(--lg-dock-classic-inner-rim-light);
   --lg-pill-tint: var(--lg-pill-tint-light);
   --lg-drawer-tint: var(--lg-drawer-tint-light);
   --lg-menu-tint: var(--lg-menu-tint-light);
@@ -260,6 +274,7 @@
   --lg-sidebar-active-border: var(--lg-sidebar-active-border-light);
   --lg-shadow-sidebar: var(--lg-shadow-sidebar-light);
   --lg-shadow-dock: var(--lg-shadow-dock-light);
+  --lg-shadow-dock-classic: var(--lg-shadow-dock-classic-light);
   --lg-shadow-pill: var(--lg-shadow-pill-light);
   --ambient-aura-opacity: var(--ambient-aura-opacity-light);
 
@@ -289,6 +304,8 @@
 
     --lg-sidebar-tint: var(--lg-sidebar-tint-dark);
     --lg-dock-tint: var(--lg-dock-tint-dark);
+    --lg-dock-classic-tint: var(--lg-dock-classic-tint-dark);
+    --lg-dock-classic-inner-rim: var(--lg-dock-classic-inner-rim-dark);
     --lg-pill-tint: var(--lg-pill-tint-dark);
     --lg-drawer-tint: var(--lg-drawer-tint-dark);
     --lg-menu-tint: var(--lg-menu-tint-dark);
@@ -309,6 +326,7 @@
     --lg-sidebar-active-border: var(--lg-sidebar-active-border-dark);
     --lg-shadow-sidebar: var(--lg-shadow-sidebar-dark);
     --lg-shadow-dock: var(--lg-shadow-dock-dark);
+    --lg-shadow-dock-classic: var(--lg-shadow-dock-classic-dark);
     --lg-shadow-pill: var(--lg-shadow-pill-dark);
     --ambient-aura-opacity: var(--ambient-aura-opacity-dark);
   }
@@ -336,6 +354,8 @@
 
     --lg-sidebar-tint: light-dark(var(--lg-sidebar-tint-light), var(--lg-sidebar-tint-dark));
     --lg-dock-tint: light-dark(var(--lg-dock-tint-light), var(--lg-dock-tint-dark));
+    --lg-dock-classic-tint: light-dark(var(--lg-dock-classic-tint-light), var(--lg-dock-classic-tint-dark));
+    --lg-dock-classic-inner-rim: light-dark(var(--lg-dock-classic-inner-rim-light), var(--lg-dock-classic-inner-rim-dark));
     --lg-pill-tint: light-dark(var(--lg-pill-tint-light), var(--lg-pill-tint-dark));
     --lg-drawer-tint: light-dark(var(--lg-drawer-tint-light), var(--lg-drawer-tint-dark));
     --lg-menu-tint: light-dark(var(--lg-menu-tint-light), var(--lg-menu-tint-dark));
@@ -379,6 +399,7 @@
   color-scheme: light;
   --lg-shadow-sidebar: var(--lg-shadow-sidebar-light);
   --lg-shadow-dock: var(--lg-shadow-dock-light);
+  --lg-shadow-dock-classic: var(--lg-shadow-dock-classic-light);
   --lg-shadow-pill: var(--lg-shadow-pill-light);
   --ambient-aura-opacity: var(--ambient-aura-opacity-light);
   --tooltip-bg: var(--tooltip-bg-light);
@@ -390,6 +411,7 @@
   color-scheme: dark;
   --lg-shadow-sidebar: var(--lg-shadow-sidebar-dark);
   --lg-shadow-dock: var(--lg-shadow-dock-dark);
+  --lg-shadow-dock-classic: var(--lg-shadow-dock-classic-dark);
   --lg-shadow-pill: var(--lg-shadow-pill-dark);
   --ambient-aura-opacity: var(--ambient-aura-opacity-dark);
   --tooltip-bg: var(--tooltip-bg-dark);
@@ -591,13 +613,13 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
    before LiquidGlass's mount effect (or an async SVG map decode) lands. The :not() guard keeps
    "reduce transparency" from flashing blur while the inline style is still the default. */
 .lg-host-sidebar:not([data-lg-reduced="true"]) .lg-body-glass {
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(10px) saturate(165%);
+  -webkit-backdrop-filter: blur(10px) saturate(165%);
 }
 
 .lg-host-drawer:not([data-lg-reduced="true"]) .lg-body-glass {
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  backdrop-filter: blur(14px) saturate(175%);
+  -webkit-backdrop-filter: blur(14px) saturate(175%);
 }
 
 /* Drawer roll-up: only the content layer is clipped. A clip-path on the drawer shell/host would
@@ -654,21 +676,26 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
   bottom: calc(100% - 60px);
 }
 
-/* Dock glass mounts on demand for the context menu. Start with its native blur
-   so the first painted frame is already glass while the SVG map is built. */
+/* Tier-1 liquid glass starts with native blur so the first painted frame is
+   already glass while the SVG lens map is built. */
 .lg-host-dock:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(1.8px) saturate(1.45);
+  -webkit-backdrop-filter: blur(1.8px) saturate(1.45);
+}
+
+.lg-host-dock[data-lg-classic="true"]:not([data-lg-reduced="true"]) .lg-body-glass {
   backdrop-filter: blur(3px) saturate(1.55);
   -webkit-backdrop-filter: blur(3px) saturate(1.55);
 }
 
 .lg-host-pill:not([data-lg-reduced="true"]) .lg-body-glass {
-  backdrop-filter: blur(1.5px) saturate(1.45);
-  -webkit-backdrop-filter: blur(1.5px) saturate(1.45);
+  backdrop-filter: blur(1.2px) saturate(1.42);
+  -webkit-backdrop-filter: blur(1.2px) saturate(1.42);
 }
 
 .lg-host-menu:not([data-lg-reduced="true"]) .lg-body-glass {
-  backdrop-filter: blur(10px) saturate(1.65);
-  -webkit-backdrop-filter: blur(10px) saturate(1.65);
+  backdrop-filter: blur(4.5px) saturate(1.5);
+  -webkit-backdrop-filter: blur(4.5px) saturate(1.5);
 }
 
 /* Reduced transparency wins over every variant/morph rule above. */
@@ -855,6 +882,22 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
   transition: background-color 200ms var(--ease-apple);
 }
 
+/* Tier-1 refracting glass leaves its entire edge lighting to the single-pass SVG optical map
+   (top/bottom catchlight + left/right dark sidewall), with zero competing CSS inset borders. */
+.lg-host[data-lg-tier="refract"]:not([data-lg-gaussian="true"]):not([data-lg-reduced="true"]) .lg-body-tint {
+  box-shadow: none;
+}
+
+/* Optional pre-refinement Classic Dock look (user-selectable in Settings). */
+.lg-host-dock[data-lg-classic="true"]:not([data-lg-gaussian="true"]):not([data-lg-reduced="true"]) .lg-body-tint {
+  background: var(--lg-dock-classic-tint);
+  box-shadow: inset 0 0 0 var(--am-hairline) var(--lg-dock-classic-inner-rim);
+}
+
+.lg-host-dock[data-lg-classic="true"] .lg-shadow-dock {
+  box-shadow: var(--lg-shadow-dock-classic);
+}
+
 .lg-tint-sidebar {
   background: var(--lg-sidebar-tint);
 }
@@ -886,14 +929,11 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
      and its gutter are covered too and no vertical seam appears at the workspace edge. */
   background: linear-gradient(
     to bottom var(--in-oklab),
-    color-mix(in oklab, var(--bg-window) 82%, transparent) 0%,
-    color-mix(in oklab, var(--bg-window) 78%, transparent) 22%,
-    color-mix(in oklab, var(--bg-window) 66%, transparent) 40%,
-    color-mix(in oklab, var(--bg-window) 50%, transparent) 55%,
-    color-mix(in oklab, var(--bg-window) 34%, transparent) 68%,
-    color-mix(in oklab, var(--bg-window) 20%, transparent) 80%,
-    color-mix(in oklab, var(--bg-window) 9%, transparent) 90%,
-    color-mix(in oklab, var(--bg-window) 3%, transparent) 96%,
+    color-mix(in oklab, var(--bg-window) 40%, transparent) 0%,
+    color-mix(in oklab, var(--bg-window) 32%, transparent) 24%,
+    color-mix(in oklab, var(--bg-window) 20%, transparent) 48%,
+    color-mix(in oklab, var(--bg-window) 9%, transparent) 72%,
+    color-mix(in oklab, var(--bg-window) 3%, transparent) 88%,
     transparent 100%
   );
   transition: opacity 220ms var(--ease-apple);
@@ -903,10 +943,28 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
 .am-bottom-veil {
   background: linear-gradient(
     to top var(--in-oklab),
-    color-mix(in oklab, var(--bg-window) 34%, transparent) 0%,
+    color-mix(in oklab, var(--bg-window) 12%, transparent) 0%,
     transparent 100%
   );
   transition: opacity var(--dur-slower) var(--ease-standard);
+}
+
+dialog.am-dialog .am-header-scrim {
+  background: linear-gradient(
+    to bottom var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 62%, transparent) 0%,
+    color-mix(in oklab, var(--bg-window) 42%, transparent) 38%,
+    color-mix(in oklab, var(--bg-window) 18%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+dialog.am-dialog .am-bottom-veil {
+  background: linear-gradient(
+    to top var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 34%, transparent) 0%,
+    transparent 100%
+  );
 }
 
 html[data-hero-expanded="true"] [data-app-workspace="true"] .am-bottom-veil {
@@ -1991,6 +2049,10 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 
 /* Fade the material layers themselves so the glass host and every ancestor keep
    opacity: 1 while Chromium composes their backdrop-filter. */
+.am-album-wall-control-glass:not([data-lg-reduced="true"]):not([data-lg-gaussian="true"]) .lg-body-tint {
+  background: rgba(16, 16, 20, 0.22);
+}
+
 .am-album-wall-control-glass .lg-body-shadow,
 .am-album-wall-control-glass .lg-body-glass,
 .am-album-wall-control-glass .lg-body-tint,

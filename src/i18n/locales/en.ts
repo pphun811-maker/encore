@@ -354,6 +354,10 @@ export const en: Record<MessageKey, string> = {
   "settings.themeSystem": "System",
   "settings.themeLight": "Light",
   "settings.themeDark": "Dark",
+  "settings.dockGlassStyle": "Dock Glass Style",
+  "settings.dockGlassStyleDesc": "Choose the Liquid Glass style for the bottom player bar",
+  "settings.dockGlassLiquid": "Clear",
+  "settings.dockGlassClassic": "Classic",
   "settings.reducedTransparency": "Reduce UI Transparency",
   "settings.reducedTransparencyDesc":
     "Disable edge refraction and increase panel opacity for higher contrast",

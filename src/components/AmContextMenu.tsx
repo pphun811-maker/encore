@@ -222,7 +222,7 @@ export function AmContextMenu({
       }}
     >
       <LiquidGlass
-        variant="dock"
+        variant="menu"
         radius={16}
         reducedTransparency={reducedTransparency}
         gaussianGlass={gaussianGlass}
