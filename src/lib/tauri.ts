@@ -7,6 +7,9 @@ import type {
   ArtistDetail,
   AudioLevel,
   CacheStats,
+  CoverCandidate,
+  CoverEnrichResult,
+  CoverOverrideEntry,
   KaraokeRuntimeStatus,
   KaraokeStartResult,
   ListenStats,
@@ -89,6 +92,38 @@ export const api = {
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
     invoke<AppSettings>("save_settings", { settings }),
+  getCoverOverrides: () =>
+    invoke<Record<string, string>>("get_cover_overrides"),
+  getAlbumCoverOverrideInfo: (albumId: number) =>
+    invoke<CoverOverrideEntry | null>("get_album_cover_override_info", {
+      albumId,
+    }),
+  autoEnrichNcmAlbum: (params: {
+    albumId: number;
+    albumName: string;
+    artistName: string;
+    originalPicUrl: string;
+    forceOriginal?: boolean;
+    trackName?: string;
+  }) => invoke<CoverEnrichResult>("auto_enrich_ncm_album", params),
+  searchAlbumCoverCandidates: (params: {
+    albumName: string;
+    artistName: string;
+    queryOverride?: string | null;
+  }) =>
+    invoke<CoverCandidate[]>("search_album_cover_candidates", params),
+  setAlbumCoverOverride: (params: {
+    albumId: number;
+    coverUrl: string;
+    source: string;
+  }) => invoke<CoverOverrideEntry>("set_album_cover_override", params),
+  pickAndSetLocalAlbumCover: (albumId: number) =>
+    invoke<CoverOverrideEntry | null>("pick_and_set_local_album_cover", {
+      albumId,
+    }),
+  resetAlbumCoverOverride: (albumId: number, pinOriginal: boolean) =>
+    invoke<void>("reset_album_cover_override", { albumId, pinOriginal }),
+  clearAutoCoverCache: () => invoke<number>("clear_auto_cover_cache"),
   getPlaybackState: () => invoke<PersistedPlaybackState>("get_playback_state"),
   savePlaybackState: (playback: PersistedPlaybackState) =>
     invoke<void>("save_playback_state", { playback }),

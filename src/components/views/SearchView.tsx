@@ -1321,6 +1321,9 @@ export function SearchView({ keyword }: SearchViewProps) {
                 <AlbumWallCard
                   key={al.id}
                   cardKey={String(al.id)}
+                  ncmAlbumId={
+                    al.source === "qq" || searchSource === "qq" ? 0 : al.id
+                  }
                   name={al.name}
                   artistText={al.artistName}
                   picUrl={al.picUrl}
@@ -1456,6 +1459,9 @@ export function SearchView({ keyword }: SearchViewProps) {
             <AlbumWallCard
               key={al.id}
               cardKey={String(al.id)}
+              ncmAlbumId={
+                al.source === "qq" || searchSource === "qq" ? 0 : al.id
+              }
               name={al.name}
               artistText={al.artistName}
               picUrl={al.picUrl}

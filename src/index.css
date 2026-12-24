@@ -130,8 +130,8 @@
   --lg-sidebar-active-border-light: transparent;
 
   --lg-shadow-sidebar-light:
-    0 10px 30px -10px rgba(0, 0, 0, 0.09),
-    0 2px 8px -2px rgba(0, 0, 0, 0.045),
+    -3px 8px 18px -10px rgba(0, 0, 0, 0.08),
+    -1px 2px 5px -3px rgba(0, 0, 0, 0.04),
     0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --lg-shadow-dock-light:
     0 12px 32px -10px rgba(0, 0, 0, 0.11),
@@ -198,8 +198,8 @@
   --lg-sidebar-active-border-dark: transparent;
 
   --lg-shadow-sidebar-dark:
-    0 14px 38px -10px rgba(0, 0, 0, 0.48),
-    0 3px 10px -3px rgba(0, 0, 0, 0.28),
+    -4px 10px 20px -10px rgba(0, 0, 0, 0.32),
+    -1px 2px 6px -4px rgba(0, 0, 0, 0.18),
     0 0 0 var(--am-hairline) var(--lg-hairline-dark);
   --lg-shadow-dock-dark:
     0 18px 46px -12px rgba(0, 0, 0, 0.56),

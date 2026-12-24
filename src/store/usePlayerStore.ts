@@ -76,6 +76,11 @@ interface PlayerState {
 
   initPlayer: () => Promise<void>;
   currentTrack: () => Track | null;
+  applyAlbumCoverOverride: (
+    albumId: number,
+    coverUrl: string | null,
+  ) => void;
+  restoreAlbumCoverFromServer: (albumId: number, originalUrl: string) => void;
   playTrackList: (
     tracks: Track[],
     startIndex?: number,
@@ -142,7 +147,60 @@ function allocateTrackNonce(): number {
 const LYRICS_CACHE_LIMIT = 24;
 const lyricsCache = new Map<string, LyricLine[]>();
 const inFlightLyricPrefetch = new Set<string>();
+const originalNcmAlbumCovers = new Map<number, string>();
 let activeLyricsUid = "";
+
+function isNcmTrack(track: Track): boolean {
+  return (track.source ?? "ncm") === "ncm";
+}
+
+export function getOriginalNcmAlbumCover(albumId: number): string | undefined {
+  return originalNcmAlbumCovers.get(albumId);
+}
+
+function applyCoverOverrideToTrackList(
+  tracks: Track[],
+  albumId: number,
+  coverUrl: string | null,
+): { tracks: Track[]; changed: boolean } {
+  let changed = false;
+  const next = tracks.map((track) => {
+    if (!isNcmTrack(track) || track.album.id !== albumId) return track;
+    const currentUrl = track.album.picUrl ?? "";
+    if (coverUrl) {
+      if (
+        !originalNcmAlbumCovers.has(albumId) &&
+        currentUrl &&
+        currentUrl !== coverUrl
+      ) {
+        originalNcmAlbumCovers.set(albumId, currentUrl);
+      }
+      if (currentUrl === coverUrl) return track;
+      changed = true;
+      return { ...track, album: { ...track.album, picUrl: coverUrl } };
+    }
+    const original = originalNcmAlbumCovers.get(albumId);
+    if (!original || currentUrl === original) return track;
+    changed = true;
+    return { ...track, album: { ...track.album, picUrl: original } };
+  });
+  return changed ? { tracks: next, changed: true } : { tracks, changed: false };
+}
+
+function restoreOriginalOnTrackList(
+  tracks: Track[],
+  albumId: number,
+  originalUrl: string,
+): { tracks: Track[]; changed: boolean } {
+  let changed = false;
+  const next = tracks.map((track) => {
+    if (!isNcmTrack(track) || track.album.id !== albumId) return track;
+    if (track.album.picUrl === originalUrl) return track;
+    changed = true;
+    return { ...track, album: { ...track.album, picUrl: originalUrl } };
+  });
+  return changed ? { tracks: next, changed: true } : { tracks, changed: false };
+}
 
 function rememberCachedLyrics(trackUid: string, lines: LyricLine[]) {
   if (lyricsCache.has(trackUid)) {
@@ -521,6 +579,83 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentTrack: () => {
     const { queue, currentIndex } = get();
     return queue[currentIndex] ?? null;
+  },
+
+  applyAlbumCoverOverride: (albumId, coverUrl) => {
+    if (!Number.isFinite(albumId) || albumId <= 0) return;
+    const normalizedCoverUrl =
+      coverUrl && coverUrl.trim() ? coverUrl : null;
+    const state = get();
+    const queueResult = applyCoverOverrideToTrackList(
+      state.queue,
+      albumId,
+      normalizedCoverUrl,
+    );
+    const orderedResult = state.orderedQueue
+      ? applyCoverOverrideToTrackList(
+          state.orderedQueue,
+          albumId,
+          normalizedCoverUrl,
+        )
+      : { tracks: null as Track[] | null, changed: false };
+    const historyResult = applyCoverOverrideToTrackList(
+      state.history,
+      albumId,
+      normalizedCoverUrl,
+    );
+    if (
+      !queueResult.changed &&
+      !orderedResult.changed &&
+      !historyResult.changed
+    ) {
+      return;
+    }
+    set({
+      ...(queueResult.changed ? { queue: queueResult.tracks } : {}),
+      ...(orderedResult.changed
+        ? { orderedQueue: orderedResult.tracks }
+        : {}),
+      ...(historyResult.changed ? { history: historyResult.tracks } : {}),
+    });
+  },
+
+  restoreAlbumCoverFromServer: (albumId, originalUrl) => {
+    if (
+      !Number.isFinite(albumId) ||
+      albumId <= 0 ||
+      !originalUrl.trim()
+    ) {
+      return;
+    }
+    originalNcmAlbumCovers.set(albumId, originalUrl);
+    const state = get();
+    const queueResult = restoreOriginalOnTrackList(
+      state.queue,
+      albumId,
+      originalUrl,
+    );
+    const orderedResult = state.orderedQueue
+      ? restoreOriginalOnTrackList(state.orderedQueue, albumId, originalUrl)
+      : { tracks: null as Track[] | null, changed: false };
+    const historyResult = restoreOriginalOnTrackList(
+      state.history,
+      albumId,
+      originalUrl,
+    );
+    if (
+      !queueResult.changed &&
+      !orderedResult.changed &&
+      !historyResult.changed
+    ) {
+      return;
+    }
+    set({
+      ...(queueResult.changed ? { queue: queueResult.tracks } : {}),
+      ...(orderedResult.changed
+        ? { orderedQueue: orderedResult.tracks }
+        : {}),
+      ...(historyResult.changed ? { history: historyResult.tracks } : {}),
+    });
   },
 
   playTrackList: (

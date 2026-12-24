@@ -232,6 +232,7 @@ export const en: Record<MessageKey, string> = {
   "menu.artist": "Artist: {name}",
   "menu.viewArtist": "Artist: {name}",
   "menu.viewAlbum": "Album: {name}",
+  "menu.matchAlbumCover": "Match and Change Album Cover",
   "menu.copyTrackInfo": "Copy Title & Artist",
   "menu.copiedToast": "Copied title and artist",
   "menu.copyFailedToast": "Failed to copy",
@@ -409,6 +410,28 @@ export const en: Record<MessageKey, string> = {
   "settings.karaokeModelDirCustomTag": "Custom folder",
   "settings.karaokeModelDirPickTitle": "Choose Vocal Model Folder",
   "settings.karaokeModelDirPickFailed": "Failed to pick folder: {error}",
+  "settings.coverEnrichTitle": "Album Cover Enrichment",
+  "settings.coverEnrichMode": "NetEase Cover Auto-Enrichment",
+  "settings.coverEnrichModeDescSmart":
+    "Automatically repair missing, placeholder, or broken covers using Apple Music, Deezer, and QQ Music.",
+  "settings.coverEnrichModeDescOff":
+    "Turn off auto-enrichment. Manual matching and replacement remain available, and you can still restore the NetEase original.",
+  "settings.coverEnrichModeDescPreferOriginal":
+    "Prefer high-confidence original covers from Apple Music and Deezer, falling back to smart repair when the NetEase cover is broken.",
+  "settings.coverEnrichOff": "Off",
+  "settings.coverEnrichSmart": "Smart Repair",
+  "settings.coverEnrichPreferOriginal": "Prefer Original",
+  "settings.coverEnrichCacheTitle": "Clear Auto Cover Cache",
+  "settings.coverEnrichCacheDesc":
+    "Clear automatic matches and detection records. Manual covers and pinned originals are kept.",
+  "settings.coverEnrichCacheClear": "Clear Cache",
+  "settings.coverEnrichCacheClearing": "Clearing…",
+  "settings.coverEnrichCacheClearedToast":
+    "Cleared {count} automatic cover cache entries",
+  "settings.coverEnrichCacheEmptyToast":
+    "No automatic cover cache to clear",
+  "settings.coverEnrichCacheClearFailed":
+    "Failed to clear auto cover cache: {error}",
   "settings.cacheUsedFiles": "{size} ({count} files)",
   "settings.showLyricTranslation": "Show Lyrics Translation",
   "settings.showLyricTranslationDesc":
@@ -594,6 +617,7 @@ export const en: Record<MessageKey, string> = {
   "albumWall.playLastAlbum": "Add Album to Queue End",
   "albumWall.addAlbumToPlaylist": "Add Album to Playlist…",
   "albumWall.viewAlbum": "View Album",
+  "albumWall.changeCover": "Match and Change Cover",
   "albumWall.menuAria": "Album actions menu",
   "albumWall.manageTitle": "Manage Album Wall",
   "albumWall.manageOnlyCollected": "Only show collected albums",
@@ -700,6 +724,39 @@ export const en: Record<MessageKey, string> = {
   "local.scanFailed": "Failed to scan local music: {error}",
   "local.refreshedToast": "Local library refreshed, {count} songs",
   "local.refreshFailed": "Failed to refresh local music: {error}",
+
+  // Album Cover Picker
+  "coverPicker.title": "Match and Change Cover",
+  "coverPicker.unknownAlbum": "Unknown Album",
+  "coverPicker.matchButton": "Match Cover",
+  "coverPicker.searchPlaceholder": "Search covers by album or artist",
+  "coverPicker.search": "Search",
+  "coverPicker.searching": "Searching covers…",
+  "coverPicker.noResults":
+    "No matching covers found. Try a different query.",
+  "coverPicker.searchFailed": "Failed to search covers: {error}",
+  "coverPicker.loadingCurrent": "Loading current cover…",
+  "coverPicker.statusOriginal": "Current: NetEase original",
+  "coverPicker.statusOriginalPinned":
+    "Current: NetEase original (pinned)",
+  "coverPicker.statusAuto": "Current source: {source} auto",
+  "coverPicker.statusManual": "Current source: Manual replacement",
+  "coverPicker.statusLocalManual": "Current source: Local custom",
+  "coverPicker.sourceAppleMusic": "Apple Music",
+  "coverPicker.sourceDeezer": "Deezer",
+  "coverPicker.sourceQqMusic": "QQ Music",
+  "coverPicker.sourceKugouMusic": "KuGou Music",
+  "coverPicker.sourceCoverArtArchive": "Cover Art Archive",
+  "coverPicker.matchScore": "Match {score}%",
+  "coverPicker.pickLocal": "Choose Local Image",
+  "coverPicker.restoreOriginal": "Restore NetEase Original",
+  "coverPicker.applying": "Applying…",
+  "coverPicker.appliedToast": "Applied {source} cover",
+  "coverPicker.localAppliedToast": "Applied local cover",
+  "coverPicker.restoredToast": "Restored NetEase original cover",
+  "coverPicker.applyFailed": "Failed to apply cover: {error}",
+  "coverPicker.localFailed": "Failed to apply local cover: {error}",
+  "coverPicker.resetFailed": "Failed to restore original cover: {error}",
 
   // Store & Playback Toasts / Confirms
   "auth.loadFailed": "Failed to load account data: {error}",

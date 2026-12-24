@@ -96,6 +96,29 @@ export function resizeCover(url: string | undefined, size = 300): string {
   if (local !== url) return local;
   if (url.startsWith("data:") || url.startsWith("blob:")) return url;
   const safe = url.startsWith("http://") ? `https://${url.slice(7)}` : url;
+
+  if (safe.includes("mzstatic.com/")) {
+    const appleSize =
+      size <= 150 ? 200 : size <= 300 ? 400 : size <= 600 ? 600 : 1200;
+    return safe.replace(
+      /\/\d+x\d+bb(\.[a-z0-9]+)$/i,
+      `/${appleSize}x${appleSize}bb$1`,
+    );
+  }
+
+  if (safe.includes("dzcdn.net/")) {
+    const dzSize = size <= 250 ? 250 : size <= 500 ? 500 : 1000;
+    return safe.replace(/\/\d+x\d+-/, `/${dzSize}x${dzSize}-`);
+  }
+
+  if (safe.includes("imge.kugou.com/stdmusic/")) {
+    const kugouSize = size <= 240 ? 240 : 400;
+    return safe.replace(
+      /\/stdmusic\/(?:\d+|\{size\})\//,
+      `/stdmusic/${kugouSize}/`,
+    );
+  }
+
   if (safe.includes("y.gtimg.cn/music/photo_new/")) {
     const qqSize = size <= 150 ? 150 : size <= 300 ? 300 : size <= 500 ? 500 : 800;
     return safe.replace(/R\d+x\d+M000/, `R${qqSize}x${qqSize}M000`);
@@ -108,8 +131,14 @@ export function resizeCover(url: string | undefined, size = 300): string {
   ) {
     return safe;
   }
-  if (safe.includes("?param=")) return safe;
-  return `${safe}?param=${size}y${size}`;
+
+  if (safe.includes("music.126.net") || safe.includes(".126.net/")) {
+    if (safe.includes("?param=")) return safe;
+    const separator = safe.includes("?") ? "&" : "?";
+    return `${safe}${separator}param=${size}y${size}`;
+  }
+
+  return safe;
 }
 
 /**

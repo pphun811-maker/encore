@@ -14,6 +14,7 @@ export type AccentColor =
   | "purple"
   | "pink";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
+export type CoverEnrichMode = "off" | "smart" | "prefer-original";
 export type PlayMode = "order" | "shuffle" | "loop-one";
 export type PlaySourceType =
   | "list"
@@ -301,6 +302,42 @@ export interface AppSettings {
   karaokeQuality: KaraokeQuality;
   karaokePreRenderNext: boolean;
   karaokeModelDir: string;
+  coverEnrichMode: CoverEnrichMode;
+}
+
+export interface CoverOverrideEntry {
+  albumId: number;
+  coverUrl: string;
+  source: string;
+  kind: string;
+  confidence: number;
+  updatedAt: number;
+}
+
+export interface CoverCandidate {
+  source: string;
+  sourceLabel: string;
+  coverUrl: string;
+  previewUrl: string;
+  albumName: string;
+  artistName: string;
+  resolution: string;
+  score: number;
+}
+
+export interface CoverEnrichResult {
+  albumId: number;
+  status: string;
+  coverUrl?: string | null;
+  source?: string | null;
+  reason?: string | null;
+}
+
+export interface CoverOverrideUpdatedEvent {
+  albumId: number;
+  coverUrl?: string | null;
+  source?: string | null;
+  kind?: string | null;
 }
 
 export interface TrackContextMenuState {

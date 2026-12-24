@@ -6,6 +6,7 @@ use tokio::sync::RwLock;
 
 use crate::audio_engine::AudioEngine;
 use crate::audio_proxy::cache::{AudioCache, InFlightDownloads};
+use crate::cover_enrich::CoverEnrichService;
 use crate::karaoke::KaraokeManager;
 use crate::local::LocalLibrary;
 use crate::ncm::NcmClient;
@@ -20,6 +21,7 @@ pub struct AppState {
     pub in_flight: InFlightDownloads,
     pub local_library: Arc<LocalLibrary>,
     pub karaoke: Arc<KaraokeManager>,
+    pub cover_enrich: Arc<CoverEnrichService>,
     pub audio_engine: Arc<AudioEngine>,
     pub smtc: Arc<SmtcController>,
     pub proxy_port: u16,

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Check, FolderOpen, Plus, Shuffle } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, FolderOpen, ImagePlus, Plus, Shuffle } from "lucide-react";
 import { useI18n } from "../../i18n";
 import {
   extractCoverPalette,
@@ -12,7 +12,11 @@ import { api, isTauriRuntime } from "../../lib/tauri";
 import { useAlbumWallStore } from "../../store/useAlbumWallStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useLocalStore } from "../../store/useLocalStore";
-import { usePlayerStore } from "../../store/usePlayerStore";
+import { useCoverOverrideStore } from "../../store/useCoverOverrideStore";
+import {
+  getOriginalNcmAlbumCover,
+  usePlayerStore,
+} from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import type { AlbumDetail, Track } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
@@ -92,6 +96,14 @@ export function AlbumView({
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
   const showToast = useUiStore((s) => s.showToast);
+  const coverEnrichMode = useUiStore((s) => s.settings.coverEnrichMode);
+  const openCoverPicker = useCoverOverrideStore((s) => s.openPicker);
+  const triggerAutoEnrich = useCoverOverrideStore((s) => s.triggerAutoEnrich);
+  const overrideCover = useCoverOverrideStore((s) =>
+    !isLocalMode && !isQqMode && albumId && albumId > 0
+      ? s.overrides[albumId]
+      : undefined,
+  );
 
   useEffect(() => {
     void bootstrapWall();
@@ -202,6 +214,7 @@ export function AlbumView({
   }, [isLocalMode, isQqMode, albumId, authUser?.userId, wallNcmSyncedUserId, wallNcmSyncedAt, syncNcm]);
 
   const detail = isLocalMode ? (localResolved?.detail ?? null) : ncmDetail;
+  const effectivePicUrl = overrideCover || detail?.picUrl || "";
   const localSummary = localResolved?.summary ?? null;
   const wallKey = isLocalMode
     ? (localAlbumKey ?? "")
@@ -225,16 +238,74 @@ export function AlbumView({
   });
   const displayAlbumName = customAlbumTitle.trim() || detail?.name || "";
 
+  const previousOverrideStateRef = useRef<{
+    albumId: number | undefined;
+    cover: string | undefined;
+  }>({ albumId: undefined, cover: undefined });
   useEffect(() => {
-    if (!detail?.picUrl) return;
+    const previous = previousOverrideStateRef.current;
+    previousOverrideStateRef.current = {
+      albumId,
+      cover: overrideCover,
+    };
+    if (
+      previous.albumId === albumId &&
+      previous.cover &&
+      !overrideCover &&
+      !isLocalMode &&
+      !isQqMode &&
+      albumId &&
+      albumId > 0 &&
+      isTauriRuntime()
+    ) {
+      let cancelled = false;
+      void api
+        .ncmAlbumDetail(albumId)
+        .then((res) => {
+          if (!cancelled) {
+            setNcmDetail(res);
+            setLoading(false);
+          }
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [overrideCover, isLocalMode, isQqMode, albumId]);
+
+  useEffect(() => {
+    if (isLocalMode || isQqMode || !ncmDetail || ncmDetail.id <= 0) return;
+    if (coverEnrichMode === "off") return;
+    const artistName = ncmDetail.artists
+      .map((artist) => artist.name)
+      .filter(Boolean)
+      .join(" / ");
+    void triggerAutoEnrich({
+      albumId: ncmDetail.id,
+      albumName: ncmDetail.name,
+      artistName,
+      originalPicUrl:
+        getOriginalNcmAlbumCover(ncmDetail.id) ?? ncmDetail.picUrl,
+    });
+  }, [
+    ncmDetail,
+    coverEnrichMode,
+    isLocalMode,
+    isQqMode,
+    triggerAutoEnrich,
+  ]);
+
+  useEffect(() => {
+    if (!effectivePicUrl) return;
     let cancelled = false;
-    void extractCoverPalette(detail.picUrl, proxyPort).then((pal) => {
+    void extractCoverPalette(effectivePicUrl, proxyPort).then((pal) => {
       if (!cancelled) setPalette(pal);
     });
     return () => {
       cancelled = true;
     };
-  }, [detail?.picUrl, proxyPort]);
+  }, [effectivePicUrl, proxyPort]);
 
   // Never leave the reader open across an album change.
   useEffect(() => {
@@ -248,7 +319,7 @@ export function AlbumView({
     }
     setPageHeader({
       title: displayAlbumName || detail.name,
-      coverUrl: detail.picUrl,
+      coverUrl: effectivePicUrl,
       onPlay:
         detail.tracks.length > 0
           ? () =>
@@ -264,9 +335,16 @@ export function AlbumView({
           : undefined,
     });
     return () => setPageHeader(null);
-  }, [detail, displayAlbumName, isLocalMode, playTrackList, setPageHeader]);
+  }, [
+    detail,
+    displayAlbumName,
+    effectivePicUrl,
+    isLocalMode,
+    playTrackList,
+    setPageHeader,
+  ]);
 
-  useRouteAmbient(detail?.picUrl, palette?.fromImage ? palette.deep : null);
+  useRouteAmbient(effectivePicUrl, palette?.fromImage ? palette.deep : null);
 
   if (loading) {
     return <DetailSkeleton />;
@@ -280,8 +358,8 @@ export function AlbumView({
     );
   }
 
-  const cover = resizeCover(detail.picUrl, 500);
-  const ambientThumb = resizeCover(detail.picUrl, 64);
+  const cover = resizeCover(effectivePicUrl, 500);
+  const ambientThumb = resizeCover(effectivePicUrl, 64);
   const publishDate =
     !isLocalMode && detail.publishTime > 0
       ? new Date(detail.publishTime).toISOString().slice(0, 10)
@@ -306,12 +384,36 @@ export function AlbumView({
                 className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
               />
             )}
-            <div className="am-cover-hairline relative z-10 w-full h-full rounded-[18px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
+            <div className="am-cover-hairline group/cover relative z-10 w-full h-full rounded-[18px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
               <img
                 src={cover}
                 alt={detail.name}
                 className="w-full h-full object-cover"
               />
+              {!isLocalMode && !isQqMode && detail.id > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCoverPicker({
+                      albumId: detail.id,
+                      albumName: detail.name,
+                      artistName: detail.artists
+                        .map((artist) => artist.name)
+                        .filter(Boolean)
+                        .join(" / "),
+                      originalPicUrl:
+                        getOriginalNcmAlbumCover(detail.id) ?? detail.picUrl,
+                      currentPicUrl: effectivePicUrl,
+                    })
+                  }
+                  aria-label={t("coverPicker.title")}
+                  data-tooltip={t("coverPicker.title")}
+                  className="am-pressable absolute right-2.5 bottom-2.5 z-20 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-white text-[11.5px] font-medium bg-black/60 backdrop-blur-md opacity-0 group-hover/cover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>{t("coverPicker.matchButton")}</span>
+                </button>
+              )}
             </div>
           </div>
 

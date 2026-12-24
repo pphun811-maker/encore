@@ -19,6 +19,7 @@ import type {
   ActiveRoute,
   AlbumContextMenuState,
   AppSettings,
+  CoverEnrichMode,
   DynamicBgSpeed,
   DynamicBgStyle,
   ImmersiveDockMode,
@@ -305,6 +306,11 @@ function normalizeKaraokeQuality(value: unknown): KaraokeQuality {
   return value === "high" ? "high" : "standard";
 }
 
+function normalizeCoverEnrichMode(value: unknown): CoverEnrichMode {
+  if (value === "off" || value === "prefer-original") return value;
+  return "smart";
+}
+
 function normalizeSettings(raw: AppSettings): AppSettings {
   return {
     ...raw,
@@ -353,6 +359,7 @@ function normalizeSettings(raw: AppSettings): AppSettings {
         : false,
     karaokeModelDir:
       typeof raw.karaokeModelDir === "string" ? raw.karaokeModelDir : "",
+    coverEnrichMode: normalizeCoverEnrichMode(raw.coverEnrichMode),
   };
 }
 
@@ -400,6 +407,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     karaokeQuality: "standard",
     karaokePreRenderNext: false,
     karaokeModelDir: "",
+    coverEnrichMode: "smart",
   },
   staticBgAlbumOverrides: readStaticBgAlbumOverrides(),
   reducedTransparency: readReducedTransparency(),

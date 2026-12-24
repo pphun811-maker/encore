@@ -23,12 +23,14 @@ import {
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useScrollEdges } from "../lib/useScrollEdges";
 import { useAuthStore } from "../store/useAuthStore";
+import { useCoverOverrideStore } from "../store/useCoverOverrideStore";
 import { useUiStore } from "../store/useUiStore";
 import { useUpdateStore } from "../store/useUpdateStore";
 import type {
   AccentColor,
   AudioLevel,
   CacheStats,
+  CoverEnrichMode,
   ImmersiveDockMode,
   ImmersiveMarginMode,
   KaraokeQuality,
@@ -107,6 +109,9 @@ function SettingsDialogContent({
   const setLiquidGlassStyle = useUiStore((s) => s.setLiquidGlassStyle);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
+  const clearSessionChecked = useCoverOverrideStore(
+    (s) => s.clearSessionChecked,
+  );
 
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
@@ -138,12 +143,13 @@ function SettingsDialogContent({
     null,
   );
   const [clearing, setClearing] = useState(false);
+  const [clearingCoverCache, setClearingCoverCache] = useState(false);
   const [listenStats, setListenStats] = useState<ListenStats | null>(null);
   const [listenStatsLoading, setListenStatsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scrollEdges = useScrollEdges(
     scrollRef,
-    `${open}-${activeCategory}-${Boolean(user)}-${Boolean(listenStats)}-${Boolean(cacheStats)}-${listenStatsLoading}`,
+    `${open}-${activeCategory}-${Boolean(user)}-${Boolean(listenStats)}-${Boolean(cacheStats)}-${listenStatsLoading}-${settings.coverEnrichMode}`,
   );
 
   const loadListenStats = async () => {
@@ -188,6 +194,31 @@ function SettingsDialogContent({
     }
   };
 
+  const handleCoverEnrichModeChange = (mode: CoverEnrichMode) => {
+    clearSessionChecked();
+    void updateSettings({ coverEnrichMode: mode });
+  };
+
+  const handleClearCoverCache = async () => {
+    if (!isTauriRuntime()) return;
+    setClearingCoverCache(true);
+    try {
+      const cleared = await api.clearAutoCoverCache();
+      clearSessionChecked();
+      showToast(
+        cleared > 0
+          ? t("settings.coverEnrichCacheClearedToast", { count: cleared })
+          : t("settings.coverEnrichCacheEmptyToast"),
+      );
+    } catch (err) {
+      showToast(
+        t("settings.coverEnrichCacheClearFailed", { error: String(err) }),
+      );
+    } finally {
+      setClearingCoverCache(false);
+    }
+  };
+
   const refreshKaraokeRuntimeDir = async () => {
     if (!isTauriRuntime()) return;
     try {
@@ -228,6 +259,23 @@ function SettingsDialogContent({
   const karaokePct =
     usedBytes > 0 ? Math.round(usedPct * (karaokeUsedBytes / usedBytes)) : 0;
   const audioPct = Math.max(0, usedPct - karaokePct);
+  const coverEnrichModeDesc =
+    settings.coverEnrichMode === "off"
+      ? t("settings.coverEnrichModeDescOff")
+      : settings.coverEnrichMode === "prefer-original"
+        ? t("settings.coverEnrichModeDescPreferOriginal")
+        : t("settings.coverEnrichModeDescSmart");
+  const coverEnrichModeOptions: Array<{
+    value: CoverEnrichMode;
+    label: string;
+  }> = [
+    { value: "off", label: t("settings.coverEnrichOff") },
+    { value: "smart", label: t("settings.coverEnrichSmart") },
+    {
+      value: "prefer-original",
+      label: t("settings.coverEnrichPreferOriginal"),
+    },
+  ];
 
   return (
     <dialog
@@ -1033,6 +1081,7 @@ function SettingsDialogContent({
                 </div>
               </div>
             </div>
+
           </section>
 
           </>
@@ -1176,6 +1225,96 @@ function SettingsDialogContent({
                   label={t("settings.karaokePreRenderNext")}
                   size="md"
                 />
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <h2
+                className="px-1 text-[12px] font-semibold tracking-tight"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                {t("settings.coverEnrichTitle")}
+              </h2>
+              <div
+                className="rounded-[18px] overflow-hidden"
+                style={{
+                  backgroundColor: "var(--bg-input)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div className="px-4 py-3 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium">
+                      {t("settings.coverEnrichMode")}
+                    </div>
+                    <div
+                      className="text-[11.5px] mt-0.5"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {coverEnrichModeDesc}
+                    </div>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label={t("settings.coverEnrichMode")}
+                    className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[252px] shrink-0"
+                    style={{ backgroundColor: "var(--bg-input)" }}
+                  >
+                    {coverEnrichModeOptions.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={
+                          settings.coverEnrichMode === opt.value
+                        }
+                        onClick={() =>
+                          handleCoverEnrichModeChange(opt.value)
+                        }
+                        className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                          settings.coverEnrichMode === opt.value
+                            ? "bg-[var(--bg-segment-active)] shadow-sm text-[var(--text-primary)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="am-settings-divider" />
+
+                <div className="px-4 py-3 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium">
+                      {t("settings.coverEnrichCacheTitle")}
+                    </div>
+                    <div
+                      className="text-[11.5px] mt-0.5"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {t("settings.coverEnrichCacheDesc")}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={clearingCoverCache}
+                    onClick={() => void handleClearCoverCache()}
+                    className="am-pressable inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-[12.5px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 disabled:opacity-45"
+                    style={{
+                      backgroundColor: "var(--bg-input)",
+                      border: "1px solid var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      {clearingCoverCache
+                        ? t("settings.coverEnrichCacheClearing")
+                        : t("settings.coverEnrichCacheClear")}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
           </section>

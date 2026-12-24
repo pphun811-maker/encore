@@ -59,14 +59,18 @@ interface ArtistAlbumsCacheEntry {
 const artistAlbumsCache = new Map<string, ArtistAlbumsCacheEntry>();
 const artistTabCache = new Map<string, ArtistTab>();
 
+/* Extend the full-bleed hero 12px left beneath the sidebar (x = 252 -> 264) and
+ * feather with a fixed-pixel 0px -> 18px 11-stop S curve (x = 252 -> 270). The
+ * handoff continues 6px past the sidebar edge while staying 10px before the
+ * navigation buttons. */
 const HERO_LEFT_FADE_MASK =
-  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.25%, rgba(0,0,0,0.104) 0.5%, rgba(0,0,0,0.216) 0.75%, rgba(0,0,0,0.352) 1%, rgba(0,0,0,0.5) 1.25%, rgba(0,0,0,0.648) 1.5%, rgba(0,0,0,0.784) 1.75%, rgba(0,0,0,0.896) 2%, rgba(0,0,0,0.972) 2.25%, black 2.5%)";
+  "linear-gradient(to right, transparent 0px, rgba(0,0,0,0.028) 1.8px, rgba(0,0,0,0.104) 3.6px, rgba(0,0,0,0.216) 5.4px, rgba(0,0,0,0.352) 7.2px, rgba(0,0,0,0.5) 9px, rgba(0,0,0,0.648) 10.8px, rgba(0,0,0,0.784) 12.6px, rgba(0,0,0,0.896) 14.4px, rgba(0,0,0,0.972) 16.2px, black 18px)";
 const HERO_LEFT_FADE_NONE =
-  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0%, rgba(0,0,0,0.104) 0%, rgba(0,0,0,0.216) 0%, rgba(0,0,0,0.352) 0%, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.648) 0%, rgba(0,0,0,0.784) 0%, rgba(0,0,0,0.896) 0%, rgba(0,0,0,0.972) 0%, black 0%)";
+  "linear-gradient(to right, transparent 0px, rgba(0,0,0,0.028) 0px, rgba(0,0,0,0.104) 0px, rgba(0,0,0,0.216) 0px, rgba(0,0,0,0.352) 0px, rgba(0,0,0,0.5) 0px, rgba(0,0,0,0.648) 0px, rgba(0,0,0,0.784) 0px, rgba(0,0,0,0.896) 0px, rgba(0,0,0,0.972) 0px, black 0px)";
 const HERO_BOTTOM_FADE_MASK =
   "linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.028)) 73%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.104)) 76%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.216)) 79%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.352)) 82%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.5)) 85%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.648)) 88%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.784)) 91%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.896)) 94%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.972)) 97%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1))) 100%)";
 const HERO_LEFT_FADE_TRANSITION =
-  "mask-image var(--dur-base) var(--ease-standard)";
+  "mask-image var(--dur-slower) var(--ease-standard)";
 
 function ArtistSkeleton({ fullBleed }: { fullBleed: boolean }) {
   if (fullBleed) {
@@ -595,7 +599,12 @@ export function ArtistView({
             onClick={
               expanded ? () => setHeroShowName((value) => !value) : undefined
             }
-            style={{ height: "570px" }}
+            style={{
+              height: "570px",
+              marginLeft: sidebarCollapsed ? 0 : -12,
+              transition:
+                "height var(--dur-slower) var(--ease-emphasized), margin-left var(--dur-slower) var(--ease-standard)",
+            }}
           >
             <div
               aria-hidden="true"
@@ -628,19 +637,37 @@ export function ArtistView({
               </div>
             </div>
 
-            <HeroCenterTitle
-              text={detail.name}
-              active={expanded}
-              showLiveLyric
-              showName={heroShowName}
-            />
+            <div
+              className="pointer-events-none absolute inset-y-0 right-0"
+              style={{
+                left: sidebarCollapsed ? 0 : 12,
+                transition: "left var(--dur-slower) var(--ease-standard)",
+              }}
+            >
+              <HeroCenterTitle
+                text={detail.name}
+                active={expanded}
+                showLiveLyric
+                showName={heroShowName}
+              />
+            </div>
 
             <div
               ref={stickyRef}
               className="am-hero-sticky absolute inset-x-0 bottom-0 z-10 px-8 pb-6"
               style={{ bottom: "0px" }}
             >
-              <div className="min-w-0">
+              <div
+                className={
+                  sidebarCollapsed
+                    ? "min-w-0 transition-[padding-left]"
+                    : "min-w-0 pl-[12px] transition-[padding-left]"
+                }
+                style={{
+                  transitionDuration: "var(--dur-slower)",
+                  transitionTimingFunction: "var(--ease-standard)",
+                }}
+              >
                 <h1
                   className="text-[32px] font-bold tracking-[-0.03em] leading-tight line-clamp-2 select-text cursor-text text-white"
                   style={{ textShadow: "0 1px 3px rgba(0,0,0,0.6)" }}

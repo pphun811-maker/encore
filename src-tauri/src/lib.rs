@@ -1,6 +1,7 @@
 pub mod audio_engine;
 pub mod audio_proxy;
 pub mod bpm;
+pub mod cover_enrich;
 pub mod karaoke;
 pub mod local;
 pub mod ncm;
@@ -14,6 +15,7 @@ pub mod tray;
 #[cfg(windows)]
 pub mod window_backdrop;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -25,6 +27,10 @@ use crate::audio_engine::types::TrackSpec;
 use crate::audio_engine::{AudioEngine, TauriEventSink};
 use crate::audio_proxy::cache::{new_in_flight_downloads, AudioCache, CacheStats};
 use crate::audio_proxy::start_audio_proxy;
+use crate::cover_enrich::{
+    CoverCandidate, CoverEnrichResult, CoverEnrichService, CoverOverrideClearedEvent,
+    CoverOverrideEntry, CoverOverrideUpdatedEvent,
+};
 use crate::karaoke::runtime::KaraokeRuntimeStatus;
 use crate::karaoke::{KaraokeManager, KaraokeStartResult};
 use crate::local::{LocalLibrary, LocalLibrarySnapshot};
@@ -250,9 +256,15 @@ async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String>
 #[tauri::command]
 async fn save_settings(
     state: State<'_, AppState>,
-    settings: AppSettings,
+    mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
     let previous_model_dir = state.settings.read().await.karaoke_model_dir.clone();
+    settings.cover_enrich_mode = match settings.cover_enrich_mode.trim() {
+        "off" => "off",
+        "prefer-original" => "prefer-original",
+        _ => "smart",
+    }
+    .to_string();
     state.cache.set_max_mb(settings.max_cache_mb);
     state.storage.save_settings(&settings)?;
     state
@@ -714,16 +726,20 @@ async fn ncm_playlist_detail(
     state: State<'_, AppState>,
     id: u64,
 ) -> Result<PlaylistDetail, String> {
-    state
+    let mut detail = state
         .ncm
         .playlist_detail(id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_tracks(&mut detail.tracks).await;
+    Ok(detail)
 }
 
 #[tauri::command]
 async fn ncm_daily_songs(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
-    state.ncm.daily_songs().await.map_err(|e| e.to_string())
+    let mut tracks = state.ncm.daily_songs().await.map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_tracks(&mut tracks).await;
+    Ok(tracks)
 }
 
 #[tauri::command]
@@ -739,7 +755,9 @@ async fn ncm_recommend_playlists(
 
 #[tauri::command]
 async fn ncm_personal_fm(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
-    state.ncm.personal_fm().await.map_err(|e| e.to_string())
+    let mut tracks = state.ncm.personal_fm().await.map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_tracks(&mut tracks).await;
+    Ok(tracks)
 }
 
 #[tauri::command]
@@ -783,11 +801,16 @@ async fn ncm_collected_album_origins(
     playlists: Vec<PlaylistOriginRequest>,
     force: Option<bool>,
 ) -> Result<PlaylistOriginBatchResult, String> {
-    state
+    let mut result = state
         .ncm
         .collected_album_origins(&playlists, force.unwrap_or(false))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state
+        .cover_enrich
+        .apply_to_collected_origins(&mut result.items)
+        .await;
+    Ok(result)
 }
 
 #[tauri::command]
@@ -917,11 +940,13 @@ async fn ncm_search(
     limit: Option<u32>,
     offset: Option<u32>,
 ) -> Result<SearchResult, String> {
-    state
+    let mut res = state
         .ncm
         .search(&keyword, limit.unwrap_or(40), offset.unwrap_or(0))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_search_result(&mut res).await;
+    Ok(res)
 }
 
 #[tauri::command]
@@ -929,11 +954,13 @@ async fn ncm_search_suggest(
     state: State<'_, AppState>,
     keyword: String,
 ) -> Result<SearchSuggestResult, String> {
-    state
+    let mut res = state
         .ncm
         .search_suggest(&keyword)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_search_suggest(&mut res).await;
+    Ok(res)
 }
 
 #[tauri::command]
@@ -959,11 +986,16 @@ async fn ncm_artist_detail(
     state: State<'_, AppState>,
     id: u64,
 ) -> Result<ArtistDetail, String> {
-    state
+    let mut detail = state
         .ncm
         .artist_detail(id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state
+        .cover_enrich
+        .apply_to_tracks(&mut detail.hot_songs)
+        .await;
+    Ok(detail)
 }
 
 #[tauri::command]
@@ -973,11 +1005,15 @@ async fn ncm_artist_albums(
     offset: Option<u32>,
     limit: Option<u32>,
 ) -> Result<ArtistAlbumsPage, String> {
-    let albums = state
+    let mut albums = state
         .ncm
         .artist_albums(id)
         .await
         .map_err(|e| e.to_string())?;
+    state
+        .cover_enrich
+        .apply_to_album_summaries(&mut albums)
+        .await;
     let total = albums.len() as u64;
     let offset = offset.unwrap_or(0) as usize;
     let limit = limit.unwrap_or(12).max(1) as usize;
@@ -995,11 +1031,13 @@ async fn ncm_artist_songs(
     state: State<'_, AppState>,
     id: u64,
 ) -> Result<Vec<Track>, String> {
-    state
+    let mut tracks = state
         .ncm
         .artist_songs(id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_tracks(&mut tracks).await;
+    Ok(tracks)
 }
 
 #[tauri::command]
@@ -1007,11 +1045,13 @@ async fn ncm_album_detail(
     state: State<'_, AppState>,
     id: u64,
 ) -> Result<AlbumDetail, String> {
-    state
+    let mut detail = state
         .ncm
         .album_detail(id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_album_detail(&mut detail).await;
+    Ok(detail)
 }
 
 #[tauri::command]
@@ -1052,6 +1092,164 @@ async fn ncm_sync_sub_albums(
 #[tauri::command]
 fn get_album_wall_state(state: State<'_, AppState>) -> AlbumWallState {
     state.storage.load_album_wall()
+}
+
+#[tauri::command]
+async fn get_cover_overrides(
+    state: State<'_, AppState>,
+) -> Result<HashMap<u64, String>, String> {
+    Ok(state.cover_enrich.active_overrides_map().await)
+}
+
+#[tauri::command]
+async fn get_album_cover_override_info(
+    state: State<'_, AppState>,
+    album_id: u64,
+) -> Result<Option<CoverOverrideEntry>, String> {
+    Ok(state.cover_enrich.get_override(album_id).await)
+}
+
+#[tauri::command]
+async fn auto_enrich_ncm_album(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    album_id: u64,
+    album_name: String,
+    artist_name: String,
+    original_pic_url: String,
+    force_original: Option<bool>,
+    track_name: Option<String>,
+) -> Result<CoverEnrichResult, String> {
+    let configured_mode = state.settings.read().await.cover_enrich_mode.clone();
+    let result = state
+        .cover_enrich
+        .auto_enrich(
+            album_id,
+            &album_name,
+            &artist_name,
+            &original_pic_url,
+            &configured_mode,
+            force_original,
+            track_name.as_deref(),
+        )
+        .await?;
+    if result.status == "resolved" {
+        if let Some(cover_url) = result.cover_url.clone() {
+            let _ = app.emit(
+                "cover-override:updated",
+                CoverOverrideUpdatedEvent {
+                    album_id,
+                    cover_url: Some(cover_url),
+                    source: result.source.clone(),
+                    kind: Some("auto".to_string()),
+                },
+            );
+        }
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+async fn search_album_cover_candidates(
+    state: State<'_, AppState>,
+    album_name: String,
+    artist_name: String,
+    query_override: Option<String>,
+) -> Result<Vec<CoverCandidate>, String> {
+    state
+        .cover_enrich
+        .search_candidates(&album_name, &artist_name, query_override.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn set_album_cover_override(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    album_id: u64,
+    cover_url: String,
+    source: String,
+) -> Result<CoverOverrideEntry, String> {
+    let entry = state
+        .cover_enrich
+        .set_manual_override(album_id, &cover_url, &source)
+        .await?;
+    let _ = app.emit(
+        "cover-override:updated",
+        CoverOverrideUpdatedEvent {
+            album_id: entry.album_id,
+            cover_url: Some(entry.cover_url.clone()),
+            source: Some(entry.source.clone()),
+            kind: Some(entry.kind.clone()),
+        },
+    );
+    Ok(entry)
+}
+
+#[tauri::command]
+async fn pick_and_set_local_album_cover(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    album_id: u64,
+) -> Result<Option<CoverOverrideEntry>, String> {
+    let picked = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择专辑封面图片")
+            .add_filter("图片", &["jpg", "jpeg", "png", "webp"])
+            .pick_file()
+    })
+    .await
+    .map_err(|err| format!("打开图片选择器失败: {err}"))?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let entry = state.cover_enrich.save_local_cover(album_id, &path).await?;
+    let _ = app.emit(
+        "cover-override:updated",
+        CoverOverrideUpdatedEvent {
+            album_id: entry.album_id,
+            cover_url: Some(entry.cover_url.clone()),
+            source: Some(entry.source.clone()),
+            kind: Some(entry.kind.clone()),
+        },
+    );
+    Ok(Some(entry))
+}
+
+#[tauri::command]
+async fn reset_album_cover_override(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    album_id: u64,
+    pin_original: bool,
+) -> Result<(), String> {
+    state
+        .cover_enrich
+        .reset_override(album_id, pin_original)
+        .await?;
+    let _ = app.emit(
+        "cover-override:updated",
+        CoverOverrideUpdatedEvent {
+            album_id,
+            cover_url: None,
+            source: pin_original.then(|| "original".to_string()),
+            kind: pin_original.then(|| "pinned-original".to_string()),
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+async fn clear_auto_cover_cache(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let cleared = state.cover_enrich.clear_auto_cache().await?;
+    let _ = app.emit(
+        "cover-override:cleared",
+        CoverOverrideClearedEvent { cleared },
+    );
+    Ok(cleared)
 }
 
 #[tauri::command]
@@ -1522,6 +1720,8 @@ pub fn run() {
                 storage.local_library_path(),
                 storage.local_cover_dir(),
             ));
+            let custom_covers_dir = storage.custom_covers_dir();
+            let cover_enrich = Arc::new(CoverEnrichService::new(storage.clone()));
             let in_flight = new_in_flight_downloads();
             let karaoke = Arc::new(KaraokeManager::new(
                 karaoke_runtime_dir,
@@ -1537,6 +1737,7 @@ pub fn run() {
                 cache.clone(),
                 local_library.clone(),
                 in_flight.clone(),
+                custom_covers_dir.clone(),
             ))
             .expect("failed to start local audio proxy");
 
@@ -1558,6 +1759,7 @@ pub fn run() {
                 app.handle(),
                 local_library.clone(),
                 ncm.clone(),
+                custom_covers_dir,
                 rt_handle.clone(),
             ));
 
@@ -1571,6 +1773,7 @@ pub fn run() {
                 in_flight,
                 local_library,
                 karaoke,
+                cover_enrich,
                 audio_engine,
                 smtc,
                 proxy_port,
@@ -1739,6 +1942,14 @@ pub fn run() {
             ncm_album_detail,
             ncm_album_subscribe,
             ncm_sync_sub_albums,
+            get_cover_overrides,
+            get_album_cover_override_info,
+            auto_enrich_ncm_album,
+            search_album_cover_candidates,
+            set_album_cover_override,
+            pick_and_set_local_album_cover,
+            reset_album_cover_override,
+            clear_auto_cover_cache,
             get_album_wall_state,
             save_album_wall_state,
             reveal_in_explorer,

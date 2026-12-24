@@ -189,7 +189,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
         aria-hidden={dockCollapsed || undefined}
         inert={dockCollapsed || undefined}
         className={`absolute left-1/2 -translate-x-1/2 w-[min(calc(100%-16px),960px)] z-30 select-none ${
-          dockCollapsed ? "pointer-events-none" : ""
+          dockCollapsed ? "pointer-events-none" : "pointer-events-auto"
         }`}
         style={{
           // Animate layout offset instead of transform: while a transformed
@@ -597,7 +597,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
           onClick={() => setDockCollapsed(false)}
           aria-label={t("player.expandDock")}
           data-tooltip={t("player.expandDock")}
-          className="group absolute bottom-1 left-1/2 -translate-x-1/2 z-30 h-7 px-10 flex items-center justify-center rounded-full cursor-pointer"
+          className="pointer-events-auto group absolute bottom-1 left-1/2 -translate-x-1/2 z-30 h-7 px-10 flex items-center justify-center rounded-full cursor-pointer"
         >
           <span
             className="block w-12 h-[5px] rounded-full opacity-45 group-hover:opacity-85 group-hover:w-14 group-active:scale-[0.97] transition-[width,opacity,transform] duration-150"

@@ -8,6 +8,7 @@ import { Disc3, MoreHorizontal, Pin } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { AlbumWallDensityPreset } from "../lib/albumWall";
 import { resizeCover } from "../lib/format";
+import { useCoverOverrideStore } from "../store/useCoverOverrideStore";
 import { useUiStore } from "../store/useUiStore";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
@@ -27,6 +28,7 @@ interface AlbumWallCardProps {
   grabbing?: boolean;
   clickableArtist?: boolean;
   cardKey?: string;
+  ncmAlbumId?: number;
   itemIndex?: number;
   left?: number;
   top?: number;
@@ -48,6 +50,22 @@ interface AlbumWallCardProps {
   ) => void;
 }
 
+function resolveNcmAlbumId(
+  cardKey: string | undefined,
+  explicitNcmAlbumId: number | undefined,
+): number {
+  if (explicitNcmAlbumId !== undefined) {
+    return Number.isFinite(explicitNcmAlbumId) && explicitNcmAlbumId > 0
+      ? explicitNcmAlbumId
+      : 0;
+  }
+  if (!cardKey) return 0;
+  if (cardKey.startsWith("qq:") || cardKey.startsWith("local:")) return 0;
+  const rawId = cardKey.startsWith("ncm:") ? cardKey.slice(4) : cardKey;
+  const parsed = Number(rawId);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 /**
  * Shared album card used by the album wall and the artist page's Albums tab,
  * so both surfaces keep the exact same density, typography and hover controls.
@@ -65,6 +83,7 @@ export const AlbumWallCard = memo(function AlbumWallCard({
   grabbing = false,
   clickableArtist = false,
   cardKey,
+  ncmAlbumId,
   itemIndex,
   left,
   top,
@@ -78,6 +97,10 @@ export const AlbumWallCard = memo(function AlbumWallCard({
   onPointerDown,
 }: AlbumWallCardProps) {
   const { t } = useI18n();
+  const resolvedNcmId = resolveNcmAlbumId(cardKey, ncmAlbumId);
+  const overrideCover = useCoverOverrideStore((s) =>
+    resolvedNcmId > 0 ? s.overrides[resolvedNcmId] : undefined,
+  );
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const [hovered, setHovered] = useState(false);
@@ -87,7 +110,8 @@ export const AlbumWallCard = memo(function AlbumWallCard({
     MOTION_MS.quick + MOTION_EXIT_BUFFER_MS,
   );
 
-  const coverSrc = resizeCover(picUrl, preset.thumbSize);
+  const effectivePicUrl = overrideCover || picUrl;
+  const coverSrc = resizeCover(effectivePicUrl, preset.thumbSize);
   const isMini = preset.controlMode === "mini";
   const isCompact = preset.controlMode === "compact";
   const btnSize = isMini

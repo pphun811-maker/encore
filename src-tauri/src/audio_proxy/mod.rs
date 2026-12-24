@@ -2,6 +2,7 @@ pub mod cache;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -49,6 +50,7 @@ struct ProxyState {
     cover_http: reqwest::Client,
     cache: Arc<AudioCache>,
     local: Arc<LocalLibrary>,
+    custom_covers_dir: PathBuf,
     url_cache: Arc<RwLock<HashMap<(u64, String), CachedSongUrl>>>,
     in_flight: Arc<Mutex<HashSet<(u64, String)>>>,
     local_transcode_lock: Arc<Mutex<()>>,
@@ -70,6 +72,7 @@ pub async fn start_audio_proxy(
     cache: Arc<AudioCache>,
     local: Arc<LocalLibrary>,
     in_flight: InFlightDownloads,
+    custom_covers_dir: PathBuf,
 ) -> Result<(u16, String), String> {
     let mut token_bytes = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut token_bytes);
@@ -96,6 +99,7 @@ pub async fn start_audio_proxy(
         cover_http,
         cache,
         local,
+        custom_covers_dir,
         url_cache: Arc::new(RwLock::new(HashMap::new())),
         in_flight,
         local_transcode_lock: Arc::new(Mutex::new(())),
@@ -105,6 +109,7 @@ pub async fn start_audio_proxy(
     let app = Router::new()
         .route("/stream/{song_id}", get(stream_handler))
         .route("/cover", get(cover_handler))
+        .route("/custom-cover/{album_id}", get(custom_cover_handler))
         .route("/local/{track_id}", get(local_audio_handler))
         .route("/local-cover/{track_id}", get(local_cover_handler))
         .route("/karaoke/{stem_key}/{stem}", get(karaoke_stem_handler))
@@ -686,6 +691,36 @@ async fn local_cover_handler(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+async fn custom_cover_handler(
+    State(state): State<ProxyState>,
+    Path(album_id): Path<u64>,
+) -> Response {
+    const CANDIDATES: &[(&str, &str)] = &[
+        ("jpg", "image/jpeg"),
+        ("jpeg", "image/jpeg"),
+        ("png", "image/png"),
+        ("webp", "image/webp"),
+    ];
+    for (ext, mime) in CANDIDATES {
+        let path = state.custom_covers_dir.join(format!("{album_id}.{ext}"));
+        let Ok(bytes) = tokio::fs::read(&path).await else {
+            continue;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(CACHE_CONTROL, "public, max-age=86400")
+            .header(CONTENT_TYPE, *mime)
+            .header(CONTENT_LENGTH, bytes.len().to_string())
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
 fn local_cover_placeholder_svg(album: &str, title: &str) -> String {
     let seed = album
         .bytes()
@@ -830,25 +865,29 @@ fn parse_byte_range(header: &str, total_size: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
-fn is_allowed_cover_url(raw: &str) -> Option<reqwest::Url> {
+pub fn is_allowed_cover_url(raw: &str) -> Option<reqwest::Url> {
     let parsed = reqwest::Url::parse(raw.trim()).ok()?;
     match parsed.scheme() {
         "http" | "https" => {}
         _ => return None,
     }
     let host = parsed.host_str()?.to_ascii_lowercase();
-    let allowed = host == "music.126.net"
-        || host.ends_with(".music.126.net")
-        || host == "126.net"
-        || host.ends_with(".126.net")
-        || host == "y.gtimg.cn"
-        || host.ends_with(".gtimg.cn")
-        || host == "y.qq.com"
-        || host.ends_with(".y.qq.com")
-        || host == "qpic.cn"
-        || host.ends_with(".qpic.cn")
-        || host == "qlogo.cn"
-        || host.ends_with(".qlogo.cn");
+    const ALLOWED_DOMAINS: &[&str] = &[
+        "126.net",
+        "163.com",
+        "gtimg.cn",
+        "qq.com",
+        "qpic.cn",
+        "qlogo.cn",
+        "mzstatic.com",
+        "dzcdn.net",
+        "coverartarchive.org",
+        "archive.org",
+        "kugou.com",
+    ];
+    let allowed = ALLOWED_DOMAINS
+        .iter()
+        .any(|domain| crate::cover_enrich::host_matches_domain(&host, domain));
     if allowed {
         Some(parsed)
     } else {
@@ -869,13 +908,12 @@ async fn cover_handler(
             .into_response();
     };
 
-    let mut upstream = match state
-        .cover_http
-        .get(target)
-        .header("Referer", "https://music.163.com")
-        .send()
-        .await
-    {
+    let referer = crate::cover_enrich::cover_referer_for_url(target.as_str());
+    let mut request = state.cover_http.get(target);
+    if let Some(referer) = referer {
+        request = request.header("Referer", referer);
+    }
+    let mut upstream = match request.send().await {
         Ok(resp) => resp,
         Err(err) => {
             return (
@@ -972,8 +1010,70 @@ mod tests {
         assert!(is_allowed_cover_url("https://img.126.net/cover.jpg").is_some());
         assert!(is_allowed_cover_url("https://y.gtimg.cn/music/photo_new/T002R500x500M000000MkMni19ClKG.jpg").is_some());
         assert!(is_allowed_cover_url("https://p.qpic.cn/music_cover/abc/300").is_some());
+        assert!(is_allowed_cover_url("https://is1-ssl.mzstatic.com/image/thumb/abc/600x600bb.jpg").is_some());
+        assert!(is_allowed_cover_url("https://cdn-images.dzcdn.net/images/cover/abc/1000x1000.jpg").is_some());
+        assert!(is_allowed_cover_url("https://coverartarchive.org/release-group/abc/front-500").is_some());
+        assert!(is_allowed_cover_url("https://ia800.us.archive.org/BookReader/abc/front.jpg").is_some());
+        assert!(is_allowed_cover_url("https://imge.kugou.com/stdmusic/400/20200101/abc.jpg").is_some());
+        assert!(is_allowed_cover_url("https://mzstatic.com/image/thumb/a.jpg").is_some());
+        assert!(is_allowed_cover_url("https://evil-mzstatic.com/a.jpg").is_none());
+        assert!(is_allowed_cover_url("https://evil-dzcdn.net/a.jpg").is_none());
+        assert!(is_allowed_cover_url("https://notcoverartarchive.org/a.jpg").is_none());
+        assert!(is_allowed_cover_url("https://evil-kugou.com/a.jpg").is_none());
         assert!(is_allowed_cover_url("https://evil.example.com/music.126.net/a.jpg").is_none());
         assert!(is_allowed_cover_url("file:///C:/Windows/win.ini").is_none());
+    }
+
+    #[test]
+    fn test_cover_referer_by_domain() {
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://p1.music.126.net/a.jpg"),
+            Some("https://music.163.com")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://p1.music.163.com/a.jpg"),
+            Some("https://music.163.com")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://y.gtimg.cn/a.jpg"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://y.qq.com/a.jpg"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://p.qpic.cn/a.jpg"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://qlogo.cn/a.jpg"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url(
+                "https://is1-ssl.mzstatic.com/image/thumb/a/600x600bb.jpg"
+            ),
+            None
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url(
+                "https://cdn-images.dzcdn.net/images/cover/a/1000x1000.jpg"
+            ),
+            None
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url(
+                "https://coverartarchive.org/release-group/a/front-500"
+            ),
+            None
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url(
+                "https://ia800.us.archive.org/BookReader/a/front.jpg"
+            ),
+            None
+        );
     }
 
     #[test]

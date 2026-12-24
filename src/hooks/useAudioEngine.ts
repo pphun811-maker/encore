@@ -239,12 +239,13 @@ function isDeviceInvalidatedMessage(message: string): boolean {
  * - Browser preview: reads directly from the fallback `<audio>` element / Web Audio mixer.
  */
 export function getLiveAudioTime(): number {
-  const pendingSeek = usePlayerStore.getState().pendingSeekTime;
+  const store = usePlayerStore.getState();
+  const pendingSeek = store.pendingSeekTime;
   if (pendingSeek !== null && Number.isFinite(pendingSeek)) {
     return Math.max(0, pendingSeek);
   }
   if (isTauriRuntime()) {
-    if (nativeClock.valid) {
+    if (nativeClock.valid && nativeClock.trackNonce === store.trackNonce) {
       if (!nativeClock.playing) {
         return nativeClock.anchorPosSec;
       }
@@ -253,7 +254,7 @@ export function getLiveAudioTime(): number {
         nativeClock.rate;
       return clampTime(nativeClock.anchorPosSec + elapsed, nativeClock.durationSec);
     }
-    return usePlayerStore.getState().currentTime;
+    return store.currentTime;
   }
   if (karaokeActiveGlobal && karaokeEngine.isLoaded()) {
     const pos = karaokeEngine.getCurrentTime();
@@ -262,7 +263,7 @@ export function getLiveAudioTime(): number {
   if (activeAudioElement && activeAudioElement.src && activeAudioElement.readyState >= 1) {
     return activeAudioElement.currentTime;
   }
-  return usePlayerStore.getState().currentTime;
+  return store.currentTime;
 }
 
 export function getActiveAudioElement(): HTMLAudioElement | null {

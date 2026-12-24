@@ -3,6 +3,7 @@ import {
   Copy,
   Disc3,
   Heart,
+  ImagePlus,
   ListEnd,
   ListPlus,
   Plus,
@@ -13,7 +14,11 @@ import { useI18n } from "../i18n";
 import { formatArtists } from "../lib/format";
 import { isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
-import { usePlayerStore } from "../store/usePlayerStore";
+import { useCoverOverrideStore } from "../store/useCoverOverrideStore";
+import {
+  getOriginalNcmAlbumCover,
+  usePlayerStore,
+} from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import { useContextMenuPresence } from "../hooks/useContextMenuPresence";
 import { AmContextMenu } from "./AmContextMenu";
@@ -37,6 +42,7 @@ function TrackContextMenuContent({
   const setRoute = useUiStore((s) => s.setRoute);
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const showToast = useUiStore((s) => s.showToast);
+  const openCoverPicker = useCoverOverrideStore((s) => s.openPicker);
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
@@ -214,6 +220,38 @@ function TrackContextMenuContent({
           <span className="truncate">
             {t("menu.viewAlbum", { name: track.album.name })}
           </span>
+        </button>,
+      );
+    }
+    if (!local && !qq && track.album.id > 0) {
+      rows.push(
+        <button
+          key="match-album-cover"
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            const albumId = track.album.id;
+            const originalPicUrl =
+              getOriginalNcmAlbumCover(albumId) ??
+              track.album.picUrl ??
+              "";
+            const currentPicUrl =
+              useCoverOverrideStore.getState().overrides[albumId] ??
+              track.album.picUrl ??
+              "";
+            openCoverPicker({
+              albumId,
+              albumName: track.album.name,
+              artistName: formatArtists(track),
+              originalPicUrl,
+              currentPicUrl,
+            });
+            closeTrackMenu();
+          }}
+          className={itemClass}
+        >
+          <ImagePlus className="w-4 h-4 shrink-0" />
+          <span>{t("menu.matchAlbumCover")}</span>
         </button>,
       );
     }

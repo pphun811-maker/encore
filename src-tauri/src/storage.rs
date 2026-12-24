@@ -67,6 +67,8 @@ pub struct AppSettings {
     /// 自定义伴奏模型/运行时目录；空字符串表示使用默认的 app_data_dir/karaoke-runtime。
     #[serde(default)]
     pub karaoke_model_dir: String,
+    #[serde(default = "default_cover_enrich_mode")]
+    pub cover_enrich_mode: String,
 }
 
 fn default_theme() -> String {
@@ -114,6 +116,9 @@ fn default_playlist_sort_mode() -> String {
 fn default_karaoke_quality() -> String {
     "standard".to_string()
 }
+fn default_cover_enrich_mode() -> String {
+    "smart".to_string()
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -146,6 +151,7 @@ impl Default for AppSettings {
             karaoke_quality: default_karaoke_quality(),
             karaoke_pre_render_next: false,
             karaoke_model_dir: String::new(),
+            cover_enrich_mode: default_cover_enrich_mode(),
         }
     }
 }
@@ -429,6 +435,10 @@ impl Storage {
         self.base_dir.join("local-covers")
     }
 
+    pub fn custom_covers_dir(&self) -> PathBuf {
+        self.base_dir.join("custom-covers")
+    }
+
     fn cookies_path(&self) -> PathBuf {
         self.base_dir.join("cookies.json")
     }
@@ -556,11 +566,33 @@ impl Storage {
         let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
         atomic_write_string(&self.album_wall_path(), &json)
     }
+
+    pub fn load_cover_overrides(&self) -> crate::cover_enrich::CoverOverridesFile {
+        let mut data: crate::cover_enrich::CoverOverridesFile =
+            fs::read_to_string(self.base_dir.join("cover-overrides.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+        if data.schema_version < crate::cover_enrich::COVER_OVERRIDES_SCHEMA_VERSION {
+            data.negative_cache.clear();
+            data.schema_version = crate::cover_enrich::COVER_OVERRIDES_SCHEMA_VERSION;
+            let _ = self.save_cover_overrides(&data);
+        }
+        data
+    }
+
+    pub fn save_cover_overrides(
+        &self,
+        data: &crate::cover_enrich::CoverOverridesFile,
+    ) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
+        write_file_atomic(&self.base_dir.join("cover-overrides.json"), &json)
+    }
 }
 
-/// Atomically writes UTF-8 text to `path` via a sibling `.tmp` file + `sync_all` + rename,
+/// Atomically writes bytes to `path` via a sibling `.tmp` file + `sync_all` + rename,
 /// preventing truncated/zero-byte JSON files on crash or forced shutdown.
-pub fn atomic_write_string(path: &Path, content: &str) -> Result<(), String> {
+pub fn write_file_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
     use std::io::Write as _;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -578,7 +610,7 @@ pub fn atomic_write_string(path: &Path, content: &str) -> Result<(), String> {
 
     let write_res = (|| -> std::io::Result<()> {
         let mut f = fs::File::create(&tmp)?;
-        f.write_all(content.as_bytes())?;
+        f.write_all(content)?;
         f.sync_all()?;
         Ok(())
     })();
@@ -596,6 +628,10 @@ pub fn atomic_write_string(path: &Path, content: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub fn atomic_write_string(path: &Path, content: &str) -> Result<(), String> {
+    write_file_atomic(path, content.as_bytes())
 }
 
 #[cfg(test)]
@@ -651,6 +687,8 @@ mod tests {
         assert_eq!(parsed.artist_hero_style, "classic");
         assert_eq!(parsed.playlist_sort_mode, "netease");
         assert!(!parsed.karaoke_pre_render_next);
+        assert_eq!(parsed.cover_enrich_mode, "smart");
+        assert_eq!(AppSettings::default().cover_enrich_mode, "smart");
     }
 
     #[test]
@@ -695,5 +733,56 @@ mod tests {
         assert_eq!(parsed.source_type, None);
         assert_eq!(parsed.source_id, None);
         assert_eq!(parsed.play_mode, "shuffle");
+    }
+
+    #[test]
+    fn migrates_v1_cover_overrides_and_clears_negative_cache() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("encore-cover-schema-test-{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        let legacy = serde_json::json!({
+            "schemaVersion": 1,
+            "entries": {
+                "42": {
+                    "albumId": 42,
+                    "coverUrl": "https://is1-ssl.mzstatic.com/a/600x600bb.jpg",
+                    "source": "itunes",
+                    "kind": "auto",
+                    "confidence": 90,
+                    "updatedAt": 123
+                }
+            },
+            "negativeCache": {
+                "281067": {
+                    "checkedAt": 123,
+                    "mode": "smart"
+                }
+            }
+        });
+        fs::write(
+            dir.join("cover-overrides.json"),
+            serde_json::to_string_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
+
+        let storage = Storage::new(dir.clone());
+        let loaded = storage.load_cover_overrides();
+        assert_eq!(loaded.schema_version, 2);
+        assert!(loaded.negative_cache.is_empty());
+        assert_eq!(loaded.entries.len(), 1);
+        assert_eq!(
+            loaded.entries[&42].cover_url,
+            "https://is1-ssl.mzstatic.com/a/600x600bb.jpg"
+        );
+
+        let persisted = storage.load_cover_overrides();
+        assert_eq!(persisted.schema_version, 2);
+        assert!(persisted.negative_cache.is_empty());
+        assert_eq!(persisted.entries.len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

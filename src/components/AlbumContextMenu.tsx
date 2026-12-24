@@ -3,6 +3,7 @@ import {
   Disc3,
   EyeOff,
   FolderOpen,
+  ImagePlus,
   ListEnd,
   ListPlus,
   Pencil,
@@ -16,6 +17,7 @@ import {
 import { useI18n } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useAlbumWallStore } from "../store/useAlbumWallStore";
+import { useCoverOverrideStore } from "../store/useCoverOverrideStore";
 import { useLocalStore } from "../store/useLocalStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -72,6 +74,7 @@ function AlbumContextMenuContent({
   const setRoute = useUiStore((s) => s.setRoute);
   const setAddToPlaylistBatch = useUiStore((s) => s.setAddToPlaylistBatch);
   const showToast = useUiStore((s) => s.showToast);
+  const openCoverPicker = useCoverOverrideStore((s) => s.openPicker);
 
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
@@ -396,6 +399,38 @@ function AlbumContextMenuContent({
       <span>{t("albumWall.viewAlbum")}</span>
     </button>,
   );
+
+  if (!isLocal && !isQq && menu.ncmId !== undefined && menu.ncmId > 0) {
+    rows.push(
+      <button
+        key="match-cover"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          const albumId = menu.ncmId!;
+          const artistName =
+            menu.artists
+              .map((artist) => artist.name)
+              .filter(Boolean)
+              .join(" / ") || t("common.unknownArtist");
+          const overrideUrl =
+            useCoverOverrideStore.getState().overrides[albumId];
+          openCoverPicker({
+            albumId,
+            albumName: menu.originalName ?? menu.name,
+            artistName,
+            originalPicUrl: menu.picUrl,
+            currentPicUrl: overrideUrl ?? menu.picUrl,
+          });
+          closeMenu();
+        }}
+        className={itemClass}
+      >
+        <ImagePlus className="w-4 h-4 shrink-0" />
+        <span>{t("albumWall.changeCover")}</span>
+      </button>,
+    );
+  }
 
   for (const artist of clickableArtists.slice(0, 3)) {
     rows.push(

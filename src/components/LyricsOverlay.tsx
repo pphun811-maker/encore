@@ -1885,7 +1885,7 @@ function LyricsOverlayContent({
       dockHoverArmedRef.current = true;
     }, MOTION_MS.slow);
     return () => window.clearTimeout(armTimer);
-  }, [lyricsOpen, track]);
+  }, [lyricsOpen, track?.id, trackNonce]);
 
   // Escape to close — but a pending transport decision swallows the first Esc
   // so cancelling the prompt never kicks the user out of the immersive stage.
