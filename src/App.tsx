@@ -114,7 +114,6 @@ export function App() {
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const dockCollapsed = useUiStore((s) => s.dockCollapsed);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
-  const routeAmbient = useUiStore((s) => s.routeAmbient);
   const keyboardMode = useUiStore((s) => s.settings.keyboardMode);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
   const authUserId = useAuthStore((s) => s.user?.userId ?? null);
@@ -779,7 +778,7 @@ export function App() {
             : undefined
         }
       >
-        {/* Shared full-window ambient for playlist / album / artist / daily detail pages */}
+        {/* Shared full-window ambient for playlist / album / artist / daily / local pages */}
         <RouteAmbient />
 
         {/* Full-width header fade. It spans the whole window (sidebar and gutter included) so the
@@ -791,20 +790,9 @@ export function App() {
         />
 
         {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar.
-            Fades in/out with presence so route changes never snap the cover away. */}
-        <SidebarAura
-          coverUrl={auraCover}
-          suppressed={
-            Boolean(routeAmbient) ||
-            // Detail routes paint their own full-window ambient only once their
-            // request resolves; start the sidebar fade right when the route
-            // changes instead of holding the old cover until then.
-            route.kind === "playlist" ||
-            route.kind === "artist" ||
-            route.kind === "album" ||
-            reducedTransparency
-          }
-        />
+            Stays active across all routes (including detail pages) and blends
+            smoothly into RouteAmbient across the sidebar gutter. */}
+        <SidebarAura coverUrl={auraCover} suppressed={reducedTransparency} />
 
         {/* Bottom contrast veil continuation under the expanded sidebar. The workspace's own
             `.am-bottom-veil` is clipped to the workspace box, so with artwork dimming behind the
