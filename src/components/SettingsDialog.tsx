@@ -103,8 +103,8 @@ function SettingsDialogContent({
   const setReducedTransparency = useUiStore((s) => s.setReducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const setGaussianGlass = useUiStore((s) => s.setGaussianGlass);
-  const dockGlassStyle = useUiStore((s) => s.dockGlassStyle);
-  const setDockGlassStyle = useUiStore((s) => s.setDockGlassStyle);
+  const liquidGlassStyle = useUiStore((s) => s.liquidGlassStyle);
+  const setLiquidGlassStyle = useUiStore((s) => s.setLiquidGlassStyle);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
 
@@ -693,13 +693,13 @@ function SettingsDialogContent({
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
-                    {t("settings.dockGlassStyle")}
+                    {t("settings.liquidGlassStyle")}
                   </div>
                   <div
                     className="text-[11.5px] mt-0.5"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    {t("settings.dockGlassStyleDesc")}
+                    {t("settings.liquidGlassStyleDesc")}
                   </div>
                 </div>
                 <div
@@ -708,16 +708,16 @@ function SettingsDialogContent({
                 >
                   {(
                     [
-                      { value: "liquid", label: t("settings.dockGlassLiquid") },
-                      { value: "classic", label: t("settings.dockGlassClassic") },
+                      { value: "liquid", label: t("settings.liquidGlassClear") },
+                      { value: "classic", label: t("settings.liquidGlassClassic") },
                     ] as const
                   ).map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() => setDockGlassStyle(opt.value)}
+                      onClick={() => setLiquidGlassStyle(opt.value)}
                       className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
-                        dockGlassStyle === opt.value
+                        liquidGlassStyle === opt.value
                           ? "bg-[var(--bg-segment-active)] shadow-sm text-[var(--text-primary)]"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}

@@ -97,8 +97,6 @@
    */
   --lg-sidebar-tint-light: rgba(248, 248, 252, 0.14);
   --lg-dock-tint-light: rgba(255, 255, 255, 0.05);
-  --lg-dock-classic-tint-light: rgba(255, 255, 255, 0.26);
-  --lg-dock-classic-inner-rim-light: rgba(255, 255, 255, 0.62);
   --lg-pill-tint-light: rgba(255, 255, 255, 0.06);
   --lg-drawer-tint-light: rgba(250, 250, 253, 0.28);
   --lg-menu-tint-light: rgba(252, 252, 255, 0.26);
@@ -139,10 +137,6 @@
     0 12px 32px -10px rgba(0, 0, 0, 0.11),
     0 2px 8px -2px rgba(0, 0, 0, 0.05),
     0 0 0 var(--am-hairline) var(--lg-hairline-dock-light);
-  --lg-shadow-dock-classic-light:
-    0 18px 46px -10px rgba(0, 0, 0, 0.16),
-    0 4px 14px -4px rgba(0, 0, 0, 0.08),
-    0 0 0 var(--am-hairline) rgba(0, 0, 0, 0.045);
   --lg-shadow-pill-light:
     0 6px 18px -6px rgba(0, 0, 0, 0.09),
     0 1px 4px -1px rgba(0, 0, 0, 0.045),
@@ -180,8 +174,6 @@
   /* Liquid Glass Sheer Tints (Dark) — ~12%-36% so SVG rim light & refraction pop clearly */
   --lg-sidebar-tint-dark: rgba(22, 22, 28, 0.22);
   --lg-dock-tint-dark: rgba(20, 20, 26, 0.12);
-  --lg-dock-classic-tint-dark: rgba(24, 24, 30, 0.32);
-  --lg-dock-classic-inner-rim-dark: rgba(255, 255, 255, 0.10);
   --lg-pill-tint-dark: rgba(22, 22, 28, 0.14);
   --lg-drawer-tint-dark: rgba(22, 22, 28, 0.36);
   --lg-menu-tint-dark: rgba(22, 22, 28, 0.34);
@@ -213,10 +205,6 @@
     0 18px 46px -12px rgba(0, 0, 0, 0.56),
     0 4px 12px -4px rgba(0, 0, 0, 0.32),
     0 0 0 var(--am-hairline) var(--lg-hairline-dock-dark);
-  --lg-shadow-dock-classic-dark:
-    0 24px 56px -10px rgba(0, 0, 0, 0.72),
-    0 6px 18px -4px rgba(0, 0, 0, 0.44),
-    0 0 0 var(--am-hairline) rgba(0, 0, 0, 0.3);
   --lg-shadow-pill-dark:
     0 8px 22px -6px rgba(0, 0, 0, 0.44),
     0 2px 6px -2px rgba(0, 0, 0, 0.24),
@@ -252,8 +240,6 @@
 
   --lg-sidebar-tint: var(--lg-sidebar-tint-light);
   --lg-dock-tint: var(--lg-dock-tint-light);
-  --lg-dock-classic-tint: var(--lg-dock-classic-tint-light);
-  --lg-dock-classic-inner-rim: var(--lg-dock-classic-inner-rim-light);
   --lg-pill-tint: var(--lg-pill-tint-light);
   --lg-drawer-tint: var(--lg-drawer-tint-light);
   --lg-menu-tint: var(--lg-menu-tint-light);
@@ -274,7 +260,6 @@
   --lg-sidebar-active-border: var(--lg-sidebar-active-border-light);
   --lg-shadow-sidebar: var(--lg-shadow-sidebar-light);
   --lg-shadow-dock: var(--lg-shadow-dock-light);
-  --lg-shadow-dock-classic: var(--lg-shadow-dock-classic-light);
   --lg-shadow-pill: var(--lg-shadow-pill-light);
   --ambient-aura-opacity: var(--ambient-aura-opacity-light);
 
@@ -304,8 +289,6 @@
 
     --lg-sidebar-tint: var(--lg-sidebar-tint-dark);
     --lg-dock-tint: var(--lg-dock-tint-dark);
-    --lg-dock-classic-tint: var(--lg-dock-classic-tint-dark);
-    --lg-dock-classic-inner-rim: var(--lg-dock-classic-inner-rim-dark);
     --lg-pill-tint: var(--lg-pill-tint-dark);
     --lg-drawer-tint: var(--lg-drawer-tint-dark);
     --lg-menu-tint: var(--lg-menu-tint-dark);
@@ -326,7 +309,6 @@
     --lg-sidebar-active-border: var(--lg-sidebar-active-border-dark);
     --lg-shadow-sidebar: var(--lg-shadow-sidebar-dark);
     --lg-shadow-dock: var(--lg-shadow-dock-dark);
-    --lg-shadow-dock-classic: var(--lg-shadow-dock-classic-dark);
     --lg-shadow-pill: var(--lg-shadow-pill-dark);
     --ambient-aura-opacity: var(--ambient-aura-opacity-dark);
   }
@@ -354,8 +336,6 @@
 
     --lg-sidebar-tint: light-dark(var(--lg-sidebar-tint-light), var(--lg-sidebar-tint-dark));
     --lg-dock-tint: light-dark(var(--lg-dock-tint-light), var(--lg-dock-tint-dark));
-    --lg-dock-classic-tint: light-dark(var(--lg-dock-classic-tint-light), var(--lg-dock-classic-tint-dark));
-    --lg-dock-classic-inner-rim: light-dark(var(--lg-dock-classic-inner-rim-light), var(--lg-dock-classic-inner-rim-dark));
     --lg-pill-tint: light-dark(var(--lg-pill-tint-light), var(--lg-pill-tint-dark));
     --lg-drawer-tint: light-dark(var(--lg-drawer-tint-light), var(--lg-drawer-tint-dark));
     --lg-menu-tint: light-dark(var(--lg-menu-tint-light), var(--lg-menu-tint-dark));
@@ -399,7 +379,6 @@
   color-scheme: light;
   --lg-shadow-sidebar: var(--lg-shadow-sidebar-light);
   --lg-shadow-dock: var(--lg-shadow-dock-light);
-  --lg-shadow-dock-classic: var(--lg-shadow-dock-classic-light);
   --lg-shadow-pill: var(--lg-shadow-pill-light);
   --ambient-aura-opacity: var(--ambient-aura-opacity-light);
   --tooltip-bg: var(--tooltip-bg-light);
@@ -411,12 +390,69 @@
   color-scheme: dark;
   --lg-shadow-sidebar: var(--lg-shadow-sidebar-dark);
   --lg-shadow-dock: var(--lg-shadow-dock-dark);
-  --lg-shadow-dock-classic: var(--lg-shadow-dock-classic-dark);
   --lg-shadow-pill: var(--lg-shadow-pill-dark);
   --ambient-aura-opacity: var(--ambient-aura-opacity-dark);
   --tooltip-bg: var(--tooltip-bg-dark);
   --tooltip-border: var(--tooltip-border-dark);
   --tooltip-shadow: var(--tooltip-shadow-dark);
+}
+
+/* Global Classic Liquid Glass mode (user-selectable in Settings): restores the exact
+   pre-refinement tints, rims, sheens, and shadows across all light/dark surfaces. */
+:root[data-lg-style="classic"] {
+  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.38);
+  --lg-dock-tint-light: rgba(255, 255, 255, 0.26);
+  --lg-pill-tint-light: rgba(255, 255, 255, 0.28);
+  --lg-drawer-tint-light: rgba(250, 250, 253, 0.52);
+  --lg-menu-tint-light: rgba(252, 252, 255, 0.56);
+  --lg-hairline-light: rgba(0, 0, 0, 0.065);
+  --lg-hairline-dock-light: rgba(0, 0, 0, 0.045);
+  --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
+  --lg-frosted-border-light: rgba(255, 255, 255, 0.68);
+  --lg-frosted-top-light: rgba(255, 255, 255, 0.88);
+  --lg-frosted-side-light: rgba(255, 255, 255, 0.46);
+  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.28);
+  --lg-sheen-start-light: rgba(255, 255, 255, 0.26);
+  --lg-sheen-end-light: rgba(255, 255, 255, 0.06);
+  --lg-shadow-sidebar-light:
+    0 12px 34px -10px rgba(0, 0, 0, 0.12),
+    0 2px 8px -2px rgba(0, 0, 0, 0.06),
+    0 0 0 var(--am-hairline) var(--lg-hairline-light);
+  --lg-shadow-dock-light:
+    0 18px 46px -10px rgba(0, 0, 0, 0.16),
+    0 4px 14px -4px rgba(0, 0, 0, 0.08),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dock-light);
+  --lg-shadow-pill-light:
+    0 8px 22px -6px rgba(0, 0, 0, 0.12),
+    0 2px 6px -2px rgba(0, 0, 0, 0.06),
+    0 0 0 var(--am-hairline) var(--lg-hairline-light);
+
+  --lg-sidebar-tint-dark: rgba(26, 26, 32, 0.42);
+  --lg-dock-tint-dark: rgba(24, 24, 30, 0.32);
+  --lg-pill-tint-dark: rgba(28, 28, 35, 0.30);
+  --lg-drawer-tint-dark: rgba(24, 24, 30, 0.56);
+  --lg-menu-tint-dark: rgba(28, 28, 34, 0.58);
+  --lg-hairline-dark: rgba(0, 0, 0, 0.42);
+  --lg-hairline-dock-dark: rgba(0, 0, 0, 0.3);
+  --lg-inner-rim-dark: rgba(255, 255, 255, 0.10);
+  --lg-frosted-border-dark: rgba(255, 255, 255, 0.11);
+  --lg-frosted-top-dark: rgba(255, 255, 255, 0.22);
+  --lg-frosted-side-dark: rgba(255, 255, 255, 0.09);
+  --lg-frosted-bottom-dark: rgba(255, 255, 255, 0.05);
+  --lg-sheen-start-dark: rgba(255, 255, 255, 0.055);
+  --lg-sheen-end-dark: rgba(255, 255, 255, 0.02);
+  --lg-shadow-sidebar-dark:
+    0 18px 44px -10px rgba(0, 0, 0, 0.62),
+    0 4px 14px -4px rgba(0, 0, 0, 0.38),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dark);
+  --lg-shadow-dock-dark:
+    0 24px 56px -10px rgba(0, 0, 0, 0.72),
+    0 6px 18px -4px rgba(0, 0, 0, 0.44),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dock-dark);
+  --lg-shadow-pill-dark:
+    0 10px 28px -6px rgba(0, 0, 0, 0.56),
+    0 2px 8px -2px rgba(0, 0, 0, 0.34),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dark);
 }
 
 html,
@@ -683,11 +719,6 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
   -webkit-backdrop-filter: blur(1.8px) saturate(1.45);
 }
 
-.lg-host-dock[data-lg-classic="true"]:not([data-lg-reduced="true"]) .lg-body-glass {
-  backdrop-filter: blur(3px) saturate(1.55);
-  -webkit-backdrop-filter: blur(3px) saturate(1.55);
-}
-
 .lg-host-pill:not([data-lg-reduced="true"]) .lg-body-glass {
   backdrop-filter: blur(1.2px) saturate(1.42);
   -webkit-backdrop-filter: blur(1.2px) saturate(1.42);
@@ -696,6 +727,31 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
 .lg-host-menu:not([data-lg-reduced="true"]) .lg-body-glass {
   backdrop-filter: blur(4.5px) saturate(1.5);
   -webkit-backdrop-filter: blur(4.5px) saturate(1.5);
+}
+
+:root[data-lg-style="classic"] .lg-host-sidebar:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+}
+
+:root[data-lg-style="classic"] .lg-host-drawer:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+}
+
+:root[data-lg-style="classic"] .lg-host-dock:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(3px) saturate(1.55);
+  -webkit-backdrop-filter: blur(3px) saturate(1.55);
+}
+
+:root[data-lg-style="classic"] .lg-host-pill:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(1.5px) saturate(1.45);
+  -webkit-backdrop-filter: blur(1.5px) saturate(1.45);
+}
+
+:root[data-lg-style="classic"] .lg-host-menu:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(10px) saturate(1.65);
+  -webkit-backdrop-filter: blur(10px) saturate(1.65);
 }
 
 /* Reduced transparency wins over every variant/morph rule above. */
@@ -888,14 +944,9 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
   box-shadow: none;
 }
 
-/* Optional pre-refinement Classic Dock look (user-selectable in Settings). */
-.lg-host-dock[data-lg-classic="true"]:not([data-lg-gaussian="true"]):not([data-lg-reduced="true"]) .lg-body-tint {
-  background: var(--lg-dock-classic-tint);
-  box-shadow: inset 0 0 0 var(--am-hairline) var(--lg-dock-classic-inner-rim);
-}
-
-.lg-host-dock[data-lg-classic="true"] .lg-shadow-dock {
-  box-shadow: var(--lg-shadow-dock-classic);
+/* Global Classic mode restores the original Tier-1 inner rim hairline. */
+:root[data-lg-style="classic"] .lg-host[data-lg-tier="refract"]:not([data-lg-gaussian="true"]):not([data-lg-reduced="true"]) .lg-body-tint {
+  box-shadow: inset 0 0 0 var(--am-hairline) var(--lg-inner-rim);
 }
 
 .lg-tint-sidebar {
@@ -947,6 +998,29 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
     transparent 100%
   );
   transition: opacity var(--dur-slower) var(--ease-standard);
+}
+
+:root[data-lg-style="classic"] .am-header-scrim {
+  background: linear-gradient(
+    to bottom var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 82%, transparent) 0%,
+    color-mix(in oklab, var(--bg-window) 78%, transparent) 22%,
+    color-mix(in oklab, var(--bg-window) 66%, transparent) 40%,
+    color-mix(in oklab, var(--bg-window) 50%, transparent) 55%,
+    color-mix(in oklab, var(--bg-window) 34%, transparent) 68%,
+    color-mix(in oklab, var(--bg-window) 20%, transparent) 80%,
+    color-mix(in oklab, var(--bg-window) 9%, transparent) 90%,
+    color-mix(in oklab, var(--bg-window) 3%, transparent) 96%,
+    transparent 100%
+  );
+}
+
+:root[data-lg-style="classic"] .am-bottom-veil {
+  background: linear-gradient(
+    to top var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 34%, transparent) 0%,
+    transparent 100%
+  );
 }
 
 dialog.am-dialog .am-header-scrim {
@@ -2049,7 +2123,7 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 
 /* Fade the material layers themselves so the glass host and every ancestor keep
    opacity: 1 while Chromium composes their backdrop-filter. */
-.am-album-wall-control-glass:not([data-lg-reduced="true"]):not([data-lg-gaussian="true"]) .lg-body-tint {
+:root:not([data-lg-style="classic"]) .am-album-wall-control-glass:not([data-lg-reduced="true"]):not([data-lg-gaussian="true"]) .lg-body-tint {
   background: rgba(16, 16, 20, 0.22);
 }
 

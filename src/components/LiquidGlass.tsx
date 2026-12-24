@@ -7,6 +7,7 @@ import {
 } from "react";
 import { useIsDarkTheme } from "../hooks/useIsDarkTheme";
 import { subscribeGlassResync } from "../lib/glassResync";
+import { useUiStore } from "../store/useUiStore";
 import {
   createGlass,
   type GlassController,
@@ -44,8 +45,6 @@ interface LiquidGlassProps extends HTMLAttributes<HTMLDivElement> {
    * re-initializes the refraction at the final, stable size.
    */
   suspendRefraction?: boolean;
-  /** Use the pre-refinement classic Dock glass optics and frost (only applies to `variant="dock"`). */
-  classic?: boolean;
   children: ReactNode;
 }
 
@@ -85,26 +84,116 @@ interface VariantPreset {
   lightSpecular: number;
 }
 
-const CLASSIC_DOCK_PRESET: VariantPreset = {
-  tier: "refract",
-  radius: 24,
-  backdropPrefix: "blur(3px) saturate(1.55)",
-  frostedFilter: "blur(18px) saturate(185%)",
-  gaussianFilter: "blur(10px) saturate(175%)",
-  fallback: "blur(18px) saturate(185%)",
-  lightSpecular: 0.82,
-  optics: {
-    refraction: 22,
-    bezel: 0.58,
-    curvature: 3.2,
-    ior: 1.52,
-    chroma: 0,
-    blur: 0,
-    specular: 0.82,
-    specularWidth: 2.2,
-    lightAngle: -120,
-    rimModel: "classic",
-    mapScale: 0,
+const CLASSIC_VARIANT_PRESETS: Record<LiquidGlassVariant, VariantPreset> = {
+  sidebar: {
+    tier: "frosted",
+    radius: 20,
+    backdropPrefix: "",
+    frostedFilter: "blur(22px) saturate(185%)",
+    gaussianFilter: "blur(14px) saturate(180%)",
+    fallback: "blur(22px) saturate(185%)",
+    lightSpecular: 0.62,
+    optics: {
+      refraction: 20,
+      bezel: 0.24,
+      curvature: 4,
+      ior: 1.5,
+      chroma: 0,
+      blur: 0,
+      specular: 0.62,
+      specularWidth: 2,
+      lightAngle: -120,
+      rimModel: "classic",
+      mapScale: 0,
+    },
+  },
+  dock: {
+    tier: "refract",
+    radius: 24,
+    backdropPrefix: "blur(3px) saturate(1.55)",
+    frostedFilter: "blur(18px) saturate(185%)",
+    gaussianFilter: "blur(10px) saturate(175%)",
+    fallback: "blur(18px) saturate(185%)",
+    lightSpecular: 0.82,
+    optics: {
+      refraction: 22,
+      bezel: 0.58,
+      curvature: 3.2,
+      ior: 1.52,
+      chroma: 0,
+      blur: 0,
+      specular: 0.82,
+      specularWidth: 2.2,
+      lightAngle: -120,
+      rimModel: "classic",
+      mapScale: 0,
+    },
+  },
+  pill: {
+    tier: "refract",
+    radius: 999,
+    backdropPrefix: "blur(1.5px) saturate(1.45)",
+    frostedFilter: "blur(14px) saturate(180%)",
+    gaussianFilter: "blur(8px) saturate(175%)",
+    fallback: "blur(14px) saturate(180%)",
+    lightSpecular: 0.86,
+    optics: {
+      refraction: 18,
+      bezel: 0.92,
+      curvature: 2.6,
+      ior: 1.52,
+      chroma: 0,
+      blur: 0,
+      specular: 0.86,
+      specularWidth: 2,
+      lightAngle: -120,
+      rimModel: "classic",
+      mapScale: 0,
+    },
+  },
+  drawer: {
+    tier: "frosted",
+    radius: 20,
+    backdropPrefix: "",
+    frostedFilter: "blur(28px) saturate(190%)",
+    gaussianFilter: "blur(16px) saturate(180%)",
+    fallback: "blur(28px) saturate(190%)",
+    lightSpecular: 0.65,
+    optics: {
+      refraction: 20,
+      bezel: 0.22,
+      curvature: 4,
+      ior: 1.5,
+      chroma: 0,
+      blur: 0,
+      specular: 0.65,
+      specularWidth: 2,
+      lightAngle: -120,
+      rimModel: "classic",
+      mapScale: 0,
+    },
+  },
+  menu: {
+    tier: "refract",
+    radius: 16,
+    backdropPrefix: "blur(10px) saturate(1.65)",
+    frostedFilter: "blur(18px) saturate(185%)",
+    gaussianFilter: "blur(10px) saturate(175%)",
+    fallback: "blur(18px) saturate(185%)",
+    lightSpecular: 0.72,
+    optics: {
+      refraction: 16,
+      bezel: 0.3,
+      curvature: 4,
+      ior: 1.5,
+      chroma: 0,
+      blur: 0,
+      specular: 0.72,
+      specularWidth: 1.8,
+      lightAngle: -120,
+      rimModel: "classic",
+      mapScale: 0,
+    },
   },
 };
 
@@ -232,14 +321,15 @@ export function LiquidGlass({
   reducedTransparency = false,
   gaussianGlass = false,
   suspendRefraction = false,
-  classic = false,
   className = "",
   style,
   children,
   ...rest
 }: LiquidGlassProps) {
-  const useClassicDock = variant === "dock" && classic;
-  const preset = useClassicDock ? CLASSIC_DOCK_PRESET : VARIANT_PRESETS[variant];
+  const isClassic = useUiStore((s) => s.liquidGlassStyle === "classic");
+  const preset = isClassic
+    ? CLASSIC_VARIANT_PRESETS[variant]
+    : VARIANT_PRESETS[variant];
   const isDark = useIsDarkTheme();
   const defaultSpecular = isDark ? preset.optics.specular : preset.lightSpecular;
   const targetRadius = radius ?? preset.radius;
@@ -416,7 +506,7 @@ export function LiquidGlass({
     });
     syncRef.current?.(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetRadius, opticsKey, preset.backdropPrefix, preset.fallback, defaultSpecular, useClassicDock]);
+  }, [targetRadius, opticsKey, preset.backdropPrefix, preset.fallback, defaultSpecular, isClassic]);
 
   // Re-verify geometry after hidden round trips (minimize, tray, immersive cover) and after a
   // window resize settles: an element can return from a hidden state at a new size without the
@@ -487,7 +577,6 @@ export function LiquidGlass({
       ref={hostRef}
       data-lg-variant={variant}
       data-lg-tier={preset.tier}
-      data-lg-classic={useClassicDock ? "true" : undefined}
       data-lg-reduced={reducedTransparency ? "true" : undefined}
       data-lg-gaussian={gaussianGlass ? "true" : undefined}
       className={`lg-host lg-host-${variant} ${pressSquish ? "lg-press-squish" : ""} ${className}`}

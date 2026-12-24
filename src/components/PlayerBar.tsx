@@ -128,7 +128,6 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
 
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
-  const dockGlassStyle = useUiStore((s) => s.dockGlassStyle);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const toggleLyrics = useUiStore((s) => s.toggleLyrics);
   const queueOpen = useUiStore((s) => s.queueOpen);
@@ -203,7 +202,6 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
         <LiquidGlass
           variant="dock"
           radius={24}
-          classic={dockGlassStyle === "classic"}
           reducedTransparency={reducedTransparency}
           gaussianGlass={gaussianGlass}
           className="w-full"

@@ -51,7 +51,7 @@ export interface RouteAmbient {
 }
 
 export type QueuePanelView = "queue" | "lyrics";
-export type DockGlassStyle = "liquid" | "classic";
+export type LiquidGlassStyle = "liquid" | "classic";
 
 /**
  * One short question that needs an answer before an action proceeds.
@@ -99,7 +99,8 @@ export interface PlaylistContextMenuState {
 const REDUCED_TRANSPARENCY_KEY = "encore:reduced-transparency";
 const LEGACY_REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
 const GAUSSIAN_GLASS_KEY = "encore:gaussian-glass";
-const DOCK_GLASS_STYLE_KEY = "encore:dock-glass-style";
+const LIQUID_GLASS_STYLE_KEY = "encore:liquid-glass-style";
+const LEGACY_DOCK_GLASS_STYLE_KEY = "encore:dock-glass-style";
 const MAX_HISTORY = 40;
 
 function readReducedTransparency(): boolean {
@@ -125,14 +126,27 @@ function readGaussianGlass(): boolean {
   }
 }
 
-function readDockGlassStyle(): DockGlassStyle {
-  try {
-    return window.localStorage.getItem(DOCK_GLASS_STYLE_KEY) === "classic"
-      ? "classic"
-      : "liquid";
-  } catch {
-    return "liquid";
+function applyLiquidGlassStyleAttr(style: LiquidGlassStyle): void {
+  if (typeof document === "undefined") return;
+  if (style === "classic") {
+    document.documentElement.dataset.lgStyle = "classic";
+  } else {
+    delete document.documentElement.dataset.lgStyle;
   }
+}
+
+function readLiquidGlassStyle(): LiquidGlassStyle {
+  let style: LiquidGlassStyle = "liquid";
+  try {
+    const saved =
+      window.localStorage.getItem(LIQUID_GLASS_STYLE_KEY) ??
+      window.localStorage.getItem(LEGACY_DOCK_GLASS_STYLE_KEY);
+    if (saved === "classic") style = "classic";
+  } catch {
+    style = "liquid";
+  }
+  applyLiquidGlassStyleAttr(style);
+  return style;
 }
 
 function routesEqual(a: ActiveRoute, b: ActiveRoute): boolean {
@@ -172,7 +186,7 @@ interface UiState {
   staticBgAlbumOverrides: StaticBgAlbumOverrides;
   reducedTransparency: boolean;
   gaussianGlass: boolean;
-  dockGlassStyle: DockGlassStyle;
+  liquidGlassStyle: LiquidGlassStyle;
   sidebarCollapsed: boolean;
   dockCollapsed: boolean;
   queueOpen: boolean;
@@ -209,7 +223,7 @@ interface UiState {
   ) => void;
   setReducedTransparency: (enabled: boolean) => void;
   setGaussianGlass: (enabled: boolean) => void;
-  setDockGlassStyle: (style: DockGlassStyle) => void;
+  setLiquidGlassStyle: (style: LiquidGlassStyle) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
   setDockCollapsed: (collapsed: boolean) => void;
@@ -390,7 +404,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   staticBgAlbumOverrides: readStaticBgAlbumOverrides(),
   reducedTransparency: readReducedTransparency(),
   gaussianGlass: readGaussianGlass(),
-  dockGlassStyle: readDockGlassStyle(),
+  liquidGlassStyle: readLiquidGlassStyle(),
   sidebarCollapsed: false,
   dockCollapsed: false,
   queueOpen: false,
@@ -591,13 +605,14 @@ export const useUiStore = create<UiState>((set, get) => ({
     set({ gaussianGlass });
   },
 
-  setDockGlassStyle: (dockGlassStyle) => {
+  setLiquidGlassStyle: (liquidGlassStyle) => {
+    applyLiquidGlassStyleAttr(liquidGlassStyle);
     try {
-      window.localStorage.setItem(DOCK_GLASS_STYLE_KEY, dockGlassStyle);
+      window.localStorage.setItem(LIQUID_GLASS_STYLE_KEY, liquidGlassStyle);
     } catch {
       // Ignore storage failures
     }
-    set({ dockGlassStyle });
+    set({ liquidGlassStyle });
   },
 
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),

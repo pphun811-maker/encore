@@ -36,6 +36,7 @@ export function AmContextMenu({
   const { t } = useI18n();
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
+  const liquidGlassStyle = useUiStore((s) => s.liquidGlassStyle);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   /** Mirrors `pos.flipped` for the key handler without re-binding listeners. */
@@ -222,7 +223,7 @@ export function AmContextMenu({
       }}
     >
       <LiquidGlass
-        variant="menu"
+        variant={liquidGlassStyle === "classic" ? "dock" : "menu"}
         radius={16}
         reducedTransparency={reducedTransparency}
         gaussianGlass={gaussianGlass}
