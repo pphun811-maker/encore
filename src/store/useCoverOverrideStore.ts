@@ -34,7 +34,6 @@ interface CoverOverrideState {
     albumName: string;
     artistName: string;
     originalPicUrl: string;
-    forceOriginal?: boolean;
     trackName?: string;
   }) => Promise<CoverEnrichResult | null>;
   clearSessionChecked: () => void;
@@ -49,8 +48,10 @@ const CLEARED_HANDLER_KEY = "__encoreCoverOverrideClearedHandler";
 
 let bootstrapPromise: Promise<void> | null = null;
 let listenersBound = false;
-let lastAutoMode: CoverEnrichMode | null = null;
-const sessionChecked = new Map<number, CoverEnrichMode>();
+const sessionChecked = new Map<
+  number,
+  { mode: CoverEnrichMode; originalPicUrl: string }
+>();
 const inFlightAuto = new Set<string>();
 
 function normalizeOverrides(
@@ -250,25 +251,27 @@ export const useCoverOverrideStore = create<CoverOverrideState>((set, get) => ({
       albumName,
       artistName,
       originalPicUrl,
-      forceOriginal,
       trackName,
     } = params;
     if (!Number.isFinite(albumId) || albumId <= 0 || !isTauriRuntime()) {
       return null;
     }
-    const configuredMode = useUiStore.getState().settings.coverEnrichMode;
-    const effectiveMode: CoverEnrichMode = forceOriginal
-      ? "prefer-original"
-      : configuredMode;
-    if (effectiveMode === "off") return null;
-
-    if (lastAutoMode !== null && lastAutoMode !== effectiveMode) {
-      sessionChecked.clear();
+    const existingOverride = get().overrides[albumId];
+    if (
+      typeof existingOverride === "string" &&
+      existingOverride.trim().length > 0
+    ) {
+      return null;
     }
-    lastAutoMode = effectiveMode;
-    if (sessionChecked.get(albumId) === effectiveMode) return null;
+    const mode = useUiStore.getState().settings.coverEnrichMode;
+    if (mode === "off") return null;
 
-    const inFlightKey = `${albumId}:${effectiveMode}`;
+    const checked = sessionChecked.get(albumId);
+    if (checked?.mode === mode && checked.originalPicUrl === originalPicUrl) {
+      return null;
+    }
+
+    const inFlightKey = `${albumId}:${mode}:${originalPicUrl}`;
     if (inFlightAuto.has(inFlightKey)) return null;
     inFlightAuto.add(inFlightKey);
     try {
@@ -277,7 +280,6 @@ export const useCoverOverrideStore = create<CoverOverrideState>((set, get) => ({
         albumName,
         artistName,
         originalPicUrl,
-        ...(forceOriginal !== undefined ? { forceOriginal } : {}),
         ...(trackName && trackName.trim()
           ? { trackName: trackName.trim() }
           : {}),
@@ -287,9 +289,12 @@ export const useCoverOverrideStore = create<CoverOverrideState>((set, get) => ({
         result.status !== "off" &&
         result.reason !== "probe-network-error"
       ) {
-        sessionChecked.set(albumId, effectiveMode);
+        sessionChecked.set(albumId, { mode, originalPicUrl });
       }
-      if (result.coverUrl) {
+      if (
+        result.coverUrl &&
+        useUiStore.getState().settings.coverEnrichMode !== "off"
+      ) {
         get().applyLocalUpdate(albumId, result.coverUrl);
       }
       return result;
@@ -302,6 +307,5 @@ export const useCoverOverrideStore = create<CoverOverrideState>((set, get) => ({
 
   clearSessionChecked: () => {
     sessionChecked.clear();
-    lastAutoMode = null;
   },
 }));

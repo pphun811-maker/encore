@@ -307,7 +307,7 @@ function normalizeKaraokeQuality(value: unknown): KaraokeQuality {
 }
 
 function normalizeCoverEnrichMode(value: unknown): CoverEnrichMode {
-  if (value === "off" || value === "prefer-original") return value;
+  if (value === "off") return "off";
   return "smart";
 }
 

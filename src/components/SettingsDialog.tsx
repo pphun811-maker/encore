@@ -194,9 +194,14 @@ function SettingsDialogContent({
     }
   };
 
-  const handleCoverEnrichModeChange = (mode: CoverEnrichMode) => {
+  const handleCoverEnrichModeChange = async (mode: CoverEnrichMode) => {
+    await updateSettings({ coverEnrichMode: mode });
     clearSessionChecked();
-    void updateSettings({ coverEnrichMode: mode });
+    try {
+      await useCoverOverrideStore.getState().refreshOverrides();
+    } catch (err) {
+      showToast(t("settings.saveFailed", { error: String(err) }));
+    }
   };
 
   const handleClearCoverCache = async () => {
@@ -262,19 +267,13 @@ function SettingsDialogContent({
   const coverEnrichModeDesc =
     settings.coverEnrichMode === "off"
       ? t("settings.coverEnrichModeDescOff")
-      : settings.coverEnrichMode === "prefer-original"
-        ? t("settings.coverEnrichModeDescPreferOriginal")
-        : t("settings.coverEnrichModeDescSmart");
+      : t("settings.coverEnrichModeDescSmart");
   const coverEnrichModeOptions: Array<{
     value: CoverEnrichMode;
     label: string;
   }> = [
     { value: "off", label: t("settings.coverEnrichOff") },
     { value: "smart", label: t("settings.coverEnrichSmart") },
-    {
-      value: "prefer-original",
-      label: t("settings.coverEnrichPreferOriginal"),
-    },
   ];
 
   return (
@@ -1257,7 +1256,7 @@ function SettingsDialogContent({
                   <div
                     role="group"
                     aria-label={t("settings.coverEnrichMode")}
-                    className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[252px] shrink-0"
+                    className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[176px] shrink-0"
                     style={{ backgroundColor: "var(--bg-input)" }}
                   >
                     {coverEnrichModeOptions.map((opt) => (
@@ -1268,7 +1267,7 @@ function SettingsDialogContent({
                           settings.coverEnrichMode === opt.value
                         }
                         onClick={() =>
-                          handleCoverEnrichModeChange(opt.value)
+                          void handleCoverEnrichModeChange(opt.value)
                         }
                         className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
                           settings.coverEnrichMode === opt.value

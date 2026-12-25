@@ -520,10 +520,19 @@ impl Storage {
     }
 
     pub fn load_settings(&self) -> AppSettings {
-        fs::read_to_string(self.settings_path())
+        let mut settings: AppSettings = fs::read_to_string(self.settings_path())
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let normalized_mode = match settings.cover_enrich_mode.trim() {
+            "off" => "off",
+            _ => "smart",
+        };
+        if settings.cover_enrich_mode != normalized_mode {
+            settings.cover_enrich_mode = normalized_mode.to_string();
+            let _ = self.save_settings(&settings);
+        }
+        settings
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
@@ -574,6 +583,12 @@ impl Storage {
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
         if data.schema_version < crate::cover_enrich::COVER_OVERRIDES_SCHEMA_VERSION {
+            if data.schema_version < 3 {
+                // Schema v3 removes the blind-overwrite `prefer-original` mode; purge
+                // previously auto-generated overrides while keeping manual & pinned.
+                data.entries.retain(|_, entry| entry.kind != "auto");
+            }
+            // Clear negative cache so albums probed before blur/blank detection re-check.
             data.negative_cache.clear();
             data.schema_version = crate::cover_enrich::COVER_OVERRIDES_SCHEMA_VERSION;
             let _ = self.save_cover_overrides(&data);
@@ -736,7 +751,7 @@ mod tests {
     }
 
     #[test]
-    fn migrates_v1_cover_overrides_and_clears_negative_cache() {
+    fn migrates_legacy_cover_overrides_purging_auto_while_preserving_manual_and_pinned() {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -744,7 +759,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("encore-cover-schema-test-{stamp}"));
         fs::create_dir_all(&dir).unwrap();
         let legacy = serde_json::json!({
-            "schemaVersion": 1,
+            "schemaVersion": 2,
             "entries": {
                 "42": {
                     "albumId": 42,
@@ -753,12 +768,28 @@ mod tests {
                     "kind": "auto",
                     "confidence": 90,
                     "updatedAt": 123
+                },
+                "43": {
+                    "albumId": 43,
+                    "coverUrl": "https://is1-ssl.mzstatic.com/m/600x600bb.jpg",
+                    "source": "itunes",
+                    "kind": "manual",
+                    "confidence": 100,
+                    "updatedAt": 124
+                },
+                "44": {
+                    "albumId": 44,
+                    "coverUrl": "",
+                    "source": "original",
+                    "kind": "pinned-original",
+                    "confidence": 100,
+                    "updatedAt": 125
                 }
             },
             "negativeCache": {
                 "281067": {
                     "checkedAt": 123,
-                    "mode": "smart"
+                    "mode": "prefer-original"
                 }
             }
         });
@@ -770,18 +801,30 @@ mod tests {
 
         let storage = Storage::new(dir.clone());
         let loaded = storage.load_cover_overrides();
-        assert_eq!(loaded.schema_version, 2);
+        assert_eq!(loaded.schema_version, crate::cover_enrich::COVER_OVERRIDES_SCHEMA_VERSION);
         assert!(loaded.negative_cache.is_empty());
-        assert_eq!(loaded.entries.len(), 1);
+        assert!(!loaded.entries.contains_key(&42));
         assert_eq!(
-            loaded.entries[&42].cover_url,
-            "https://is1-ssl.mzstatic.com/a/600x600bb.jpg"
+            loaded.entries[&43].cover_url,
+            "https://is1-ssl.mzstatic.com/m/600x600bb.jpg"
         );
+        assert_eq!(loaded.entries[&44].kind, "pinned-original");
 
         let persisted = storage.load_cover_overrides();
-        assert_eq!(persisted.schema_version, 2);
+        assert_eq!(persisted.schema_version, crate::cover_enrich::COVER_OVERRIDES_SCHEMA_VERSION);
         assert!(persisted.negative_cache.is_empty());
-        assert_eq!(persisted.entries.len(), 1);
+        assert_eq!(persisted.entries.len(), 2);
+
+        // Legacy prefer-original setting also migrates cleanly to smart
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"theme":"dark","coverEnrichMode":"prefer-original"}"#,
+        )
+        .unwrap();
+        let migrated_settings = storage.load_settings();
+        assert_eq!(migrated_settings.cover_enrich_mode, "smart");
+        let persisted_raw = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(persisted_raw.contains(r#""coverEnrichMode": "smart""#));
 
         let _ = fs::remove_dir_all(&dir);
     }

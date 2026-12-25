@@ -14,7 +14,7 @@ export type AccentColor =
   | "purple"
   | "pink";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
-export type CoverEnrichMode = "off" | "smart" | "prefer-original";
+export type CoverEnrichMode = "off" | "smart";
 export type PlayMode = "order" | "shuffle" | "loop-one";
 export type PlaySourceType =
   | "list"
@@ -311,6 +311,7 @@ export interface CoverOverrideEntry {
   source: string;
   kind: string;
   confidence: number;
+  reason?: string | null;
   updatedAt: number;
 }
 

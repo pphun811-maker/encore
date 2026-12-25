@@ -413,14 +413,11 @@ export const en: Record<MessageKey, string> = {
   "settings.coverEnrichTitle": "Album Cover Enrichment",
   "settings.coverEnrichMode": "NetEase Cover Auto-Enrichment",
   "settings.coverEnrichModeDescSmart":
-    "Automatically repair missing, placeholder, or broken covers using Apple Music, Deezer, and QQ Music.",
+    "Only repairs missing, 404, placeholder, heavily blurred, or blank NetEase covers automatically, never replacing healthy artwork. Use manual matching for other edited covers.",
   "settings.coverEnrichModeDescOff":
     "Turn off auto-enrichment. Manual matching and replacement remain available, and you can still restore the NetEase original.",
-  "settings.coverEnrichModeDescPreferOriginal":
-    "Prefer high-confidence original covers from Apple Music and Deezer, falling back to smart repair when the NetEase cover is broken.",
   "settings.coverEnrichOff": "Off",
   "settings.coverEnrichSmart": "Smart Repair",
-  "settings.coverEnrichPreferOriginal": "Prefer Original",
   "settings.coverEnrichCacheTitle": "Clear Auto Cover Cache",
   "settings.coverEnrichCacheDesc":
     "Clear automatic matches and detection records. Manual covers and pinned originals are kept.",

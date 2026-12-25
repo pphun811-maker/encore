@@ -103,7 +103,6 @@ export const api = {
     albumName: string;
     artistName: string;
     originalPicUrl: string;
-    forceOriginal?: boolean;
     trackName?: string;
   }) => invoke<CoverEnrichResult>("auto_enrich_ncm_album", params),
   searchAlbumCoverCandidates: (params: {

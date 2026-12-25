@@ -404,14 +404,11 @@ export const zhCN = {
   "settings.coverEnrichTitle": "专辑封面补全",
   "settings.coverEnrichMode": "网易云封面自动补全",
   "settings.coverEnrichModeDescSmart":
-    "仅在检测到封面缺失、占位图或异常时自动修复，优先使用 Apple Music、Deezer 与 QQ 音乐。",
+    "仅在检测到网易云封面缺失、404 失效、默认占位图、整图模糊和谐或空白异常时自动补全，绝不替换正常封面；其他视觉改图请右键手动匹配。",
   "settings.coverEnrichModeDescOff":
     "关闭自动补全，仍可手动匹配或替换封面，也可恢复网易云原封面。",
-  "settings.coverEnrichModeDescPreferOriginal":
-    "优先使用 Apple Music 与 Deezer 的高置信度原版封面，遇到损坏原图时再用智能修复兜底。",
   "settings.coverEnrichOff": "关闭",
   "settings.coverEnrichSmart": "智能修复",
-  "settings.coverEnrichPreferOriginal": "优先原版",
   "settings.coverEnrichCacheTitle": "清理自动封面缓存",
   "settings.coverEnrichCacheDesc":
     "清除自动补全结果与检测记录；手动替换和已锁定的原封面会保留。",

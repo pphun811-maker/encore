@@ -261,10 +261,12 @@ async fn save_settings(
     let previous_model_dir = state.settings.read().await.karaoke_model_dir.clone();
     settings.cover_enrich_mode = match settings.cover_enrich_mode.trim() {
         "off" => "off",
-        "prefer-original" => "prefer-original",
         _ => "smart",
     }
     .to_string();
+    state
+        .cover_enrich
+        .set_auto_enabled(settings.cover_enrich_mode != "off");
     state.cache.set_max_mb(settings.max_cache_mb);
     state.storage.save_settings(&settings)?;
     state
@@ -1133,7 +1135,7 @@ async fn auto_enrich_ncm_album(
             track_name.as_deref(),
         )
         .await?;
-    if result.status == "resolved" {
+    if result.status == "resolved" && state.cover_enrich.is_auto_enabled() {
         if let Some(cover_url) = result.cover_url.clone() {
             let _ = app.emit(
                 "cover-override:updated",
@@ -1722,6 +1724,7 @@ pub fn run() {
             ));
             let custom_covers_dir = storage.custom_covers_dir();
             let cover_enrich = Arc::new(CoverEnrichService::new(storage.clone()));
+            cover_enrich.set_auto_enabled(settings.cover_enrich_mode != "off");
             let in_flight = new_in_flight_downloads();
             let karaoke = Arc::new(KaraokeManager::new(
                 karaoke_runtime_dir,
