@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { create } from "zustand";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { en } from "./locales/en";
@@ -92,9 +93,12 @@ export function t(
 export function useI18n() {
   const locale = useI18nStore((s) => s.locale);
   const setLocale = useI18nStore((s) => s.setLocale);
-  const boundT = (
-    key: MessageKey,
-    params?: Record<string, string | number>,
-  ): string => translate(locale, key, params);
+  const boundT = useCallback(
+    (
+      key: MessageKey,
+      params?: Record<string, string | number>,
+    ): string => translate(locale, key, params),
+    [locale],
+  );
   return { locale, setLocale, t: boundT };
 }

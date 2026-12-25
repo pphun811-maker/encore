@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Loader2, Shuffle } from "lucide-react";
-import { useI18n } from "../../i18n";
+import { t as i18nT, useI18n } from "../../i18n";
 import {
   amAlbumWallKey,
   getDensityPreset,
@@ -198,7 +198,7 @@ export function ArtistView({
     }
     if (isAm && !artistMid) {
       setLoading(false);
-      setError(t("artist.amMissingId"));
+      setError(i18nT("artist.amMissingId"));
       return;
     }
     if (isQq && !artistMid) {
@@ -231,7 +231,7 @@ export function ArtistView({
     return () => {
       cancelled = true;
     };
-  }, [artistId, artistMid, isQq, isAm, artistCacheKey, t]);
+  }, [artistId, artistMid, isQq, isAm, artistCacheKey]);
 
   useEffect(() => {
     if (!detail?.picUrl) return;
