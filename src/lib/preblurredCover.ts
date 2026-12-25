@@ -11,7 +11,6 @@ interface CacheEntry {
 
 const blurCache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<string | null>>();
-let sharedCanvas: HTMLCanvasElement | null = null;
 
 function cacheKey(coverUrl: string, blurPx: number, brightness = 1): string {
   return brightness === 1
@@ -88,12 +87,12 @@ export function loadPreblurredCover(
 
     img.onload = () => {
       try {
-        if (!sharedCanvas) {
-          sharedCanvas = document.createElement("canvas");
-          sharedCanvas.width = CANVAS_SIZE;
-          sharedCanvas.height = CANVAS_SIZE;
-        }
-        const ctx = sharedCanvas.getContext("2d");
+        // Use a dedicated 128x128 canvas per cover so concurrent async `toBlob`
+        // encodes can never overwrite each other's pixels.
+        const canvas = document.createElement("canvas");
+        canvas.width = CANVAS_SIZE;
+        canvas.height = CANVAS_SIZE;
+        const ctx = canvas.getContext("2d");
         if (!ctx) {
           finish(null);
           return;
@@ -116,11 +115,11 @@ export function loadPreblurredCover(
         ctx.restore();
 
         if (
-          typeof sharedCanvas.toBlob === "function" &&
+          typeof canvas.toBlob === "function" &&
           typeof URL !== "undefined" &&
           typeof URL.createObjectURL === "function"
         ) {
-          sharedCanvas.toBlob(
+          canvas.toBlob(
             (blob) => {
               if (!blob) {
                 finish(null);
@@ -135,7 +134,7 @@ export function loadPreblurredCover(
           );
           return;
         }
-        const dataUrl = sharedCanvas.toDataURL("image/jpeg", 0.9);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
         setCached(key, dataUrl);
         finish(dataUrl);
       } catch {

@@ -18,7 +18,7 @@ const LOCAL_TRACK_ID_BASE: u64 = 1_000_000_000_000_000;
 const LOCAL_TRACK_ID_SPACE: u64 = 8_000_000_000_000_000;
 const MP4_INSPECT_BYTES: u64 = 2 * 1024 * 1024;
 
-const AUDIO_EXTENSIONS: &[&str] = &["m4a", "mp4", "mp3", "flac", "wav", "aac", "ogg", "opus"];
+const AUDIO_EXTENSIONS: &[&str] = &["m4a", "mp4", "mp3", "flac", "wav", "aac", "ogg"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -157,6 +157,7 @@ impl LocalLibrary {
             yrc: String::new(),
             ytlrc: String::new(),
             romalrc: String::new(),
+            qrc: String::new(),
         })
     }
 
@@ -170,7 +171,7 @@ impl LocalLibrary {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let json = serde_json::to_string_pretty(&snapshot).map_err(|e| e.to_string())?;
-        fs::write(&self.cache_path, json).map_err(|e| e.to_string())?;
+        crate::storage::atomic_write_string(&self.cache_path, &json)?;
         let mut inner = self
             .inner
             .write()
@@ -405,6 +406,7 @@ fn scan_file(
             } else {
                 artist.clone()
             },
+            mid: None,
         }],
         album: AlbumBrief {
             id: 0,
@@ -414,11 +416,14 @@ fn scan_file(
                 album.clone()
             },
             pic_url: format!("local://local-cover/{track_id}?v={version}"),
+            mid: None,
         },
         duration_ms,
         fee: 0,
         reason: None,
         source: "local".to_string(),
+        source_id: None,
+        media_mid: None,
         local_path: Some(canonical.to_string_lossy().to_string()),
         file_format: file_format.to_string(),
         bit_depth,
@@ -459,10 +464,10 @@ fn scan_file(
 
 fn parse_four_digit_year(raw: &str) -> Option<u32> {
     let trimmed = raw.trim();
-    if trimmed.len() < 4 {
+    let prefix = trimmed.get(..4)?;
+    if !prefix.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let prefix = &trimmed[..4];
     let parsed = prefix.parse::<u32>().ok()?;
     (1900..=2100).contains(&parsed).then_some(parsed)
 }
@@ -516,6 +521,7 @@ fn build_local_albums_from_scanned(scanned: &[ScannedTrack]) -> Vec<LocalAlbumSu
                 artists: vec![ArtistBrief {
                     id: 0,
                     name: album_artist.clone(),
+                    mid: None,
                 }],
                 pic_url: item.track.album.pic_url.clone(),
                 year: item.year,
@@ -593,6 +599,7 @@ fn build_local_albums_from_tracks(tracks: &[Track]) -> Vec<LocalAlbumSummary> {
                 artists: vec![ArtistBrief {
                     id: 0,
                     name: album_artist.clone(),
+                    mid: None,
                 }],
                 pic_url: track.album.pic_url.clone(),
                 year: None,
@@ -952,6 +959,7 @@ fn empty_lyrics() -> LyricData {
         yrc: String::new(),
         ytlrc: String::new(),
         romalrc: String::new(),
+        qrc: String::new(),
     }
 }
 
@@ -987,6 +995,17 @@ mod tests {
     fn mp4_box_matcher_is_literal() {
         assert!(contains(b"....alac....", b"alac"));
         assert!(!contains(b"alac", b"drms"));
+    }
+
+    #[test]
+    fn parse_four_digit_year_handles_utf8_safely() {
+        assert_eq!(super::parse_four_digit_year("2024"), Some(2024));
+        assert_eq!(super::parse_four_digit_year("2024-05-01"), Some(2024));
+        assert_eq!(super::parse_four_digit_year("  1999 "), Some(1999));
+        assert_eq!(super::parse_four_digit_year("未知"), None);
+        assert_eq!(super::parse_four_digit_year("二零二四年"), None);
+        assert_eq!(super::parse_four_digit_year("年2024"), None);
+        assert_eq!(super::parse_four_digit_year("1899"), None);
     }
 
     #[test]

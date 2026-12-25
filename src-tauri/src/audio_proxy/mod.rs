@@ -2,20 +2,24 @@ pub mod cache;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::header::{
-    ACCEPT_RANGES, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, CACHE_CONTROL,
-    CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
+    ACCEPT_RANGES, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
+    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, CACHE_CONTROL, CONTENT_LENGTH,
+    CONTENT_RANGE, CONTENT_TYPE, ORIGIN, RANGE, VARY,
 };
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use futures_util::StreamExt;
+use rand::RngCore;
 use serde::Deserialize;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
@@ -38,14 +42,19 @@ struct CachedSongUrl {
     fetched_at: Instant,
 }
 
+const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Clone)]
 struct ProxyState {
     ncm: NcmClient,
+    cover_http: reqwest::Client,
     cache: Arc<AudioCache>,
     local: Arc<LocalLibrary>,
+    custom_covers_dir: PathBuf,
     url_cache: Arc<RwLock<HashMap<(u64, String), CachedSongUrl>>>,
     in_flight: Arc<Mutex<HashSet<(u64, String)>>>,
     local_transcode_lock: Arc<Mutex<()>>,
+    token: Arc<String>,
 }
 
 #[derive(Deserialize)]
@@ -63,22 +72,51 @@ pub async fn start_audio_proxy(
     cache: Arc<AudioCache>,
     local: Arc<LocalLibrary>,
     in_flight: InFlightDownloads,
-) -> Result<u16, String> {
+    custom_covers_dir: PathBuf,
+) -> Result<(u16, String), String> {
+    let mut token_bytes = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut token_bytes);
+    let token = hex::encode(token_bytes);
+
+    let cover_http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("封面重定向次数过多");
+            }
+            if is_allowed_cover_url(attempt.url().as_str()).is_some() {
+                attempt.follow()
+            } else {
+                attempt.error("封面重定向目标不在允许域名范围内")
+            }
+        }))
+        .build()
+        .map_err(|e| format!("初始化封面代理客户端失败: {e}"))?;
+
     let state = ProxyState {
         ncm,
+        cover_http,
         cache,
         local,
+        custom_covers_dir,
         url_cache: Arc::new(RwLock::new(HashMap::new())),
         in_flight,
         local_transcode_lock: Arc::new(Mutex::new(())),
+        token: Arc::new(token.clone()),
     };
 
     let app = Router::new()
         .route("/stream/{song_id}", get(stream_handler))
         .route("/cover", get(cover_handler))
+        .route("/custom-cover/{album_id}", get(custom_cover_handler))
         .route("/local/{track_id}", get(local_audio_handler))
         .route("/local-cover/{track_id}", get(local_cover_handler))
         .route("/karaoke/{stem_key}/{stem}", get(karaoke_stem_handler))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            proxy_auth_and_cors,
+        ))
         .with_state(state);
 
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -95,7 +133,83 @@ pub async fn start_audio_proxy(
         }
     });
 
-    Ok(port)
+    Ok((port, token))
+}
+
+fn is_allowed_proxy_origin(origin: &str) -> bool {
+    matches!(
+        origin,
+        "http://tauri.localhost"
+            | "https://tauri.localhost"
+            | "tauri://localhost"
+            | "http://localhost:1420"
+            | "http://127.0.0.1:1420"
+    )
+}
+
+fn extract_query_token(query: Option<&str>) -> Option<&str> {
+    let query = query?;
+    for pair in query.split('&') {
+        if let Some(val) = pair.strip_prefix("token=") {
+            return Some(val);
+        }
+    }
+    None
+}
+
+async fn proxy_auth_and_cors(
+    State(state): State<ProxyState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let origin = req
+        .headers()
+        .get(ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    if let Some(ref orig) = origin {
+        if !is_allowed_proxy_origin(orig) {
+            return (StatusCode::FORBIDDEN, "禁止跨域访问本地代理").into_response();
+        }
+    }
+
+    if req.method() == Method::OPTIONS {
+        let mut builder = Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .header(ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
+            .header(ACCESS_CONTROL_ALLOW_HEADERS, "Range, X-Encore-Token")
+            .header(VARY, "Origin");
+        if let Some(ref orig) = origin {
+            if let Ok(val) = HeaderValue::from_str(orig) {
+                builder = builder.header(ACCESS_CONTROL_ALLOW_ORIGIN, val);
+            }
+        }
+        return builder
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::NO_CONTENT.into_response());
+    }
+
+    let provided_token = req
+        .headers()
+        .get("x-encore-token")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| extract_query_token(req.uri().query()));
+
+    if provided_token != Some(state.token.as_str()) {
+        return (StatusCode::FORBIDDEN, "缺少或无效的本地代理会话令牌").into_response();
+    }
+
+    let mut resp = next.run(req).await;
+    resp.headers_mut().remove(ACCESS_CONTROL_ALLOW_ORIGIN);
+    if let Some(ref orig) = origin {
+        if let Ok(val) = HeaderValue::from_str(orig) {
+            resp.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, val);
+            resp.headers_mut()
+                .insert(VARY, HeaderValue::from_static("Origin"));
+        }
+    }
+    resp
 }
 
 async fn stream_handler(
@@ -577,6 +691,36 @@ async fn local_cover_handler(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+async fn custom_cover_handler(
+    State(state): State<ProxyState>,
+    Path(album_id): Path<u64>,
+) -> Response {
+    const CANDIDATES: &[(&str, &str)] = &[
+        ("jpg", "image/jpeg"),
+        ("jpeg", "image/jpeg"),
+        ("png", "image/png"),
+        ("webp", "image/webp"),
+    ];
+    for (ext, mime) in CANDIDATES {
+        let path = state.custom_covers_dir.join(format!("{album_id}.{ext}"));
+        let Ok(bytes) = tokio::fs::read(&path).await else {
+            continue;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(CACHE_CONTROL, "public, max-age=86400")
+            .header(CONTENT_TYPE, *mime)
+            .header(CONTENT_LENGTH, bytes.len().to_string())
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
 fn local_cover_placeholder_svg(album: &str, title: &str) -> String {
     let seed = album
         .bytes()
@@ -721,17 +865,29 @@ fn parse_byte_range(header: &str, total_size: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
-fn is_allowed_cover_url(raw: &str) -> Option<reqwest::Url> {
+pub fn is_allowed_cover_url(raw: &str) -> Option<reqwest::Url> {
     let parsed = reqwest::Url::parse(raw.trim()).ok()?;
     match parsed.scheme() {
         "http" | "https" => {}
         _ => return None,
     }
     let host = parsed.host_str()?.to_ascii_lowercase();
-    let allowed = host == "music.126.net"
-        || host.ends_with(".music.126.net")
-        || host == "126.net"
-        || host.ends_with(".126.net");
+    const ALLOWED_DOMAINS: &[&str] = &[
+        "126.net",
+        "163.com",
+        "gtimg.cn",
+        "qq.com",
+        "qpic.cn",
+        "qlogo.cn",
+        "mzstatic.com",
+        "dzcdn.net",
+        "coverartarchive.org",
+        "archive.org",
+        "kugou.com",
+    ];
+    let allowed = ALLOWED_DOMAINS
+        .iter()
+        .any(|domain| crate::cover_enrich::host_matches_domain(&host, domain));
     if allowed {
         Some(parsed)
     } else {
@@ -752,19 +908,16 @@ async fn cover_handler(
             .into_response();
     };
 
-    let upstream = match state
-        .ncm
-        .http_client()
-        .get(target)
-        .header("Referer", "https://music.163.com")
-        .send()
-        .await
-    {
+    let referer = crate::cover_enrich::cover_referer_for_url(target.as_str());
+    let mut request = state.cover_http.get(target);
+    if let Some(referer) = referer {
+        request = request.header("Referer", referer);
+    }
+    let mut upstream = match request.send().await {
         Ok(resp) => resp,
         Err(err) => {
             return (
                 StatusCode::BAD_GATEWAY,
-                [(ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
                 format!("封面代理请求失败: {err}"),
             )
                 .into_response();
@@ -774,12 +927,14 @@ async fn cover_handler(
     if !upstream.status().is_success() {
         let status = StatusCode::from_u16(upstream.status().as_u16())
             .unwrap_or(StatusCode::BAD_GATEWAY);
-        return (
-            status,
-            [(ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
-            "封面拉取失败",
-        )
-            .into_response();
+        return (status, "封面拉取失败").into_response();
+    }
+
+    if upstream
+        .content_length()
+        .is_some_and(|len| len > MAX_COVER_BYTES as u64)
+    {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "封面体积超过上限").into_response();
     }
 
     let content_type = upstream
@@ -789,21 +944,30 @@ async fn cover_handler(
         .unwrap_or("image/jpeg")
         .to_string();
 
-    let bytes = match upstream.bytes().await {
-        Ok(b) => b,
+    let mut bytes = Vec::with_capacity(
+        upstream
+            .content_length()
+            .map(|l| (l as usize).min(MAX_COVER_BYTES))
+            .unwrap_or(64 * 1024),
+    );
+    while let Some(chunk) = match upstream.chunk().await {
+        Ok(c) => c,
         Err(err) => {
             return (
                 StatusCode::BAD_GATEWAY,
-                [(ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
                 format!("读取封面字节失败: {err}"),
             )
                 .into_response();
         }
-    };
+    } {
+        if bytes.len().saturating_add(chunk.len()) > MAX_COVER_BYTES {
+            return (StatusCode::PAYLOAD_TOO_LARGE, "封面体积超过上限").into_response();
+        }
+        bytes.extend_from_slice(&chunk);
+    }
 
     Response::builder()
         .status(StatusCode::OK)
-        .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .header(CACHE_CONTROL, "public, max-age=86400")
         .header(CONTENT_TYPE, content_type)
         .header(CONTENT_LENGTH, bytes.len().to_string())
@@ -813,7 +977,22 @@ async fn cover_handler(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_allowed_cover_url, parse_byte_range};
+    use super::{
+        extract_query_token, is_allowed_cover_url, is_allowed_proxy_origin, parse_byte_range,
+    };
+
+    #[test]
+    fn test_proxy_auth_and_origin_helpers() {
+        assert_eq!(extract_query_token(Some("level=lossless&token=abc123")), Some("abc123"));
+        assert_eq!(extract_query_token(Some("token=xyz")), Some("xyz"));
+        assert_eq!(extract_query_token(Some("level=lossless")), None);
+        assert_eq!(extract_query_token(None), None);
+        assert!(is_allowed_proxy_origin("http://tauri.localhost"));
+        assert!(is_allowed_proxy_origin("https://tauri.localhost"));
+        assert!(is_allowed_proxy_origin("http://localhost:1420"));
+        assert!(!is_allowed_proxy_origin("https://evil.example.com"));
+        assert!(!is_allowed_proxy_origin("null"));
+    }
 
     #[test]
     fn test_parse_byte_range_variants() {
@@ -829,8 +1008,72 @@ mod tests {
         assert!(is_allowed_cover_url("https://p1.music.126.net/abc/123.jpg?param=256y256").is_some());
         assert!(is_allowed_cover_url("http://p4.music.126.net/xyz.png").is_some());
         assert!(is_allowed_cover_url("https://img.126.net/cover.jpg").is_some());
+        assert!(is_allowed_cover_url("https://y.gtimg.cn/music/photo_new/T002R500x500M000000MkMni19ClKG.jpg").is_some());
+        assert!(is_allowed_cover_url("https://p.qpic.cn/music_cover/abc/300").is_some());
+        assert!(is_allowed_cover_url("https://is1-ssl.mzstatic.com/image/thumb/abc/600x600bb.jpg").is_some());
+        assert!(is_allowed_cover_url("https://cdn-images.dzcdn.net/images/cover/abc/1000x1000.jpg").is_some());
+        assert!(is_allowed_cover_url("https://coverartarchive.org/release-group/abc/front-500").is_some());
+        assert!(is_allowed_cover_url("https://ia800.us.archive.org/BookReader/abc/front.jpg").is_some());
+        assert!(is_allowed_cover_url("https://imge.kugou.com/stdmusic/400/20200101/abc.jpg").is_some());
+        assert!(is_allowed_cover_url("https://mzstatic.com/image/thumb/a.jpg").is_some());
+        assert!(is_allowed_cover_url("https://evil-mzstatic.com/a.jpg").is_none());
+        assert!(is_allowed_cover_url("https://evil-dzcdn.net/a.jpg").is_none());
+        assert!(is_allowed_cover_url("https://notcoverartarchive.org/a.jpg").is_none());
+        assert!(is_allowed_cover_url("https://evil-kugou.com/a.jpg").is_none());
         assert!(is_allowed_cover_url("https://evil.example.com/music.126.net/a.jpg").is_none());
         assert!(is_allowed_cover_url("file:///C:/Windows/win.ini").is_none());
+    }
+
+    #[test]
+    fn test_cover_referer_by_domain() {
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://p1.music.126.net/a.jpg"),
+            Some("https://music.163.com")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://p1.music.163.com/a.jpg"),
+            Some("https://music.163.com")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://y.gtimg.cn/a.jpg"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://y.qq.com/a.jpg"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://p.qpic.cn/a.jpg"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url("https://qlogo.cn/a.jpg"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url(
+                "https://is1-ssl.mzstatic.com/image/thumb/a/600x600bb.jpg"
+            ),
+            None
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url(
+                "https://cdn-images.dzcdn.net/images/cover/a/1000x1000.jpg"
+            ),
+            None
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url(
+                "https://coverartarchive.org/release-group/a/front-500"
+            ),
+            None
+        );
+        assert_eq!(
+            crate::cover_enrich::cover_referer_for_url(
+                "https://ia800.us.archive.org/BookReader/a/front.jpg"
+            ),
+            None
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { t } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
+import { isLocalTrack, isQqTrack } from "../lib/track";
 import {
   setPlaylistMembershipOwner,
   syncPlaylistMemberships,
@@ -11,15 +12,19 @@ import { useUiStore } from "./useUiStore";
 
 interface AuthState {
   user: UserProfile | null;
+  qqUser: UserProfile | null;
   initializing: boolean;
   playlists: PlaylistSummary[];
+  qqPlaylists: PlaylistSummary[];
   likedIds: Set<number>;
+  qqLikedMids: Set<string>;
   dailySongs: Track[];
   recommendPlaylists: PlaylistSummary[];
   discoverLoading: boolean;
 
   bootstrap: () => Promise<void>;
   refreshAccountData: () => Promise<void>;
+  refreshQqAccountData: () => Promise<void>;
   refreshPlaylists: () => Promise<void>;
   patchPlaylist: (
     id: number,
@@ -28,16 +33,27 @@ interface AuthState {
     >,
   ) => void;
   logout: () => Promise<void>;
+  logoutQq: () => Promise<void>;
   toggleLike: (trackId: number) => Promise<void>;
+  toggleLikeTrack: (track: Track) => Promise<void>;
   markLiked: (trackId: number) => Promise<void>;
   isLiked: (trackId: number) => boolean;
+  isTrackLiked: (track: Track | null | undefined) => boolean;
 }
+
+// Monotonic epochs incremented on logout/bootstrap so stale in-flight responses
+// can never restore a signed-out session.
+let authEpoch = 0;
+let qqAuthEpoch = 0;
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
+  qqUser: null,
   initializing: true,
   playlists: [],
+  qqPlaylists: [],
   likedIds: new Set<number>(),
+  qqLikedMids: new Set<string>(),
   dailySongs: [],
   recommendPlaylists: [],
   discoverLoading: false,
@@ -47,23 +63,47 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ initializing: false });
       return;
     }
+    const epoch = ++authEpoch;
+    const qqEpoch = ++qqAuthEpoch;
     set({ initializing: true });
     try {
-      const profile = await api.ncmAccountInfo();
-      set({ user: profile, initializing: false });
-      if (profile) {
-        await get().refreshAccountData();
+      const [ncmProfile, qqProfile] = await Promise.all([
+        api.ncmAccountInfo().catch(() => null),
+        api.qqAccountInfo().catch(() => null),
+      ]);
+      if (epoch === authEpoch) {
+        set({ user: ncmProfile });
       }
+      if (qqEpoch === qqAuthEpoch) {
+        set({ qqUser: qqProfile });
+      }
+      set({ initializing: false });
+      await Promise.all([
+        ncmProfile && epoch === authEpoch
+          ? get().refreshAccountData()
+          : Promise.resolve(),
+        qqProfile && qqEpoch === qqAuthEpoch
+          ? get().refreshQqAccountData()
+          : Promise.resolve(),
+      ]);
     } catch {
-      set({ user: null, initializing: false });
+      if (epoch === authEpoch) {
+        set({ user: null });
+      }
+      set({ initializing: false });
     }
   },
 
   refreshAccountData: async () => {
     if (!isTauriRuntime()) return;
+    const epoch = authEpoch;
     set({ discoverLoading: true });
     try {
       const profile = await api.ncmAccountInfo();
+      if (epoch !== authEpoch) {
+        set({ discoverLoading: false });
+        return;
+      }
       if (!profile) {
         setPlaylistMembershipOwner(null);
         clearCachedPlaylistDetails();
@@ -87,6 +127,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           api.ncmRecommendPlaylists().catch(() => []),
         ]);
 
+      if (epoch !== authEpoch) {
+        set({ discoverLoading: false });
+        return;
+      }
       set({
         playlists,
         likedIds: new Set(likedArr),
@@ -97,7 +141,41 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // 登录/刷新账号数据后，后台预热各歌单的曲目成员缓存，供添加弹窗即时判定。
       syncPlaylistMemberships(playlists, profile.userId);
     } catch (err) {
+      if (epoch !== authEpoch) {
+        set({ discoverLoading: false });
+        return;
+      }
       set({ discoverLoading: false });
+      useUiStore.getState().showToast(t("auth.loadFailed", { error: String(err) }));
+    }
+  },
+
+  refreshQqAccountData: async () => {
+    if (!isTauriRuntime()) return;
+    const epoch = qqAuthEpoch;
+    try {
+      const profile = await api.qqAccountInfo();
+      if (epoch !== qqAuthEpoch) return;
+      if (!profile) {
+        set({
+          qqUser: null,
+          qqPlaylists: [],
+          qqLikedMids: new Set(),
+        });
+        return;
+      }
+      set({ qqUser: profile });
+      const [qqPlaylists, likedMids] = await Promise.all([
+        api.qqUserPlaylists().catch(() => []),
+        api.qqLikedMids().catch(() => []),
+      ]);
+      if (epoch !== qqAuthEpoch) return;
+      set({
+        qqPlaylists,
+        qqLikedMids: new Set(likedMids),
+      });
+    } catch (err) {
+      if (epoch !== qqAuthEpoch) return;
       useUiStore.getState().showToast(t("auth.loadFailed", { error: String(err) }));
     }
   },
@@ -122,6 +200,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    authEpoch += 1;
     if (isTauriRuntime()) {
       try {
         await api.ncmLogout();
@@ -139,6 +218,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       recommendPlaylists: [],
     });
     useUiStore.getState().showToast(t("auth.signedOut"));
+  },
+
+  logoutQq: async () => {
+    qqAuthEpoch += 1;
+    if (isTauriRuntime()) {
+      try {
+        await api.qqLogout();
+      } catch {
+        // Ignore
+      }
+    }
+    set({
+      qqUser: null,
+      qqPlaylists: [],
+      qqLikedMids: new Set(),
+    });
+    useUiStore.getState().showToast("已退出 QQ 音乐");
   },
 
   toggleLike: async (trackId) => {
@@ -166,8 +262,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         .getState()
         .showToast(nextLiked ? t("auth.liked") : t("auth.unliked"));
     } catch (err) {
-      // Revert on failure
-      set({ likedIds });
+      // Revert only this trackId so concurrent likes on other tracks are preserved.
+      set((state) => {
+        const reverted = new Set(state.likedIds);
+        if (currentlyLiked) {
+          reverted.add(trackId);
+        } else {
+          reverted.delete(trackId);
+        }
+        return { likedIds: reverted };
+      });
       useUiStore.getState().showToast(t("auth.actionFailed", { error: String(err) }));
     }
   },
@@ -188,10 +292,61 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       await api.ncmLikeSong(trackId, true);
     } catch (err) {
-      set({ likedIds });
+      set((state) => {
+        const reverted = new Set(state.likedIds);
+        reverted.delete(trackId);
+        return { likedIds: reverted };
+      });
       throw err;
     }
   },
 
   isLiked: (trackId) => get().likedIds.has(trackId),
+
+  isTrackLiked: (track) => {
+    if (!track || isLocalTrack(track)) return false;
+    if (isQqTrack(track)) {
+      const mid = track.sourceId?.trim();
+      return mid ? get().qqLikedMids.has(mid) : false;
+    }
+    return get().likedIds.has(track.id);
+  },
+
+  toggleLikeTrack: async (track) => {
+    if (isLocalTrack(track)) return;
+    if (!isQqTrack(track)) {
+      await get().toggleLike(track.id);
+      return;
+    }
+    const { qqUser, qqLikedMids } = get();
+    if (!qqUser) {
+      useUiStore.getState().setLoginOpen(true);
+      useUiStore.getState().showToast("请先登录 QQ 音乐");
+      return;
+    }
+    const mid = track.sourceId?.trim();
+    if (!mid) return;
+    const currentlyLiked = qqLikedMids.has(mid);
+    const nextLiked = !currentlyLiked;
+
+    const updated = new Set(qqLikedMids);
+    if (nextLiked) updated.add(mid);
+    else updated.delete(mid);
+    set({ qqLikedMids: updated });
+
+    try {
+      await api.qqLikeSong(track.id, mid, nextLiked);
+      useUiStore
+        .getState()
+        .showToast(nextLiked ? t("auth.liked") : t("auth.unliked"));
+    } catch (err) {
+      set((state) => {
+        const reverted = new Set(state.qqLikedMids);
+        if (currentlyLiked) reverted.add(mid);
+        else reverted.delete(mid);
+        return { qqLikedMids: reverted };
+      });
+      useUiStore.getState().showToast(t("auth.actionFailed", { error: String(err) }));
+    }
+  },
 }));

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(windows)]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -80,17 +80,52 @@ fn normalize_cover_url(raw: &str) -> Option<reqwest::Url> {
         _ => return None,
     }
     let host = parsed.host_str()?.to_ascii_lowercase();
-    let allowed = host == "music.126.net"
-        || host.ends_with(".music.126.net")
-        || host == "126.net"
-        || host.ends_with(".126.net");
+    const ALLOWED_DOMAINS: &[&str] = &[
+        "126.net",
+        "163.com",
+        "gtimg.cn",
+        "qq.com",
+        "qpic.cn",
+        "qlogo.cn",
+        "mzstatic.com",
+        "dzcdn.net",
+        "coverartarchive.org",
+        "archive.org",
+        "kugou.com",
+    ];
+    let allowed = ALLOWED_DOMAINS
+        .iter()
+        .any(|domain| crate::cover_enrich::host_matches_domain(&host, domain));
     if !allowed {
         return None;
     }
-    if parsed.query().is_none() {
+    let is_netease = crate::cover_enrich::host_matches_domain(&host, "126.net")
+        || crate::cover_enrich::host_matches_domain(&host, "163.com");
+    if is_netease && parsed.query().is_none() {
         parsed.set_query(Some("param=300y300"));
     }
     Some(parsed)
+}
+
+fn parse_local_custom_cover_id(raw: &str) -> Option<u64> {
+    let rest = raw.trim().strip_prefix("local://custom-cover/")?;
+    let id_part = rest
+        .split(|ch| ch == '?' || ch == '#' || ch == '/')
+        .next()?;
+    id_part.parse::<u64>().ok().filter(|album_id| *album_id > 0)
+}
+
+async fn read_custom_cover_bytes(dir: &Path, album_id: u64) -> Option<Vec<u8>> {
+    for ext in ["jpg", "jpeg", "png", "webp"] {
+        let path = dir.join(format!("{album_id}.{ext}"));
+        let Ok(bytes) = tokio::fs::read(&path).await else {
+            continue;
+        };
+        if !bytes.is_empty() && bytes.len() <= MAX_COVER_BYTES {
+            return Some(bytes);
+        }
+    }
+    None
 }
 
 #[cfg(windows)]
@@ -200,7 +235,19 @@ mod win_impl {
         let lnk_path = programs_dir.join("Encore.lnk");
 
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let com_hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            struct StaGuard(bool);
+            impl Drop for StaGuard {
+                fn drop(&mut self) {
+                    if self.0 {
+                        unsafe {
+                            CoUninitialize();
+                        }
+                    }
+                }
+            }
+            let _com_guard = StaGuard(com_hr.is_ok());
+
             let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
             else {
                 return;
@@ -310,6 +357,7 @@ mod win_impl {
         cover_version: Arc<AtomicU64>,
         local_library: Arc<LocalLibrary>,
         ncm: NcmClient,
+        custom_covers_dir: PathBuf,
         rt_handle: tokio::runtime::Handle,
     }
 
@@ -318,6 +366,7 @@ mod win_impl {
             app: &AppHandle,
             local_library: Arc<LocalLibrary>,
             ncm: NcmClient,
+            custom_covers_dir: PathBuf,
             rt_handle: tokio::runtime::Handle,
         ) -> Self {
             let inner = init_smtc_for_main_window(app).map(|state| Arc::new(Mutex::new(state)));
@@ -326,6 +375,7 @@ mod win_impl {
                 cover_version: Arc::new(AtomicU64::new(0)),
                 local_library,
                 ncm,
+                custom_covers_dir,
                 rt_handle,
             }
         }
@@ -380,9 +430,12 @@ mod win_impl {
             let version_counter = Arc::clone(&self.cover_version);
             let local_library = Arc::clone(&self.local_library);
             let ncm = self.ncm.clone();
+            let custom_covers_dir = self.custom_covers_dir.clone();
 
             self.rt_handle.spawn(async move {
-                let Some(bytes) = load_cover_bytes(&meta, &local_library, &ncm).await else {
+                let Some(bytes) =
+                    load_cover_bytes(&meta, &local_library, &ncm, &custom_covers_dir).await
+                else {
                     return;
                 };
                 if version_counter.load(Ordering::SeqCst) != version {
@@ -624,7 +677,13 @@ mod win_impl {
         meta: &SmtcMetadata,
         local_library: &LocalLibrary,
         ncm: &NcmClient,
+        custom_covers_dir: &Path,
     ) -> Option<Vec<u8>> {
+        if meta.cover_url.starts_with("local://custom-cover/") {
+            let album_id = parse_local_custom_cover_id(&meta.cover_url)?;
+            return read_custom_cover_bytes(custom_covers_dir, album_id).await;
+        }
+
         if meta.is_local {
             let entry = local_library.resolve(meta.track_id)?;
             let path = entry.cover_path?;
@@ -639,14 +698,15 @@ mod win_impl {
         }
 
         let target = normalize_cover_url(&meta.cover_url)?;
-        let resp = ncm
+        let referer = crate::cover_enrich::cover_referer_for_url(target.as_str());
+        let mut request = ncm
             .http_client()
             .get(target)
-            .header("Referer", "https://music.163.com")
-            .timeout(Duration::from_secs(8))
-            .send()
-            .await
-            .ok()?;
+            .timeout(Duration::from_secs(8));
+        if let Some(referer) = referer {
+            request = request.header("Referer", referer);
+        }
+        let resp = request.send().await.ok()?;
 
         if !resp.status().is_success() {
             return None;
@@ -690,6 +750,7 @@ mod stub_impl {
             _app: &AppHandle,
             _local_library: Arc<LocalLibrary>,
             _ncm: NcmClient,
+            _custom_covers_dir: PathBuf,
             _rt_handle: tokio::runtime::Handle,
         ) -> Self {
             Self
@@ -732,9 +793,95 @@ mod tests {
             "http://p4.music.126.net/xyz.png?param=500y500"
         );
 
+        let netease_163 = normalize_cover_url("https://p1.music.163.com/a.jpg").unwrap();
+        assert_eq!(
+            netease_163.as_str(),
+            "https://p1.music.163.com/a.jpg?param=300y300"
+        );
+
+        let qq = normalize_cover_url(
+            "https://y.gtimg.cn/music/photo_new/T002R800x800M000abc.jpg",
+        )
+        .unwrap();
+        assert_eq!(
+            qq.as_str(),
+            "https://y.gtimg.cn/music/photo_new/T002R800x800M000abc.jpg"
+        );
+
+        let qq_web = normalize_cover_url("https://p.qpic.cn/music_cover/abc/300").unwrap();
+        assert_eq!(qq_web.as_str(), "https://p.qpic.cn/music_cover/abc/300");
+
+        let mzstatic = normalize_cover_url(
+            "https://is1-ssl.mzstatic.com/image/thumb/abc/600x600bb.jpg",
+        )
+        .unwrap();
+        assert_eq!(
+            mzstatic.as_str(),
+            "https://is1-ssl.mzstatic.com/image/thumb/abc/600x600bb.jpg"
+        );
+
+        let deezer = normalize_cover_url(
+            "https://cdn-images.dzcdn.net/images/cover/abc/1000x1000.jpg",
+        )
+        .unwrap();
+        assert_eq!(
+            deezer.as_str(),
+            "https://cdn-images.dzcdn.net/images/cover/abc/1000x1000.jpg"
+        );
+
+        let caa = normalize_cover_url(
+            "https://coverartarchive.org/release-group/abc/front-500",
+        )
+        .unwrap();
+        assert_eq!(
+            caa.as_str(),
+            "https://coverartarchive.org/release-group/abc/front-500"
+        );
+
+        let archive = normalize_cover_url(
+            "https://ia800.us.archive.org/BookReader/abc/front.jpg",
+        )
+        .unwrap();
+        assert_eq!(
+            archive.as_str(),
+            "https://ia800.us.archive.org/BookReader/abc/front.jpg"
+        );
+
+        let kugou = normalize_cover_url(
+            "https://imge.kugou.com/stdmusic/400/20200101/abc.jpg",
+        )
+        .unwrap();
+        assert_eq!(
+            kugou.as_str(),
+            "https://imge.kugou.com/stdmusic/400/20200101/abc.jpg"
+        );
+
+        assert!(normalize_cover_url("https://evil-kugou.com/a.jpg").is_none());
+        assert!(normalize_cover_url("https://evil-mzstatic.com/a.jpg").is_none());
         assert!(normalize_cover_url("https://evil.example.com/a.jpg").is_none());
         assert!(normalize_cover_url("file:///C:/Windows/win.ini").is_none());
         assert!(normalize_cover_url("").is_none());
+    }
+
+    #[test]
+    fn test_smtc_local_custom_cover_id() {
+        assert_eq!(
+            parse_local_custom_cover_id("local://custom-cover/42?v=1700000000000"),
+            Some(42)
+        );
+        assert_eq!(
+            parse_local_custom_cover_id("local://custom-cover/42"),
+            Some(42)
+        );
+        assert_eq!(parse_local_custom_cover_id("local://custom-cover/0"), None);
+        assert_eq!(
+            parse_local_custom_cover_id("local://custom-cover/abc?v=1"),
+            None
+        );
+        assert_eq!(
+            parse_local_custom_cover_id("https://p1.music.126.net/a.jpg"),
+            None
+        );
     }
 
     #[test]

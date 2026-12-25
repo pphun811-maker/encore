@@ -1,9 +1,11 @@
 pub mod audio_engine;
 pub mod audio_proxy;
 pub mod bpm;
+pub mod cover_enrich;
 pub mod karaoke;
 pub mod local;
 pub mod ncm;
+pub mod qq;
 pub mod smtc;
 pub mod state;
 pub mod storage;
@@ -13,25 +15,33 @@ pub mod tray;
 #[cfg(windows)]
 pub mod window_backdrop;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::RwLock;
 
+use crate::audio_engine::source::MultiSourceUrlResolver;
 use crate::audio_engine::types::TrackSpec;
 use crate::audio_engine::{AudioEngine, TauriEventSink};
 use crate::audio_proxy::cache::{new_in_flight_downloads, AudioCache, CacheStats};
 use crate::audio_proxy::start_audio_proxy;
+use crate::cover_enrich::{
+    CoverCandidate, CoverEnrichResult, CoverEnrichService, CoverOverrideClearedEvent,
+    CoverOverrideEntry, CoverOverrideUpdatedEvent,
+};
 use crate::karaoke::runtime::KaraokeRuntimeStatus;
 use crate::karaoke::{KaraokeManager, KaraokeStartResult};
 use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
     AlbumDetail, ArtistAlbumsPage, ArtistDetail, ListenStats, LyricData, NcmSubAlbumSyncResult,
     PlayReportResult, PlaylistDetail, PlaylistOriginBatchResult, PlaylistOriginRequest,
-    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SongUrlData, Track, UserProfile,
+    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SearchSuggestResult,
+    SongUrlData, Track, UserProfile,
 };
 use crate::ncm::NcmClient;
+use crate::qq::{has_qq_auth_cookies, QqClient};
 use crate::smtc::{SmtcController, SmtcMetadata};
 use crate::state::AppState;
 use crate::storage::{AlbumWallState, AppSettings, PersistedPlaybackState, Storage};
@@ -100,13 +110,29 @@ async fn get_track_bpm(
     track_id: u64,
     is_local: bool,
     level: Option<String>,
+    source: Option<String>,
+    source_id: Option<String>,
+    media_mid: Option<String>,
 ) -> Result<Option<u16>, String> {
+    let eff_source = if is_local || source.as_deref() == Some("local") {
+        "local"
+    } else if source.as_deref() == Some("qq") {
+        "qq"
+    } else {
+        "ncm"
+    };
+    let bpm_key = if eff_source == "qq" {
+        track_id ^ 0x5151_0000_0000_0000
+    } else {
+        track_id
+    };
+
     // 1. Instant persistent cache hit (0ms)
-    if let Some(&cached_bpm) = state.bpm_cache.read().await.get(&track_id) {
+    if let Some(&cached_bpm) = state.bpm_cache.read().await.get(&bpm_key) {
         return Ok(Some(cached_bpm));
     }
 
-    let detected = if is_local {
+    let detected = if eff_source == "local" {
         let Some(entry) = state.local_library.resolve(track_id) else {
             return Ok(None);
         };
@@ -120,19 +146,39 @@ async fn get_track_bpm(
         let candidate_levels = [preferred, "standard", "exhigh", "lossless", "hires"];
         let cached_path = candidate_levels
             .iter()
-            .find_map(|lvl| state.cache.lookup(track_id, lvl).map(|c| c.path));
+            .find_map(|lvl| state.cache.lookup_for(eff_source, track_id, lvl).map(|c| c.path));
 
         if let Some(path) = cached_path {
             tokio::task::spawn_blocking(move || bpm::analyze_file_bpm(&path))
                 .await
                 .map_err(|err| format!("BPM 分析线程失败: {err}"))?
         } else {
-            // 3. Fast path for uncached NetEase tracks (even 200MB Hi-Res FLAC):
-            //    request a lightweight ~960KB slice of the 128kbps MP3 stream (~60s of audio)
-            //    so BPM resolves in ~150-350ms instead of waiting for real-time playback.
-            let url_info = match state.ncm.song_url(track_id, "standard").await {
-                Ok(info) if info.url.is_some() => Ok(info),
-                _ => state.ncm.song_url(track_id, preferred).await,
+            // 3. Fast path for uncached online tracks: request a lightweight ~960KB slice
+            let (url_info, http_client, referer) = if eff_source == "qq" {
+                let Some(mid) = source_id.as_deref().filter(|s| !s.trim().is_empty()) else {
+                    return Ok(None);
+                };
+                let info = match state
+                    .qq
+                    .song_url(track_id, mid, media_mid.as_deref(), "standard")
+                    .await
+                {
+                    Ok(info) if info.url.is_some() => Ok(info),
+                    _ => {
+                        state
+                            .qq
+                            .song_url(track_id, mid, media_mid.as_deref(), preferred)
+                            .await
+                    }
+                };
+                (info, state.qq.http_client(), "https://y.qq.com/")
+            } else {
+                let info = match state.ncm.song_url(track_id, "standard").await {
+                    Ok(info) if info.url.is_some() => Ok(info),
+                    _ => state.ncm.song_url(track_id, preferred).await,
+                }
+                .map_err(|e| e.to_string());
+                (info, state.ncm.http_client(), "https://music.163.com")
             };
             let Ok(info) = url_info else {
                 return Ok(None);
@@ -141,11 +187,9 @@ async fn get_track_bpm(
                 return Ok(None);
             };
 
-            let resp = state
-                .ncm
-                .http_client()
+            let resp = http_client
                 .get(&url)
-                .header("Referer", "https://music.163.com")
+                .header("Referer", referer)
                 .header("Range", "bytes=0-983039")
                 .send()
                 .await;
@@ -181,7 +225,7 @@ async fn get_track_bpm(
         if guard.len() > 2000 {
             guard.clear();
         }
-        guard.insert(track_id, bpm_val);
+        guard.insert(bpm_key, bpm_val);
         let snapshot = guard.clone();
         drop(guard);
         let storage = state.storage.clone();
@@ -200,6 +244,11 @@ fn get_proxy_port(state: State<'_, AppState>) -> u16 {
 }
 
 #[tauri::command]
+fn get_proxy_token(state: State<'_, AppState>) -> String {
+    state.proxy_token.clone()
+}
+
+#[tauri::command]
 async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     Ok(state.settings.read().await.clone())
 }
@@ -207,11 +256,20 @@ async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String>
 #[tauri::command]
 async fn save_settings(
     state: State<'_, AppState>,
-    settings: AppSettings,
+    mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
     let previous_model_dir = state.settings.read().await.karaoke_model_dir.clone();
+    settings.cover_enrich_mode = match settings.cover_enrich_mode.trim() {
+        "off" => "off",
+        "prefer-original" => "prefer-original",
+        _ => "smart",
+    }
+    .to_string();
     state.cache.set_max_mb(settings.max_cache_mb);
     state.storage.save_settings(&settings)?;
+    state
+        .close_to_tray
+        .store(settings.close_to_tray, Ordering::Release);
     if previous_model_dir.trim() != settings.karaoke_model_dir.trim() {
         let dir = state
             .storage
@@ -385,6 +443,7 @@ async fn karaoke_status(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn karaoke_start(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -392,6 +451,9 @@ async fn karaoke_start(
     is_local: bool,
     level: Option<String>,
     quality: Option<String>,
+    source: Option<String>,
+    source_id: Option<String>,
+    media_mid: Option<String>,
 ) -> Result<KaraokeStartResult, String> {
     let lvl = level.unwrap_or_else(|| "lossless".to_string());
     let q_str = match quality {
@@ -399,14 +461,14 @@ async fn karaoke_start(
         None => state.settings.read().await.karaoke_quality.clone(),
     };
     let q = crate::karaoke::runtime::KaraokeQuality::from_str_lossy(&q_str);
-    Ok(state
-        .karaoke
-        .start_separation(app, track_id, is_local, lvl, q))
+    Ok(state.karaoke.start_separation(
+        app, track_id, is_local, source, source_id, media_mid, lvl, q,
+    ))
 }
 
 #[tauri::command]
-fn karaoke_cancel(state: State<'_, AppState>) {
-    state.karaoke.cancel_current();
+fn karaoke_cancel(state: State<'_, AppState>, job_id: Option<u64>) {
+    state.karaoke.cancel_job(job_id);
 }
 
 #[tauri::command]
@@ -445,27 +507,108 @@ async fn ncm_qr_check(
     Ok(resp)
 }
 
-#[tauri::command]
-async fn ncm_open_web_login(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(existing) = app.get_webview_window("ncm-web-login") {
+const NCM_COOKIE_DOMAINS: &[&str] = &["163.com", "126.net", "netease.com"];
+const QQ_COOKIE_DOMAINS: &[&str] = &["qq.com"];
+
+fn cookie_domain_matches(domain: &str, targets: &[&str]) -> bool {
+    let normalized = domain.trim().trim_start_matches('.').to_ascii_lowercase();
+    if normalized.is_empty() {
+        return false;
+    }
+    targets.iter().any(|target| {
+        normalized == *target
+            || normalized
+                .strip_suffix(target)
+                .map(|prefix| prefix.ends_with('.'))
+                .unwrap_or(false)
+    })
+}
+
+async fn clear_webview_cookies_for_domains(
+    app: &tauri::AppHandle,
+    domains: &'static [&'static str],
+) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = tokio::task::spawn_blocking(move || {
+        // Run off the main thread on Windows WebView2 to avoid deadlock.
+        let Ok(cookies) = win.cookies() else {
+            return;
+        };
+        for cookie in cookies {
+            if let Some(domain) = cookie.domain() {
+                if cookie_domain_matches(domain, domains) {
+                    let _ = win.delete_cookie(cookie);
+                }
+            }
+        }
+    })
+    .await;
+}
+
+async fn build_web_login_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    url: &str,
+    title: &str,
+    width: f64,
+    height: f64,
+    cookie_domains: &'static [&'static str],
+    err_prefix: &str,
+) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(label) {
         let _ = existing.unminimize();
         let _ = existing.show();
         let _ = existing.set_focus();
         return Ok(());
     }
 
-    let url = "https://music.163.com/"
-        .parse()
-        .map_err(|e| format!("无效 URL: {e}"))?;
+    // Clear stale WebView2 cookies for this platform before navigating so
+    // reopening the login window after logout does not silently auto-login.
+    clear_webview_cookies_for_domains(app, cookie_domains).await;
 
-    WebviewWindowBuilder::new(&app, "ncm-web-login", WebviewUrl::External(url))
-        .title("登录网易云音乐 — 登录后会自动同步")
-        .inner_size(980.0, 680.0)
-        .center()
+    let parsed_url = url.parse().map_err(|e| format!("无效 URL: {e}"))?;
+
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(parsed_url))
+        .title(title)
+        .inner_size(width, height)
+        .center();
+
+    // Match the main window's WebView2 browser args so Windows does not reject
+    // creating a second webview in the shared user data directory with 0x8007139F.
+    #[cfg(windows)]
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .and_then(|w| w.additional_browser_args.as_deref())
+    {
+        builder = builder.additional_browser_args(args);
+    }
+
+    builder
         .build()
-        .map_err(|e| format!("打开官方登录窗口失败: {e}"))?;
+        .map_err(|e| format!("{err_prefix}: {e}"))?;
 
     Ok(())
+}
+
+#[tauri::command]
+async fn ncm_open_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    build_web_login_window(
+        &app,
+        "ncm-web-login",
+        "https://music.163.com/",
+        "登录网易云音乐 — 登录后会自动同步",
+        980.0,
+        680.0,
+        NCM_COOKIE_DOMAINS,
+        "打开官方登录窗口失败",
+    )
+    .await
 }
 
 #[tauri::command]
@@ -551,8 +694,12 @@ async fn ncm_login_cookie(
 }
 
 #[tauri::command]
-async fn ncm_logout(state: State<'_, AppState>) -> Result<(), String> {
+async fn ncm_logout(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.ncm.clear_cookies().await;
+    if let Some(w) = app.get_webview_window("ncm-web-login") {
+        let _ = w.close();
+    }
+    clear_webview_cookies_for_domains(&app, NCM_COOKIE_DOMAINS).await;
     let empty = std::collections::HashMap::new();
     state.storage.save_cookies(&empty)
 }
@@ -579,16 +726,20 @@ async fn ncm_playlist_detail(
     state: State<'_, AppState>,
     id: u64,
 ) -> Result<PlaylistDetail, String> {
-    state
+    let mut detail = state
         .ncm
         .playlist_detail(id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_tracks(&mut detail.tracks).await;
+    Ok(detail)
 }
 
 #[tauri::command]
 async fn ncm_daily_songs(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
-    state.ncm.daily_songs().await.map_err(|e| e.to_string())
+    let mut tracks = state.ncm.daily_songs().await.map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_tracks(&mut tracks).await;
+    Ok(tracks)
 }
 
 #[tauri::command]
@@ -604,7 +755,9 @@ async fn ncm_recommend_playlists(
 
 #[tauri::command]
 async fn ncm_personal_fm(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
-    state.ncm.personal_fm().await.map_err(|e| e.to_string())
+    let mut tracks = state.ncm.personal_fm().await.map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_tracks(&mut tracks).await;
+    Ok(tracks)
 }
 
 #[tauri::command]
@@ -648,11 +801,16 @@ async fn ncm_collected_album_origins(
     playlists: Vec<PlaylistOriginRequest>,
     force: Option<bool>,
 ) -> Result<PlaylistOriginBatchResult, String> {
-    state
+    let mut result = state
         .ncm
         .collected_album_origins(&playlists, force.unwrap_or(false))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state
+        .cover_enrich
+        .apply_to_collected_origins(&mut result.items)
+        .await;
+    Ok(result)
 }
 
 #[tauri::command]
@@ -782,11 +940,27 @@ async fn ncm_search(
     limit: Option<u32>,
     offset: Option<u32>,
 ) -> Result<SearchResult, String> {
-    state
+    let mut res = state
         .ncm
         .search(&keyword, limit.unwrap_or(40), offset.unwrap_or(0))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_search_result(&mut res).await;
+    Ok(res)
+}
+
+#[tauri::command]
+async fn ncm_search_suggest(
+    state: State<'_, AppState>,
+    keyword: String,
+) -> Result<SearchSuggestResult, String> {
+    let mut res = state
+        .ncm
+        .search_suggest(&keyword)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_search_suggest(&mut res).await;
+    Ok(res)
 }
 
 #[tauri::command]
@@ -812,11 +986,16 @@ async fn ncm_artist_detail(
     state: State<'_, AppState>,
     id: u64,
 ) -> Result<ArtistDetail, String> {
-    state
+    let mut detail = state
         .ncm
         .artist_detail(id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state
+        .cover_enrich
+        .apply_to_tracks(&mut detail.hot_songs)
+        .await;
+    Ok(detail)
 }
 
 #[tauri::command]
@@ -826,11 +1005,15 @@ async fn ncm_artist_albums(
     offset: Option<u32>,
     limit: Option<u32>,
 ) -> Result<ArtistAlbumsPage, String> {
-    let albums = state
+    let mut albums = state
         .ncm
         .artist_albums(id)
         .await
         .map_err(|e| e.to_string())?;
+    state
+        .cover_enrich
+        .apply_to_album_summaries(&mut albums)
+        .await;
     let total = albums.len() as u64;
     let offset = offset.unwrap_or(0) as usize;
     let limit = limit.unwrap_or(12).max(1) as usize;
@@ -848,11 +1031,13 @@ async fn ncm_artist_songs(
     state: State<'_, AppState>,
     id: u64,
 ) -> Result<Vec<Track>, String> {
-    state
+    let mut tracks = state
         .ncm
         .artist_songs(id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_tracks(&mut tracks).await;
+    Ok(tracks)
 }
 
 #[tauri::command]
@@ -860,11 +1045,13 @@ async fn ncm_album_detail(
     state: State<'_, AppState>,
     id: u64,
 ) -> Result<AlbumDetail, String> {
-    state
+    let mut detail = state
         .ncm
         .album_detail(id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state.cover_enrich.apply_to_album_detail(&mut detail).await;
+    Ok(detail)
 }
 
 #[tauri::command]
@@ -908,6 +1095,164 @@ fn get_album_wall_state(state: State<'_, AppState>) -> AlbumWallState {
 }
 
 #[tauri::command]
+async fn get_cover_overrides(
+    state: State<'_, AppState>,
+) -> Result<HashMap<u64, String>, String> {
+    Ok(state.cover_enrich.active_overrides_map().await)
+}
+
+#[tauri::command]
+async fn get_album_cover_override_info(
+    state: State<'_, AppState>,
+    album_id: u64,
+) -> Result<Option<CoverOverrideEntry>, String> {
+    Ok(state.cover_enrich.get_override(album_id).await)
+}
+
+#[tauri::command]
+async fn auto_enrich_ncm_album(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    album_id: u64,
+    album_name: String,
+    artist_name: String,
+    original_pic_url: String,
+    force_original: Option<bool>,
+    track_name: Option<String>,
+) -> Result<CoverEnrichResult, String> {
+    let configured_mode = state.settings.read().await.cover_enrich_mode.clone();
+    let result = state
+        .cover_enrich
+        .auto_enrich(
+            album_id,
+            &album_name,
+            &artist_name,
+            &original_pic_url,
+            &configured_mode,
+            force_original,
+            track_name.as_deref(),
+        )
+        .await?;
+    if result.status == "resolved" {
+        if let Some(cover_url) = result.cover_url.clone() {
+            let _ = app.emit(
+                "cover-override:updated",
+                CoverOverrideUpdatedEvent {
+                    album_id,
+                    cover_url: Some(cover_url),
+                    source: result.source.clone(),
+                    kind: Some("auto".to_string()),
+                },
+            );
+        }
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+async fn search_album_cover_candidates(
+    state: State<'_, AppState>,
+    album_name: String,
+    artist_name: String,
+    query_override: Option<String>,
+) -> Result<Vec<CoverCandidate>, String> {
+    state
+        .cover_enrich
+        .search_candidates(&album_name, &artist_name, query_override.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn set_album_cover_override(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    album_id: u64,
+    cover_url: String,
+    source: String,
+) -> Result<CoverOverrideEntry, String> {
+    let entry = state
+        .cover_enrich
+        .set_manual_override(album_id, &cover_url, &source)
+        .await?;
+    let _ = app.emit(
+        "cover-override:updated",
+        CoverOverrideUpdatedEvent {
+            album_id: entry.album_id,
+            cover_url: Some(entry.cover_url.clone()),
+            source: Some(entry.source.clone()),
+            kind: Some(entry.kind.clone()),
+        },
+    );
+    Ok(entry)
+}
+
+#[tauri::command]
+async fn pick_and_set_local_album_cover(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    album_id: u64,
+) -> Result<Option<CoverOverrideEntry>, String> {
+    let picked = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择专辑封面图片")
+            .add_filter("图片", &["jpg", "jpeg", "png", "webp"])
+            .pick_file()
+    })
+    .await
+    .map_err(|err| format!("打开图片选择器失败: {err}"))?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let entry = state.cover_enrich.save_local_cover(album_id, &path).await?;
+    let _ = app.emit(
+        "cover-override:updated",
+        CoverOverrideUpdatedEvent {
+            album_id: entry.album_id,
+            cover_url: Some(entry.cover_url.clone()),
+            source: Some(entry.source.clone()),
+            kind: Some(entry.kind.clone()),
+        },
+    );
+    Ok(Some(entry))
+}
+
+#[tauri::command]
+async fn reset_album_cover_override(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    album_id: u64,
+    pin_original: bool,
+) -> Result<(), String> {
+    state
+        .cover_enrich
+        .reset_override(album_id, pin_original)
+        .await?;
+    let _ = app.emit(
+        "cover-override:updated",
+        CoverOverrideUpdatedEvent {
+            album_id,
+            cover_url: None,
+            source: pin_original.then(|| "original".to_string()),
+            kind: pin_original.then(|| "pinned-original".to_string()),
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+async fn clear_auto_cover_cache(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let cleared = state.cover_enrich.clear_auto_cache().await?;
+    let _ = app.emit(
+        "cover-override:cleared",
+        CoverOverrideClearedEvent { cleared },
+    );
+    Ok(cleared)
+}
+
+#[tauri::command]
 fn save_album_wall_state(
     state: State<'_, AppState>,
     wall: AlbumWallState,
@@ -931,11 +1276,12 @@ fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), St
     }
     #[cfg(windows)]
     {
+        let display_target = strip_windows_verbatim_prefix(&target);
         let mut cmd = std::process::Command::new("explorer.exe");
         if target.is_file() {
-            cmd.arg(format!("/select,{}", target.display()));
+            cmd.arg(format!("/select,{}", display_target.display()));
         } else {
-            cmd.arg(&target);
+            cmd.arg(&display_target);
         }
         cmd.spawn().map_err(|e| format!("打开资源管理器失败: {e}"))?;
         return Ok(());
@@ -947,16 +1293,58 @@ fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), St
     }
 }
 
+#[cfg(windows)]
+fn strip_windows_verbatim_prefix(path: &std::path::Path) -> std::path::PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        std::path::PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        std::path::PathBuf::from(stripped)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod path_prefix_tests {
+    use super::strip_windows_verbatim_prefix;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn strips_windows_verbatim_and_unc_prefixes() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\E:\Music\Track.flac")),
+            PathBuf::from(r"E:\Music\Track.flac")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\nas\share\Track.flac")),
+            PathBuf::from(r"\\nas\share\Track.flac")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"E:\Music\Track.flac")),
+            PathBuf::from(r"E:\Music\Track.flac")
+        );
+    }
+}
+
 #[tauri::command]
 async fn ncm_report_start_play(
     state: State<'_, AppState>,
     track: Track,
     source: String,
     source_id: u64,
+    session_id: Option<String>,
+    audio_level: Option<String>,
 ) -> Result<i64, String> {
     state
         .ncm
-        .report_start_play(&track, &source, source_id)
+        .report_start_play(
+            &track,
+            &source,
+            source_id,
+            session_id.as_deref(),
+            audio_level.as_deref(),
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -971,6 +1359,8 @@ async fn ncm_report_play(
     source_id: u64,
     end_reason: String,
     send_startplay: Option<bool>,
+    session_id: Option<String>,
+    audio_level: Option<String>,
 ) -> Result<PlayReportResult, String> {
     state
         .ncm
@@ -982,6 +1372,8 @@ async fn ncm_report_play(
             source_id,
             &end_reason,
             send_startplay.unwrap_or(true),
+            session_id.as_deref(),
+            audio_level.as_deref(),
         )
         .await
         .map_err(|e| e.to_string())
@@ -1018,6 +1410,249 @@ async fn ncm_listen_stats(state: State<'_, AppState>) -> Result<ListenStats, Str
     state.ncm.listen_stats().await.map_err(|e| e.to_string())
 }
 
+// ==================== QQ Music Commands ====================
+
+#[tauri::command]
+async fn qq_open_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    build_web_login_window(
+        &app,
+        "qq-web-login",
+        "https://y.qq.com/",
+        "登录 QQ 音乐 — 登录后会自动同步",
+        1020.0,
+        720.0,
+        QQ_COOKIE_DOMAINS,
+        "打开 QQ 音乐登录窗口失败",
+    )
+    .await
+}
+
+#[tauri::command]
+async fn qq_check_web_login(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<UserProfile>, String> {
+    let Some(win) = app.get_webview_window("qq-web-login") else {
+        return Ok(None);
+    };
+
+    let y_url: tauri::Url = "https://y.qq.com/"
+        .parse()
+        .map_err(|e| format!("无效 URL: {e}"))?;
+    let u_url: tauri::Url = "https://u.y.qq.com/"
+        .parse()
+        .map_err(|e| format!("无效 URL: {e}"))?;
+
+    let cookies = tokio::task::spawn_blocking(move || {
+        let mut all = win.cookies_for_url(y_url).unwrap_or_default();
+        if let Ok(extra) = win.cookies_for_url(u_url) {
+            all.extend(extra);
+        }
+        all
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut map = std::collections::HashMap::<String, String>::new();
+    for c in cookies {
+        let name = c.name().trim().to_string();
+        let value = c.value().trim().to_string();
+        if !name.is_empty() && !value.is_empty() {
+            map.insert(name, value);
+        }
+    }
+
+    if !has_qq_auth_cookies(&map) {
+        return Ok(None);
+    }
+
+    let raw_cookie = map
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    state.qq.import_cookie_string(&raw_cookie).await;
+    match state.qq.account_info().await {
+        Ok(Some(profile)) => {
+            let exported = state.qq.export_cookies().await;
+            let _ = state.storage.save_qq_cookies(&exported);
+            if let Some(w) = app.get_webview_window("qq-web-login") {
+                let _ = w.close();
+            }
+            Ok(Some(profile))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[tauri::command]
+async fn qq_close_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("qq-web-login") {
+        let _ = w.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn qq_login_cookie(
+    state: State<'_, AppState>,
+    raw_cookie: String,
+) -> Result<UserProfile, String> {
+    state.qq.import_cookie_string(&raw_cookie).await;
+    match state.qq.account_info().await {
+        Ok(Some(profile)) => {
+            let exported = state.qq.export_cookies().await;
+            let _ = state.storage.save_qq_cookies(&exported);
+            Ok(profile)
+        }
+        Ok(None) => {
+            state.qq.clear_cookies().await;
+            Err("Cookie 无效或已过期，请确认包含 uin（或 wxuin）和 qqmusic_key / qm_keyst".to_string())
+        }
+        Err(err) => {
+            state.qq.clear_cookies().await;
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+async fn qq_logout(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.qq.clear_cookies().await;
+    if let Some(w) = app.get_webview_window("qq-web-login") {
+        let _ = w.close();
+    }
+    clear_webview_cookies_for_domains(&app, QQ_COOKIE_DOMAINS).await;
+    state.storage.save_qq_cookies(&std::collections::HashMap::new())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn qq_account_info(state: State<'_, AppState>) -> Result<Option<UserProfile>, String> {
+    state.qq.account_info().await
+}
+
+#[tauri::command]
+async fn qq_user_playlists(state: State<'_, AppState>) -> Result<Vec<PlaylistSummary>, String> {
+    state.qq.user_playlists().await
+}
+
+#[tauri::command]
+async fn qq_playlist_detail(
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<PlaylistDetail, String> {
+    state.qq.playlist_detail(id).await
+}
+
+#[tauri::command]
+async fn qq_liked_mids(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state.qq.liked_song_mids().await
+}
+
+#[tauri::command]
+async fn qq_like_song(
+    state: State<'_, AppState>,
+    song_id: u64,
+    song_mid: String,
+    like: bool,
+) -> Result<(), String> {
+    state.qq.like_song(song_id, &song_mid, like).await
+}
+
+#[tauri::command]
+async fn qq_search(
+    state: State<'_, AppState>,
+    keyword: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<SearchResult, String> {
+    state
+        .qq
+        .search(&keyword, limit.unwrap_or(40), offset.unwrap_or(0))
+        .await
+}
+
+#[tauri::command]
+async fn qq_search_suggest(
+    state: State<'_, AppState>,
+    keyword: String,
+) -> Result<SearchSuggestResult, String> {
+    state.qq.search_suggest(&keyword).await
+}
+
+#[tauri::command]
+async fn qq_lyric(
+    state: State<'_, AppState>,
+    song_id: u64,
+    song_mid: String,
+) -> Result<LyricData, String> {
+    state.qq.lyric(song_id, &song_mid).await
+}
+
+#[tauri::command]
+async fn qq_song_url(
+    state: State<'_, AppState>,
+    song_id: u64,
+    song_mid: String,
+    media_mid: Option<String>,
+    level: String,
+) -> Result<SongUrlData, String> {
+    state
+        .qq
+        .song_url(song_id, &song_mid, media_mid.as_deref(), &level)
+        .await
+}
+
+#[tauri::command]
+async fn qq_artist_detail(
+    state: State<'_, AppState>,
+    mid: String,
+) -> Result<ArtistDetail, String> {
+    state.qq.artist_detail(&mid).await
+}
+
+#[tauri::command]
+async fn qq_artist_albums(
+    state: State<'_, AppState>,
+    mid: String,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<ArtistAlbumsPage, String> {
+    state
+        .qq
+        .artist_albums(&mid, offset.unwrap_or(0), limit.unwrap_or(12))
+        .await
+}
+
+#[tauri::command]
+async fn qq_artist_songs(
+    state: State<'_, AppState>,
+    mid: String,
+) -> Result<Vec<Track>, String> {
+    state.qq.artist_songs(&mid).await
+}
+
+#[tauri::command]
+async fn qq_album_detail(
+    state: State<'_, AppState>,
+    mid: String,
+) -> Result<AlbumDetail, String> {
+    state.qq.album_detail(&mid).await
+}
+
+#[tauri::command]
+fn updater_is_configured(app: tauri::AppHandle) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|v| v.get("pubkey"))
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -1029,7 +1664,22 @@ pub fn run() {
     smtc::register_process_app_identity(None);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // 仅在配置了有效签名公钥时挂载官方更新插件；未配置密钥前不影响本地开发与启动。
+            let has_updater_pubkey = app
+                .config()
+                .plugins
+                .0
+                .get("updater")
+                .and_then(|v| v.get("pubkey"))
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if has_updater_pubkey {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let data_dir = app
                 .path()
                 .app_data_dir()
@@ -1064,33 +1714,41 @@ pub fn run() {
             cache.migrate_karaoke_stems_from(&storage.karaoke_runtime_dir().join("karaoke-cache"));
             cache.migrate_karaoke_stems_from(&karaoke_runtime_dir.join("karaoke-cache"));
             let ncm = NcmClient::new_with_device_id(cookies, Some(device_id));
+            let qq = QqClient::new(storage.load_qq_cookies());
+
             let local_library = Arc::new(LocalLibrary::new(
                 storage.local_library_path(),
                 storage.local_cover_dir(),
             ));
+            let custom_covers_dir = storage.custom_covers_dir();
+            let cover_enrich = Arc::new(CoverEnrichService::new(storage.clone()));
+            let in_flight = new_in_flight_downloads();
             let karaoke = Arc::new(KaraokeManager::new(
                 karaoke_runtime_dir,
                 cache.clone(),
+                in_flight.clone(),
                 local_library.clone(),
                 ncm.clone(),
+                qq.clone(),
             ));
 
-            let in_flight = new_in_flight_downloads();
-            let proxy_port = tauri::async_runtime::block_on(start_audio_proxy(
+            let (proxy_port, proxy_token) = tauri::async_runtime::block_on(start_audio_proxy(
                 ncm.clone(),
                 cache.clone(),
                 local_library.clone(),
                 in_flight.clone(),
+                custom_covers_dir.clone(),
             ))
             .expect("failed to start local audio proxy");
 
             let rt_handle = tauri::async_runtime::handle().inner().clone();
+            let resolver = Arc::new(MultiSourceUrlResolver::new(ncm.clone(), qq.clone()));
             let audio_engine = Arc::new(
-                AudioEngine::new(
-                    ncm.clone(),
+                AudioEngine::with_resolver(
                     cache.clone(),
                     local_library.clone(),
                     in_flight.clone(),
+                    resolver,
                     rt_handle.clone(),
                     Arc::new(TauriEventSink::new(app.handle().clone())),
                 )
@@ -1101,22 +1759,28 @@ pub fn run() {
                 app.handle(),
                 local_library.clone(),
                 ncm.clone(),
+                custom_covers_dir,
                 rt_handle.clone(),
             ));
 
             let bpm_cache = storage.load_bpm_cache();
 
+            let close_to_tray_initial = settings.close_to_tray;
             app.manage(AppState {
                 ncm,
+                qq,
                 cache,
                 in_flight,
                 local_library,
                 karaoke,
+                cover_enrich,
                 audio_engine,
                 smtc,
                 proxy_port,
+                proxy_token,
                 storage,
                 settings: RwLock::new(settings),
+                close_to_tray: AtomicBool::new(close_to_tray_initial),
                 bpm_cache: RwLock::new(bpm_cache),
                 quitting: AtomicBool::new(false),
             });
@@ -1141,11 +1805,7 @@ pub fn run() {
                         let close_to_tray = window
                             .app_handle()
                             .try_state::<AppState>()
-                            .map(|s| {
-                                tauri::async_runtime::block_on(async {
-                                    s.settings.read().await.close_to_tray
-                                })
-                            })
+                            .map(|s| s.close_to_tray.load(Ordering::Acquire))
                             .unwrap_or(true);
                         if close_to_tray {
                             api.prevent_close();
@@ -1218,6 +1878,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_proxy_port,
+            get_proxy_token,
             get_settings,
             save_settings,
             get_playback_state,
@@ -1272,6 +1933,7 @@ pub fn run() {
             ncm_playlist_subscribe,
             ncm_playlist_set_cover,
             ncm_search,
+            ncm_search_suggest,
             ncm_lyric,
             ncm_song_url,
             ncm_artist_detail,
@@ -1280,12 +1942,39 @@ pub fn run() {
             ncm_album_detail,
             ncm_album_subscribe,
             ncm_sync_sub_albums,
+            get_cover_overrides,
+            get_album_cover_override_info,
+            auto_enrich_ncm_album,
+            search_album_cover_candidates,
+            set_album_cover_override,
+            pick_and_set_local_album_cover,
+            reset_album_cover_override,
+            clear_auto_cover_cache,
             get_album_wall_state,
             save_album_wall_state,
             reveal_in_explorer,
             ncm_report_start_play,
             ncm_report_play,
             ncm_listen_stats,
+            qq_open_web_login,
+            qq_check_web_login,
+            qq_close_web_login,
+            qq_login_cookie,
+            qq_logout,
+            qq_account_info,
+            qq_user_playlists,
+            qq_playlist_detail,
+            qq_liked_mids,
+            qq_like_song,
+            qq_search,
+            qq_search_suggest,
+            qq_lyric,
+            qq_song_url,
+            qq_artist_detail,
+            qq_artist_albums,
+            qq_artist_songs,
+            qq_album_detail,
+            updater_is_configured,
             app_ready_to_quit,
             set_taskbar_playing,
             set_taskbar_cover,

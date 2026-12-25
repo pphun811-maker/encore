@@ -10,6 +10,7 @@ import {
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AddToPlaylistDialog } from "./components/AddToPlaylistDialog";
+import { AlbumCoverPickerDialog } from "./components/AlbumCoverPickerDialog";
 import { AlbumContextMenu } from "./components/AlbumContextMenu";
 import { ManageNcmAlbumsDialog } from "./components/ManageNcmAlbumsDialog";
 import { RenameAlbumDialog } from "./components/RenameAlbumDialog";
@@ -31,6 +32,7 @@ import { SidebarAura } from "./components/SidebarAura";
 import { TitleBar } from "./components/TitleBar";
 import { Toast } from "./components/Toast";
 import { TrackContextMenu } from "./components/TrackContextMenu";
+import { UpdatePrompt } from "./components/UpdatePrompt";
 import { AlbumView } from "./components/views/AlbumView";
 import { AlbumWallView } from "./components/views/AlbumWallView";
 import { ArtistView } from "./components/views/ArtistView";
@@ -51,8 +53,13 @@ import { useTaskbarCover } from "./lib/taskbarCover";
 import { isTauriRuntime } from "./lib/tauri";
 import { useAlbumWallStore } from "./store/useAlbumWallStore";
 import { useAuthStore } from "./store/useAuthStore";
-import { usePlayerStore } from "./store/usePlayerStore";
+import { useCoverOverrideStore } from "./store/useCoverOverrideStore";
+import {
+  getOriginalNcmAlbumCover,
+  usePlayerStore,
+} from "./store/usePlayerStore";
 import { useUiStore } from "./store/useUiStore";
+import { useUpdateStore } from "./store/useUpdateStore";
 
 // Keyboard mode: Tab focus traversal + Space/Enter activation of focused controls.
 // Text entry keeps normal Space/Enter behavior so search and dialog inputs stay usable.
@@ -112,15 +119,20 @@ export function App() {
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const dockCollapsed = useUiStore((s) => s.dockCollapsed);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
-  const routeAmbient = useUiStore((s) => s.routeAmbient);
   const keyboardMode = useUiStore((s) => s.settings.keyboardMode);
   const bootstrapAuth = useAuthStore((s) => s.bootstrap);
   const authUserId = useAuthStore((s) => s.user?.userId ?? null);
   const bootstrapAlbumWall = useAlbumWallStore((s) => s.bootstrap);
   const syncAlbumWallNcm = useAlbumWallStore((s) => s.syncNcm);
   const initPlayer = usePlayerStore((s) => s.initPlayer);
+  const bootstrapCoverOverrides = useCoverOverrideStore((s) => s.bootstrap);
+  const triggerAutoEnrich = useCoverOverrideStore((s) => s.triggerAutoEnrich);
+  const coverEnrichMode = useUiStore((s) => s.settings.coverEnrichMode);
 
   const currentTrack = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
+  const currentTrackId = currentTrack?.id ?? 0;
+  const currentTrackAlbumId = currentTrack?.album.id ?? 0;
+  const currentTrackSource = currentTrack?.source ?? "ncm";
   useTaskbarCover();
   const windowVisible = useWindowVisible();
 
@@ -136,6 +148,7 @@ export function App() {
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [windowFullscreen, setWindowFullscreen] = useState(false);
   const [lyricsCovering, setLyricsCovering] = useState(false);
+  const [bootstrapReady, setBootstrapReady] = useState(false);
 
   useEffect(() => installGlobalTooltip(), []);
   useEffect(() => installScrollActivity(), []);
@@ -200,6 +213,15 @@ export function App() {
     return () => {
       void unlistenPromise.then((u) => u());
     };
+  }, []);
+
+  // 启动后延迟 6 秒静默检查一次更新，避免与启动首屏和音频恢复争抢资源。
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const timer = window.setTimeout(() => {
+      void useUpdateStore.getState().checkForUpdates({ silent: true });
+    }, 6000);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // 把窗口圆角同步给 CSS 变量，供顶层弹窗的 ::backdrop / 退出 scrim 复用，
@@ -303,8 +325,57 @@ export function App() {
       bootstrapAuth(),
       initPlayer(),
       bootstrapAlbumWall(),
-    ]);
-  }, [loadSettings, bootstrapAuth, initPlayer, bootstrapAlbumWall]);
+      bootstrapCoverOverrides(),
+    ])
+      .catch(() => {})
+      .finally(() => setBootstrapReady(true));
+  }, [
+    loadSettings,
+    bootstrapAuth,
+    initPlayer,
+    bootstrapAlbumWall,
+    bootstrapCoverOverrides,
+  ]);
+
+  useEffect(() => {
+    if (
+      !bootstrapReady ||
+      coverEnrichMode === "off" ||
+      currentTrackSource !== "ncm" ||
+      currentTrackAlbumId <= 0
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const state = usePlayerStore.getState();
+      const track = state.queue[state.currentIndex];
+      if (!track || (track.source ?? "ncm") !== "ncm" || track.album.id <= 0) {
+        return;
+      }
+      const artistName = track.artists
+        .map((artist) => artist.name)
+        .filter(Boolean)
+        .join(" / ");
+      void triggerAutoEnrich({
+        albumId: track.album.id,
+        albumName: track.album.name,
+        artistName,
+        trackName: track.name,
+        originalPicUrl:
+          getOriginalNcmAlbumCover(track.album.id) ??
+          track.album.picUrl ??
+          "",
+      });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [
+    bootstrapReady,
+    currentTrackId,
+    currentTrackAlbumId,
+    currentTrackSource,
+    coverEnrichMode,
+    triggerAutoEnrich,
+  ]);
 
   // Silently fingerprint-check & sync NetEase subscribed albums after login
   useEffect(() => {
@@ -317,11 +388,11 @@ export function App() {
   // handled by re-applying the target until it can be reached or the user scrolls.
   const routeKey =
     route.kind === "playlist"
-      ? `playlist-${route.id}`
+      ? `playlist-${route.source ?? "ncm"}-${route.id}`
       : route.kind === "artist"
-        ? `artist-${route.id}`
+        ? `artist-${route.source ?? "ncm"}-${route.mid || route.id}`
         : route.kind === "album"
-          ? `album-${route.id}`
+          ? `album-${route.source ?? "ncm"}-${route.mid || route.id}`
           : route.kind === "local-album"
             ? `local-album-${route.key}`
             : route.kind === "search"
@@ -418,9 +489,23 @@ export function App() {
         {route.kind === "daily" && <DailySongsView />}
         {route.kind === "fm" && <PersonalFmView />}
         {route.kind === "albums" && <AlbumWallView />}
-        {route.kind === "playlist" && <PlaylistView playlistId={route.id} />}
-        {route.kind === "artist" && <ArtistView artistId={route.id} />}
-        {route.kind === "album" && <AlbumView albumId={route.id} />}
+        {route.kind === "playlist" && (
+          <PlaylistView playlistId={route.id} source={route.source} />
+        )}
+        {route.kind === "artist" && (
+          <ArtistView
+            artistId={route.id}
+            source={route.source}
+            artistMid={route.mid}
+          />
+        )}
+        {route.kind === "album" && (
+          <AlbumView
+            albumId={route.id}
+            source={route.source}
+            albumMid={route.mid}
+          />
+        )}
         {route.kind === "local-album" && <AlbumView localAlbumKey={route.key} />}
         {route.kind === "local" && <LocalMusicView />}
         {route.kind === "search" && <SearchView keyword={route.keyword} />}
@@ -754,7 +839,7 @@ export function App() {
             : undefined
         }
       >
-        {/* Shared full-window ambient for playlist / album / artist / daily detail pages */}
+        {/* Shared full-window ambient for playlist / album / artist / daily / local pages */}
         <RouteAmbient />
 
         {/* Full-width header fade. It spans the whole window (sidebar and gutter included) so the
@@ -765,28 +850,16 @@ export function App() {
           style={{ opacity: mainScrolled ? 1 : 0 }}
         />
 
-        {/* Subtle ambient cover wash behind the floating Liquid Glass sidebar.
-            Fades in/out with presence so route changes never snap the cover away. */}
-        <SidebarAura
-          coverUrl={auraCover}
-          suppressed={
-            Boolean(routeAmbient) ||
-            // Detail routes paint their own full-window ambient only once their
-            // request resolves; start the sidebar fade right when the route
-            // changes instead of holding the old cover until then.
-            route.kind === "playlist" ||
-            route.kind === "artist" ||
-            route.kind === "album" ||
-            reducedTransparency
-          }
-        />
+        {/* Window-background column mask + pure card pad + in-card cover wash behind
+            the floating sidebar. The z-0 column layer hides RouteAmbient through
+            x=258px; the z-[12] layers block the hero's 6px left extension and tint
+            only the sidebar card itself. */}
+        <SidebarAura coverUrl={auraCover} suppressed={reducedTransparency} />
 
         {/* Bottom contrast veil continuation under the expanded sidebar. The workspace's own
-            `.am-bottom-veil` is clipped to the workspace box, so with artwork dimming behind the
-            sidebar the bottom-left strip stayed full-brightness and a sharp vertical seam ran up
-            from the dock to the sidebar's bottom edge. This sibling mirrors the same gradient on
-            the sidebar's footprint, under the glass (z-15 < sidebar z-30), and tracks the
-            workspace's margin-left animation so the two halves always meet at the same x. */}
+            `.am-bottom-veil` starts at x = 264px, while this sibling mirrors the same gradient
+            over the sidebar's 264px footprint (z-15 < sidebar z-30), so both halves meet at
+            the same x without double-stacking in the left-bottom gap. */}
         <div
           aria-hidden="true"
           className={`am-bottom-veil pointer-events-none absolute left-0 bottom-0 h-[104px] z-[15] transition-[width,opacity] ${
@@ -816,23 +889,20 @@ export function App() {
         {/* Floating Liquid Glass Sidebar (20px radius + 8px inset = 28px concentric with window) */}
         <Sidebar />
 
-        {/* Right Main Content Workspace (expands smoothly to full width when left sidebar rolls up) */}
+        {/* Full-window workspace; the main canvas keeps the sidebar inset so heroes can
+            extend beneath the sidebar card while regular content stays in the right column. */}
         <div
           data-app-workspace="true"
-          className={`relative h-full flex flex-col overflow-hidden z-10 transition-[margin-left] ${
-            sidebarCollapsed ? "ml-0" : "ml-[264px]"
-          }`}
-          style={{
-            transitionDuration: "var(--dur-slower)",
-            transitionTimingFunction: "var(--ease-standard)",
-          }}
+          className="relative h-full w-full flex flex-col overflow-hidden z-10"
         >
           {/* Full-height scrollable canvas so content glides underneath top pills & bottom dock */}
           <main
             ref={mainScrollRef}
             data-app-scroll="true"
             onScroll={handleMainScroll}
-            className={`h-full w-full overflow-y-auto am-hide-native-scrollbar pt-[58px] scroll-pt-[64px] ${
+            className={`h-full w-full overflow-y-auto overflow-x-hidden am-hide-native-scrollbar pt-[58px] scroll-pt-[64px] transition-[padding-left] ${
+              sidebarCollapsed ? "pl-0" : "pl-[264px]"
+            } ${
               dockCollapsed
                 ? "pb-8 scroll-pb-8"
                 : route.kind === "albums" ||
@@ -841,6 +911,10 @@ export function App() {
                   ? "pb-[88px] scroll-pb-[88px]"
                   : "pb-[126px] scroll-pb-[126px]"
             }`}
+            style={{
+              transitionDuration: "var(--dur-slower)",
+              transitionTimingFunction: "var(--ease-standard)",
+            }}
           >
             {routeContent}
           </main>
@@ -856,16 +930,28 @@ export function App() {
           {/* Soft bottom contrast veil behind the floating dock (zero backdrop-filter) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-20 am-bottom-veil transition-opacity"
+            className={`pointer-events-none absolute right-0 bottom-0 h-[104px] z-20 am-bottom-veil transition-[left,opacity] ${
+              sidebarCollapsed ? "left-0" : "left-[264px]"
+            }`}
             style={{
               opacity: dockCollapsed ? 0 : 1,
-              transitionDuration: "var(--dur-slow)",
-              transitionTimingFunction: "var(--ease-fade)",
+              transitionDuration: "var(--dur-slower)",
+              transitionTimingFunction: "var(--ease-standard)",
             }}
           />
 
           {/* Bottom Floating Liquid Glass Player Dock (centered in right main area) */}
-          <PlayerBar covered={lyricsCovering} />
+          <div
+            className={`pointer-events-none absolute inset-y-0 right-0 z-30 transition-[left] ${
+              sidebarCollapsed ? "left-0" : "left-[264px]"
+            }`}
+            style={{
+              transitionDuration: "var(--dur-slower)",
+              transitionTimingFunction: "var(--ease-standard)",
+            }}
+          >
+            <PlayerBar covered={lyricsCovering} />
+          </div>
         </div>
 
         {/* Queue Drawer sits under LyricsOverlay */}
@@ -879,12 +965,14 @@ export function App() {
       <PlaylistCreateDialog />
       <PlaylistEditDialog />
       <ConfirmPrompt />
+      <UpdatePrompt />
       <SettingsDialog />
       <TrackContextMenu />
       <PlaylistContextMenu />
       <AlbumContextMenu />
       <ManageNcmAlbumsDialog />
       <RenameAlbumDialog />
+      <AlbumCoverPickerDialog />
       <Toast />
 
       {/* Top-most anti-aliased window edge stroke (never covered by RouteAmbient or LyricsOverlay) */}

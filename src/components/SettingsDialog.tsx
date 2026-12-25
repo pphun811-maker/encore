@@ -23,11 +23,14 @@ import {
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useScrollEdges } from "../lib/useScrollEdges";
 import { useAuthStore } from "../store/useAuthStore";
+import { useCoverOverrideStore } from "../store/useCoverOverrideStore";
 import { useUiStore } from "../store/useUiStore";
+import { useUpdateStore } from "../store/useUpdateStore";
 import type {
   AccentColor,
   AudioLevel,
   CacheStats,
+  CoverEnrichMode,
   ImmersiveDockMode,
   ImmersiveMarginMode,
   KaraokeQuality,
@@ -102,11 +105,32 @@ function SettingsDialogContent({
   const setReducedTransparency = useUiStore((s) => s.setReducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const setGaussianGlass = useUiStore((s) => s.setGaussianGlass);
+  const liquidGlassStyle = useUiStore((s) => s.liquidGlassStyle);
+  const setLiquidGlassStyle = useUiStore((s) => s.setLiquidGlassStyle);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
+  const clearSessionChecked = useCoverOverrideStore(
+    (s) => s.clearSessionChecked,
+  );
 
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const qqUser = useAuthStore((s) => s.qqUser);
+  const logoutQq = useAuthStore((s) => s.logoutQq);
+
+  const updateStatus = useUpdateStore((s) => s.status);
+  const currentVersion = useUpdateStore((s) => s.currentVersion);
+  const availableVersion = useUpdateStore((s) => s.availableVersion);
+  const releaseNotes = useUpdateStore((s) => s.releaseNotes);
+  const progressPercent = useUpdateStore((s) => s.progressPercent);
+  const updateError = useUpdateStore((s) => s.error);
+  const initVersion = useUpdateStore((s) => s.initVersion);
+  const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
+  const downloadAndInstall = useUpdateStore((s) => s.downloadAndInstall);
+
+  useEffect(() => {
+    void initVersion();
+  }, [initVersion]);
 
   // Closing is animated: the sheet fades out (same curve as the confirm sheet)
   // and only then is the dialog actually taken down.
@@ -119,12 +143,13 @@ function SettingsDialogContent({
     null,
   );
   const [clearing, setClearing] = useState(false);
+  const [clearingCoverCache, setClearingCoverCache] = useState(false);
   const [listenStats, setListenStats] = useState<ListenStats | null>(null);
   const [listenStatsLoading, setListenStatsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scrollEdges = useScrollEdges(
     scrollRef,
-    `${open}-${activeCategory}-${Boolean(user)}-${Boolean(listenStats)}-${Boolean(cacheStats)}-${listenStatsLoading}`,
+    `${open}-${activeCategory}-${Boolean(user)}-${Boolean(listenStats)}-${Boolean(cacheStats)}-${listenStatsLoading}-${settings.coverEnrichMode}`,
   );
 
   const loadListenStats = async () => {
@@ -169,6 +194,31 @@ function SettingsDialogContent({
     }
   };
 
+  const handleCoverEnrichModeChange = (mode: CoverEnrichMode) => {
+    clearSessionChecked();
+    void updateSettings({ coverEnrichMode: mode });
+  };
+
+  const handleClearCoverCache = async () => {
+    if (!isTauriRuntime()) return;
+    setClearingCoverCache(true);
+    try {
+      const cleared = await api.clearAutoCoverCache();
+      clearSessionChecked();
+      showToast(
+        cleared > 0
+          ? t("settings.coverEnrichCacheClearedToast", { count: cleared })
+          : t("settings.coverEnrichCacheEmptyToast"),
+      );
+    } catch (err) {
+      showToast(
+        t("settings.coverEnrichCacheClearFailed", { error: String(err) }),
+      );
+    } finally {
+      setClearingCoverCache(false);
+    }
+  };
+
   const refreshKaraokeRuntimeDir = async () => {
     if (!isTauriRuntime()) return;
     try {
@@ -209,6 +259,23 @@ function SettingsDialogContent({
   const karaokePct =
     usedBytes > 0 ? Math.round(usedPct * (karaokeUsedBytes / usedBytes)) : 0;
   const audioPct = Math.max(0, usedPct - karaokePct);
+  const coverEnrichModeDesc =
+    settings.coverEnrichMode === "off"
+      ? t("settings.coverEnrichModeDescOff")
+      : settings.coverEnrichMode === "prefer-original"
+        ? t("settings.coverEnrichModeDescPreferOriginal")
+        : t("settings.coverEnrichModeDescSmart");
+  const coverEnrichModeOptions: Array<{
+    value: CoverEnrichMode;
+    label: string;
+  }> = [
+    { value: "off", label: t("settings.coverEnrichOff") },
+    { value: "smart", label: t("settings.coverEnrichSmart") },
+    {
+      value: "prefer-original",
+      label: t("settings.coverEnrichPreferOriginal"),
+    },
+  ];
 
   return (
     <dialog
@@ -332,19 +399,90 @@ function SettingsDialogContent({
                 </button>
               </div>
             ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    requestClose();
+                    setLoginOpen(true, "ncm");
+                  }}
+                  className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold text-white cursor-pointer"
+                  style={{
+                    background:
+                      "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
+                  }}
+                >
+                  {t("settings.signInNcm")}
+                </button>
+              )}
+
+            {/* QQ Music Account */}
+            {qqUser ? (
+              <div
+                className="flex items-center justify-between gap-3 px-4 py-3 rounded-[18px]"
+                style={{
+                  backgroundColor: "var(--bg-input)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {qqUser.avatarUrl ? (
+                    <div className="am-cover-hairline w-10 h-10 rounded-full overflow-hidden shrink-0">
+                      <img
+                        src={resizeCover(qqUser.avatarUrl, 96)}
+                        alt={qqUser.nickname}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center text-[13px] font-bold"
+                      style={{
+                        backgroundColor: "var(--lg-inset-bg)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      QQ
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold truncate">
+                      {qqUser.nickname}
+                    </div>
+                    <div
+                      className="text-[11.5px]"
+                      style={{ color: "var(--text-tertiary)" }}
+                    >
+                      QQ 音乐
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void logoutQq();
+                  }}
+                  className="am-pressable px-3 h-8 rounded-full text-[12.5px] font-semibold flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                  style={{ color: "var(--accent)" }}
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{t("settings.signOut")}</span>
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
                 onClick={() => {
                   requestClose();
-                  setLoginOpen(true);
+                  setLoginOpen(true, "qq");
                 }}
-                className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold text-white cursor-pointer"
+                className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold cursor-pointer"
                 style={{
-                  background:
-                    "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
+                  backgroundColor: "var(--bg-input)",
+                  border: "1px solid var(--border-subtle)",
+                  color: "var(--text-primary)",
                 }}
               >
-                {t("settings.signInNcm")}
+                登录 QQ 音乐
               </button>
             )}
           </section>
@@ -430,10 +568,7 @@ function SettingsDialogContent({
                     </div>
                   </div>
                 </div>
-                <div
-                  className="mx-4 h-px"
-                  style={{ backgroundColor: "var(--border-subtle)" }}
-                />
+                <div className="am-settings-divider" />
                 <div className="px-4 py-2.5 flex items-center justify-between gap-3">
                   <div
                     className="text-[11.5px] leading-relaxed"
@@ -516,10 +651,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <span className="text-[13.5px] font-medium">
@@ -552,10 +684,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -607,10 +736,47 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.liquidGlassStyle")}
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {t("settings.liquidGlassStyleDesc")}
+                  </div>
+                </div>
+                <div
+                  className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
+                  style={{ backgroundColor: "var(--bg-input)" }}
+                >
+                  {(
+                    [
+                      { value: "liquid", label: t("settings.liquidGlassClear") },
+                      { value: "classic", label: t("settings.liquidGlassClassic") },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setLiquidGlassStyle(opt.value)}
+                      className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                        liquidGlassStyle === opt.value
+                          ? "bg-[var(--bg-segment-active)] shadow-sm text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -632,10 +798,7 @@ function SettingsDialogContent({
                 />
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -684,12 +847,6 @@ function SettingsDialogContent({
                   <div className="text-[13.5px] font-medium">
                     {t("settings.immersiveMargin")}
                   </div>
-                  <div
-                    className="text-[11.5px] mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.immersiveMarginDesc")}
-                  </div>
                 </div>
                 <div
                   className="inline-grid grid-cols-2 p-0.5 rounded-[14px] w-[228px] shrink-0"
@@ -721,10 +878,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -733,12 +887,6 @@ function SettingsDialogContent({
                     className="text-[13.5px] font-medium"
                   >
                     {t("settings.immersiveDockMode")}
-                  </div>
-                  <div
-                    className="text-[11.5px] mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.immersiveDockModeDesc")}
                   </div>
                 </div>
                 <div
@@ -783,10 +931,31 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
+
+              <div className="px-4 py-3 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">
+                    {t("settings.perTrackImmersiveStyle")}
+                  </div>
+                  <div
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {t("settings.perTrackImmersiveStyleDesc")}
+                  </div>
+                </div>
+                <CapsuleSwitch
+                  checked={settings.perTrackImmersiveStyle}
+                  onChange={(next) =>
+                    void updateSettings({ perTrackImmersiveStyle: next })
+                  }
+                  label={t("settings.perTrackImmersiveStyle")}
+                  size="md"
+                />
+              </div>
+
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -822,10 +991,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -861,10 +1027,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -873,12 +1036,6 @@ function SettingsDialogContent({
                     className="text-[13.5px] font-medium"
                   >
                     {t("settings.playlistSortMode")}
-                  </div>
-                  <div
-                    className="text-[11.5px] mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.playlistSortModeDesc")}
                   </div>
                 </div>
                 <div
@@ -924,6 +1081,7 @@ function SettingsDialogContent({
                 </div>
               </div>
             </div>
+
           </section>
 
           </>
@@ -1045,10 +1203,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -1070,6 +1225,96 @@ function SettingsDialogContent({
                   label={t("settings.karaokePreRenderNext")}
                   size="md"
                 />
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <h2
+                className="px-1 text-[12px] font-semibold tracking-tight"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                {t("settings.coverEnrichTitle")}
+              </h2>
+              <div
+                className="rounded-[18px] overflow-hidden"
+                style={{
+                  backgroundColor: "var(--bg-input)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div className="px-4 py-3 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium">
+                      {t("settings.coverEnrichMode")}
+                    </div>
+                    <div
+                      className="text-[11.5px] mt-0.5"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {coverEnrichModeDesc}
+                    </div>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label={t("settings.coverEnrichMode")}
+                    className="inline-grid grid-cols-3 p-0.5 rounded-[14px] w-[252px] shrink-0"
+                    style={{ backgroundColor: "var(--bg-input)" }}
+                  >
+                    {coverEnrichModeOptions.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={
+                          settings.coverEnrichMode === opt.value
+                        }
+                        onClick={() =>
+                          handleCoverEnrichModeChange(opt.value)
+                        }
+                        className={`py-1 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+                          settings.coverEnrichMode === opt.value
+                            ? "bg-[var(--bg-segment-active)] shadow-sm text-[var(--text-primary)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="am-settings-divider" />
+
+                <div className="px-4 py-3 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium">
+                      {t("settings.coverEnrichCacheTitle")}
+                    </div>
+                    <div
+                      className="text-[11.5px] mt-0.5"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {t("settings.coverEnrichCacheDesc")}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={clearingCoverCache}
+                    onClick={() => void handleClearCoverCache()}
+                    className="am-pressable inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-[12.5px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 disabled:opacity-45"
+                    style={{
+                      backgroundColor: "var(--bg-input)",
+                      border: "1px solid var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      {clearingCoverCache
+                        ? t("settings.coverEnrichCacheClearing")
+                        : t("settings.coverEnrichCacheClear")}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
           </section>
@@ -1223,10 +1468,7 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 space-y-2">
                 <div className="flex items-center justify-between gap-3">
@@ -1294,21 +1536,12 @@ function SettingsDialogContent({
                 </div>
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium">
                     {t("settings.closeToTray")}
-                  </div>
-                  <div
-                    className="text-[11.5px] mt-0.5"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {t("settings.closeToTrayDesc")}
                   </div>
                 </div>
                 <CapsuleSwitch
@@ -1321,10 +1554,7 @@ function SettingsDialogContent({
                 />
               </div>
 
-              <div
-                className="mx-4 h-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-              />
+              <div className="am-settings-divider" />
 
               <div className="px-4 py-3 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -1346,6 +1576,113 @@ function SettingsDialogContent({
                   label={t("settings.keyboardMode")}
                   size="md"
                 />
+              </div>
+
+              <div className="am-settings-divider" />
+
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium">
+                      {t("update.sectionTitle")}
+                    </div>
+                    <div
+                      className="text-[11.5px] mt-0.5 tabular-nums"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {updateStatus === "checking"
+                        ? t("update.checking")
+                        : updateStatus === "up-to-date"
+                          ? `${t("update.currentVersion", { version: currentVersion })}  ${t("update.upToDate")}`
+                          : updateStatus === "available" && availableVersion
+                            ? t("update.available", {
+                                version: availableVersion,
+                              })
+                            : updateStatus === "downloading"
+                              ? progressPercent !== null
+                                ? t("update.downloadingPct", {
+                                    pct: progressPercent,
+                                  })
+                                : t("update.downloading")
+                              : updateStatus === "installing"
+                                ? t("update.installing")
+                                : updateStatus === "unconfigured"
+                                  ? t("update.unconfigured")
+                                  : updateStatus === "error" && updateError
+                                    ? t("update.failed", { error: updateError })
+                                    : t("update.currentVersion", {
+                                        version: currentVersion,
+                                      })}
+                    </div>
+                  </div>
+                  <div className="shrink-0">
+                    {updateStatus === "available" ? (
+                      <button
+                        type="button"
+                        onClick={() => void downloadAndInstall()}
+                        className="am-pressable px-3.5 h-8 rounded-full text-[12.5px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-input)",
+                          border: "1px solid var(--border-subtle)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        {t("update.updateNow")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={
+                          updateStatus === "checking" ||
+                          updateStatus === "downloading" ||
+                          updateStatus === "installing"
+                        }
+                        onClick={() =>
+                          void checkForUpdates({ silent: false })
+                        }
+                        className="am-pressable px-3.5 h-8 rounded-full text-[12.5px] font-semibold hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-55"
+                        style={{
+                          backgroundColor: "var(--bg-input)",
+                          border: "1px solid var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        {updateStatus === "checking"
+                          ? t("update.checking")
+                          : t("update.checkButton")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {(updateStatus === "downloading" ||
+                  updateStatus === "installing") && (
+                  <div
+                    className="h-1.5 rounded-full overflow-hidden"
+                    style={{ backgroundColor: "var(--bg-input)" }}
+                  >
+                    <div
+                      className="h-full transition-[width] duration-200"
+                      style={{
+                        width: `${progressPercent ?? 100}%`,
+                        backgroundColor: "var(--accent)",
+                      }}
+                    />
+                  </div>
+                )}
+
+                {updateStatus === "available" && releaseNotes && (
+                  <div
+                    className="px-3 py-2 rounded-[12px] text-[12px] leading-relaxed whitespace-pre-wrap max-h-32 overflow-y-auto select-text"
+                    style={{
+                      backgroundColor: "var(--bg-input)",
+                      border: "1px solid var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {releaseNotes}
+                  </div>
+                )}
               </div>
             </div>
           </section>

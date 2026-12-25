@@ -3,7 +3,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type PointerEvent,
 } from "react";
 import {
@@ -15,7 +14,6 @@ import {
   Plus,
   Search,
   Settings,
-  X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { sortPlaylists } from "../lib/playlistOrder";
@@ -33,6 +31,7 @@ import {
   AmRadioIcon,
 } from "./AppleMusicIcons";
 import { LiquidGlass } from "./LiquidGlass";
+import { SidebarSearchBox } from "./SidebarSearchBox";
 
 /** Must match --dur-slower in index.css (the geometry transition below). */
 const SIDEBAR_MORPH_MS = 400;
@@ -41,12 +40,11 @@ export function Sidebar() {
   const { t } = useI18n();
   const user = useAuthStore((s) => s.user);
   const playlists = useAuthStore((s) => s.playlists);
+  const qqUser = useAuthStore((s) => s.qqUser);
+  const qqPlaylists = useAuthStore((s) => s.qqPlaylists);
 
   const route = useUiStore((s) => s.route);
   const setRoute = useUiStore((s) => s.setRoute);
-  const searchInput = useUiStore((s) => s.searchInput);
-  const setSearchInput = useUiStore((s) => s.setSearchInput);
-  const submitSearch = useUiStore((s) => s.submitSearch);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const setPlaylistCreateOpen = useUiStore((s) => s.setPlaylistCreateOpen);
@@ -61,6 +59,8 @@ export function Sidebar() {
 
   const [createdCollapsed, setCreatedCollapsed] = useState(false);
   const [subscribedCollapsed, setSubscribedCollapsed] = useState(false);
+  const [qqCreatedCollapsed, setQqCreatedCollapsed] = useState(false);
+  const [qqSubscribedCollapsed, setQqSubscribedCollapsed] = useState(false);
 
   // While the panel morphs between sidebar and pill only the geometry can interpolate — the two
   // states render different trees — so the tree being left is kept for one short cross-dissolve
@@ -168,6 +168,25 @@ export function Sidebar() {
     };
   }, [playlists, user, playlistSortMode]);
 
+  const { qqLikedPlaylist, qqCreatedPlaylists, qqSubscribedPlaylists } =
+    useMemo(() => {
+      if (!qqUser) {
+        return {
+          qqLikedPlaylist: undefined as PlaylistSummary | undefined,
+          qqCreatedPlaylists: [] as PlaylistSummary[],
+          qqSubscribedPlaylists: [] as PlaylistSummary[],
+        };
+      }
+      const liked = qqPlaylists.find((p) => p.specialType === 5);
+      return {
+        qqLikedPlaylist: liked,
+        qqCreatedPlaylists: qqPlaylists.filter(
+          (p) => !p.subscribed && p.id !== liked?.id,
+        ),
+        qqSubscribedPlaylists: qqPlaylists.filter((p) => p.subscribed),
+      };
+    }, [qqPlaylists, qqUser]);
+
   // Same edge-driven fade as the queue drawer (`.am-queue-mask`), not a second
   // gradient of our own. The revision has to carry every change the observed
   // element cannot see as a resize: the nav unmounts in the pill state, so the
@@ -177,13 +196,8 @@ export function Sidebar() {
   // with the morph, and the expanded tree re-binds through this same revision.)
   const navEdges = useScrollEdges(
     navRef,
-    `${sidebarCollapsed}-${createdPlaylists.length}-${subscribedPlaylists.length}-${createdCollapsed}-${subscribedCollapsed}-${likedPlaylist ? 1 : 0}`,
+    `${sidebarCollapsed}-${createdPlaylists.length}-${subscribedPlaylists.length}-${createdCollapsed}-${subscribedCollapsed}-${likedPlaylist ? 1 : 0}-${qqCreatedPlaylists.length}-${qqSubscribedPlaylists.length}-${qqCreatedCollapsed}-${qqSubscribedCollapsed}-${qqLikedPlaylist ? 1 : 0}`,
   );
-
-  const handleSearch = (e: FormEvent) => {
-    e.preventDefault();
-    submitSearch(searchInput);
-  };
 
   const handlePlaylistPointerDown = (
     e: PointerEvent<HTMLButtonElement>,
@@ -291,42 +305,10 @@ export function Sidebar() {
           <ChevronUp className="w-4 h-4" strokeWidth={2.2} />
         </button>
 
-        <form onSubmit={handleSearch} className="flex-1 min-w-0">
-          <div
-            className="group relative flex items-center rounded-full h-[34px] px-3 transition-[background-color,border-color,box-shadow] duration-150"
-            style={{
-              backgroundColor: "var(--lg-inset-bg)",
-              border: "1px solid var(--lg-inset-border)",
-            }}
-          >
-            <Search
-              className="w-3.5 h-3.5 shrink-0 mr-2"
-              style={{ color: "var(--text-tertiary)" }}
-            />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={t("nav.search")}
-              aria-label={t("nav.searchAria")}
-              className="am-no-focus-ring w-full bg-transparent border-0 outline-none text-[13px] placeholder:text-[var(--text-tertiary)] select-text"
-              style={{ color: "var(--text-primary)" }}
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput("")}
-                aria-label={t("nav.clearSearch")}
-                data-tooltip={t("nav.clearSearch")}
-                className="p-0.5 rounded-full hover:bg-[var(--lg-inset-bg-hover)] cursor-pointer transition-colors duration-150"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-        </form>
+        <SidebarSearchBox
+          inputRef={searchInputRef}
+          isCollapsed={sidebarCollapsed}
+        />
       </div>
 
       {/* Scrollable Apple Music Source List. Carries the drawer's own
@@ -429,13 +411,17 @@ export function Sidebar() {
             <button
               type="button"
               onClick={() =>
-                setRoute({ kind: "playlist", id: likedPlaylist.id })
+                setRoute({ kind: "playlist", id: likedPlaylist.id, source: "ncm" })
               }
               className={navBtnClass(
-                route.kind === "playlist" && route.id === likedPlaylist.id,
+                route.kind === "playlist" &&
+                  (route.source ?? "ncm") === "ncm" &&
+                  route.id === likedPlaylist.id,
               )}
               style={navBtnStyle(
-                route.kind === "playlist" && route.id === likedPlaylist.id,
+                route.kind === "playlist" &&
+                  (route.source ?? "ncm") === "ncm" &&
+                  route.id === likedPlaylist.id,
               )}
             >
               <AmHeartIcon
@@ -444,6 +430,35 @@ export function Sidebar() {
                 style={{ color: "var(--accent)" }}
               />
               <span className="truncate flex-1">{t("nav.likedSongs")}</span>
+            </button>
+          )}
+          {qqLikedPlaylist && (
+            <button
+              type="button"
+              onClick={() =>
+                setRoute({
+                  kind: "playlist",
+                  id: qqLikedPlaylist.id,
+                  source: "qq",
+                })
+              }
+              className={navBtnClass(
+                route.kind === "playlist" &&
+                  route.source === "qq" &&
+                  route.id === qqLikedPlaylist.id,
+              )}
+              style={navBtnStyle(
+                route.kind === "playlist" &&
+                  route.source === "qq" &&
+                  route.id === qqLikedPlaylist.id,
+              )}
+            >
+              <AmHeartIcon
+                filled
+                className="w-[17px] h-[17px] shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span className="truncate flex-1">QQ 音乐我喜欢</span>
             </button>
           )}
         </div>
@@ -498,12 +513,17 @@ export function Sidebar() {
             {!createdCollapsed && createdPlaylists.length > 0 && (
               <div className="space-y-1">
                 {createdPlaylists.map((pl) => {
-                  const active = route.kind === "playlist" && route.id === pl.id;
+                  const active =
+                    route.kind === "playlist" &&
+                    (route.source ?? "ncm") === "ncm" &&
+                    route.id === pl.id;
                   return (
                     <button
-                      key={pl.id}
+                      key={`ncm-${pl.id}`}
                       type="button"
-                      onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+                      onClick={() =>
+                        setRoute({ kind: "playlist", id: pl.id, source: "ncm" })
+                      }
                       onPointerDown={(e) =>
                         handlePlaylistPointerDown(e, pl, "created")
                       }
@@ -572,16 +592,171 @@ export function Sidebar() {
             {!subscribedCollapsed && (
               <div className="space-y-1">
                 {subscribedPlaylists.map((pl) => {
-                  const active = route.kind === "playlist" && route.id === pl.id;
+                  const active =
+                    route.kind === "playlist" &&
+                    (route.source ?? "ncm") === "ncm" &&
+                    route.id === pl.id;
                   return (
                     <button
-                      key={pl.id}
+                      key={`ncm-${pl.id}`}
                       type="button"
-                      onClick={() => setRoute({ kind: "playlist", id: pl.id })}
+                      onClick={() =>
+                        setRoute({ kind: "playlist", id: pl.id, source: "ncm" })
+                      }
                       onPointerDown={(e) =>
                         handlePlaylistPointerDown(e, pl, "subscribed")
                       }
                       onContextMenu={(e) => e.preventDefault()}
+                      className={playlistBtnClass(active)}
+                      style={navBtnStyle(active)}
+                    >
+                      {pl.coverImgUrl ? (
+                        <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[10px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
+                          <img
+                            src={resizeCover(pl.coverImgUrl, 96)}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                        </span>
+                      ) : (
+                        <span className="w-[36px] h-[36px] rounded-[10px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
+                          <AmPlaylistIcon
+                            className="w-4 h-4"
+                            style={{
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-tertiary)",
+                            }}
+                          />
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium truncate leading-snug">
+                          {pl.name}
+                        </div>
+                        <div
+                          className="text-[11px] truncate tabular-nums mt-0.5"
+                          style={{ color: "var(--text-tertiary)" }}
+                        >
+                          {t("common.songsCount", { count: pl.trackCount })}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* QQ Music Created Playlists */}
+        {qqUser && qqCreatedPlaylists.length > 0 && (
+          <div>
+            <button
+              type="button"
+              onClick={() => setQqCreatedCollapsed((v) => !v)}
+              aria-expanded={!qqCreatedCollapsed}
+              className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
+              style={{ color: "var(--text-tertiary)" }}
+            >
+              <span>QQ 音乐歌单</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                  qqCreatedCollapsed ? "-rotate-90" : "rotate-0"
+                }`}
+              />
+            </button>
+            {!qqCreatedCollapsed && (
+              <div className="space-y-1">
+                {qqCreatedPlaylists.map((pl) => {
+                  const active =
+                    route.kind === "playlist" &&
+                    route.source === "qq" &&
+                    route.id === pl.id;
+                  return (
+                    <button
+                      key={`qq-${pl.id}`}
+                      type="button"
+                      onClick={() =>
+                        setRoute({ kind: "playlist", id: pl.id, source: "qq" })
+                      }
+                      className={playlistBtnClass(active)}
+                      style={navBtnStyle(active)}
+                    >
+                      {pl.coverImgUrl ? (
+                        <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[10px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
+                          <img
+                            src={resizeCover(pl.coverImgUrl, 96)}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                        </span>
+                      ) : (
+                        <span className="w-[36px] h-[36px] rounded-[10px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
+                          <AmPlaylistIcon
+                            className="w-4 h-4"
+                            style={{
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-tertiary)",
+                            }}
+                          />
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium truncate leading-snug">
+                          {pl.name}
+                        </div>
+                        <div
+                          className="text-[11px] truncate tabular-nums mt-0.5"
+                          style={{ color: "var(--text-tertiary)" }}
+                        >
+                          {t("common.songsCount", { count: pl.trackCount })}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* QQ Music Subscribed Playlists */}
+        {qqUser && qqSubscribedPlaylists.length > 0 && (
+          <div>
+            <button
+              type="button"
+              onClick={() => setQqSubscribedCollapsed((v) => !v)}
+              aria-expanded={!qqSubscribedCollapsed}
+              className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
+              style={{ color: "var(--text-tertiary)" }}
+            >
+              <span>QQ 收藏歌单</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                  qqSubscribedCollapsed ? "-rotate-90" : "rotate-0"
+                }`}
+              />
+            </button>
+            {!qqSubscribedCollapsed && (
+              <div className="space-y-1">
+                {qqSubscribedPlaylists.map((pl) => {
+                  const active =
+                    route.kind === "playlist" &&
+                    route.source === "qq" &&
+                    route.id === pl.id;
+                  return (
+                    <button
+                      key={`qq-sub-${pl.id}`}
+                      type="button"
+                      onClick={() =>
+                        setRoute({ kind: "playlist", id: pl.id, source: "qq" })
+                      }
                       className={playlistBtnClass(active)}
                       style={navBtnStyle(active)}
                     >
@@ -631,19 +806,41 @@ export function Sidebar() {
           so h-14) with everything on its vertical centre. No divider: the
           nav's own bottom fade is what separates it from the list. */}
       <div className="h-14 px-2.5 shrink-0 flex items-center justify-between gap-1.5">
-        {user ? (
+        {user || qqUser ? (
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             className="am-pressable flex items-center gap-2.5 min-w-0 flex-1 px-2 py-1.5 rounded-[14px] hover:bg-[var(--lg-inset-bg)] text-left cursor-pointer"
           >
-            <img
-              src={resizeCover(user.avatarUrl, 96)}
-              alt={user.nickname}
-              className="w-7 h-7 rounded-full object-cover shrink-0 bg-[var(--bg-card)] ring-1 ring-black/10"
-            />
-            <div className="min-w-0 flex-1 text-[13px] font-semibold truncate leading-tight">
-              {user.nickname}
+            {(user?.avatarUrl || qqUser?.avatarUrl) ? (
+              <img
+                src={resizeCover((user ?? qqUser)!.avatarUrl, 96)}
+                alt={(user ?? qqUser)!.nickname}
+                className="w-7 h-7 rounded-full object-cover shrink-0 bg-[var(--bg-card)] ring-1 ring-black/10"
+              />
+            ) : (
+              <span
+                className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold"
+                style={{
+                  backgroundColor: "var(--lg-inset-bg)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                QQ
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-semibold truncate leading-tight">
+                {(user ?? qqUser)!.nickname}
+              </div>
+              {user && qqUser && (
+                <div
+                  className="text-[10.5px] truncate leading-tight mt-0.5"
+                  style={{ color: "var(--text-tertiary)" }}
+                >
+                  网易云 / QQ 音乐
+                </div>
+              )}
             </div>
           </button>
         ) : (

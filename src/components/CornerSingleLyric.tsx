@@ -1,10 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import type { ZoneInk } from "../lib/fullscreenCoverPalette";
-import { prefersReducedMotion } from "../lib/motion";
+import {
+  MOTION_EASE,
+  MOTION_EXIT_BUFFER_MS,
+  MOTION_MS,
+  prefersReducedMotion,
+} from "../lib/motion";
 import type { LyricLine } from "../types/music";
 
 const LYRIC_EXIT_MS = 480;
+const CORNER_SUB_EXIT_MS = MOTION_MS.base + MOTION_EXIT_BUFFER_MS;
 const LYRIC_POLL_CAP_MS = 220;
 const EMPHASIS_FRAMES = 32;
 const EMPHASIS_MID = 0.5;
@@ -31,8 +37,32 @@ interface CornerLyricEntry {
   id: number;
   line: NormalizedCornerLyric;
   delayedEnter: boolean;
-  /** Recorded on mount so exit fade stays at the exact same vertical anchor. */
-  singleRow?: boolean;
+}
+
+type CornerSubRole = "translation" | "romanization";
+
+interface CornerSubline {
+  role: CornerSubRole;
+  text: string;
+}
+
+interface CornerExitSubline extends CornerSubline {
+  id: number;
+}
+
+function getCornerSublines(
+  line: NormalizedCornerLyric,
+  showTranslation: boolean,
+  showRomaji: boolean,
+): CornerSubline[] {
+  const sublines: CornerSubline[] = [];
+  if (showTranslation && line.translatedLyric) {
+    sublines.push({ role: "translation", text: line.translatedLyric });
+  }
+  if (showRomaji && line.romanLyric) {
+    sublines.push({ role: "romanization", text: line.romanLyric });
+  }
+  return sublines;
 }
 
 function extractCornerLyrics(
@@ -430,56 +460,165 @@ function CornerActiveLyricLine({
   glowRgb,
   scrubPreview,
   seekNonce,
-  showTranslation,
-  showRomaji,
+  sublines,
+  exitingSublines,
+  sublineKey,
+  exiting,
 }: {
   entry: CornerLyricEntry;
   running: boolean;
   glowRgb: string;
   scrubPreview: number | null;
   seekNonce: number;
-  showTranslation: boolean;
-  showRomaji: boolean;
+  sublines: CornerSubline[];
+  exitingSublines: CornerExitSubline[];
+  sublineKey: string;
+  exiting: boolean;
 }) {
   const { line, delayedEnter } = entry;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const mainRef = useRef<HTMLDivElement | null>(null);
+  const activeTopsRef = useRef<Map<CornerSubRole, number>>(new Map());
+  const exitingTopsRef = useRef<Map<CornerSubRole, number>>(new Map());
+  const mainTopRef = useRef<number | null>(null);
+  const shiftAnimsRef = useRef<Animation[]>([]);
   const chunks = useMemo(() => buildCornerDisplayChunks(line), [line]);
+  const renderedSublines = [
+    ...sublines
+      .filter((subline) => !exitingSublines.some((e) => e.role === subline.role && e.text === subline.text))
+      .map((subline) => ({ ...subline, id: null as number | null, exiting: false })),
+    ...exitingSublines
+      .filter((e) => !sublines.some((subline) => subline.role === e.role && subline.text === e.text))
+      .map((e) => ({ ...e, exiting: true })),
+  ].sort(
+    (a, b) =>
+      (a.role === "translation" ? 0 : 1) - (b.role === "translation" ? 0 : 1),
+  );
   const scrubPreviewRef = useRef(scrubPreview);
   scrubPreviewRef.current = scrubPreview;
 
-  const subLine =
-    (showTranslation && line.translatedLyric) ||
-    (showRomaji && line.romanLyric) ||
-    "";
-
-  // Align single visual lines horizontally with the bottom-left song title
-  // (bottom offset 26px above the artist/quality row); multi-line wrapped
-  // sentences or lines with translation/romaji rest cleanly at the bottom.
+  // The line stays anchored to the bottom-right corner; multi-line wrapping
+  // and translation/romaji sublines grow the block upward. Glide the main
+  // lyric (and any remaining sublines) from their previous layout spots so
+  // neither the upward shift nor the downward return snaps. When a subline is
+  // removed its layout height is gone at once, so remaining rows are held at
+  // their old spots while the exiting row fades in place below its lyric, then
+  // glide down to the new resting layout.
   useLayoutEffect(() => {
     const root = rootRef.current;
     const main = mainRef.current;
     if (!root || !main) return;
-    const syncRowCount = () => {
-      if (subLine) {
-        entry.singleRow = false;
-        root.dataset.singleRow = "false";
-        return;
+    const prevActiveTops = activeTopsRef.current;
+    const prevMainTop = mainTopRef.current;
+    const exitingTops = exitingTopsRef.current;
+    const rootTop = root.offsetTop;
+
+    const currentTops = new Map<CornerSubRole, number>();
+    const activeElements: Array<{
+      el: HTMLElement;
+      role: CornerSubRole;
+      top: number;
+    }> = [];
+    root
+      .querySelectorAll<HTMLElement>(
+        ".am-corner-lyric-sub:not(.am-corner-lyric-sub--exit)",
+      )
+      .forEach((element) => {
+        const role = element.dataset.cornerSubRole as
+          | CornerSubRole
+          | undefined;
+        if (!role) return;
+        const top = rootTop + element.offsetTop;
+        currentTops.set(role, top);
+        activeElements.push({ el: element, role, top });
+      });
+    const currentMainTop = rootTop + main.offsetTop;
+
+    // Exiting rows lost layout height (height 0, margin 0); pin the real text
+    // to its previous stage spot so only its opacity fades out.
+    root
+      .querySelectorAll<HTMLElement>(".am-corner-lyric-sub--exit")
+      .forEach((element) => {
+        const role = element.dataset.cornerSubRole as
+          | CornerSubRole
+          | undefined;
+        if (!role) return;
+        const originalTop = prevActiveTops.get(role) ?? exitingTops.get(role);
+        if (originalTop === undefined) return;
+        const collapsedTop = rootTop + element.offsetTop;
+        element.style.setProperty(
+          "--am-corner-sub-exit-offset",
+          `${(originalTop - collapsedTop).toFixed(2)}px`,
+        );
+      });
+
+    let removed = false;
+    for (const [role, top] of prevActiveTops) {
+      if (!currentTops.has(role)) {
+        exitingTops.set(role, top);
+        removed = true;
       }
-      const lineHeight = Number.parseFloat(getComputedStyle(main).lineHeight);
-      const rectHeight = main.getBoundingClientRect().height;
-      const isSingle =
-        Number.isFinite(lineHeight) && lineHeight > 0
-          ? rectHeight <= lineHeight * 1.45
-          : true;
-      entry.singleRow = isSingle;
-      root.dataset.singleRow = isSingle ? "true" : "false";
+    }
+    for (const role of currentTops.keys()) exitingTops.delete(role);
+    activeTopsRef.current = currentTops;
+    mainTopRef.current = currentMainTop;
+
+    if (prevMainTop === null) return;
+    if (prefersReducedMotion()) {
+      for (const animation of shiftAnimsRef.current) animation.cancel();
+      shiftAnimsRef.current = [];
+      return;
+    }
+
+    const mainDelta = prevMainTop - currentMainTop;
+    const subDeltas = activeElements
+      .map(({ el, role, top }) => ({
+        el,
+        delta: (prevActiveTops.get(role) ?? top) - top,
+      }))
+      .filter(({ delta }) => Math.abs(delta) >= 0.5);
+    if (Math.abs(mainDelta) < 0.5 && subDeltas.length === 0) return;
+
+    for (const animation of shiftAnimsRef.current) animation.cancel();
+    shiftAnimsRef.current = [];
+    const delay = removed ? MOTION_MS.quick : 0;
+    const duration = removed ? MOTION_MS.base : MOTION_MS.slower;
+    const animateShift = (element: HTMLElement, delta: number) => {
+      if (Math.abs(delta) < 0.5) return;
+      const animation = element.animate(
+        [
+          { transform: `translateY(${delta}px)` },
+          { transform: "translateY(0px)" },
+        ],
+        {
+          duration,
+          delay,
+          easing: MOTION_EASE.standard,
+          fill: "both",
+        },
+      );
+      shiftAnimsRef.current.push(animation);
+      void animation.finished
+        .catch(() => {})
+        .then(() => {
+          const index = shiftAnimsRef.current.indexOf(animation);
+          if (index >= 0) {
+            shiftAnimsRef.current.splice(index, 1);
+            animation.cancel();
+          }
+        });
     };
-    syncRowCount();
-    const observer = new ResizeObserver(syncRowCount);
-    observer.observe(main);
-    return () => observer.disconnect();
-  }, [entry, subLine]);
+    animateShift(main, mainDelta);
+    for (const { el, delta } of subDeltas) animateShift(el, delta);
+  }, [entry.line, sublineKey, exitingSublines]);
+
+  useEffect(
+    () => () => {
+      for (const animation of shiftAnimsRef.current) animation.cancel();
+      shiftAnimsRef.current = [];
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     if (!line.hasWordTiming) return;
@@ -614,9 +753,12 @@ function CornerActiveLyricLine({
   return (
     <div
       ref={rootRef}
-      data-single-row={subLine ? "false" : "true"}
-      className={`am-corner-lyric-line am-corner-lyric-line--enter${
-        delayedEnter ? " am-corner-lyric-line--enter-delayed" : ""
+      className={`am-corner-lyric-line ${
+        exiting
+          ? "am-corner-lyric-line--exit"
+          : `am-corner-lyric-line--enter${
+              delayedEnter ? " am-corner-lyric-line--enter-delayed" : ""
+            }`
       }`}
     >
       <div
@@ -678,7 +820,20 @@ function CornerActiveLyricLine({
               );
             })}
       </div>
-      {subLine && <div className="am-corner-lyric-sub">{subLine}</div>}
+      {renderedSublines.map((subline) => (
+        <div
+          key={subline.exiting ? `exit-${subline.id}` : subline.role}
+          className={`am-corner-lyric-sub ${
+            subline.exiting
+              ? "am-corner-lyric-sub--exit"
+              : "am-corner-lyric-sub--enter"
+          }`}
+          data-amll-role={subline.role}
+          data-corner-sub-role={subline.role}
+        >
+          {subline.text}
+        </div>
+      ))}
     </div>
   );
 }
@@ -695,6 +850,7 @@ interface CornerSingleLyricProps {
   scrubPreview: number | null;
   showTranslation: boolean;
   showRomaji: boolean;
+  closing?: boolean;
 }
 
 /**
@@ -715,27 +871,99 @@ export function CornerSingleLyric({
   scrubPreview,
   showTranslation,
   showRomaji,
+  closing = false,
 }: CornerSingleLyricProps) {
   const normalized = useMemo(() => extractCornerLyrics(lyrics), [lyrics]);
-  const running = visible && windowVisible && isPlaying;
+  const running = visible && windowVisible && isPlaying && !closing;
 
   const entrySeqRef = useRef(0);
   const currentRef = useRef<CornerLyricEntry | null>(null);
   const activeKeyRef = useRef<string | null>(null);
   const exitTimersRef = useRef<Map<number, number>>(new Map());
+  const subExitSeqRef = useRef(0);
+  const subExitTimersRef = useRef<Map<number, number>>(new Map());
+  const prevSubRef = useRef<{ lineId: number | null; subs: CornerSubline[] }>({
+    lineId: null,
+    subs: [],
+  });
 
   const [current, setCurrent] = useState<CornerLyricEntry | null>(null);
   const [leaving, setLeaving] = useState<CornerLyricEntry[]>([]);
+  const [exitingSubs, setExitingSubs] = useState<CornerExitSubline[]>([]);
+
+  const activeSubLines = current
+    ? getCornerSublines(current.line, showTranslation, showRomaji)
+    : [];
+  const activeSublineKey = activeSubLines
+    .map((subline) => `${subline.role}:${subline.text}`)
+    .join("\n");
 
   useEffect(() => {
     const timers = exitTimersRef.current;
+    const subTimers = subExitTimersRef.current;
     return () => {
       for (const timer of timers.values()) {
         window.clearTimeout(timer);
       }
       timers.clear();
+      for (const timer of subTimers.values()) {
+        window.clearTimeout(timer);
+      }
+      subTimers.clear();
     };
   }, []);
+
+  // Toggling translation/romanization off keeps the removed rows in the active
+  // line's flow for one exit animation: the real element fades out while its
+  // height and margin collapse to zero, then it unmounts. The block stays
+  // anchored at the bottom-right corner and the main lyric glides down with the
+  // shrinking flow.
+  useLayoutEffect(() => {
+    const lineId = current?.id ?? null;
+    const nextSubs = current
+      ? getCornerSublines(current.line, showTranslation, showRomaji)
+      : [];
+    const prev = prevSubRef.current;
+    prevSubRef.current = { lineId, subs: nextSubs };
+
+    if (lineId === null || prev.lineId !== lineId) {
+      for (const timer of subExitTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      subExitTimersRef.current.clear();
+      setExitingSubs((list) => (list.length > 0 ? [] : list));
+      return;
+    }
+
+    const removed = prefersReducedMotion()
+      ? []
+      : prev.subs.filter(
+          (sub) =>
+            !nextSubs.some(
+              (next) => next.role === sub.role && next.text === sub.text,
+            ),
+        );
+    const created = removed.map((sub) => {
+      subExitSeqRef.current += 1;
+      return { ...sub, id: subExitSeqRef.current };
+    });
+    setExitingSubs((list) => {
+      const kept = list.filter(
+        (item) => !nextSubs.some((next) => next.role === item.role),
+      );
+      if (kept.length === list.length && created.length === 0) return list;
+      return [...kept, ...created];
+    });
+    for (const item of created) {
+      const timer = window.setTimeout(() => {
+        subExitTimersRef.current.delete(item.id);
+        setExitingSubs((list) =>
+          list.filter((entry) => entry.id !== item.id),
+        );
+      }, CORNER_SUB_EXIT_MS);
+      subExitTimersRef.current.set(item.id, timer);
+    }
+  }, [current, activeSublineKey, showTranslation, showRomaji]);
 
   useEffect(() => {
     const commitLine = (
@@ -820,15 +1048,16 @@ export function CornerSingleLyric({
         width: "min(460px, calc(50vw - 156px))",
       }}
     >
-      {leaving.map((entry) => {
-        const subLine =
-          (showTranslation && entry.line.translatedLyric) ||
-          (showRomaji && entry.line.romanLyric) ||
-          "";
+      <div className="am-amll-lyrics" style={{ display: "contents" }}>
+        {leaving.map((entry) => {
+        const sublines = getCornerSublines(
+          entry.line,
+          showTranslation,
+          showRomaji,
+        );
         return (
           <div
             key={entry.id}
-            data-single-row={entry.singleRow ? "true" : "false"}
             className="am-corner-lyric-line am-corner-lyric-line--exit"
           >
             <div
@@ -837,22 +1066,33 @@ export function CornerSingleLyric({
             >
               {entry.line.text}
             </div>
-            {subLine && <div className="am-corner-lyric-sub">{subLine}</div>}
+            {sublines.map((subline) => (
+              <div
+                key={subline.role}
+                data-amll-role={subline.role}
+                className="am-corner-lyric-sub"
+              >
+                {subline.text}
+              </div>
+            ))}
           </div>
         );
       })}
-      {current && (
-        <CornerActiveLyricLine
-          key={current.id}
-          entry={current}
-          running={running}
-          glowRgb={glowRgb}
-          scrubPreview={scrubPreview}
-          seekNonce={seekNonce}
-          showTranslation={showTranslation}
-          showRomaji={showRomaji}
-        />
-      )}
+        {current && (
+          <CornerActiveLyricLine
+            key={current.id}
+            entry={current}
+            running={running}
+            glowRgb={glowRgb}
+            scrubPreview={scrubPreview}
+            seekNonce={seekNonce}
+            sublines={activeSubLines}
+            exitingSublines={exitingSubs}
+            sublineKey={activeSublineKey}
+            exiting={closing}
+          />
+        )}
+      </div>
     </div>
   );
 }

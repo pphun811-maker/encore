@@ -1,10 +1,10 @@
 import { create } from "zustand";
 import { t } from "../i18n";
 import { parseLyrics } from "../lib/lyrics";
-import { setLocalMediaProxyPort } from "../lib/localMedia";
+import { setLocalMediaProxyConfig } from "../lib/localMedia";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { api, isTauriRuntime, type AudioTrackSpec } from "../lib/tauri";
-import { isLocalTrack } from "../lib/track";
+import { getTrackSource, getTrackUid, isLocalTrack, isQqTrack } from "../lib/track";
 import type {
   AudioLevel,
   KaraokePhase,
@@ -76,6 +76,11 @@ interface PlayerState {
 
   initPlayer: () => Promise<void>;
   currentTrack: () => Track | null;
+  applyAlbumCoverOverride: (
+    albumId: number,
+    coverUrl: string | null,
+  ) => void;
+  restoreAlbumCoverFromServer: (albumId: number, originalUrl: string) => void;
   playTrackList: (
     tracks: Track[],
     startIndex?: number,
@@ -140,14 +145,68 @@ function allocateTrackNonce(): number {
 }
 
 const LYRICS_CACHE_LIMIT = 24;
-const lyricsCache = new Map<number, LyricLine[]>();
-const inFlightLyricPrefetch = new Set<number>();
+const lyricsCache = new Map<string, LyricLine[]>();
+const inFlightLyricPrefetch = new Set<string>();
+const originalNcmAlbumCovers = new Map<number, string>();
+let activeLyricsUid = "";
 
-function rememberCachedLyrics(trackId: number, lines: LyricLine[]) {
-  if (lyricsCache.has(trackId)) {
-    lyricsCache.delete(trackId);
+function isNcmTrack(track: Track): boolean {
+  return (track.source ?? "ncm") === "ncm";
+}
+
+export function getOriginalNcmAlbumCover(albumId: number): string | undefined {
+  return originalNcmAlbumCovers.get(albumId);
+}
+
+function applyCoverOverrideToTrackList(
+  tracks: Track[],
+  albumId: number,
+  coverUrl: string | null,
+): { tracks: Track[]; changed: boolean } {
+  let changed = false;
+  const next = tracks.map((track) => {
+    if (!isNcmTrack(track) || track.album.id !== albumId) return track;
+    const currentUrl = track.album.picUrl ?? "";
+    if (coverUrl) {
+      if (
+        !originalNcmAlbumCovers.has(albumId) &&
+        currentUrl &&
+        currentUrl !== coverUrl
+      ) {
+        originalNcmAlbumCovers.set(albumId, currentUrl);
+      }
+      if (currentUrl === coverUrl) return track;
+      changed = true;
+      return { ...track, album: { ...track.album, picUrl: coverUrl } };
+    }
+    const original = originalNcmAlbumCovers.get(albumId);
+    if (!original || currentUrl === original) return track;
+    changed = true;
+    return { ...track, album: { ...track.album, picUrl: original } };
+  });
+  return changed ? { tracks: next, changed: true } : { tracks, changed: false };
+}
+
+function restoreOriginalOnTrackList(
+  tracks: Track[],
+  albumId: number,
+  originalUrl: string,
+): { tracks: Track[]; changed: boolean } {
+  let changed = false;
+  const next = tracks.map((track) => {
+    if (!isNcmTrack(track) || track.album.id !== albumId) return track;
+    if (track.album.picUrl === originalUrl) return track;
+    changed = true;
+    return { ...track, album: { ...track.album, picUrl: originalUrl } };
+  });
+  return changed ? { tracks: next, changed: true } : { tracks, changed: false };
+}
+
+function rememberCachedLyrics(trackUid: string, lines: LyricLine[]) {
+  if (lyricsCache.has(trackUid)) {
+    lyricsCache.delete(trackUid);
   }
-  lyricsCache.set(trackId, lines);
+  lyricsCache.set(trackUid, lines);
   while (lyricsCache.size > LYRICS_CACHE_LIMIT) {
     const oldestKey = lyricsCache.keys().next().value;
     if (oldestKey === undefined) break;
@@ -162,6 +221,24 @@ interface NextSlotMemo {
 
 let lastNextSlotMemo: NextSlotMemo | null = null;
 const recentNextByNonce = new Map<number, ResolvedNextTrack>();
+const nonceSourceOverrides = new Map<number, PlaySourceContext | null>();
+
+function rememberPlaySourceOverride(
+  nonce: number,
+  source: PlaySourceContext | null,
+) {
+  nonceSourceOverrides.set(nonce, source);
+  if (nonceSourceOverrides.size > 16) {
+    const oldestKey = nonceSourceOverrides.keys().next().value;
+    if (oldestKey !== undefined) nonceSourceOverrides.delete(oldestKey);
+  }
+}
+
+export function peekPlaySourceOverride(
+  nonce: number,
+): PlaySourceContext | null | undefined {
+  return nonceSourceOverrides.get(nonce);
+}
 
 function rememberNextSlot(resolved: ResolvedNextTrack) {
   recentNextByNonce.set(resolved.spec.trackNonce, resolved);
@@ -205,7 +282,8 @@ export function resolveNextTrackSpec(
   const track = queue[nextIndex];
   if (!track) return null;
 
-  const key = `${trackNonce}:${nextIndex}:${track.id}:${playMode}:${fmMode ? 1 : 0}:${audioLevel}`;
+  const source = getTrackSource(track);
+  const key = `${trackNonce}:${nextIndex}:${source}:${track.sourceId ?? track.id}:${playMode}:${fmMode ? 1 : 0}:${audioLevel}`;
   if (lastNextSlotMemo && lastNextSlotMemo.key === key) {
     return lastNextSlotMemo.resolved;
   }
@@ -218,6 +296,9 @@ export function resolveNextTrackSpec(
       isLocal: isLocalTrack(track),
       audioLevel,
       durationMs: Math.max(0, Math.round(track.durationMs || 0)),
+      source,
+      sourceId: track.sourceId ?? null,
+      mediaMid: track.mediaMid ?? null,
     },
     track,
     nextIndex,
@@ -440,8 +521,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
     try {
-      const [port, persisted] = await Promise.all([
+      const [port, token, persisted] = await Promise.all([
         api.getProxyPort(),
+        api.getProxyToken(),
         api.getPlaybackState(),
       ]);
       const validIndex =
@@ -453,6 +535,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         ? { type: "userfm", id: 0 }
         : persisted.sourceType === "list" ||
             persisted.sourceType === "album" ||
+            persisted.sourceType === "artist" ||
             persisted.sourceType === "dailySongRecommend" ||
             persisted.sourceType === "userfm"
           ? {
@@ -460,7 +543,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
               id: typeof persisted.sourceId === "number" ? persisted.sourceId : 0,
             }
           : null;
-      setLocalMediaProxyPort(port);
+      setLocalMediaProxyConfig(port, token);
       set({
         proxyPort: port,
         queue: persisted.queue,
@@ -496,6 +579,83 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentTrack: () => {
     const { queue, currentIndex } = get();
     return queue[currentIndex] ?? null;
+  },
+
+  applyAlbumCoverOverride: (albumId, coverUrl) => {
+    if (!Number.isFinite(albumId) || albumId <= 0) return;
+    const normalizedCoverUrl =
+      coverUrl && coverUrl.trim() ? coverUrl : null;
+    const state = get();
+    const queueResult = applyCoverOverrideToTrackList(
+      state.queue,
+      albumId,
+      normalizedCoverUrl,
+    );
+    const orderedResult = state.orderedQueue
+      ? applyCoverOverrideToTrackList(
+          state.orderedQueue,
+          albumId,
+          normalizedCoverUrl,
+        )
+      : { tracks: null as Track[] | null, changed: false };
+    const historyResult = applyCoverOverrideToTrackList(
+      state.history,
+      albumId,
+      normalizedCoverUrl,
+    );
+    if (
+      !queueResult.changed &&
+      !orderedResult.changed &&
+      !historyResult.changed
+    ) {
+      return;
+    }
+    set({
+      ...(queueResult.changed ? { queue: queueResult.tracks } : {}),
+      ...(orderedResult.changed
+        ? { orderedQueue: orderedResult.tracks }
+        : {}),
+      ...(historyResult.changed ? { history: historyResult.tracks } : {}),
+    });
+  },
+
+  restoreAlbumCoverFromServer: (albumId, originalUrl) => {
+    if (
+      !Number.isFinite(albumId) ||
+      albumId <= 0 ||
+      !originalUrl.trim()
+    ) {
+      return;
+    }
+    originalNcmAlbumCovers.set(albumId, originalUrl);
+    const state = get();
+    const queueResult = restoreOriginalOnTrackList(
+      state.queue,
+      albumId,
+      originalUrl,
+    );
+    const orderedResult = state.orderedQueue
+      ? restoreOriginalOnTrackList(state.orderedQueue, albumId, originalUrl)
+      : { tracks: null as Track[] | null, changed: false };
+    const historyResult = restoreOriginalOnTrackList(
+      state.history,
+      albumId,
+      originalUrl,
+    );
+    if (
+      !queueResult.changed &&
+      !orderedResult.changed &&
+      !historyResult.changed
+    ) {
+      return;
+    }
+    set({
+      ...(queueResult.changed ? { queue: queueResult.tracks } : {}),
+      ...(orderedResult.changed
+        ? { orderedQueue: orderedResult.tracks }
+        : {}),
+      ...(historyResult.changed ? { history: historyResult.tracks } : {}),
+    });
   },
 
   playTrackList: (
@@ -977,11 +1137,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (at >= 0) nextOrdered[at] = track;
     }
 
+    const nextNonce = allocateTrackNonce();
+    // Replacing the current slot from history should not inherit the surrounding playlist context.
+    rememberPlaySourceOverride(
+      nextNonce,
+      track.album?.id && track.album.id > 0
+        ? { type: "album", id: track.album.id }
+        : null,
+    );
+
     set({
       queue: nextQueue,
       orderedQueue: nextOrdered,
       currentIndex,
-      trackNonce: allocateTrackNonce(),
+      trackNonce: nextNonce,
       history: pushHistory(get().history, prevTrack),
       isPlaying: true,
       currentTime: 0,
@@ -1128,7 +1297,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const nextTrack = queue[nextIdx];
     if (!nextTrack) return false;
 
-    const cachedLyrics = lyricsCache.get(nextTrack.id);
+    const nextTrackUid = getTrackUid(nextTrack);
+    const cachedLyrics = lyricsCache.get(nextTrackUid);
+    if (cachedLyrics) {
+      activeLyricsUid = nextTrackUid;
+    }
     set({
       history: pushHistory(state.history, prevTrack),
       currentIndex: nextIdx,
@@ -1220,26 +1393,31 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   loadLyricsForTrack: async (track) => {
     if (!isTauriRuntime()) return;
     const trackId = track.id;
-    if (get().lyricsTrackId === trackId && get().lyrics.length > 0) return;
-    const cached = lyricsCache.get(trackId);
+    const trackUid = getTrackUid(track);
+    if (activeLyricsUid === trackUid && get().lyrics.length > 0) return;
+    const cached = lyricsCache.get(trackUid);
     if (cached) {
+      activeLyricsUid = trackUid;
       set({ lyrics: cached, lyricsTrackId: trackId, lyricsLoading: false });
       return;
     }
+    activeLyricsUid = trackUid;
     set({ lyricsLoading: true, lyricsTrackId: trackId, lyrics: [] });
     try {
       const data = isLocalTrack(track)
         ? await api.localLyric(trackId)
-        : await api.ncmLyric(trackId);
+        : isQqTrack(track)
+          ? await api.qqLyric(trackId, track.sourceId ?? "")
+          : await api.ncmLyric(trackId);
       const parsed = parseLyrics(data);
-      rememberCachedLyrics(trackId, parsed);
-      if (get().lyricsTrackId !== trackId) return;
+      rememberCachedLyrics(trackUid, parsed);
+      if (activeLyricsUid !== trackUid) return;
       set({
         lyrics: parsed,
         lyricsLoading: false,
       });
     } catch {
-      if (get().lyricsTrackId === trackId) {
+      if (activeLyricsUid === trackUid) {
         set({ lyrics: [], lyricsLoading: false });
       }
     }
@@ -1248,17 +1426,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   prefetchLyricsForTrack: async (track) => {
     if (!isTauriRuntime()) return;
     const trackId = track.id;
-    if (lyricsCache.has(trackId) || inFlightLyricPrefetch.has(trackId)) return;
-    inFlightLyricPrefetch.add(trackId);
+    const trackUid = getTrackUid(track);
+    if (lyricsCache.has(trackUid) || inFlightLyricPrefetch.has(trackUid)) return;
+    inFlightLyricPrefetch.add(trackUid);
     try {
       const data = isLocalTrack(track)
         ? await api.localLyric(trackId)
-        : await api.ncmLyric(trackId);
-      rememberCachedLyrics(trackId, parseLyrics(data));
+        : isQqTrack(track)
+          ? await api.qqLyric(trackId, track.sourceId ?? "")
+          : await api.ncmLyric(trackId);
+      rememberCachedLyrics(trackUid, parseLyrics(data));
     } catch {
       // Best-effort prefetch; active load handles fallback cleanly
     } finally {
-      inFlightLyricPrefetch.delete(trackId);
+      inFlightLyricPrefetch.delete(trackUid);
     }
   },
 
@@ -1279,12 +1460,57 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       fmMode,
       playSource,
     } = get();
+    const PERSIST_QUEUE_LIMIT = 300;
+    const clampedIdx =
+      queue.length > 0
+        ? Math.max(0, Math.min(currentIndex, queue.length - 1))
+        : 0;
+    let queueStart = 0;
+    if (queue.length > PERSIST_QUEUE_LIMIT) {
+      queueStart = Math.max(
+        0,
+        Math.min(
+          clampedIdx - Math.floor(PERSIST_QUEUE_LIMIT / 2),
+          queue.length - PERSIST_QUEUE_LIMIT,
+        ),
+      );
+    }
+    const persistedQueue = queue.slice(
+      queueStart,
+      queueStart + PERSIST_QUEUE_LIMIT,
+    );
+    const persistedIndex = Math.max(0, clampedIdx - queueStart);
+
+    let persistedOrderedQueue: Track[] | undefined;
+    if (orderedQueue && orderedQueue.length > 0) {
+      if (orderedQueue.length <= PERSIST_QUEUE_LIMIT) {
+        persistedOrderedQueue = orderedQueue;
+      } else {
+        const curTrack = queue[clampedIdx];
+        const ordIdx = curTrack
+          ? orderedQueue.findIndex((t) => t.id === curTrack.id)
+          : 0;
+        const center = ordIdx >= 0 ? ordIdx : 0;
+        const ordStart = Math.max(
+          0,
+          Math.min(
+            center - Math.floor(PERSIST_QUEUE_LIMIT / 2),
+            orderedQueue.length - PERSIST_QUEUE_LIMIT,
+          ),
+        );
+        persistedOrderedQueue = orderedQueue.slice(
+          ordStart,
+          ordStart + PERSIST_QUEUE_LIMIT,
+        );
+      }
+    }
+
     void api
       .savePlaybackState({
-        queue: queue.slice(0, 300),
-        orderedQueue: orderedQueue?.slice(0, 300),
+        queue: persistedQueue,
+        orderedQueue: persistedOrderedQueue,
         history: history.slice(0, HISTORY_LIMIT),
-        currentIndex,
+        currentIndex: persistedIndex,
         currentTime,
         volume,
         playMode,

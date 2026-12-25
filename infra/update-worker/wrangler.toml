@@ -1,0 +1,6 @@
+name = "encore-update-proxy"
+main = "worker.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+GITHUB_REPO = "pphun811-maker/encore"

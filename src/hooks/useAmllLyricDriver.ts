@@ -693,7 +693,17 @@ export function useAmllLyricDriver({
 
         if (isPlaying) {
           const ms = Math.max(0, Math.round(getLiveAudioTime() * 1000));
-          player.setCurrentTime(ms, false);
+          const prevMs = lastPushedMsRef.current;
+          const jumpedBack = prevMs >= 0 && ms < prevMs - 500;
+          const jumpedFar =
+            prevMs >= 0 && Math.abs(ms - prevMs) > 1500;
+          if (jumpedBack && ms < 2500 && prevMs > 10_000) {
+            snapPlayerLayout(player, viewportRef.current, ms, true);
+            snapGuardUntilRef.current = now + INITIAL_SNAP_GUARD_MS;
+            snapGuardLineRef.current = getFocalLineIndex(player);
+          } else {
+            player.setCurrentTime(ms, jumpedBack || jumpedFar);
+          }
           lastPushedMsRef.current = ms;
           maintainAutoAlign();
           const focalAfter = getFocalLineIndex(player);

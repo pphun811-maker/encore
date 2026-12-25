@@ -14,6 +14,7 @@ export interface GlassOptics {
   specular?: number;
   specularWidth?: number;
   lightAngle?: number;
+  rimModel?: "lifelike" | "classic";
   mapScale?: number;
 }
 

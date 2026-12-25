@@ -7,6 +7,9 @@ import type {
   ArtistDetail,
   AudioLevel,
   CacheStats,
+  CoverCandidate,
+  CoverEnrichResult,
+  CoverOverrideEntry,
   KaraokeRuntimeStatus,
   KaraokeStartResult,
   ListenStats,
@@ -22,6 +25,7 @@ import type {
   QrCheckResponse,
   QrKeyResponse,
   SearchResult,
+  SearchSuggestResult,
   SongUrlData,
   Track,
   UserProfile,
@@ -33,6 +37,9 @@ export interface AudioTrackSpec {
   isLocal: boolean;
   audioLevel: AudioLevel;
   durationMs: number;
+  source?: "ncm" | "local" | "qq";
+  sourceId?: string | null;
+  mediaMid?: string | null;
 }
 
 export interface SmtcMetadataPayload {
@@ -81,9 +88,42 @@ export function isTauriRuntime(): boolean {
 
 export const api = {
   getProxyPort: () => invoke<number>("get_proxy_port"),
+  getProxyToken: () => invoke<string>("get_proxy_token"),
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
     invoke<AppSettings>("save_settings", { settings }),
+  getCoverOverrides: () =>
+    invoke<Record<string, string>>("get_cover_overrides"),
+  getAlbumCoverOverrideInfo: (albumId: number) =>
+    invoke<CoverOverrideEntry | null>("get_album_cover_override_info", {
+      albumId,
+    }),
+  autoEnrichNcmAlbum: (params: {
+    albumId: number;
+    albumName: string;
+    artistName: string;
+    originalPicUrl: string;
+    forceOriginal?: boolean;
+    trackName?: string;
+  }) => invoke<CoverEnrichResult>("auto_enrich_ncm_album", params),
+  searchAlbumCoverCandidates: (params: {
+    albumName: string;
+    artistName: string;
+    queryOverride?: string | null;
+  }) =>
+    invoke<CoverCandidate[]>("search_album_cover_candidates", params),
+  setAlbumCoverOverride: (params: {
+    albumId: number;
+    coverUrl: string;
+    source: string;
+  }) => invoke<CoverOverrideEntry>("set_album_cover_override", params),
+  pickAndSetLocalAlbumCover: (albumId: number) =>
+    invoke<CoverOverrideEntry | null>("pick_and_set_local_album_cover", {
+      albumId,
+    }),
+  resetAlbumCoverOverride: (albumId: number, pinOriginal: boolean) =>
+    invoke<void>("reset_album_cover_override", { albumId, pinOriginal }),
+  clearAutoCoverCache: () => invoke<number>("clear_auto_cover_cache"),
   getPlaybackState: () => invoke<PersistedPlaybackState>("get_playback_state"),
   savePlaybackState: (playback: PersistedPlaybackState) =>
     invoke<void>("save_playback_state", { playback }),
@@ -129,14 +169,21 @@ export const api = {
     isLocal: boolean,
     level?: string,
     quality?: string,
+    source?: string,
+    sourceId?: string | null,
+    mediaMid?: string | null,
   ) =>
     invoke<KaraokeStartResult>("karaoke_start", {
       trackId,
       isLocal,
       level: level ?? null,
       quality: quality ?? null,
+      source: source ?? null,
+      sourceId: sourceId ?? null,
+      mediaMid: mediaMid ?? null,
     }),
-  karaokeCancel: () => invoke<void>("karaoke_cancel"),
+  karaokeCancel: (jobId?: number | null) =>
+    invoke<void>("karaoke_cancel", { jobId: jobId ?? null }),
   karaokeReleaseSession: () => invoke<void>("karaoke_release_session"),
   getLocalLibrary: () => invoke<LocalLibrarySnapshot>("get_local_library"),
   pickFolder: (title?: string) =>
@@ -147,11 +194,21 @@ export const api = {
     invoke<LocalLibrarySnapshot>("scan_local_music", { folder: folder ?? null }),
   localLyric: (trackId: number) =>
     invoke<LyricData>("local_lyric", { trackId }),
-  getTrackBpm: (trackId: number, isLocal: boolean, level?: string) =>
+  getTrackBpm: (
+    trackId: number,
+    isLocal: boolean,
+    level?: string,
+    source?: string,
+    sourceId?: string | null,
+    mediaMid?: string | null,
+  ) =>
     invoke<number | null>("get_track_bpm", {
       trackId,
       isLocal,
       level: level ?? null,
+      source: source ?? null,
+      sourceId: sourceId ?? null,
+      mediaMid: mediaMid ?? null,
     }),
 
   ncmQrKey: () => invoke<QrKeyResponse>("ncm_qr_key"),
@@ -221,6 +278,8 @@ export const api = {
     }),
   ncmSearch: (keyword: string, limit = 40, offset = 0) =>
     invoke<SearchResult>("ncm_search", { keyword, limit, offset }),
+  ncmSearchSuggest: (keyword: string) =>
+    invoke<SearchSuggestResult>("ncm_search_suggest", { keyword }),
   ncmLyric: (songId: number) => invoke<LyricData>("ncm_lyric", { songId }),
   ncmSongUrl: (songId: number, level: string) =>
     invoke<SongUrlData>("ncm_song_url", { songId, level }),
@@ -254,6 +313,8 @@ export const api = {
     track: Track;
     source: string;
     sourceId: number;
+    sessionId?: string;
+    audioLevel?: AudioLevel;
   }) => invoke<number>("ncm_report_start_play", payload),
   ncmReportPlay: (payload: {
     track: Track;
@@ -263,7 +324,48 @@ export const api = {
     sourceId: number;
     endReason: "playend" | "ui" | "interrupt" | "exception";
     sendStartplay?: boolean;
+    sessionId?: string;
+    audioLevel?: AudioLevel;
   }) => invoke<PlayReportResult>("ncm_report_play", payload),
   ncmListenStats: () => invoke<ListenStats>("ncm_listen_stats"),
+  qqOpenWebLogin: () => invoke<void>("qq_open_web_login"),
+  qqCheckWebLogin: () => invoke<UserProfile | null>("qq_check_web_login"),
+  qqCloseWebLogin: () => invoke<void>("qq_close_web_login"),
+  qqLoginCookie: (rawCookie: string) =>
+    invoke<UserProfile>("qq_login_cookie", { rawCookie }),
+  qqLogout: () => invoke<void>("qq_logout"),
+  qqAccountInfo: () => invoke<UserProfile | null>("qq_account_info"),
+  qqUserPlaylists: () => invoke<PlaylistSummary[]>("qq_user_playlists"),
+  qqPlaylistDetail: (id: number) =>
+    invoke<PlaylistDetail>("qq_playlist_detail", { id }),
+  qqLikedMids: () => invoke<string[]>("qq_liked_mids"),
+  qqLikeSong: (songId: number, songMid: string, like: boolean) =>
+    invoke<void>("qq_like_song", { songId, songMid, like }),
+  qqSearch: (keyword: string, limit = 40, offset = 0) =>
+    invoke<SearchResult>("qq_search", { keyword, limit, offset }),
+  qqSearchSuggest: (keyword: string) =>
+    invoke<SearchSuggestResult>("qq_search_suggest", { keyword }),
+  qqLyric: (songId: number, songMid: string) =>
+    invoke<LyricData>("qq_lyric", { songId, songMid }),
+  qqSongUrl: (
+    songId: number,
+    songMid: string,
+    level: string,
+    mediaMid?: string | null,
+  ) =>
+    invoke<SongUrlData>("qq_song_url", {
+      songId,
+      songMid,
+      mediaMid: mediaMid ?? null,
+      level,
+    }),
+  qqArtistDetail: (mid: string) =>
+    invoke<ArtistDetail>("qq_artist_detail", { mid }),
+  qqArtistAlbums: (mid: string, offset = 0, limit = 12) =>
+    invoke<ArtistAlbumsPage>("qq_artist_albums", { mid, offset, limit }),
+  qqArtistSongs: (mid: string) => invoke<Track[]>("qq_artist_songs", { mid }),
+  qqAlbumDetail: (mid: string) =>
+    invoke<AlbumDetail>("qq_album_detail", { mid }),
+  updaterIsConfigured: () => invoke<boolean>("updater_is_configured"),
   appReadyToQuit: () => invoke<void>("app_ready_to_quit"),
 };

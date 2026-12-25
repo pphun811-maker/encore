@@ -4,6 +4,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { Disc3 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
 import {
@@ -89,6 +90,14 @@ export function CoverStage({
     dir: 1,
     seq: 0,
   }));
+  const [failedCoverSrc, setFailedCoverSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFailedCoverSrc(null);
+  }, [swapState.current.src]);
+  const currentCoverFailed =
+    Boolean(swapState.current.src) &&
+    failedCoverSrc === swapState.current.src;
 
   const { t } = useI18n();
 
@@ -568,14 +577,26 @@ export function CoverStage({
               className="am-squircle relative w-full h-full overflow-hidden bg-black/50"
               style={{ borderRadius: `${cornerRadius}px` }}
             >
-              {swapState.current.src && (
+              {swapState.current.src && !currentCoverFailed ? (
                 <img
                   src={swapState.current.src}
                   alt={swapState.current.name}
                   className="w-full h-full object-cover"
                   decoding="async"
                   draggable={false}
+                  onError={() => setFailedCoverSrc(swapState.current.src)}
                 />
+              ) : (
+                <div
+                  className="w-full h-full flex items-center justify-center"
+                  style={{ backgroundColor: "#171719" }}
+                  aria-hidden="true"
+                >
+                  <Disc3
+                    className="w-1/3 h-1/3"
+                    style={{ color: "rgba(255,255,255,0.42)" }}
+                  />
+                </div>
               )}
               {/* Specular hairline. It used to be an SVG stroke drawn along the same
                   spline that clipped this box, i.e. a second rasterisation of one

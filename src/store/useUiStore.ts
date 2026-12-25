@@ -13,11 +13,13 @@ import {
   writeStaticBgAlbumOverrides,
   type StaticBgAlbumOverrides,
 } from "../lib/staticBgAlbum";
+import { recordSearchHistory } from "../lib/searchHistory";
 import { api, isTauriRuntime } from "../lib/tauri";
 import type {
   ActiveRoute,
   AlbumContextMenuState,
   AppSettings,
+  CoverEnrichMode,
   DynamicBgSpeed,
   DynamicBgStyle,
   ImmersiveDockMode,
@@ -50,6 +52,7 @@ export interface RouteAmbient {
 }
 
 export type QueuePanelView = "queue" | "lyrics";
+export type LiquidGlassStyle = "liquid" | "classic";
 
 /**
  * One short question that needs an answer before an action proceeds.
@@ -97,6 +100,8 @@ export interface PlaylistContextMenuState {
 const REDUCED_TRANSPARENCY_KEY = "encore:reduced-transparency";
 const LEGACY_REDUCED_TRANSPARENCY_KEY = "music-lite:reduced-transparency";
 const GAUSSIAN_GLASS_KEY = "encore:gaussian-glass";
+const LIQUID_GLASS_STYLE_KEY = "encore:liquid-glass-style";
+const LEGACY_DOCK_GLASS_STYLE_KEY = "encore:dock-glass-style";
 const MAX_HISTORY = 40;
 
 function readReducedTransparency(): boolean {
@@ -122,11 +127,48 @@ function readGaussianGlass(): boolean {
   }
 }
 
+function applyLiquidGlassStyleAttr(style: LiquidGlassStyle): void {
+  if (typeof document === "undefined") return;
+  if (style === "classic") {
+    document.documentElement.dataset.lgStyle = "classic";
+  } else {
+    delete document.documentElement.dataset.lgStyle;
+  }
+}
+
+function readLiquidGlassStyle(): LiquidGlassStyle {
+  let style: LiquidGlassStyle = "liquid";
+  try {
+    const saved =
+      window.localStorage.getItem(LIQUID_GLASS_STYLE_KEY) ??
+      window.localStorage.getItem(LEGACY_DOCK_GLASS_STYLE_KEY);
+    if (saved === "classic") style = "classic";
+  } catch {
+    style = "liquid";
+  }
+  applyLiquidGlassStyleAttr(style);
+  return style;
+}
+
 function routesEqual(a: ActiveRoute, b: ActiveRoute): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "playlist" && b.kind === "playlist") return a.id === b.id;
-  if (a.kind === "artist" && b.kind === "artist") return a.id === b.id;
-  if (a.kind === "album" && b.kind === "album") return a.id === b.id;
+  if (a.kind === "playlist" && b.kind === "playlist") {
+    return a.id === b.id && (a.source ?? "ncm") === (b.source ?? "ncm");
+  }
+  if (a.kind === "artist" && b.kind === "artist") {
+    return (
+      a.id === b.id &&
+      (a.source ?? "ncm") === (b.source ?? "ncm") &&
+      (a.mid ?? "") === (b.mid ?? "")
+    );
+  }
+  if (a.kind === "album" && b.kind === "album") {
+    return (
+      a.id === b.id &&
+      (a.source ?? "ncm") === (b.source ?? "ncm") &&
+      (a.mid ?? "") === (b.mid ?? "")
+    );
+  }
   if (a.kind === "local-album" && b.kind === "local-album") return a.key === b.key;
   if (a.kind === "search" && b.kind === "search") return a.keyword === b.keyword;
   return true;
@@ -145,12 +187,14 @@ interface UiState {
   staticBgAlbumOverrides: StaticBgAlbumOverrides;
   reducedTransparency: boolean;
   gaussianGlass: boolean;
+  liquidGlassStyle: LiquidGlassStyle;
   sidebarCollapsed: boolean;
   dockCollapsed: boolean;
   queueOpen: boolean;
   queuePanelView: QueuePanelView;
   lyricsOpen: boolean;
   loginOpen: boolean;
+  loginPlatform: "ncm" | "qq";
   settingsOpen: boolean;
   playlistCreateOpen: boolean;
   playlistEditTarget: PlaylistEditTarget | null;
@@ -170,6 +214,7 @@ interface UiState {
   goForward: () => void;
   setSearchInput: (value: string) => void;
   submitSearch: (keyword: string) => void;
+  liveSearch: (keyword: string) => void;
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setStaticBgAlbumOverride: (
@@ -179,6 +224,7 @@ interface UiState {
   ) => void;
   setReducedTransparency: (enabled: boolean) => void;
   setGaussianGlass: (enabled: boolean) => void;
+  setLiquidGlassStyle: (style: LiquidGlassStyle) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
   setDockCollapsed: (collapsed: boolean) => void;
@@ -187,7 +233,7 @@ interface UiState {
   toggleQueuePanel: (view: QueuePanelView) => void;
   setLyricsOpen: (open: boolean) => void;
   toggleLyrics: () => void;
-  setLoginOpen: (open: boolean) => void;
+  setLoginOpen: (open: boolean, platform?: "ncm" | "qq") => void;
   setSettingsOpen: (open: boolean) => void;
   setPlaylistCreateOpen: (open: boolean) => void;
   setPlaylistEditTarget: (target: PlaylistEditTarget | null) => void;
@@ -260,6 +306,11 @@ function normalizeKaraokeQuality(value: unknown): KaraokeQuality {
   return value === "high" ? "high" : "standard";
 }
 
+function normalizeCoverEnrichMode(value: unknown): CoverEnrichMode {
+  if (value === "off" || value === "prefer-original") return value;
+  return "smart";
+}
+
 function normalizeSettings(raw: AppSettings): AppSettings {
   return {
     ...raw,
@@ -286,6 +337,10 @@ function normalizeSettings(raw: AppSettings): AppSettings {
       typeof raw.staticBgCornerLyrics === "boolean"
         ? raw.staticBgCornerLyrics
         : false,
+    perTrackImmersiveStyle:
+      typeof raw.perTrackImmersiveStyle === "boolean"
+        ? raw.perTrackImmersiveStyle
+        : true,
     showLyricRomaji:
       typeof raw.showLyricRomaji === "boolean" ? raw.showLyricRomaji : true,
     keyboardMode:
@@ -304,6 +359,7 @@ function normalizeSettings(raw: AppSettings): AppSettings {
         : false,
     karaokeModelDir:
       typeof raw.karaokeModelDir === "string" ? raw.karaokeModelDir : "",
+    coverEnrichMode: normalizeCoverEnrichMode(raw.coverEnrichMode),
   };
 }
 
@@ -342,6 +398,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     staticBgHideCover: false,
     staticBgCompactControls: false,
     staticBgCornerLyrics: false,
+    perTrackImmersiveStyle: true,
     immersiveMarginMode: "balanced",
     immersiveDockMode: "dynamic",
     playlistHeroStyle: "full",
@@ -350,16 +407,19 @@ export const useUiStore = create<UiState>((set, get) => ({
     karaokeQuality: "standard",
     karaokePreRenderNext: false,
     karaokeModelDir: "",
+    coverEnrichMode: "smart",
   },
   staticBgAlbumOverrides: readStaticBgAlbumOverrides(),
   reducedTransparency: readReducedTransparency(),
   gaussianGlass: readGaussianGlass(),
+  liquidGlassStyle: readLiquidGlassStyle(),
   sidebarCollapsed: false,
   dockCollapsed: false,
   queueOpen: false,
   queuePanelView: "queue",
   lyricsOpen: false,
   loginOpen: false,
+  loginPlatform: "ncm",
   settingsOpen: false,
   playlistCreateOpen: false,
   playlistEditTarget: null,
@@ -438,6 +498,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   submitSearch: (keyword) => {
     const trimmed = keyword.trim();
     if (!trimmed) return;
+    recordSearchHistory(trimmed);
     // The nonce goes up on every submit, including a repeat of the keyword already on screen.
     // `setRoute` treats an identical route as a no-op, so without this the search page would
     // just sit on its old result (or its error) and Enter would look broken.
@@ -445,6 +506,15 @@ export const useUiStore = create<UiState>((set, get) => ({
       searchInput: trimmed,
       searchNonce: state.searchNonce + 1,
     }));
+    get().setRoute({ kind: "search", keyword: trimmed });
+  },
+
+  // 在搜索页边打字边刷新结果：不把半截输入写入搜索历史，也不破坏输入焦点。
+  liveSearch: (keyword) => {
+    const trimmed = keyword.trim();
+    if (!trimmed) return;
+    const cur = get().route;
+    if (cur.kind === "search" && cur.keyword === trimmed) return;
     get().setRoute({ kind: "search", keyword: trimmed });
   },
 
@@ -543,6 +613,16 @@ export const useUiStore = create<UiState>((set, get) => ({
     set({ gaussianGlass });
   },
 
+  setLiquidGlassStyle: (liquidGlassStyle) => {
+    applyLiquidGlassStyleAttr(liquidGlassStyle);
+    try {
+      window.localStorage.setItem(LIQUID_GLASS_STYLE_KEY, liquidGlassStyle);
+    } catch {
+      // Ignore storage failures
+    }
+    set({ liquidGlassStyle });
+  },
+
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   toggleSidebarCollapsed: () =>
     set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -568,7 +648,11 @@ export const useUiStore = create<UiState>((set, get) => ({
         ? { lyricsOpen: false }
         : { lyricsOpen: true, queueOpen: false },
     ),
-  setLoginOpen: (loginOpen) => set({ loginOpen }),
+  setLoginOpen: (loginOpen, platform) =>
+    set((s) => ({
+      loginOpen,
+      loginPlatform: platform ?? s.loginPlatform,
+    })),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setPlaylistCreateOpen: (playlistCreateOpen) =>
     set({ playlistCreateOpen }),

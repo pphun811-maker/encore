@@ -39,12 +39,13 @@ export const DEFAULTS = Object.freeze({
   specular: 0.45, // rim highlight 0..1. 0 skips the pass
   specularWidth: 2, // rim highlight width, CSS px
   lightAngle: -120, // degrees; 0 = light from the right, -90 = from the top. The lit rim is brightest, the far rim reflects dimly
+  rimModel: 'lifelike', // 'lifelike' = quarter-circle + bipolar top/bottom light & side dark; 'classic' = Snell squircle + directional additive rim
   mapScale: 0, // map pixels per CSS px; 0 = devicePixelRatio capped at 2
 });
 
 // Keys that change the displacement map itself. Everything else (position, strength) is a cheap
 // attribute update on an existing filter.
-const MAP_KEYS = ['width', 'height', 'radius', 'bezel', 'curvature', 'ior', 'invert', 'specular', 'specularWidth', 'lightAngle'];
+const MAP_KEYS = ['width', 'height', 'radius', 'bezel', 'curvature', 'ior', 'invert', 'specular', 'specularWidth', 'lightAngle', 'rimModel'];
 
 export const engine = detectEngine();
 
@@ -111,16 +112,28 @@ export function renderLensMap(options = {}, scale = 1, targetCanvas = null) {
   const sy = p.height / h;
   const hw = p.width / 2;
   const hh = p.height / 2;
-  const r = Math.max(0, Math.min(p.radius, hw, hh));
-  const bezel = Math.max(0.5, p.bezel * Math.min(hw, hh));
-  const table = profileTable(p.curvature, p.ior);
-  const N = table.length - 1;
-  const rimWidth = Math.max(0.5, p.specularWidth);
+  const minHalf = Math.min(hw, hh);
+  const r = Math.max(0, Math.min(p.radius, minHalf));
+  const classic = p.rimModel === 'classic';
   const aa = Math.max(sx, sy) * 1.25; // smoothstep anti-aliasing band at the curved rim
+  const dir = p.invert ? -1 : 1;
+
+  // Classic model preserves the pre-refinement Snell squircle lens + directional -120° bright rim.
+  const table = classic ? profileTable(p.curvature, p.ior) : null;
+  const N = table ? table.length - 1 : 0;
+  const bezel = classic
+    ? Math.max(0.5, p.bezel * minHalf)
+    : Math.max(2, Math.min(20, p.bezel * minHalf));
+  // Virtual corner radius for the refraction normal: when the real corner is tighter than the bend
+  // band, evaluating normals on `round >= bezel` prevents a 90° diagonal crease across the corners.
+  const round = Math.min(Math.max(r, bezel), minHalf);
+  const rimWidth = Math.max(0.5, p.specularWidth);
   const angle = (p.lightAngle * Math.PI) / 180;
   const lx = Math.cos(angle);
   const ly = Math.sin(angle);
-  const dir = p.invert ? -1 : 1;
+  const lineW = Math.max(1.0, p.specularWidth);
+  const glowW = lineW * 5.2;
+  const darkW = Math.max(0.95, lineW * 0.75);
 
   // The rounded rectangle is symmetric in both axes: compute the top-left quadrant only and mirror
   // it, flipping the sign of the x bend across the vertical axis and of the y bend across the
@@ -131,7 +144,7 @@ export function renderLensMap(options = {}, scale = 1, targetCanvas = null) {
     const y = (j + 0.5) * sy - hh; // <= 0
     for (let i = 0; i < qw; i++) {
       const x = (i + 0.5) * sx - hw; // <= 0
-      // Signed distance to the rounded rectangle, evaluated on |p|.
+      // Signed distance to the real rounded rectangle, evaluated on |p|.
       const qx = -x - (hw - r);
       const qy = -y - (hh - r);
       const ox = Math.max(qx, 0);
@@ -142,13 +155,50 @@ export function renderLensMap(options = {}, scale = 1, targetCanvas = null) {
       const alpha = t * t * (3 - 2 * t);
       if (alpha <= 0) continue; // transparent: composited over neutral grey in the filter
 
-      // Outward normal on |p| (points away from the centre).
+      const inset = Math.max(0, -dist);
+      const i2 = w - 1 - i;
+      const j2 = h - 1 - j;
+
+      if (classic) {
+        let nx;
+        let ny;
+        if (qx > 0 && qy > 0) {
+          nx = ox / corner;
+          ny = oy / corner;
+        } else if (qx > qy) {
+          nx = 1;
+          ny = 0;
+        } else {
+          nx = 0;
+          ny = 1;
+        }
+        const s = inset / bezel;
+        const m = s >= 1 ? 0 : table[Math.min(N, Math.round(s * N))];
+        const bx = Math.round(127 * m * nx * dir);
+        const by = Math.round(127 * m * ny * dir);
+        const crisp = Math.max(0, 1 - inset / rimWidth);
+        const glow = Math.max(0, 1 - inset / (rimWidth * 5));
+        const rim = p.specular * (crisp * crisp + 0.3 * glow * glow);
+        const a = Math.round(alpha * 255);
+        write(px, (j * w + i) * 4, NEUTRAL + bx, NEUTRAL + by, classicRimLight(rim, -nx * lx - ny * ly), a);
+        if (i2 !== i) write(px, (j * w + i2) * 4, NEUTRAL - bx, NEUTRAL + by, classicRimLight(rim, nx * lx - ny * ly), a);
+        if (j2 !== j) write(px, (j2 * w + i) * 4, NEUTRAL + bx, NEUTRAL - by, classicRimLight(rim, -nx * lx + ny * ly), a);
+        if (i2 !== i && j2 !== j) write(px, (j2 * w + i2) * 4, NEUTRAL - bx, NEUTRAL - by, classicRimLight(rim, nx * lx + ny * ly), a);
+        continue;
+      }
+
+      // Smooth outward normal on |p| using the crease-free `round` corner radius.
+      const rqx = -x - (hw - round);
+      const rqy = -y - (hh - round);
+      const rox = Math.max(rqx, 0);
+      const roy = Math.max(rqy, 0);
+      const rCorner = Math.sqrt(rox * rox + roy * roy);
       let nx;
       let ny;
-      if (qx > 0 && qy > 0) {
-        nx = ox / corner;
-        ny = oy / corner;
-      } else if (qx > qy) {
+      if (rCorner > 1e-6) {
+        nx = rox / rCorner;
+        ny = roy / rCorner;
+      } else if (rqx > rqy) {
         nx = 1;
         ny = 0;
       } else {
@@ -156,35 +206,39 @@ export function renderLensMap(options = {}, scale = 1, targetCanvas = null) {
         ny = 1;
       }
 
-      const inset = Math.max(0, -dist);
-      const s = inset / bezel;
-      const m = s >= 1 ? 0 : table[Math.min(N, Math.round(s * N))];
+      // Quarter-circle bevel profile: flat through the interior, curving steeply right along the rim.
+      const u = inset >= bezel ? 0 : Math.min(1, Math.max(0, 1 - inset / bezel));
+      const m = u <= 0 ? 0 : 1 - Math.sqrt(1 - u * u);
       // Convex glass samples from further inside (towards the centre) near the rim.
       const bx = Math.round(127 * m * nx * dir);
       const by = Math.round(127 * m * ny * dir);
 
-      // Rim highlight: a crisp line plus a softer inner glow, brightest where the rim faces the
-      // light, with a dimmer reflection on the far side.
-      const crisp = Math.max(0, 1 - inset / rimWidth);
-      const glow = Math.max(0, 1 - inset / (rimWidth * 5));
-      const rim = p.specular * (crisp * crisp + 0.3 * glow * glow);
-      const a = Math.round(alpha * 255);
+      // Bipolar Lifelike edge lighting encoded in the blue channel around NEUTRAL (128):
+      // - B > 128: soft top/bottom catchlight (1 - |nx|) with a subtle inner glow
+      // - B < 128: crisp ~1px left/right sidewall dark line (|nx|) for 3D glass thickness
+      // Both blend continuously around every corner with zero hard seams.
+      const sideways = nx;
+      const line = Math.max(0, 1 - inset / lineW);
+      const glow = 0.22 * Math.pow(Math.max(0, 1 - inset / glowW), 1.8);
+      const bright = p.specular * (1 - sideways) * Math.min(1, line + glow);
+      const dark = p.specular * 0.65 * sideways * Math.max(0, 1 - inset / darkW);
+      const signed = Math.max(-1, Math.min(1, bright - dark));
+      const blue = Math.max(0, Math.min(255, NEUTRAL + Math.round(127 * signed)));
+      // Keep full coverage inside the shape so the outer rim isn't dimmed before CSS border-radius clips it.
+      const a = dist <= 0 ? 255 : Math.round(alpha * 255);
 
-      const i2 = w - 1 - i;
-      const j2 = h - 1 - j;
       // top-left: outward normal (-nx, -ny); sample towards +x/+y (inward)
-      write(px, (j * w + i) * 4, NEUTRAL + bx, NEUTRAL + by, rimLight(rim, -nx * lx - ny * ly), a);
-      if (i2 !== i) write(px, (j * w + i2) * 4, NEUTRAL - bx, NEUTRAL + by, rimLight(rim, nx * lx - ny * ly), a);
-      if (j2 !== j) write(px, (j2 * w + i) * 4, NEUTRAL + bx, NEUTRAL - by, rimLight(rim, -nx * lx + ny * ly), a);
-      if (i2 !== i && j2 !== j) write(px, (j2 * w + i2) * 4, NEUTRAL - bx, NEUTRAL - by, rimLight(rim, nx * lx + ny * ly), a);
+      write(px, (j * w + i) * 4, NEUTRAL + bx, NEUTRAL + by, blue, a);
+      if (i2 !== i) write(px, (j * w + i2) * 4, NEUTRAL - bx, NEUTRAL + by, blue, a);
+      if (j2 !== j) write(px, (j2 * w + i) * 4, NEUTRAL + bx, NEUTRAL - by, blue, a);
+      if (i2 !== i && j2 !== j) write(px, (j2 * w + i2) * 4, NEUTRAL - bx, NEUTRAL - by, blue, a);
     }
   }
   ctx.putImageData(image, 0, 0);
   return { canvas, width: w, height: h, scale };
 }
 
-// Blue channel for a rim pixel: `facing` is n·L for its outward normal.
-function rimLight(rim, facing) {
+function classicRimLight(rim, facing) {
   const shade = 0.12 + 0.88 * (facing > 0 ? facing : -0.4 * facing);
   return NEUTRAL + Math.round(127 * Math.min(1, rim * shade));
 }
@@ -310,7 +364,8 @@ const CHANNELS = [
 //   map        = lens PNG over neutral grey (128 = no bend), only inside the lens rect
 //   bend       = map with R/G squeezed towards 128 where the engine scales x and y differently
 //   refracted  = feDisplacementMap(source, bend)           (x3 with per-channel scale when chroma > 0)
-//   lit        = refracted + white * (2 * map.b - 1)        (rim highlight from the blue channel)
+//   lit        = refracted + white * (2 * map.b - 1) * (1 - refracted)  (premultiplied Screen)
+//                highlights converge on bright content instead of hard-clipping to white
 //   result     = (lit IN lensShape) OVER (source OUT lensShape)
 // When selfClipped is set the element's own border-radius hides everything outside the lens, so the
 // last three composites are skipped. Measured on WebView2 at 165Hz (150% scaling, 1237-row playlist,
@@ -363,8 +418,21 @@ function buildGraph(filter, p, selfClipped) {
   let lit = 'refracted';
   let rimAdd = null;
   if (p.specular > 0) {
-    add('feColorMatrix', { in: 'map', type: 'matrix', values: `0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 2 0 ${-(2 * NEUTRAL) / 255}`, result: 'rim' }, true);
-    rimAdd = add('feComposite', { in: 'rim', in2: 'refracted', operator: 'arithmetic', k1: 0, k2: 1, k3: 1, k4: 0, result: 'lit' }, true);
+    if (p.rimModel === 'classic') {
+      add('feColorMatrix', { in: 'map', type: 'matrix', values: `0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 2 0 ${-(2 * NEUTRAL) / 255}`, result: 'rim' }, true);
+      rimAdd = add('feComposite', { in: 'rim', in2: 'refracted', operator: 'arithmetic', k1: 0, k2: 1, k3: 1, k4: 0, result: 'lit' }, true);
+    } else {
+      // Copy blue channel to opaque greyscale (R=G=B=B, A=1). Bipolar arithmetic composite anchored
+      // at NEUTRAL (128/255) leaves the interior untouched (0 shift), lifts top/bottom edges with
+      // bright-background roll-off (B > 128), and darkens left/right sidewalls (B < 128) in 1 pass.
+      const n = NEUTRAL / 255;
+      const k1 = -0.55;
+      const k2 = 0.95;
+      const k3 = 1 - n * k1;
+      const k4 = -n * k2;
+      add('feColorMatrix', { in: 'map', type: 'matrix', values: '0 0 1 0 0  0 0 1 0 0  0 0 1 0 0  0 0 0 0 1', result: 'rim' }, true);
+      rimAdd = add('feComposite', { in: 'rim', in2: 'refracted', operator: 'arithmetic', k1, k2, k3, k4, result: 'lit' }, true);
+    }
     lit = 'lit';
   }
 
@@ -552,7 +620,7 @@ export function createGlass(target, options = {}) {
     }
     if (p.width < 1 || p.height < 1) return;
 
-    const s = `${p.chroma > 0}|${p.blur > 0}|${p.specular > 0}`;
+    const s = `${p.chroma > 0}|${p.blur > 0}|${p.specular > 0}|${p.rimModel}`;
     if (s !== structure) {
       graph = buildGraph(filter, p, selfClipped);
       structure = s;
@@ -609,12 +677,28 @@ export function createGlass(target, options = {}) {
       setRect(graph.blur, (x - pad) / W, (y - pad) / H, (w + 2 * pad) / W, (h + 2 * pad) / H);
     }
 
-    // Gaussian-glass mode: with k2 = 0 the arithmetic composite passes `refracted` through
-    // untouched, so the specular rim contributes nothing while the node (and the graph shape that
-    // the structure key caches) stays exactly as built.
+    // Gaussian-glass mode: pass `refracted` through untouched while keeping the 6-step graph intact.
     if (graph.rimAdd) {
-      const k2 = material ? '1' : '0';
-      if (graph.rimAdd.getAttribute('k2') !== k2) graph.rimAdd.setAttribute('k2', k2);
+      if (p.rimModel === 'classic') {
+        const k1 = '0';
+        const k2 = material ? '1' : '0';
+        const k3 = '1';
+        const k4 = '0';
+        if (graph.rimAdd.getAttribute('k1') !== k1) graph.rimAdd.setAttribute('k1', k1);
+        if (graph.rimAdd.getAttribute('k2') !== k2) graph.rimAdd.setAttribute('k2', k2);
+        if (graph.rimAdd.getAttribute('k3') !== k3) graph.rimAdd.setAttribute('k3', k3);
+        if (graph.rimAdd.getAttribute('k4') !== k4) graph.rimAdd.setAttribute('k4', k4);
+      } else {
+        const n = NEUTRAL / 255;
+        const k1 = material ? '-0.55' : '0';
+        const k2 = material ? '0.95' : '0';
+        const k3 = material ? String(1 - n * -0.55) : '1';
+        const k4 = material ? String(-n * 0.95) : '0';
+        if (graph.rimAdd.getAttribute('k1') !== k1) graph.rimAdd.setAttribute('k1', k1);
+        if (graph.rimAdd.getAttribute('k2') !== k2) graph.rimAdd.setAttribute('k2', k2);
+        if (graph.rimAdd.getAttribute('k3') !== k3) graph.rimAdd.setAttribute('k3', k3);
+        if (graph.rimAdd.getAttribute('k4') !== k4) graph.rimAdd.setAttribute('k4', k4);
+      }
     }
 
     // WebKit caches filter output per filter id and keeps serving it after the graph changes;

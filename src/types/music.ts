@@ -14,8 +14,14 @@ export type AccentColor =
   | "purple"
   | "pink";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
+export type CoverEnrichMode = "off" | "smart" | "prefer-original";
 export type PlayMode = "order" | "shuffle" | "loop-one";
-export type PlaySourceType = "list" | "album" | "dailySongRecommend" | "userfm";
+export type PlaySourceType =
+  | "list"
+  | "album"
+  | "artist"
+  | "dailySongRecommend"
+  | "userfm";
 export interface PlaySourceContext {
   type: PlaySourceType;
   id: number;
@@ -60,6 +66,7 @@ export interface QrCheckResponse {
 export interface ArtistBrief {
   id: number;
   name: string;
+  mid?: string;
 }
 
 export interface ArtistSummary {
@@ -69,13 +76,18 @@ export interface ArtistSummary {
   aliases: string[];
   albumSize: number;
   musicSize: number;
+  source?: "ncm" | "qq";
+  mid?: string;
 }
 
 export interface AlbumBrief {
   id: number;
   name: string;
   picUrl: string;
+  mid?: string;
 }
+
+export type TrackSource = "ncm" | "local" | "qq";
 
 export interface Track {
   id: number;
@@ -85,7 +97,9 @@ export interface Track {
   durationMs: number;
   fee: number;
   reason?: string | null;
-  source?: "ncm" | "local";
+  source?: TrackSource;
+  sourceId?: string | null;
+  mediaMid?: string | null;
   localPath?: string | null;
   fileFormat?: string;
   bitDepth?: number;
@@ -108,6 +122,7 @@ export interface PlaylistSummary {
   updateTime: number;
   /** 适合作为缓存键的稳定更新时间；部分网易云特殊歌单的 trackUpdateTime 每次请求都会变。 */
   stableUpdateTime?: number;
+  source?: "ncm" | "qq";
 }
 
 export interface PlaylistDetail {
@@ -124,6 +139,7 @@ export interface PlaylistDetail {
   specialType: number;
   updateTime: number;
   tracks: Track[];
+  source?: "ncm" | "qq";
 }
 
 export interface SongUrlData {
@@ -143,6 +159,8 @@ export interface LyricData {
   ytlrc?: string;
   /** 逐行罗马音（LRC 时间轴，对应 `lrc`） */
   romalrc?: string;
+  /** QQ 音乐 QRC 逐字歌词 */
+  qrc?: string;
 }
 
 export type LyricWord = AmllLyricWord;
@@ -151,10 +169,56 @@ export type LyricLine = AmllLyricLine;
 export interface SearchResult {
   songs: Track[];
   artists: ArtistSummary[];
+  albums: AlbumSummary[];
   playlists: PlaylistSummary[];
   totalSongs: number;
   totalArtists: number;
+  totalAlbums: number;
   totalPlaylists: number;
+}
+
+export interface SearchSuggestSong {
+  id: number;
+  name: string;
+  artistName: string;
+  albumName: string;
+  picUrl: string;
+  track?: Track | null;
+  source?: "ncm" | "qq";
+  mid?: string;
+}
+
+export interface SearchSuggestArtist {
+  id: number;
+  name: string;
+  picUrl: string;
+  source?: "ncm" | "qq";
+  mid?: string;
+}
+
+export interface SearchSuggestAlbum {
+  id: number;
+  name: string;
+  artistName: string;
+  picUrl: string;
+  source?: "ncm" | "qq";
+  mid?: string;
+}
+
+export interface SearchSuggestPlaylist {
+  id: number;
+  name: string;
+  coverImgUrl: string;
+  trackCount: number;
+  source?: "ncm" | "qq";
+}
+
+export interface SearchSuggestResult {
+  keywords: string[];
+  songs: SearchSuggestSong[];
+  artists: SearchSuggestArtist[];
+  albums: SearchSuggestAlbum[];
+  playlists: SearchSuggestPlaylist[];
 }
 
 export interface AlbumSummary {
@@ -164,6 +228,8 @@ export interface AlbumSummary {
   publishTime: number;
   size: number;
   artistName: string;
+  source?: "ncm" | "qq";
+  mid?: string;
 }
 
 export interface ArtistDetail {
@@ -175,6 +241,8 @@ export interface ArtistDetail {
   musicSize: number;
   albumSize: number;
   hotSongs: Track[];
+  source?: "ncm" | "qq";
+  mid?: string;
 }
 
 export interface ArtistAlbumsPage {
@@ -192,6 +260,8 @@ export interface AlbumDetail {
   company: string;
   description: string;
   tracks: Track[];
+  source?: "ncm" | "qq";
+  mid?: string;
 }
 
 export interface AppSettings {
@@ -221,6 +291,9 @@ export interface AppSettings {
   /** Full-bleed cover mode only: render only the active lyric line in the
       bottom-right corner instead of the full right-side lyrics column. */
   staticBgCornerLyrics: boolean;
+  /** Save the immersive page's static cover effects (blur, position) per album
+      instead of one shared style for every track. */
+  perTrackImmersiveStyle: boolean;
   immersiveMarginMode: ImmersiveMarginMode;
   immersiveDockMode: ImmersiveDockMode;
   playlistHeroStyle: PlaylistHeroStyle;
@@ -229,6 +302,42 @@ export interface AppSettings {
   karaokeQuality: KaraokeQuality;
   karaokePreRenderNext: boolean;
   karaokeModelDir: string;
+  coverEnrichMode: CoverEnrichMode;
+}
+
+export interface CoverOverrideEntry {
+  albumId: number;
+  coverUrl: string;
+  source: string;
+  kind: string;
+  confidence: number;
+  updatedAt: number;
+}
+
+export interface CoverCandidate {
+  source: string;
+  sourceLabel: string;
+  coverUrl: string;
+  previewUrl: string;
+  albumName: string;
+  artistName: string;
+  resolution: string;
+  score: number;
+}
+
+export interface CoverEnrichResult {
+  albumId: number;
+  status: string;
+  coverUrl?: string | null;
+  source?: string | null;
+  reason?: string | null;
+}
+
+export interface CoverOverrideUpdatedEvent {
+  albumId: number;
+  coverUrl?: string | null;
+  source?: string | null;
+  kind?: string | null;
 }
 
 export interface TrackContextMenuState {
@@ -350,6 +459,8 @@ export interface ManualWallAlbum {
   size: number;
   addedAt: number;
   publishTime?: number | null;
+  source?: "ncm" | "qq";
+  mid?: string;
 }
 
 export interface AlbumMetaCacheEntry {
@@ -375,7 +486,7 @@ export type AlbumWallSortBy =
 
 export type AlbumWallSortDir = "asc" | "desc";
 
-export type AlbumWallSourceFilter = "all" | "ncm" | "local";
+export type AlbumWallSourceFilter = "all" | "ncm" | "qq" | "local";
 
 export interface AlbumWallState {
   schemaVersion?: number;
@@ -403,10 +514,11 @@ export interface AlbumWallState {
 }
 
 export interface WallAlbumItem {
-  /** Stable unique key: "ncm:<id>" or "local:<hash>" */
+  /** Stable unique key: "ncm:<id>", "qq:<mid>", or "local:<hash>" */
   key: string;
-  source: "ncm" | "local";
+  source: "ncm" | "qq" | "local";
   ncmId?: number;
+  qqMid?: string;
   localKey?: string;
   name: string;
   originalName: string;
@@ -430,8 +542,9 @@ export interface AlbumContextMenuState {
   x: number;
   y: number;
   key: string;
-  source: "ncm" | "local";
+  source: "ncm" | "qq" | "local";
   ncmId?: number;
+  qqMid?: string;
   localKey?: string;
   name: string;
   originalName?: string;
@@ -504,8 +617,8 @@ export type ActiveRoute =
   | { kind: "fm" }
   | { kind: "albums" }
   | { kind: "local" }
-  | { kind: "playlist"; id: number }
-  | { kind: "artist"; id: number }
-  | { kind: "album"; id: number }
+  | { kind: "playlist"; id: number; source?: "ncm" | "qq" }
+  | { kind: "artist"; id: number; source?: "ncm" | "qq"; mid?: string }
+  | { kind: "album"; id: number; source?: "ncm" | "qq"; mid?: string }
   | { kind: "local-album"; key: string }
   | { kind: "search"; keyword: string };

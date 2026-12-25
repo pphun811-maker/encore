@@ -6,6 +6,7 @@ import {
   MAX_DENSITY_LEVEL,
   ncmAlbumWallKey,
   normalizeCoverCacheKey,
+  qqAlbumWallKey,
 } from "../lib/albumWall";
 import { extractCoverColorSort } from "../lib/coverPalette";
 import { api, isTauriRuntime } from "../lib/tauri";
@@ -214,8 +215,10 @@ interface AlbumWallStore {
   setSort: (sortBy: AlbumWallSortBy, sortDir?: AlbumWallSortDir) => void;
 
   isNcmAlbumSaved: (albumId: number) => boolean;
+  isQqAlbumSaved: (mid: string) => boolean;
   isLocalAlbumOnWall: (localKey: string) => boolean;
   addManualAlbum: (album: Omit<ManualWallAlbum, "addedAt">) => void;
+  toggleQqAlbumOnWall: (album: Omit<ManualWallAlbum, "addedAt"> & { mid: string }) => void;
   toggleManualAlbumSilent: (album: Omit<ManualWallAlbum, "addedAt">) => void;
   setManualAlbumsBatch: (
     albums: Array<Omit<ManualWallAlbum, "addedAt">>,
@@ -475,6 +478,51 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
         .showToast(t("albumWall.addedToast", { name: album.name }));
     },
 
+    isQqAlbumSaved: (mid) => {
+      const clean = mid.trim();
+      if (!clean) return false;
+      const wall = get().wall;
+      const key = qqAlbumWallKey(clean);
+      if (wall.hiddenKeys.includes(key)) return false;
+      return wall.manualAlbums.some(
+        (a) => a.source === "qq" && a.mid === clean,
+      );
+    },
+
+    toggleQqAlbumOnWall: (album) => {
+      const clean = album.mid.trim();
+      if (!clean) return;
+      const key = qqAlbumWallKey(clean);
+      const already = get().isQqAlbumSaved(clean);
+      mutateWall((cur) => {
+        if (already) {
+          return {
+            ...cur,
+            manualAlbums: cur.manualAlbums.filter(
+              (a) => !(a.source === "qq" && a.mid === clean),
+            ),
+            pinnedKeys: cur.pinnedKeys.filter((k) => k !== key),
+          };
+        }
+        const hiddenKeys = cur.hiddenKeys.filter((k) => k !== key);
+        const filtered = cur.manualAlbums.filter(
+          (a) => !(a.source === "qq" && a.mid === clean),
+        );
+        const manualAlbums: ManualWallAlbum[] = [
+          { ...album, source: "qq", mid: clean, addedAt: Date.now() },
+          ...filtered,
+        ];
+        return { ...cur, hiddenKeys, manualAlbums };
+      });
+      useUiStore
+        .getState()
+        .showToast(
+          already
+            ? t("albumWall.removedToast", { name: album.name })
+            : t("albumWall.addedToast", { name: album.name }),
+        );
+    },
+
     toggleManualAlbumSilent: (album) => {
       const key = ncmAlbumWallKey(album.id);
       mutateWall((cur) => {
@@ -659,9 +707,8 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
       const currentlySaved = Boolean(existing?.isSubscribed);
       const nextSaved = !currentlySaved;
 
-      const prevSynced = wall.ncmSyncedAlbums;
-      const prevHidden = wall.hiddenKeys;
-      const prevManual = wall.manualAlbums;
+      const prevWasHidden = wall.hiddenKeys.includes(key);
+      const prevManualEntry = wall.manualAlbums.find((a) => a.id === album.id) ?? null;
       const prevOwner = wall.ncmSyncedUserId;
 
       mutateWall((cur) => {
@@ -720,13 +767,28 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
             : t("albumWall.removedToast", { name: album.name }),
         );
       } catch (err) {
-        mutateWall((cur) => ({
-          ...cur,
-          ncmSyncedUserId: prevOwner,
-          ncmSyncedAlbums: prevSynced,
-          hiddenKeys: prevHidden,
-          manualAlbums: prevManual,
-        }));
+        // Surgically revert only this album's state so concurrent saves on other albums survive.
+        mutateWall((cur) => {
+          const filtered = cur.ncmSyncedAlbums.filter((a) => a.id !== album.id);
+          const restoredSynced = existing ? [existing, ...filtered] : filtered;
+          const restoredHidden = prevWasHidden
+            ? cur.hiddenKeys.includes(key)
+              ? cur.hiddenKeys
+              : [...cur.hiddenKeys, key]
+            : cur.hiddenKeys.filter((k) => k !== key);
+          const restoredManual = prevManualEntry
+            ? cur.manualAlbums.some((a) => a.id === album.id)
+              ? cur.manualAlbums
+              : [...cur.manualAlbums, prevManualEntry]
+            : cur.manualAlbums;
+          return {
+            ...cur,
+            ncmSyncedUserId: sameOwner ? cur.ncmSyncedUserId : prevOwner,
+            ncmSyncedAlbums: restoredSynced,
+            hiddenKeys: restoredHidden,
+            manualAlbums: restoredManual,
+          };
+        });
         useUiStore
           .getState()
           .showToast(

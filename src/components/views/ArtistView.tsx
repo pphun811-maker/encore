@@ -8,7 +8,11 @@ import {
 } from "react";
 import { Loader2, Shuffle } from "lucide-react";
 import { useI18n } from "../../i18n";
-import { getDensityPreset, ncmAlbumWallKey } from "../../lib/albumWall";
+import {
+  getDensityPreset,
+  ncmAlbumWallKey,
+  qqAlbumWallKey,
+} from "../../lib/albumWall";
 import {
   extractCoverPalette,
   type CoverPalette,
@@ -30,6 +34,8 @@ import { TrackList } from "../TrackList";
 
 interface ArtistViewProps {
   artistId: number;
+  source?: "ncm" | "qq";
+  artistMid?: string;
 }
 
 type ArtistTab = "songs" | "albums" | "about";
@@ -50,17 +56,21 @@ interface ArtistAlbumsCacheEntry {
 }
 
 // 离开歌手页（例如打开专辑再返回）时保留标签页与已加载的专辑进度。
-const artistAlbumsCache = new Map<number, ArtistAlbumsCacheEntry>();
-const artistTabCache = new Map<number, ArtistTab>();
+const artistAlbumsCache = new Map<string, ArtistAlbumsCacheEntry>();
+const artistTabCache = new Map<string, ArtistTab>();
 
+/* Extend the full-bleed hero 12px left beneath the sidebar (x = 252 -> 264) and
+ * feather with a fixed-pixel 0px -> 18px 11-stop S curve (x = 252 -> 270). The
+ * handoff continues 6px past the sidebar edge while staying 10px before the
+ * navigation buttons. */
 const HERO_LEFT_FADE_MASK =
-  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0.25%, rgba(0,0,0,0.104) 0.5%, rgba(0,0,0,0.216) 0.75%, rgba(0,0,0,0.352) 1%, rgba(0,0,0,0.5) 1.25%, rgba(0,0,0,0.648) 1.5%, rgba(0,0,0,0.784) 1.75%, rgba(0,0,0,0.896) 2%, rgba(0,0,0,0.972) 2.25%, black 2.5%)";
+  "linear-gradient(to right, transparent 0px, rgba(0,0,0,0.028) 1.8px, rgba(0,0,0,0.104) 3.6px, rgba(0,0,0,0.216) 5.4px, rgba(0,0,0,0.352) 7.2px, rgba(0,0,0,0.5) 9px, rgba(0,0,0,0.648) 10.8px, rgba(0,0,0,0.784) 12.6px, rgba(0,0,0,0.896) 14.4px, rgba(0,0,0,0.972) 16.2px, black 18px)";
 const HERO_LEFT_FADE_NONE =
-  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.028) 0%, rgba(0,0,0,0.104) 0%, rgba(0,0,0,0.216) 0%, rgba(0,0,0,0.352) 0%, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.648) 0%, rgba(0,0,0,0.784) 0%, rgba(0,0,0,0.896) 0%, rgba(0,0,0,0.972) 0%, black 0%)";
+  "linear-gradient(to right, transparent 0px, rgba(0,0,0,0.028) 0px, rgba(0,0,0,0.104) 0px, rgba(0,0,0,0.216) 0px, rgba(0,0,0,0.352) 0px, rgba(0,0,0,0.5) 0px, rgba(0,0,0,0.648) 0px, rgba(0,0,0,0.784) 0px, rgba(0,0,0,0.896) 0px, rgba(0,0,0,0.972) 0px, black 0px)";
 const HERO_BOTTOM_FADE_MASK =
   "linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.028)) 73%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.104)) 76%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.216)) 79%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.352)) 82%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.5)) 85%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.648)) 88%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.784)) 91%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.896)) 94%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.972)) 97%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1))) 100%)";
 const HERO_LEFT_FADE_TRANSITION =
-  "mask-image var(--dur-base) var(--ease-standard)";
+  "mask-image var(--dur-slower) var(--ease-standard)";
 
 function ArtistSkeleton({ fullBleed }: { fullBleed: boolean }) {
   if (fullBleed) {
@@ -115,20 +125,26 @@ function ArtistSkeleton({ fullBleed }: { fullBleed: boolean }) {
   );
 }
 
-export function ArtistView({ artistId }: ArtistViewProps) {
+export function ArtistView({
+  artistId,
+  source = "ncm",
+  artistMid,
+}: ArtistViewProps) {
   const { t } = useI18n();
+  const isQq = source === "qq";
+  const artistCacheKey = isQq ? `qq:${artistMid || artistId}` : `ncm:${artistId}`;
   const [detail, setDetail] = useState<ArtistDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<ArtistTab>(
-    () => artistTabCache.get(artistId) ?? "songs",
+    () => artistTabCache.get(artistCacheKey) ?? "songs",
   );
   const [quickPlayingAlbumId, setQuickPlayingAlbumId] = useState<number | null>(
     null,
   );
   const [albums, setAlbums] = useState<AlbumSummary[]>(
-    () => artistAlbumsCache.get(artistId)?.albums ?? [],
+    () => artistAlbumsCache.get(artistCacheKey)?.albums ?? [],
   );
   const [albumsLoading, setAlbumsLoading] = useState(false);
   const [albumsError, setAlbumsError] = useState("");
@@ -163,7 +179,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
   const showToast = useUiStore((s) => s.showToast);
 
   useEffect(() => {
-    setActiveTab(artistTabCache.get(artistId) ?? "songs");
+    setActiveTab(artistTabCache.get(artistCacheKey) ?? "songs");
     setSongQuery("");
     setAllSongs(null);
     setAllSongsLoading(false);
@@ -174,12 +190,19 @@ export function ArtistView({ artistId }: ArtistViewProps) {
       setLoading(false);
       return;
     }
+    if (isQq && !artistMid) {
+      setLoading(false);
+      setError("缺少 QQ 音乐歌手标识");
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError("");
     setPalette(null);
-    void api
-      .ncmArtistDetail(artistId)
+    const req = isQq
+      ? api.qqArtistDetail(artistMid!)
+      : api.ncmArtistDetail(artistId);
+    void req
       .then((res) => {
         if (!cancelled) {
           setDetail(res);
@@ -195,7 +218,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [artistId]);
+  }, [artistId, artistMid, isQq, artistCacheKey]);
 
   useEffect(() => {
     if (!detail?.picUrl) return;
@@ -222,11 +245,13 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     const requestId = albumRequestIdRef.current;
     const offset = albumOffsetRef.current;
     try {
-      const page = await api.ncmArtistAlbums(
-        artistId,
-        offset,
-        ARTIST_ALBUM_PAGE_SIZE,
-      );
+      const page = isQq
+        ? await api.qqArtistAlbums(
+            artistMid || detail?.mid || "",
+            offset,
+            ARTIST_ALBUM_PAGE_SIZE,
+          )
+        : await api.ncmArtistAlbums(artistId, offset, ARTIST_ALBUM_PAGE_SIZE);
       if (requestId !== albumRequestIdRef.current) return;
       const combined =
         offset === 0 ? page.albums : [...albumsRef.current, ...page.albums];
@@ -237,7 +262,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
         page.albums.length > 0 &&
         albumOffsetRef.current < page.total;
       setAlbums(combined);
-      artistAlbumsCache.set(artistId, {
+      artistAlbumsCache.set(artistCacheKey, {
         albums: combined,
         nextOffset: albumOffsetRef.current,
         hasMore: albumHasMoreRef.current,
@@ -264,7 +289,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     const requestId = ++albumRequestIdRef.current;
     albumLoadingRef.current = false;
     setAlbumsError("");
-    const cached = artistAlbumsCache.get(artistId);
+    const cached = artistAlbumsCache.get(artistCacheKey);
     if (cached) {
       albumsRef.current = cached.albums;
       albumOffsetRef.current = cached.nextOffset;
@@ -287,7 +312,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
         albumRequestIdRef.current++;
       }
     };
-  }, [activeTab, artistId, detail]);
+  }, [activeTab, artistCacheKey, detail]);
 
   useEffect(() => {
     if (activeTab !== "albums" || !detail) return;
@@ -318,8 +343,10 @@ export function ArtistView({ artistId }: ArtistViewProps) {
     const requestId = ++songsRequestIdRef.current;
     allSongsLoadingRef.current = true;
     setAllSongsLoading(true);
-    void api
-      .ncmArtistSongs(artistId)
+    const req = isQq
+      ? api.qqArtistSongs(artistMid || detail?.mid || "")
+      : api.ncmArtistSongs(artistId);
+    void req
       .then((songs) => {
         if (requestId !== songsRequestIdRef.current) return;
         allSongsLoadingRef.current = false;
@@ -332,7 +359,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
         setAllSongsError(String(err));
         setAllSongsLoading(false);
       });
-  }, [songQuery, artistId, allSongs, allSongsError]);
+  }, [songQuery, artistId, artistMid, detail?.mid, isQq, allSongs, allSongsError]);
 
   useEffect(() => {
     if (!detail) {
@@ -344,7 +371,11 @@ export function ArtistView({ artistId }: ArtistViewProps) {
       coverUrl: detail.picUrl,
       onPlay:
         detail.hotSongs.length > 0
-          ? () => playTrackList(detail.hotSongs, 0, false)
+          ? () =>
+              playTrackList(detail.hotSongs, 0, false, null, {
+                type: "artist",
+                id: detail.id,
+              })
           : undefined,
     });
     return () => setPageHeader(null);
@@ -367,7 +398,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
 
   const handleSelectTab = (tab: ArtistTab) => {
     setActiveTab(tab);
-    artistTabCache.set(artistId, tab);
+    artistTabCache.set(artistCacheKey, tab);
   };
 
   const quickPlayingAlbumIdRef = useRef<number | null>(quickPlayingAlbumId);
@@ -382,11 +413,14 @@ export function ArtistView({ artistId }: ArtistViewProps) {
   }, [albums]);
 
   const handleQuickPlayAlbum = useCallback(
-    async (albumId: number) => {
+    async (albumId: number, albumMid?: string) => {
       if (!isTauriRuntime() || quickPlayingAlbumIdRef.current === albumId) return;
       setQuickPlayingAlbumId(albumId);
       try {
-        const album = await api.ncmAlbumDetail(albumId);
+        const album =
+          isQq && albumMid
+            ? await api.qqAlbumDetail(albumMid)
+            : await api.ncmAlbumDetail(albumId);
         if (album.tracks.length > 0) {
           playTrackList(album.tracks, 0, false, null, {
             type: "album",
@@ -401,7 +435,7 @@ export function ArtistView({ artistId }: ArtistViewProps) {
         setQuickPlayingAlbumId((cur) => (cur === albumId ? null : cur));
       }
     },
-    [playTrackList, showToast, t],
+    [isQq, playTrackList, showToast, t],
   );
 
   const openArtistAlbumMenuByKey = useCallback(
@@ -416,17 +450,20 @@ export function ArtistView({ artistId }: ArtistViewProps) {
       if (!cardKey || !curDetail) return;
       const al = albumByKeyRef.current.get(cardKey);
       if (!al) return;
+      const alIsQq = isQq || al.source === "qq";
       openAlbumMenu({
         x,
         y,
-        key: ncmAlbumWallKey(al.id),
-        source: "ncm",
-        ncmId: al.id,
+        key: alIsQq && al.mid ? qqAlbumWallKey(al.mid) : ncmAlbumWallKey(al.id),
+        source: alIsQq ? "qq" : "ncm",
+        ncmId: alIsQq ? undefined : al.id,
+        qqMid: alIsQq ? al.mid : undefined,
         name: al.name,
         artists: [
           {
             id: curDetail.id,
             name: al.artistName || curDetail.name,
+            mid: curDetail.mid,
           },
         ],
         picUrl: al.picUrl,
@@ -437,26 +474,30 @@ export function ArtistView({ artistId }: ArtistViewProps) {
         triggerEl,
       });
     },
-    [openAlbumMenu],
+    [isQq, openAlbumMenu],
   );
 
   const handleAlbumCardOpen = useCallback(
     (cardKey?: string) => {
       if (!cardKey) return;
+      const al = albumByKeyRef.current.get(cardKey);
       const id = Number(cardKey);
-      if (Number.isFinite(id) && id > 0) {
+      if (isQq && al?.mid) {
+        setRoute({ kind: "album", id: al.id, source: "qq", mid: al.mid });
+      } else if (Number.isFinite(id) && id > 0) {
         setRoute({ kind: "album", id });
       }
     },
-    [setRoute],
+    [isQq, setRoute],
   );
 
   const handleAlbumCardQuickPlay = useCallback(
     (cardKey?: string) => {
       if (!cardKey) return;
+      const al = albumByKeyRef.current.get(cardKey);
       const id = Number(cardKey);
       if (Number.isFinite(id) && id > 0) {
-        void handleQuickPlayAlbum(id);
+        void handleQuickPlayAlbum(id, al?.mid);
       }
     },
     [handleQuickPlayAlbum],
@@ -507,7 +548,12 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   <button
                     type="button"
                     disabled={detail.hotSongs.length === 0}
-                    onClick={() => playTrackList(detail.hotSongs, 0, false)}
+                    onClick={() =>
+                      playTrackList(detail.hotSongs, 0, false, null, {
+                        type: "artist",
+                        id: detail.id,
+                      })
+                    }
                     className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                     style={{
                       background:
@@ -522,7 +568,12 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                   <button
                     type="button"
                     disabled={detail.hotSongs.length === 0}
-                    onClick={() => playShuffled(detail.hotSongs)}
+                    onClick={() =>
+                      playShuffled(detail.hotSongs, null, {
+                        type: "artist",
+                        id: detail.id,
+                      })
+                    }
                     className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                     style={{
                       ...SOLID_CAPSULE_GLOSS,
@@ -548,7 +599,12 @@ export function ArtistView({ artistId }: ArtistViewProps) {
             onClick={
               expanded ? () => setHeroShowName((value) => !value) : undefined
             }
-            style={{ height: "570px" }}
+            style={{
+              height: "570px",
+              marginLeft: sidebarCollapsed ? 0 : -12,
+              transition:
+                "height var(--dur-slower) var(--ease-emphasized), margin-left var(--dur-slower) var(--ease-standard)",
+            }}
           >
             <div
               aria-hidden="true"
@@ -581,19 +637,37 @@ export function ArtistView({ artistId }: ArtistViewProps) {
               </div>
             </div>
 
-            <HeroCenterTitle
-              text={detail.name}
-              active={expanded}
-              showLiveLyric
-              showName={heroShowName}
-            />
+            <div
+              className="pointer-events-none absolute inset-y-0 right-0"
+              style={{
+                left: sidebarCollapsed ? 0 : 12,
+                transition: "left var(--dur-slower) var(--ease-standard)",
+              }}
+            >
+              <HeroCenterTitle
+                text={detail.name}
+                active={expanded}
+                showLiveLyric
+                showName={heroShowName}
+              />
+            </div>
 
             <div
               ref={stickyRef}
               className="am-hero-sticky absolute inset-x-0 bottom-0 z-10 px-8 pb-6"
               style={{ bottom: "0px" }}
             >
-              <div className="min-w-0">
+              <div
+                className={
+                  sidebarCollapsed
+                    ? "min-w-0 transition-[padding-left]"
+                    : "min-w-0 pl-[12px] transition-[padding-left]"
+                }
+                style={{
+                  transitionDuration: "var(--dur-slower)",
+                  transitionTimingFunction: "var(--ease-standard)",
+                }}
+              >
                 <h1
                   className="text-[32px] font-bold tracking-[-0.03em] leading-tight line-clamp-2 select-text cursor-text text-white"
                   style={{ textShadow: "0 1px 3px rgba(0,0,0,0.6)" }}
@@ -736,7 +810,10 @@ export function ArtistView({ artistId }: ArtistViewProps) {
                 {t("playlist.noMatches", { query: songQuery.trim() })}
               </div>
             ) : (
-              <TrackList tracks={filteredSongs} />
+              <TrackList
+                tracks={filteredSongs}
+                playSource={{ type: "artist", id: detail.id }}
+              />
             )}
           </section>
         )}

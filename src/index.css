@@ -78,6 +78,7 @@
   --text-primary-light: #1d1d1f;
   --text-secondary-light: #5c5c63;
   --text-tertiary-light: #82828a;
+  --text-tertiary-strong-light: #6b6b72;
   --accent-light: #fa233b;
   --accent-hover-light: #e31b32;
   --accent-top-light: #ff475f;
@@ -91,20 +92,20 @@
 
   /*
    * Liquid Glass Sheer Tints (Light) — calibrated per liquidglass.dev:
-   * Keep tints airy (18%-38%) so the SVG lens refraction, chroma fringe, and
+   * Keep tints airy (6%-32%) so the SVG lens refraction, chroma fringe, and
    * blue-channel directional specular rim stay luminous instead of flat frosted paint.
    */
-  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.38);
-  --lg-dock-tint-light: rgba(255, 255, 255, 0.26);
-  --lg-pill-tint-light: rgba(255, 255, 255, 0.28);
-  --lg-drawer-tint-light: rgba(250, 250, 253, 0.52);
-  --lg-menu-tint-light: rgba(252, 252, 255, 0.56);
+  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.14);
+  --lg-dock-tint-light: rgba(255, 255, 255, 0.05);
+  --lg-pill-tint-light: rgba(255, 255, 255, 0.06);
+  --lg-drawer-tint-light: rgba(250, 250, 253, 0.28);
+  --lg-menu-tint-light: rgba(252, 252, 255, 0.26);
   --lg-reduced-bg-light: rgba(246, 246, 249, 0.96);
 
   /* Ultra-delicate edge hairline so clear glass reads cleanly even on pure white canvas */
-  --lg-hairline-light: rgba(0, 0, 0, 0.065);
-  --lg-hairline-dock-light: rgba(0, 0, 0, 0.045);
-  --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
+  --lg-hairline-light: rgba(0, 0, 0, 0.06);
+  --lg-hairline-dock-light: rgba(0, 0, 0, 0.065);
+  --lg-inner-rim-light: rgba(255, 255, 255, 0.42);
   /* Gaussian-glass mode: the material rim is gone, so the panel boundary needs a firmer
      definition of its own — a dark outer line for separation plus a bright inner line for depth.
      That pair only works on the dark surface: there the bright line is a highlight on a panel that
@@ -114,12 +115,12 @@
      alone. Dark is untouched — one dark line there would just disappear into the veil. */
   --lg-gaussian-edge-dark-light: rgba(0, 0, 0, 0.15);
   --lg-gaussian-edge-bright-light: transparent;
-  --lg-frosted-border-light: rgba(255, 255, 255, 0.68);
-  --lg-frosted-top-light: rgba(255, 255, 255, 0.88);
-  --lg-frosted-side-light: rgba(255, 255, 255, 0.46);
-  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.28);
-  --lg-sheen-start-light: rgba(255, 255, 255, 0.26);
-  --lg-sheen-end-light: rgba(255, 255, 255, 0.06);
+  --lg-frosted-border-light: rgba(255, 255, 255, 0.16);
+  --lg-frosted-top-light: rgba(255, 255, 255, 0.34);
+  --lg-frosted-side-light: rgba(0, 0, 0, 0.03);
+  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.18);
+  --lg-sheen-start-light: transparent;
+  --lg-sheen-end-light: transparent;
 
   /* Internal inset controls inside Liquid Glass (zero nested backdrop-filter) */
   --lg-inset-bg-light: rgba(0, 0, 0, 0.045);
@@ -129,16 +130,16 @@
   --lg-sidebar-active-border-light: transparent;
 
   --lg-shadow-sidebar-light:
-    0 12px 34px -10px rgba(0, 0, 0, 0.12),
-    0 2px 8px -2px rgba(0, 0, 0, 0.06),
+    -3px 8px 18px -10px rgba(0, 0, 0, 0.08),
+    -1px 2px 5px -3px rgba(0, 0, 0, 0.04),
     0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --lg-shadow-dock-light:
-    0 18px 46px -10px rgba(0, 0, 0, 0.16),
-    0 4px 14px -4px rgba(0, 0, 0, 0.08),
+    0 12px 32px -10px rgba(0, 0, 0, 0.11),
+    0 2px 8px -2px rgba(0, 0, 0, 0.05),
     0 0 0 var(--am-hairline) var(--lg-hairline-dock-light);
   --lg-shadow-pill-light:
-    0 8px 22px -6px rgba(0, 0, 0, 0.12),
-    0 2px 6px -2px rgba(0, 0, 0, 0.06),
+    0 6px 18px -6px rgba(0, 0, 0, 0.09),
+    0 1px 4px -1px rgba(0, 0, 0, 0.045),
     0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --ambient-aura-opacity-light: 0.22;
 
@@ -158,6 +159,7 @@
   --text-primary-dark: #f5f5f7;
   --text-secondary-dark: #a0a0a8;
   --text-tertiary-dark: #72727b;
+  --text-tertiary-strong-dark: #8c8c94;
   --accent-dark: #fa2d48;
   --accent-hover-dark: #ff4760;
   --accent-top-dark: #ff475f;
@@ -169,25 +171,25 @@
     0 2px 6px -2px rgba(0, 0, 0, 0.32),
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
 
-  /* Liquid Glass Sheer Tints (Dark) — ~26%-44% so SVG rim light & refraction pop clearly */
-  --lg-sidebar-tint-dark: rgba(26, 26, 32, 0.42);
-  --lg-dock-tint-dark: rgba(24, 24, 30, 0.32);
-  --lg-pill-tint-dark: rgba(28, 28, 35, 0.30);
-  --lg-drawer-tint-dark: rgba(24, 24, 30, 0.56);
-  --lg-menu-tint-dark: rgba(28, 28, 34, 0.58);
+  /* Liquid Glass Sheer Tints (Dark) — ~12%-36% so SVG rim light & refraction pop clearly */
+  --lg-sidebar-tint-dark: rgba(22, 22, 28, 0.22);
+  --lg-dock-tint-dark: rgba(20, 20, 26, 0.12);
+  --lg-pill-tint-dark: rgba(22, 22, 28, 0.14);
+  --lg-drawer-tint-dark: rgba(22, 22, 28, 0.36);
+  --lg-menu-tint-dark: rgba(22, 22, 28, 0.34);
   --lg-reduced-bg-dark: rgba(30, 30, 34, 0.96);
 
-  --lg-hairline-dark: rgba(0, 0, 0, 0.42);
-  --lg-hairline-dock-dark: rgba(0, 0, 0, 0.3);
+  --lg-hairline-dark: rgba(0, 0, 0, 0.34);
+  --lg-hairline-dock-dark: rgba(0, 0, 0, 0.30);
   --lg-inner-rim-dark: rgba(255, 255, 255, 0.10);
   --lg-gaussian-edge-dark-dark: rgba(0, 0, 0, 0.62);
   --lg-gaussian-edge-bright-dark: rgba(255, 255, 255, 0.26);
-  --lg-frosted-border-dark: rgba(255, 255, 255, 0.11);
-  --lg-frosted-top-dark: rgba(255, 255, 255, 0.22);
-  --lg-frosted-side-dark: rgba(255, 255, 255, 0.09);
-  --lg-frosted-bottom-dark: rgba(255, 255, 255, 0.05);
-  --lg-sheen-start-dark: rgba(255, 255, 255, 0.055);
-  --lg-sheen-end-dark: rgba(255, 255, 255, 0.02);
+  --lg-frosted-border-dark: rgba(255, 255, 255, 0.05);
+  --lg-frosted-top-dark: rgba(255, 255, 255, 0.14);
+  --lg-frosted-side-dark: rgba(0, 0, 0, 0.16);
+  --lg-frosted-bottom-dark: rgba(255, 255, 255, 0.08);
+  --lg-sheen-start-dark: transparent;
+  --lg-sheen-end-dark: transparent;
 
   --lg-inset-bg-dark: rgba(255, 255, 255, 0.075);
   --lg-inset-bg-hover-dark: rgba(255, 255, 255, 0.13);
@@ -196,16 +198,16 @@
   --lg-sidebar-active-border-dark: transparent;
 
   --lg-shadow-sidebar-dark:
-    0 18px 44px -10px rgba(0, 0, 0, 0.62),
-    0 4px 14px -4px rgba(0, 0, 0, 0.38),
+    -4px 10px 20px -10px rgba(0, 0, 0, 0.32),
+    -1px 2px 6px -4px rgba(0, 0, 0, 0.18),
     0 0 0 var(--am-hairline) var(--lg-hairline-dark);
   --lg-shadow-dock-dark:
-    0 24px 56px -10px rgba(0, 0, 0, 0.72),
-    0 6px 18px -4px rgba(0, 0, 0, 0.44),
+    0 18px 46px -12px rgba(0, 0, 0, 0.56),
+    0 4px 12px -4px rgba(0, 0, 0, 0.32),
     0 0 0 var(--am-hairline) var(--lg-hairline-dock-dark);
   --lg-shadow-pill-dark:
-    0 10px 28px -6px rgba(0, 0, 0, 0.56),
-    0 2px 8px -2px rgba(0, 0, 0, 0.34),
+    0 8px 22px -6px rgba(0, 0, 0, 0.44),
+    0 2px 6px -2px rgba(0, 0, 0, 0.24),
     0 0 0 var(--am-hairline) var(--lg-hairline-dark);
   --ambient-aura-opacity-dark: 0.32;
 
@@ -226,6 +228,7 @@
   --text-primary: var(--text-primary-light);
   --text-secondary: var(--text-secondary-light);
   --text-tertiary: var(--text-tertiary-light);
+  --text-tertiary-strong: var(--text-tertiary-strong-light);
   --accent: var(--accent-light);
   --accent-hover: var(--accent-hover-light);
   --accent-top: var(--accent-top-light);
@@ -275,6 +278,7 @@
     --text-primary: var(--text-primary-dark);
     --text-secondary: var(--text-secondary-dark);
     --text-tertiary: var(--text-tertiary-dark);
+    --text-tertiary-strong: var(--text-tertiary-strong-dark);
     --accent: var(--accent-dark);
     --accent-hover: var(--accent-hover-dark);
     --accent-top: var(--accent-top-dark);
@@ -324,6 +328,7 @@
     --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
     --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
     --text-tertiary: light-dark(var(--text-tertiary-light), var(--text-tertiary-dark));
+    --text-tertiary-strong: light-dark(var(--text-tertiary-strong-light), var(--text-tertiary-strong-dark));
     --accent: light-dark(var(--accent-light), var(--accent-dark));
     --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
     --accent-top: light-dark(var(--accent-top-light), var(--accent-top-dark));
@@ -390,6 +395,64 @@
   --tooltip-bg: var(--tooltip-bg-dark);
   --tooltip-border: var(--tooltip-border-dark);
   --tooltip-shadow: var(--tooltip-shadow-dark);
+}
+
+/* Global Classic Liquid Glass mode (user-selectable in Settings): restores the exact
+   pre-refinement tints, rims, sheens, and shadows across all light/dark surfaces. */
+:root[data-lg-style="classic"] {
+  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.38);
+  --lg-dock-tint-light: rgba(255, 255, 255, 0.26);
+  --lg-pill-tint-light: rgba(255, 255, 255, 0.28);
+  --lg-drawer-tint-light: rgba(250, 250, 253, 0.52);
+  --lg-menu-tint-light: rgba(252, 252, 255, 0.56);
+  --lg-hairline-light: rgba(0, 0, 0, 0.065);
+  --lg-hairline-dock-light: rgba(0, 0, 0, 0.045);
+  --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
+  --lg-frosted-border-light: rgba(255, 255, 255, 0.68);
+  --lg-frosted-top-light: rgba(255, 255, 255, 0.88);
+  --lg-frosted-side-light: rgba(255, 255, 255, 0.46);
+  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.28);
+  --lg-sheen-start-light: rgba(255, 255, 255, 0.26);
+  --lg-sheen-end-light: rgba(255, 255, 255, 0.06);
+  --lg-shadow-sidebar-light:
+    0 12px 34px -10px rgba(0, 0, 0, 0.12),
+    0 2px 8px -2px rgba(0, 0, 0, 0.06),
+    0 0 0 var(--am-hairline) var(--lg-hairline-light);
+  --lg-shadow-dock-light:
+    0 18px 46px -10px rgba(0, 0, 0, 0.16),
+    0 4px 14px -4px rgba(0, 0, 0, 0.08),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dock-light);
+  --lg-shadow-pill-light:
+    0 8px 22px -6px rgba(0, 0, 0, 0.12),
+    0 2px 6px -2px rgba(0, 0, 0, 0.06),
+    0 0 0 var(--am-hairline) var(--lg-hairline-light);
+
+  --lg-sidebar-tint-dark: rgba(26, 26, 32, 0.42);
+  --lg-dock-tint-dark: rgba(24, 24, 30, 0.32);
+  --lg-pill-tint-dark: rgba(28, 28, 35, 0.30);
+  --lg-drawer-tint-dark: rgba(24, 24, 30, 0.56);
+  --lg-menu-tint-dark: rgba(28, 28, 34, 0.58);
+  --lg-hairline-dark: rgba(0, 0, 0, 0.42);
+  --lg-hairline-dock-dark: rgba(0, 0, 0, 0.3);
+  --lg-inner-rim-dark: rgba(255, 255, 255, 0.10);
+  --lg-frosted-border-dark: rgba(255, 255, 255, 0.11);
+  --lg-frosted-top-dark: rgba(255, 255, 255, 0.22);
+  --lg-frosted-side-dark: rgba(255, 255, 255, 0.09);
+  --lg-frosted-bottom-dark: rgba(255, 255, 255, 0.05);
+  --lg-sheen-start-dark: rgba(255, 255, 255, 0.055);
+  --lg-sheen-end-dark: rgba(255, 255, 255, 0.02);
+  --lg-shadow-sidebar-dark:
+    0 18px 44px -10px rgba(0, 0, 0, 0.62),
+    0 4px 14px -4px rgba(0, 0, 0, 0.38),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dark);
+  --lg-shadow-dock-dark:
+    0 24px 56px -10px rgba(0, 0, 0, 0.72),
+    0 6px 18px -4px rgba(0, 0, 0, 0.44),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dock-dark);
+  --lg-shadow-pill-dark:
+    0 10px 28px -6px rgba(0, 0, 0, 0.56),
+    0 2px 8px -2px rgba(0, 0, 0, 0.34),
+    0 0 0 var(--am-hairline) var(--lg-hairline-dark);
 }
 
 html,
@@ -586,13 +649,13 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
    before LiquidGlass's mount effect (or an async SVG map decode) lands. The :not() guard keeps
    "reduce transparency" from flashing blur while the inline style is still the default. */
 .lg-host-sidebar:not([data-lg-reduced="true"]) .lg-body-glass {
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(10px) saturate(165%);
+  -webkit-backdrop-filter: blur(10px) saturate(165%);
 }
 
 .lg-host-drawer:not([data-lg-reduced="true"]) .lg-body-glass {
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  backdrop-filter: blur(14px) saturate(175%);
+  -webkit-backdrop-filter: blur(14px) saturate(175%);
 }
 
 /* Drawer roll-up: only the content layer is clipped. A clip-path on the drawer shell/host would
@@ -649,19 +712,44 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
   bottom: calc(100% - 60px);
 }
 
-/* Dock glass mounts on demand for the context menu. Start with its native blur
-   so the first painted frame is already glass while the SVG map is built. */
+/* Tier-1 liquid glass starts with native blur so the first painted frame is
+   already glass while the SVG lens map is built. */
 .lg-host-dock:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(1.8px) saturate(1.45);
+  -webkit-backdrop-filter: blur(1.8px) saturate(1.45);
+}
+
+.lg-host-pill:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(1.2px) saturate(1.42);
+  -webkit-backdrop-filter: blur(1.2px) saturate(1.42);
+}
+
+.lg-host-menu:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(4.5px) saturate(1.5);
+  -webkit-backdrop-filter: blur(4.5px) saturate(1.5);
+}
+
+:root[data-lg-style="classic"] .lg-host-sidebar:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+}
+
+:root[data-lg-style="classic"] .lg-host-drawer:not([data-lg-reduced="true"]) .lg-body-glass {
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+}
+
+:root[data-lg-style="classic"] .lg-host-dock:not([data-lg-reduced="true"]) .lg-body-glass {
   backdrop-filter: blur(3px) saturate(1.55);
   -webkit-backdrop-filter: blur(3px) saturate(1.55);
 }
 
-.lg-host-pill:not([data-lg-reduced="true"]) .lg-body-glass {
+:root[data-lg-style="classic"] .lg-host-pill:not([data-lg-reduced="true"]) .lg-body-glass {
   backdrop-filter: blur(1.5px) saturate(1.45);
   -webkit-backdrop-filter: blur(1.5px) saturate(1.45);
 }
 
-.lg-host-menu:not([data-lg-reduced="true"]) .lg-body-glass {
+:root[data-lg-style="classic"] .lg-host-menu:not([data-lg-reduced="true"]) .lg-body-glass {
   backdrop-filter: blur(10px) saturate(1.65);
   -webkit-backdrop-filter: blur(10px) saturate(1.65);
 }
@@ -850,6 +938,17 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
   transition: background-color 200ms var(--ease-apple);
 }
 
+/* Tier-1 refracting glass leaves its entire edge lighting to the single-pass SVG optical map
+   (top/bottom catchlight + left/right dark sidewall), with zero competing CSS inset borders. */
+.lg-host[data-lg-tier="refract"]:not([data-lg-gaussian="true"]):not([data-lg-reduced="true"]) .lg-body-tint {
+  box-shadow: none;
+}
+
+/* Global Classic mode restores the original Tier-1 inner rim hairline. */
+:root[data-lg-style="classic"] .lg-host[data-lg-tier="refract"]:not([data-lg-gaussian="true"]):not([data-lg-reduced="true"]) .lg-body-tint {
+  box-shadow: inset 0 0 0 var(--am-hairline) var(--lg-inner-rim);
+}
+
 .lg-tint-sidebar {
   background: var(--lg-sidebar-tint);
 }
@@ -881,6 +980,29 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
      and its gutter are covered too and no vertical seam appears at the workspace edge. */
   background: linear-gradient(
     to bottom var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 40%, transparent) 0%,
+    color-mix(in oklab, var(--bg-window) 32%, transparent) 24%,
+    color-mix(in oklab, var(--bg-window) 20%, transparent) 48%,
+    color-mix(in oklab, var(--bg-window) 9%, transparent) 72%,
+    color-mix(in oklab, var(--bg-window) 3%, transparent) 88%,
+    transparent 100%
+  );
+  transition: opacity 220ms var(--ease-apple);
+}
+
+/* Bottom subtle edge whisper (kept extra light so album covers refract brightly through the dock) */
+.am-bottom-veil {
+  background: linear-gradient(
+    to top var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 12%, transparent) 0%,
+    transparent 100%
+  );
+  transition: opacity var(--dur-slower) var(--ease-standard);
+}
+
+:root[data-lg-style="classic"] .am-header-scrim {
+  background: linear-gradient(
+    to bottom var(--in-oklab),
     color-mix(in oklab, var(--bg-window) 82%, transparent) 0%,
     color-mix(in oklab, var(--bg-window) 78%, transparent) 22%,
     color-mix(in oklab, var(--bg-window) 66%, transparent) 40%,
@@ -891,17 +1013,32 @@ html[data-focus-ring="off"] .am-album-wall-card:focus-visible {
     color-mix(in oklab, var(--bg-window) 3%, transparent) 96%,
     transparent 100%
   );
-  transition: opacity 220ms var(--ease-apple);
 }
 
-/* Bottom subtle edge whisper (kept extra light so album covers refract brightly through the dock) */
-.am-bottom-veil {
+:root[data-lg-style="classic"] .am-bottom-veil {
   background: linear-gradient(
     to top var(--in-oklab),
     color-mix(in oklab, var(--bg-window) 34%, transparent) 0%,
     transparent 100%
   );
-  transition: opacity var(--dur-slower) var(--ease-standard);
+}
+
+dialog.am-dialog .am-header-scrim {
+  background: linear-gradient(
+    to bottom var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 62%, transparent) 0%,
+    color-mix(in oklab, var(--bg-window) 42%, transparent) 38%,
+    color-mix(in oklab, var(--bg-window) 18%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+dialog.am-dialog .am-bottom-veil {
+  background: linear-gradient(
+    to top var(--in-oklab),
+    color-mix(in oklab, var(--bg-window) 34%, transparent) 0%,
+    transparent 100%
+  );
 }
 
 html[data-hero-expanded="true"] [data-app-workspace="true"] .am-bottom-veil {
@@ -910,6 +1047,16 @@ html[data-hero-expanded="true"] [data-app-workspace="true"] .am-bottom-veil {
 
 /* Tactile Apple press feedback — long, monotonic travel. No spring rebound:
    the control eases all the way back instead of overshooting. */
+/* Divider between settings rows. A zero-height border-top rather than a 1px
+   tall background box: Chromium snaps a border's width to the same number of
+   device pixels wherever it sits, while a 1px box comes out 1px or 2px thick
+   depending on the fractional offset it inherits from the row above. */
+.am-settings-divider {
+  height: 0;
+  margin: 0 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .am-pressable {
   transition:
     transform var(--dur-base) var(--ease-standard),
@@ -1799,12 +1946,27 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   padding-bottom: 0.08em;
 }
 
+/* Translation/romanization typography shared by the main lyric player and the
+   bottom-right corner lyric, so both render identical font metrics. The em
+   values resolve against a 30px lyric layer (the AMLL player font size). */
+.am-amll-lyrics [data-amll-role="translation"],
+.am-amll-lyrics [data-amll-role="romanization"] {
+  --am-subline-opacity: 0.35;
+  font-size: max(0.5em, 10px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.5em;
+  opacity: var(--am-subline-opacity);
+}
+
 .am-amll-lyrics [data-amll-role="translation"] {
-  margin-top: 0.45em;
+  --am-subline-margin-top: 0.45em;
+  margin-top: var(--am-subline-margin-top);
 }
 
 .am-amll-lyrics [data-amll-role="romanization"] {
-  margin-top: 0.3em;
+  --am-subline-margin-top: 0.3em;
+  margin-top: var(--am-subline-margin-top);
 }
 
 /* Translation/romanization keep one fixed transparency: the same level the
@@ -1812,7 +1974,7 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
    line is currently active. */
 .am-amll-lyrics [data-amll-role="translation"],
 .am-amll-lyrics [data-amll-role="romanization"] {
-  opacity: 0.35;
+  opacity: var(--am-subline-opacity);
 }
 
 .am-amll-lyrics [data-amll-role="translation"]:empty {
@@ -1823,15 +1985,15 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   margin-top: 0;
 }
 
-/* Toggling translation/romanization off removes the row from flow entirely:
-   the line block shrinks, AMLL's ResizeObserver re-measures the line heights and
-   springs every following line to its new position. The gap between two sentences
-   (the line wrapper's padding) stays the same whether the switch is on or off. */
-.am-lyrics-mask[data-show-translation="false"] [data-amll-role="translation"] {
-  display: none !important;
-}
-
-.am-lyrics-mask[data-show-romaji="false"] [data-amll-role="romanization"] {
+/* Toggling translation/romanization off reclaims the row's layout height
+   immediately (the sentence collapses right away, mirroring how turning it on
+   adds the height), while the real row stays pinned to its old spot below its
+   lyric and only its opacity fades out, a little faster than the enter fade.
+   No overlay copy is painted, so nearby blur/opacity layers stay untouched. */
+.am-lyrics-mask[data-show-translation="false"]
+  [data-amll-role="translation"]:not(.am-lyrics-subline-exit),
+.am-lyrics-mask[data-show-romaji="false"]
+  [data-amll-role="romanization"]:not(.am-lyrics-subline-exit) {
   display: none !important;
 }
 
@@ -1840,7 +2002,16 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
     opacity: 0;
   }
   to {
-    opacity: 0.35;
+    opacity: var(--am-subline-opacity, 0.35);
+  }
+}
+
+@keyframes am-lyrics-subline-fade-out {
+  from {
+    opacity: var(--am-subline-opacity, 0.35);
+  }
+  to {
+    opacity: 0;
   }
 }
 
@@ -1849,6 +2020,32 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 .am-lyrics-mask[data-show-romaji="true"]
   [data-amll-role="romanization"]:not(:empty) {
   animation: am-lyrics-subline-fade-in var(--dur-slower) var(--ease-fade) both;
+}
+
+/* Exiting subline: height and margin are dropped at once so every following
+   line collapses immediately; the text keeps painting below its own lyric at
+   the exact old offset (inline custom property measured before the collapse)
+   and fades only its opacity. Removing paint containment lets the zero-height
+   row's text stay visible for the short fade. */
+.am-lyrics-mask
+  .am-amll-lyrics
+  [data-amll-role="translation"].am-lyrics-subline-exit,
+.am-lyrics-mask
+  .am-amll-lyrics
+  [data-amll-role="romanization"].am-lyrics-subline-exit {
+  height: 0 !important;
+  min-height: 0 !important;
+  margin-top: 0 !important;
+  overflow: visible !important;
+  pointer-events: none;
+  transition: none !important;
+  transform: translateY(var(--am-lyrics-subline-exit-offset, 0px));
+  animation: am-lyrics-subline-fade-out var(--dur-base) var(--ease-fade) both;
+}
+
+.am-amll-lyrics [data-amll-role="line"]:has(.am-lyrics-subline-exit) {
+  contain: layout style;
+  content-visibility: visible;
 }
 
 /* Keyboard focus reveals the play overlay over artwork. Using :focus-visible
@@ -1926,6 +2123,10 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 
 /* Fade the material layers themselves so the glass host and every ancestor keep
    opacity: 1 while Chromium composes their backdrop-filter. */
+:root:not([data-lg-style="classic"]) .am-album-wall-control-glass:not([data-lg-reduced="true"]):not([data-lg-gaussian="true"]) .lg-body-tint {
+  background: rgba(16, 16, 20, 0.22);
+}
+
 .am-album-wall-control-glass .lg-body-shadow,
 .am-album-wall-control-glass .lg-body-glass,
 .am-album-wall-control-glass .lg-body-tint,
@@ -2396,11 +2597,22 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
 }
 
+/* Single source for the colour-derived lyric glow on the static cover: the
+   main lyrics, the Corner lyric line and its sub line all read
+   `--fc-lyric-glow`, one definition per ink. */
+[data-fc-zone-ink="light"] {
+  --fc-lyric-glow: 0 1px 4px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.3);
+}
+
+[data-fc-zone-ink="dark"] {
+  --fc-lyric-glow: 0 1px 4px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.15);
+}
+
 [data-fullscreen-cover="true"] [data-fc-zone-ink="light"] .am-amll-lyrics .amll-lyric-player {
   color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
   /* AMLL paints each line inside a paint-contained box padded by only .2em;
      keep the slightly wider glow close to each glyph to avoid row-edge halos. */
-  text-shadow: 0 1px 7px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.4) !important;
+  text-shadow: var(--fc-lyric-glow) !important;
   transition: color 320ms ease;
 }
 
@@ -2429,7 +2641,8 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   [data-fc-zone-ink="light"]
   .am-amll-lyrics
   [data-amll-role="romanization"] {
-  opacity: 0.56;
+  --am-subline-opacity: 0.56;
+  opacity: var(--am-subline-opacity);
 }
 
 /* Airy translucent unfilled groove — zero backdrop-filter so 6px sliders
@@ -2480,7 +2693,7 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"] .am-amll-lyrics .amll-lyric-player {
   color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66)) !important;
   /* Match the modest per-glyph glow used for light ink, without a row-edge halo. */
-  text-shadow: 0 1px 7px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.48) !important;
+  text-shadow: var(--fc-lyric-glow) !important;
   transition: color 320ms ease;
 }
 
@@ -2517,7 +2730,8 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   .am-amll-lyrics
   [data-amll-role="romanization"] {
   color: rgb(var(--fc-ink-dark-muted-rgb, 74, 80, 94));
-  opacity: 0.6;
+  --am-subline-opacity: 0.6;
+  opacity: var(--am-subline-opacity);
 }
 
 /* Translucent cover-tinted slider groove + pigment fill (no live backdrop-filter) */
@@ -3142,6 +3356,9 @@ img {
   align-items: flex-end;
   justify-content: flex-end;
   min-height: 3.5rem;
+  /* Match the normal AMLL lyric layer's font size so the shared subline
+     `max(0.5em, 10px)` rule computes to the exact same 15px. */
+  font-size: 30px;
 }
 
 .am-corner-lyric-line {
@@ -3157,19 +3374,16 @@ img {
   line-height: 1.2;
   padding-bottom: 0.06em;
   transform-origin: right bottom;
-  --corner-lyric-shadow: 0 1px 7px rgba(var(--fc-deep-rgb, 24, 26, 34), 0.42);
+  --corner-lyric-shadow: var(--fc-lyric-glow);
+  --am-surface-shadow: drop-shadow(var(--corner-lyric-shadow));
   color: rgb(var(--fc-ink-light-rgb, 252, 252, 254));
   filter: drop-shadow(var(--corner-lyric-shadow));
 }
 
-/* Single visual line aligns horizontally with the bottom-left song title
-   (sitting above the ~22px artist + audio quality row). */
-.am-corner-lyric-line[data-single-row="true"] {
-  bottom: 21px;
-}
-
+/* Lines stay anchored to the bottom-right corner; wrapped lines and a
+   translation/romaji subline grow upward from that baseline instead of the
+   single-row state reserving a bottom gap. */
 [data-fullscreen-cover="true"] [data-fc-zone-ink="dark"].am-corner-lyric-stage .am-corner-lyric-line {
-  --corner-lyric-shadow: 0 1px 7px rgba(var(--fc-light-halo-rgb, 248, 249, 252), 0.48);
   color: rgb(var(--fc-ink-dark-rgb, 52, 56, 66));
 }
 
@@ -3199,13 +3413,40 @@ img {
   mask-image: none;
 }
 
+/* Translation/romaji use the exact shared `.am-amll-lyrics [data-amll-role]`
+   typography (font size, weight, letter spacing, line height, margins, opacity
+   and ink colours) defined near the main lyric rules above. Only alignment and
+   the corner-specific shadow live here. */
 .am-corner-lyric-sub {
-  margin-top: 3px;
-  font-size: clamp(13px, 1.45vh, 15px);
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
-  opacity: 0.7;
+  display: block;
+  text-align: right;
+  text-wrap: wrap;
+  overflow-wrap: break-word;
+}
+
+.am-corner-lyric-sub--enter {
+  animation: am-lyrics-subline-fade-in var(--dur-slower) var(--ease-fade) both;
+}
+
+/* Exiting corner subline: same rule as normal lyrics — zero height/margin lets
+   the bottom-anchored block collapse right away, while the text stays painted
+   at its previous spot (offset set inline from layout) and fades opacity. */
+.am-corner-lyric-sub--exit {
+  height: 0 !important;
+  min-height: 0 !important;
+  margin-top: 0 !important;
+  overflow: visible !important;
+  pointer-events: none;
+  transform: translateY(var(--am-corner-sub-exit-offset, 0px));
+  animation: am-lyrics-subline-fade-out var(--dur-base) var(--ease-fade) both;
+}
+
+/* The sub line reuses the main lyrics' glow; `--fc-lyric-glow` is already
+   resolved per ink on the stage element. */
+[data-fullscreen-cover="true"]
+  [data-fc-zone-ink].am-corner-lyric-stage
+  .am-corner-lyric-sub {
+  text-shadow: var(--fc-lyric-glow);
 }
 
 .am-corner-lyric-line--enter {
@@ -3220,16 +3461,26 @@ img {
   animation: am-corner-lyric-out 460ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
+/* The corner-control surfaces reuse the exact same opacity + blur motion as
+   the corner lyric line so option toggles feel like one family. */
+.am-fc-surface--enter {
+  animation: am-corner-lyric-in 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.am-fc-surface--exit {
+  animation: am-corner-lyric-out 460ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
 @keyframes am-corner-lyric-in {
   from {
     opacity: 0;
     transform: translateY(10px);
-    filter: blur(8px) drop-shadow(var(--corner-lyric-shadow));
+    filter: blur(8px) var(--am-surface-shadow, drop-shadow(0 0 0 transparent));
   }
   to {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0) drop-shadow(var(--corner-lyric-shadow));
+    filter: blur(0) var(--am-surface-shadow, drop-shadow(0 0 0 transparent));
   }
 }
 
@@ -3237,12 +3488,12 @@ img {
   from {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0) drop-shadow(var(--corner-lyric-shadow));
+    filter: blur(0) var(--am-surface-shadow, drop-shadow(0 0 0 transparent));
   }
   to {
     opacity: 0;
     transform: translateY(-9px);
-    filter: blur(7px) drop-shadow(var(--corner-lyric-shadow));
+    filter: blur(7px) var(--am-surface-shadow, drop-shadow(0 0 0 transparent));
   }
 }
 

@@ -5,7 +5,7 @@ import { getWindowActivity, useWindowVisible } from "./useWindowActivity";
 import { getCachedTrackBpm, setCachedTrackBpm } from "../lib/audioTempo";
 import { formatArtists, resizeCover } from "../lib/format";
 import { KaraokeMixerEngine } from "../lib/karaokeEngine";
-import { localAudioUrl } from "../lib/localMedia";
+import { getLocalMediaProxyToken, localAudioUrl } from "../lib/localMedia";
 import {
   api,
   isTauriRuntime,
@@ -14,27 +14,30 @@ import {
   type AudioTrackTransitionEvent,
   type SmtcControlEvent,
 } from "../lib/tauri";
-import { isLocalTrack } from "../lib/track";
+import { getTrackSource, isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import {
   peekNextTrackForNonce,
+  peekPlaySourceOverride,
   resolveNextTrackSpec,
   usePlayerStore,
 } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
-import type { KaraokeProgressEvent, Track } from "../types/music";
+import type { AudioLevel, KaraokeProgressEvent, Track } from "../types/music";
 
 let activeAudioElement: HTMLAudioElement | null = null;
 const karaokeEngine = new KaraokeMixerEngine();
 let karaokeActiveGlobal = false;
 let reportFailureNotified = false;
+let playSessionSeq = 0;
+let activeFlushHandler: ((reason: PlayEndReason) => Promise<void>) | null = null;
+const inflightFlushPromises = new Set<Promise<void>>();
 
 const STARTPLAY_DELAY_SECONDS = 5;
 const MIN_COMPLETE_REPORT_SECONDS = 10;
 const MIN_PARTIAL_REPORT_SECONDS = 30;
-const MIN_PAUSE_FLUSH_SECONDS = 60;
-const PAUSE_REPORT_DELAY_MS = 300_000;
 const CLOCK_HARD_RESYNC_SEC = 0.25;
+const SEEK_CLOCK_GUARD_MS = 1500;
 
 interface NativeClockAnchor {
   trackNonce: number;
@@ -142,8 +145,11 @@ function syncNativeClockFromEvent(snapshot: AudioClockEvent) {
 type PlayEndReason = "playend" | "ui" | "interrupt" | "exception";
 
 interface PlaySession {
+  sessionId: string;
+  userId: number;
   track: Track;
   trackNonce: number;
+  audioLevel: AudioLevel;
   playedSeconds: number;
   lastTime: number;
   lastWallMs: number | null;
@@ -151,20 +157,55 @@ interface PlaySession {
   sourceId: number;
   startReported: boolean;
   startReporting: boolean;
+  startPromise: Promise<boolean> | null;
 }
 
-function resolvePlaySource(track: Track): { source: string; sourceId: number } {
+export async function flushActivePlaySession(
+  reason: PlayEndReason = "interrupt",
+): Promise<void> {
+  if (activeFlushHandler) {
+    await activeFlushHandler(reason);
+  }
+  if (inflightFlushPromises.size > 0) {
+    await Promise.allSettled([...inflightFlushPromises]);
+  }
+}
+
+function resolvePlaySource(
+  track: Track,
+  trackNonce: number,
+): { source: string; sourceId: number } {
+  const override = peekPlaySourceOverride(trackNonce);
+  if (override !== undefined) {
+    if (override?.type === "album" && override.id > 0) {
+      return { source: "album", sourceId: override.id };
+    }
+    if (override?.type === "artist" && override.id > 0) {
+      return { source: "artist", sourceId: override.id };
+    }
+    if (override?.type === "list" && override.id > 0) {
+      return { source: "list", sourceId: override.id };
+    }
+    if (track.album?.id && track.album.id > 0) {
+      return { source: "album", sourceId: track.album.id };
+    }
+    return { source: "list", sourceId: 0 };
+  }
+
   const { fmMode, playSource, sourcePlaylistId } = usePlayerStore.getState();
-  if (fmMode) return { source: "userfm", sourceId: track.id };
+  if (fmMode) return { source: "fm", sourceId: track.id };
   if (playSource) {
     if (playSource.type === "userfm") {
-      return { source: "userfm", sourceId: track.id };
+      return { source: "fm", sourceId: track.id };
     }
     if (playSource.type === "dailySongRecommend") {
       return { source: "dailySongRecommend", sourceId: playSource.id || 0 };
     }
     if (playSource.type === "album" && playSource.id > 0) {
       return { source: "album", sourceId: playSource.id };
+    }
+    if (playSource.type === "artist" && playSource.id > 0) {
+      return { source: "artist", sourceId: playSource.id };
     }
     if (playSource.type === "list" && playSource.id > 0) {
       return { source: "list", sourceId: playSource.id };
@@ -174,11 +215,11 @@ function resolvePlaySource(track: Track): { source: string; sourceId: number } {
     return { source: "list", sourceId: sourcePlaylistId };
   }
   // Never fabricate a bogus playlist ID out of `track.id`: fall back to the track's
-  // real NetEase album container so `source` and `sourceId` remain valid.
+  // real NetEase album container, or let Rust resolve `sourceId = track.id`.
   if (track.album?.id && track.album.id > 0) {
     return { source: "album", sourceId: track.album.id };
   }
-  return { source: "list", sourceId: track.id };
+  return { source: "list", sourceId: 0 };
 }
 
 function isDeviceInvalidatedMessage(message: string): boolean {
@@ -198,12 +239,13 @@ function isDeviceInvalidatedMessage(message: string): boolean {
  * - Browser preview: reads directly from the fallback `<audio>` element / Web Audio mixer.
  */
 export function getLiveAudioTime(): number {
-  const pendingSeek = usePlayerStore.getState().pendingSeekTime;
+  const store = usePlayerStore.getState();
+  const pendingSeek = store.pendingSeekTime;
   if (pendingSeek !== null && Number.isFinite(pendingSeek)) {
     return Math.max(0, pendingSeek);
   }
   if (isTauriRuntime()) {
-    if (nativeClock.valid) {
+    if (nativeClock.valid && nativeClock.trackNonce === store.trackNonce) {
       if (!nativeClock.playing) {
         return nativeClock.anchorPosSec;
       }
@@ -212,7 +254,7 @@ export function getLiveAudioTime(): number {
         nativeClock.rate;
       return clampTime(nativeClock.anchorPosSec + elapsed, nativeClock.durationSec);
     }
-    return usePlayerStore.getState().currentTime;
+    return store.currentTime;
   }
   if (karaokeActiveGlobal && karaokeEngine.isLoaded()) {
     const pos = karaokeEngine.getCurrentTime();
@@ -221,7 +263,7 @@ export function getLiveAudioTime(): number {
   if (activeAudioElement && activeAudioElement.src && activeAudioElement.readyState >= 1) {
     return activeAudioElement.currentTime;
   }
-  return usePlayerStore.getState().currentTime;
+  return store.currentTime;
 }
 
 export function getActiveAudioElement(): HTMLAudioElement | null {
@@ -248,7 +290,12 @@ export function useAudioEngine() {
   const consecutiveErrorsRef = useRef(0);
   const lastSavedRef = useRef(0);
   const playSessionRef = useRef<PlaySession | null>(null);
-  const pauseReportTimerRef = useRef<number | null>(null);
+  const awaitingLoopOneResetRef = useRef<number | null>(null);
+  const lastSeekTargetRef = useRef<{
+    nonce: number;
+    target: number;
+    atPerfMs: number;
+  } | null>(null);
   const karaokeActiveRef = useRef(false);
   const karaokeGenRef = useRef(0);
   const karaokeJobIdRef = useRef<number | null>(null);
@@ -259,18 +306,23 @@ export function useAudioEngine() {
 
   const ensurePlaySession = useCallback(
     (track: Track, nonce: number, initialTime = 0): PlaySession => {
+      const currentUserId = useAuthStore.getState().user?.userId ?? 0;
       const existing = playSessionRef.current;
       if (
         existing &&
         existing.track.id === track.id &&
-        existing.trackNonce === nonce
+        existing.trackNonce === nonce &&
+        existing.userId === currentUserId
       ) {
         return existing;
       }
-      const { source, sourceId } = resolvePlaySource(track);
+      const { source, sourceId } = resolvePlaySource(track, nonce);
       const next: PlaySession = {
+        sessionId: `${track.id}-${nonce}-${++playSessionSeq}`,
+        userId: currentUserId,
         track,
         trackNonce: nonce,
+        audioLevel: useUiStore.getState().settings.audioLevel,
         playedSeconds: 0,
         lastTime: Math.max(0, initialTime),
         lastWallMs: null,
@@ -278,6 +330,7 @@ export function useAudioEngine() {
         sourceId,
         startReported: false,
         startReporting: false,
+        startPromise: null,
       };
       playSessionRef.current = next;
       return next;
@@ -287,36 +340,72 @@ export function useAudioEngine() {
 
   const maybeReportStartPlay = useCallback((session: PlaySession) => {
     if (session.startReported || session.startReporting) return;
-    if (!useAuthStore.getState().user) return;
-    if (isLocalTrack(session.track)) return;
-    const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
+    const user = useAuthStore.getState().user;
+    if (!user || (session.userId && user.userId !== session.userId)) return;
+    if (isLocalTrack(session.track) || isQqTrack(session.track)) return;
+    const rawDurSec =
+      session.track.durationMs > 0
+        ? session.track.durationMs / 1000
+        : nativeClock.trackNonce === session.trackNonce && nativeClock.durationSec > 0
+          ? nativeClock.durationSec
+          : 0;
+    const totalSeconds = Math.max(1, Math.round(rawDurSec || STARTPLAY_DELAY_SECONDS));
     const startThreshold = Math.min(STARTPLAY_DELAY_SECONDS, totalSeconds);
     if (session.playedSeconds < startThreshold) return;
 
     session.startReporting = true;
-    void api
+    const promise = api
       .ncmReportStartPlay({
         track: session.track,
         source: session.source,
         sourceId: session.sourceId,
+        sessionId: session.sessionId,
+        audioLevel: session.audioLevel,
       })
       .then((code) => {
         if (code === 200) {
           session.startReported = true;
+          return true;
         }
+        return false;
       })
       .catch((err) => {
         console.warn("[listen-report] startplay failed", err);
+        return false;
       })
       .finally(() => {
         session.startReporting = false;
+        if (session.startPromise === promise) {
+          session.startPromise = null;
+        }
       });
+    session.startPromise = promise;
   }, []);
 
   const advancePlaySession = useCallback(
     (track: Track, nonce: number, positionSec: number) => {
-      const session = ensurePlaySession(track, nonce, positionSec);
+      if (awaitingLoopOneResetRef.current === nonce) {
+        if (positionSec <= 2.0) {
+          awaitingLoopOneResetRef.current = null;
+        } else {
+          return;
+        }
+      }
+
       const nowMs = performance.now();
+      const pendingSeekGuard = lastSeekTargetRef.current;
+      if (pendingSeekGuard && pendingSeekGuard.nonce === nonce) {
+        if (
+          nowMs - pendingSeekGuard.atPerfMs < SEEK_CLOCK_GUARD_MS &&
+          Math.abs(positionSec - pendingSeekGuard.target) > 3.0
+        ) {
+          // Ignore stale pre-seek audio:clock ticks so backward seeks don't stall `lastTime`.
+          return;
+        }
+        lastSeekTargetRef.current = null;
+      }
+
+      const session = ensurePlaySession(track, nonce, positionSec);
       const posDelta = positionSec - session.lastTime;
       const wallDelta =
         session.lastWallMs !== null
@@ -342,63 +431,107 @@ export function useAudioEngine() {
   );
 
   const flushPlaySession = useCallback(
-    async (reason: PlayEndReason, options?: { minSecondsOverride?: number }) => {
+    (
+      reason: PlayEndReason,
+      options?: { minSecondsOverride?: number; expectedNonce?: number; durationSecOverride?: number },
+    ): Promise<void> => {
       const session = playSessionRef.current;
+      if (!session) return Promise.resolve();
+      if (
+        options?.expectedNonce !== undefined &&
+        session.trackNonce !== options.expectedNonce
+      ) {
+        return Promise.resolve();
+      }
       playSessionRef.current = null;
-      if (!session || !useAuthStore.getState().user) return;
-      if (isLocalTrack(session.track)) return;
 
-      const totalSeconds = Math.max(1, Math.round(session.track.durationMs / 1000));
+      const user = useAuthStore.getState().user;
+      if (!user) return Promise.resolve();
+      if (session.userId && user.userId !== session.userId) return Promise.resolve();
+      if (isLocalTrack(session.track) || isQqTrack(session.track)) {
+        return Promise.resolve();
+      }
+
+      const rawDurSec =
+        options?.durationSecOverride && options.durationSecOverride > 0
+          ? options.durationSecOverride
+          : session.track.durationMs > 0
+            ? session.track.durationMs / 1000
+            : nativeClock.trackNonce === session.trackNonce && nativeClock.durationSec > 0
+              ? nativeClock.durationSec
+              : 0;
+
       let accumulated = session.playedSeconds;
       if (session.lastWallMs !== null && reason !== "playend") {
         const liveTail = Math.max(0, (performance.now() - session.lastWallMs) / 1000);
-        const remaining = Math.max(0, totalSeconds - session.lastTime);
+        const remaining =
+          rawDurSec > 0 ? Math.max(0, rawDurSec - session.lastTime) : liveTail;
         accumulated += Math.min(liveTail, remaining, 2.5);
       }
 
-      const playedSeconds = Math.min(totalSeconds, Math.max(0, Math.round(accumulated)));
-      const endReason: PlayEndReason =
-        reason === "ui" && playedSeconds >= totalSeconds - 10 ? "playend" : reason;
+      const totalSeconds = Math.max(1, Math.round(rawDurSec || accumulated));
+      const playedSeconds =
+        rawDurSec > 0
+          ? Math.min(totalSeconds, Math.max(0, Math.round(accumulated)))
+          : Math.max(0, Math.round(accumulated));
+      if (playedSeconds <= 0) return Promise.resolve();
 
       const minReportSeconds =
         options?.minSecondsOverride !== undefined
           ? Math.min(options.minSecondsOverride, totalSeconds)
-          : endReason === "playend"
+          : reason === "playend"
             ? Math.min(MIN_COMPLETE_REPORT_SECONDS, totalSeconds)
             : Math.min(
                 MIN_PARTIAL_REPORT_SECONDS,
                 Math.max(1, Math.ceil(totalSeconds * 0.5)),
               );
-      if (playedSeconds < minReportSeconds) return;
+      if (playedSeconds < minReportSeconds) return Promise.resolve();
 
-      try {
-        const result = await api.ncmReportPlay({
-          track: session.track,
-          playedSeconds,
-          totalSeconds,
-          source: session.source,
-          sourceId: session.sourceId,
-          endReason,
-          sendStartplay: !session.startReported,
-        });
-        if (!result.accepted) {
+      const task = (async () => {
+        if (session.startPromise) {
+          await session.startPromise.catch(() => false);
+        }
+        const latestUser = useAuthStore.getState().user;
+        if (!latestUser || (session.userId && latestUser.userId !== session.userId)) {
+          return;
+        }
+        try {
+          const result = await api.ncmReportPlay({
+            track: session.track,
+            playedSeconds,
+            totalSeconds,
+            source: session.source,
+            sourceId: session.sourceId,
+            endReason: reason,
+            sendStartplay: !session.startReported,
+            sessionId: session.sessionId,
+            audioLevel: session.audioLevel,
+          });
+          if (!result.accepted) {
+            if (!reportFailureNotified) {
+              reportFailureNotified = true;
+              useUiStore.getState().showToast(t("playback.reportSyncFailed"));
+            }
+            console.warn(
+              `[listen-report] rejected startplay=${result.startplayCode} play=${result.playCode}`,
+            );
+          } else {
+            reportFailureNotified = false;
+          }
+        } catch (err) {
           if (!reportFailureNotified) {
             reportFailureNotified = true;
-            useUiStore.getState().showToast(t("playback.reportSyncFailed"));
+            useUiStore.getState().showToast(t("playback.reportSyncNetworkFailed"));
           }
-          console.warn(
-            `[listen-report] rejected startplay=${result.startplayCode} play=${result.playCode}`,
-          );
-        } else {
-          reportFailureNotified = false;
+          console.warn("[listen-report] failed", err);
         }
-      } catch (err) {
-        if (!reportFailureNotified) {
-          reportFailureNotified = true;
-          useUiStore.getState().showToast(t("playback.reportSyncNetworkFailed"));
-        }
-        console.warn("[listen-report] failed", err);
-      }
+      })();
+
+      inflightFlushPromises.add(task);
+      void task.finally(() => {
+        inflightFlushPromises.delete(task);
+      });
+      return task;
     },
     [],
   );
@@ -406,6 +539,11 @@ export function useAudioEngine() {
   const reportUnplayableAndMaybeSkip = useCallback(
     (track: Track, customMessage?: string) => {
       const store = usePlayerStore.getState();
+      const activeNonce = store.trackNonce;
+      if (playSessionRef.current?.trackNonce === activeNonce) {
+        settledNonceRef.current = activeNonce;
+        void flushPlaySession("exception", { expectedNonce: activeNonce });
+      }
       store.setIsBuffering(false);
       consecutiveErrorsRef.current += 1;
 
@@ -426,7 +564,7 @@ export function useAudioEngine() {
         consecutiveErrorsRef.current = 0;
       }
     },
-    [],
+    [flushPlaySession],
   );
 
   useEffect(() => {
@@ -443,11 +581,17 @@ export function useAudioEngine() {
   }, [nativeMode]);
 
   useEffect(() => {
+    activeFlushHandler = flushPlaySession;
     const handleBeforeUnload = () => {
       void flushPlaySession("interrupt");
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      if (activeFlushHandler === flushPlaySession) {
+        activeFlushHandler = null;
+      }
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
   }, [flushPlaySession]);
 
   const hydrated = usePlayerStore((s) => s.hydrated);
@@ -477,6 +621,9 @@ export function useAudioEngine() {
   const trackId = currentTrack?.id ?? null;
   const trackNonce = usePlayerStore((s) => s.trackNonce);
   const isLocal = isLocalTrack(currentTrack);
+  const trackSource = getTrackSource(currentTrack);
+  const trackSourceId = currentTrack?.sourceId ?? null;
+  const trackMediaMid = currentTrack?.mediaMid ?? null;
 
   // Prefetch track BPM via Rust Symphonia on track change so opening immersive view is instant (0ms)
   useEffect(() => {
@@ -484,7 +631,14 @@ export function useAudioEngine() {
     if (getCachedTrackBpm(trackId) !== null) return;
     let cancelled = false;
     void api
-      .getTrackBpm(trackId, isLocal, audioLevel)
+      .getTrackBpm(
+        trackId,
+        isLocal,
+        audioLevel,
+        trackSource,
+        trackSourceId,
+        trackMediaMid,
+      )
       .then((bpm) => {
         if (!cancelled && bpm !== null && Number.isFinite(bpm)) {
           setCachedTrackBpm(trackId, bpm);
@@ -494,54 +648,41 @@ export function useAudioEngine() {
     return () => {
       cancelled = true;
     };
-  }, [trackId, isLocal, audioLevel, dynamicBackground, dynamicBgBpmSync, nativeMode]);
+  }, [
+    trackId,
+    isLocal,
+    audioLevel,
+    trackSource,
+    trackSourceId,
+    trackMediaMid,
+    dynamicBackground,
+    dynamicBgBpmSync,
+    nativeMode,
+  ]);
 
   // Flush the previous playback slot's real listening time when switching away manually.
   // Gapless/natural end marks `settledNonceRef.current = fromTrackNonce` before advancing
   // so this cleanup skips duplicate `"ui"` reporting.
   useEffect(() => {
     const activeNonce = trackNonce;
+    awaitingLoopOneResetRef.current = null;
+    lastSeekTargetRef.current = null;
     return () => {
       if (settledNonceRef.current === activeNonce) {
         return;
       }
-      void flushPlaySession("ui");
+      void flushPlaySession("ui", { expectedNonce: activeNonce });
     };
   }, [trackId, trackNonce, flushPlaySession]);
 
-  // A long pause (5 min) is a natural checkpoint; short pauses keep the active
-  // session intact so one song is not fragmented into duplicate startplay/play pairs.
+  // NCBL v3 lifecycle: pausing keeps the current session (and `_plv`) alive and simply
+  // stops time accumulation so resuming never emits a duplicate `_plv` / fragmented `_pld`.
   useEffect(() => {
-    if (pauseReportTimerRef.current !== null) {
-      window.clearTimeout(pauseReportTimerRef.current);
-      pauseReportTimerRef.current = null;
-    }
     if (isPlaying || !trackId) return;
-
     if (playSessionRef.current) {
       playSessionRef.current.lastWallMs = null;
     }
-
-    pauseReportTimerRef.current = window.setTimeout(() => {
-      pauseReportTimerRef.current = null;
-      const cur = playSessionRef.current;
-      if (!cur) return;
-      const totalSeconds = Math.max(1, Math.round(cur.track.durationMs / 1000));
-      const minPauseSecs = Math.min(
-        MIN_PAUSE_FLUSH_SECONDS,
-        Math.max(MIN_PARTIAL_REPORT_SECONDS, Math.ceil(totalSeconds * 0.5)),
-      );
-      if (Math.round(cur.playedSeconds) < minPauseSecs) return;
-      void flushPlaySession("interrupt", { minSecondsOverride: minPauseSecs });
-    }, PAUSE_REPORT_DELAY_MS);
-
-    return () => {
-      if (pauseReportTimerRef.current !== null) {
-        window.clearTimeout(pauseReportTimerRef.current);
-        pauseReportTimerRef.current = null;
-      }
-    };
-  }, [isPlaying, trackId, flushPlaySession]);
+  }, [isPlaying, trackId]);
 
   // Immediately refresh store playback time when returning focus so scrubbers
   // jump straight to the live position without having re-rendered while blurred.
@@ -603,7 +744,8 @@ export function useAudioEngine() {
         if (settledNonceRef.current !== fromTrackNonce) {
           const existing = playSessionRef.current;
           if (existing && existing.trackNonce === fromTrackNonce) {
-            const totalSec = existing.track.durationMs / 1000;
+            const totalSec =
+              durationSec > 0 ? durationSec : existing.track.durationMs / 1000;
             const tail = totalSec - existing.lastTime;
             const wallTail =
               existing.lastWallMs !== null
@@ -618,7 +760,10 @@ export function useAudioEngine() {
             }
           }
           settledNonceRef.current = fromTrackNonce;
-          void flushPlaySession("playend");
+          void flushPlaySession("playend", {
+            expectedNonce: fromTrackNonce,
+            durationSecOverride: durationSec > 0 ? durationSec : undefined,
+          });
         }
 
         consecutiveErrorsRef.current = 0;
@@ -634,9 +779,7 @@ export function useAudioEngine() {
           engineActiveNonceRef.current = toTrackNonce;
           enginePlayingRef.current = true;
           if (nextTrack) {
-            engineLoadedKeyRef.current = `${toTrackNonce}:${nextTrack.id}:${
-              isLocalTrack(nextTrack) ? 1 : 0
-            }:${level}`;
+            engineLoadedKeyRef.current = `${toTrackNonce}:${getTrackSource(nextTrack)}:${nextTrack.id}:${level}`;
           }
           snapNativeClock(
             toTrackNonce,
@@ -653,8 +796,10 @@ export function useAudioEngine() {
           enginePlayingRef.current = false;
           nativeClock.playing = false;
           // Non-gapless loop-one seeks back to 0 without changing `trackNonce`;
-          // clear `settledNonceRef` so the next full loop reports cleanly.
+          // guard against stale trailing clock ticks and clear `settledNonceRef`
+          // so the next full loop reports cleanly.
           if (store.playMode === "loop-one" && !store.fmMode) {
+            awaitingLoopOneResetRef.current = fromTrackNonce;
             settledNonceRef.current = null;
           }
           void store.nextTrack(true);
@@ -721,7 +866,7 @@ export function useAudioEngine() {
         void (async () => {
           try {
             usePlayerStore.getState().persistNow();
-            await flushPlaySession("interrupt");
+            await flushActivePlaySession("interrupt");
           } catch {
             // Best-effort flush before shutdown.
           } finally {
@@ -764,7 +909,7 @@ export function useAudioEngine() {
       return;
     }
 
-    const nextKey = `${trackNonce}:${trackId}:${isLocal ? 1 : 0}:${audioLevel}`;
+    const nextKey = `${trackNonce}:${trackSource}:${trackId}:${audioLevel}`;
     if (engineLoadedKeyRef.current === nextKey) return;
 
     const store = usePlayerStore.getState();
@@ -805,6 +950,9 @@ export function useAudioEngine() {
           isLocal,
           audioLevel,
           durationMs: Math.max(0, Math.round(currentTrack.durationMs || 0)),
+          source: trackSource,
+          sourceId: trackSourceId,
+          mediaMid: trackMediaMid,
         },
         startSec,
         autoPlay,
@@ -938,11 +1086,33 @@ export function useAudioEngine() {
       nativeClock.durationSec > 0 ? nativeClock.durationSec : store.duration,
       store.isPlaying,
     );
+    awaitingLoopOneResetRef.current = null;
+    lastSeekTargetRef.current = {
+      nonce: trackNonce,
+      target,
+      atPerfMs: performance.now(),
+    };
     if (playSessionRef.current && playSessionRef.current.trackNonce === trackNonce) {
       playSessionRef.current.lastTime = target;
       playSessionRef.current.lastWallMs = store.isPlaying ? performance.now() : null;
     }
-    void api.audioSeek(target).catch(() => {});
+    void api
+      .audioSeek(target)
+      .then(() => {
+        // Non-gapless loop-one fallback pauses the Rust engine on Ended while keeping
+        // `store.isPlaying === true`; resume playback cleanly once seek-to-0 finishes.
+        if (usePlayerStore.getState().isPlaying && !enginePlayingRef.current) {
+          enginePlayingRef.current = true;
+          return api.audioPlay().catch((err) => {
+            enginePlayingRef.current = false;
+            nativeClock.playing = false;
+            usePlayerStore.getState().setIsPlaying(false);
+            const msg = err instanceof Error ? err.message : String(err);
+            useUiStore.getState().showToast(msg);
+          });
+        }
+      })
+      .catch(() => {});
   }, [nativeMode, hydrated, seekNonce, pendingSeekTime, trackId, trackNonce]);
 
   // 7. Native Karaoke vocal level (15ms smooth ramp in Rust).
@@ -983,6 +1153,12 @@ export function useAudioEngine() {
     }
 
     const gen = ++karaokeGenRef.current;
+    const expectedStemKey = `${isLocal ? "local" : "ncm"}_${trackId}${
+      karaokeQuality === "high" ? "_hq" : ""
+    }`;
+    // Clear previous track's jobId immediately so early events for the new track are never dropped.
+    karaokeJobIdRef.current = null;
+    let ownedJobId: number | null = null;
     let cancelled = false;
     let unlisten: (() => void) | null = null;
 
@@ -1026,10 +1202,9 @@ export function useAudioEngine() {
         (event) => {
           if (cancelled || gen !== karaokeGenRef.current) return;
           const payload = event.payload;
-          if (
-            karaokeJobIdRef.current !== null &&
-            payload.jobId !== karaokeJobIdRef.current
-          ) {
+          if (karaokeJobIdRef.current !== null) {
+            if (payload.jobId !== karaokeJobIdRef.current) return;
+          } else if (payload.stemKey !== expectedStemKey) {
             return;
           }
           const curStore = usePlayerStore.getState();
@@ -1067,8 +1242,16 @@ export function useAudioEngine() {
           isLocal,
           audioLevel,
           karaokeQuality,
+          trackSource,
+          trackSourceId,
+          trackMediaMid,
         );
-        if (cancelled || gen !== karaokeGenRef.current) return;
+        if (cancelled || gen !== karaokeGenRef.current) {
+          // If this effect was already superseded, only cancel the job if it belonged to us
+          // (leaving any reused next-track pre-render untouched if stemKey differs).
+          return;
+        }
+        ownedJobId = res.jobId;
         karaokeJobIdRef.current = res.jobId;
         if (res.ready) {
           void activateNativeStems(res.stemKey, res.provider);
@@ -1097,7 +1280,10 @@ export function useAudioEngine() {
         unlisten();
         unlisten = null;
       }
-      void api.karaokeCancel().catch(() => {});
+      // Cancel only our own jobId so an active next-track pre-render survives track switch.
+      if (ownedJobId !== null) {
+        void api.karaokeCancel(ownedJobId).catch(() => {});
+      }
     };
   }, [
     nativeMode,
@@ -1149,9 +1335,8 @@ export function useAudioEngine() {
     }
 
     const nextIsLocal = isLocalTrack(resolved.track);
-    const preRenderKey = `${activeKey}:${resolved.nextIndex}:${resolved.spec.trackNonce}:${resolved.track.id}:${
-      nextIsLocal ? 1 : 0
-    }:${audioLevel}`;
+    const nextSource = getTrackSource(resolved.track);
+    const preRenderKey = `${activeKey}:${resolved.nextIndex}:${resolved.spec.trackNonce}:${nextSource}:${resolved.track.id}:${audioLevel}`;
     if (karaokePreRenderKeyRef.current === preRenderKey) return;
 
     karaokePreRenderKeyRef.current = preRenderKey;
@@ -1161,6 +1346,9 @@ export function useAudioEngine() {
         nextIsLocal,
         audioLevel,
         karaokeQuality,
+        nextSource,
+        resolved.track.sourceId ?? null,
+        resolved.track.mediaMid ?? null,
       )
       .catch(() => {
         if (karaokePreRenderKeyRef.current === preRenderKey) {
@@ -1229,9 +1417,11 @@ export function useAudioEngine() {
       return;
     }
 
+    const token = getLocalMediaProxyToken();
+    const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
     const nextSrc = isLocal
       ? localAudioUrl(trackId)
-      : `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}`;
+      : `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}${tokenParam}`;
     if (!nextSrc) {
       karaokeActiveRef.current = false;
       karaokeActiveGlobal = false;
@@ -1454,9 +1644,11 @@ export function useAudioEngine() {
   const handleEnded = () => {
     if (nativeMode) return;
     consecutiveErrorsRef.current = 0;
-    settledNonceRef.current = usePlayerStore.getState().trackNonce;
-    void flushPlaySession("playend");
-    void usePlayerStore.getState().nextTrack(true);
+    const state = usePlayerStore.getState();
+    const isLoopOne = state.playMode === "loop-one" && !state.fmMode;
+    settledNonceRef.current = isLoopOne ? null : state.trackNonce;
+    void flushPlaySession("playend", { expectedNonce: state.trackNonce });
+    void state.nextTrack(true);
   };
   handleEndedRef.current = handleEnded;
 

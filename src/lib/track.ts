@@ -1,7 +1,26 @@
-import type { Track } from "../types/music";
+import type { Track, TrackSource } from "../types/music";
 
 export function isLocalTrack(track: Track | null | undefined): boolean {
   return track?.source === "local" || Boolean(track?.localPath);
+}
+
+export function isQqTrack(track: Track | null | undefined): boolean {
+  return track?.source === "qq";
+}
+
+export function getTrackSource(track: Track | null | undefined): TrackSource {
+  if (isLocalTrack(track)) return "local";
+  if (track?.source === "qq") return "qq";
+  return "ncm";
+}
+
+export function getTrackUid(track: Track | null | undefined): string {
+  if (!track) return "";
+  const source = getTrackSource(track);
+  if (source === "qq") {
+    return `qq:${track.sourceId || track.id}`;
+  }
+  return `${source}:${track.id}`;
 }
 
 export function localFormatLabel(track: Track | null | undefined): string {

@@ -21,25 +21,38 @@ export function ArtistLinks({
 
   return (
     <span className={className}>
-      {artists.map((artist, idx) => (
-        <Fragment key={`${artist.id}-${idx}`}>
-          {idx > 0 && <span className="opacity-70"> / </span>}
-          {artist.id > 0 ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                useUiStore.getState().setRoute({ kind: "artist", id: artist.id });
-              }}
-              className={`inline text-left ${linkClassName}`}
-            >
-              {artist.name}
-            </button>
-          ) : (
-            <span>{artist.name}</span>
-          )}
-        </Fragment>
-      ))}
+      {artists.map((artist, idx) => {
+        const isQq = Boolean(artist.mid);
+        const canNavigate = isQq || artist.id > 0;
+        return (
+          <Fragment key={`${artist.mid || artist.id}-${idx}`}>
+            {idx > 0 && <span className="opacity-70"> / </span>}
+            {canNavigate ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  useUiStore.getState().setRoute(
+                    isQq
+                      ? {
+                          kind: "artist",
+                          id: artist.id,
+                          source: "qq",
+                          mid: artist.mid,
+                        }
+                      : { kind: "artist", id: artist.id },
+                  );
+                }}
+                className={`inline text-left ${linkClassName}`}
+              >
+                {artist.name}
+              </button>
+            ) : (
+              <span>{artist.name}</span>
+            )}
+          </Fragment>
+        );
+      })}
     </span>
   );
 }

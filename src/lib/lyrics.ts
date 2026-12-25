@@ -1,5 +1,5 @@
 import type { LyricLine } from "@applemusic-like-lyrics/core";
-import { parseLrc, parseYrc } from "@applemusic-like-lyrics/lyric";
+import { decryptQrcHex, parseLrc, parseQrc, parseYrc } from "@applemusic-like-lyrics/lyric";
 import type { LyricData } from "../types/music";
 
 const ALIGN_TOLERANCE_MS = 300;
@@ -146,19 +146,79 @@ export function alignLyrics(
   return result;
 }
 
+function decodeQrcXmlAttribute(raw: string): string {
+  return raw
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function extractQrcContent(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  let text = trimmed;
+  if (text.startsWith("eqrc:")) {
+    try {
+      text = decryptQrcHex(text.slice(5).trim());
+    } catch {
+      return "";
+    }
+  } else if (text.length >= 32 && text.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(text)) {
+    try {
+      text = decryptQrcHex(text);
+    } catch {
+      return "";
+    }
+  }
+  const match = text.match(/LyricContent\s*=\s*"([^"]*)"/i);
+  if (match && match[1]) {
+    return decodeQrcXmlAttribute(match[1]);
+  }
+  return text;
+}
+
+function parseAuxLyricLines(raw: string | undefined): LyricLine[] {
+  if (!raw || !raw.trim()) return [];
+  const decoded = raw.trim().startsWith("eqrc:") ? extractQrcContent(raw) : raw;
+  if (!decoded.trim()) return [];
+  if (/\(\d+,\d+\)/.test(decoded)) {
+    const qrcLines = parseQrc(stripJsonMetadataLines(decoded));
+    if (qrcLines.length > 0) return qrcLines;
+  }
+  return parseLrc(stripJsonMetadataLines(decoded));
+}
+
 /**
- * Parse NetEase Cloud Music lyrics into AMLL `LyricLine[]`.
- * Prefers word-by-word YRC (with automatic `isBG` vocal stripping and safe literal parens),
- * falling back cleanly to line-by-line LRC.
+ * Parse NetEase (YRC/LRC) and QQ Music (QRC/LRC) lyrics into AMLL `LyricLine[]`.
+ * Prefers word-by-word QRC/YRC, falling back cleanly to line-by-line LRC.
  */
 export function parseLyrics(data: LyricData | null): LyricLine[] {
   if (!data) return [];
 
   const appendRoman = (lines: LyricLine[], romanRaw: string | undefined): LyricLine[] => {
-    if (!romanRaw || !romanRaw.trim()) return lines;
-    const romanLines = parseLrc(stripJsonMetadataLines(romanRaw));
+    const romanLines = parseAuxLyricLines(romanRaw);
+    if (romanLines.length === 0) return lines;
     return alignLyrics(lines, romanLines, "romanLyric");
   };
+
+  if (data.qrc && data.qrc.trim()) {
+    const qrcText = extractQrcContent(data.qrc);
+    if (qrcText.trim()) {
+      const hasWordTiming = /\(\d+,\d+\)/.test(qrcText);
+      const rawParsed = hasWordTiming
+        ? parseQrc(stripJsonMetadataLines(qrcText))
+        : parseLrc(stripJsonMetadataLines(qrcText));
+      const parsedQrc = normalizeParsedLines(rawParsed, hasWordTiming);
+      if (parsedQrc.length > 0) {
+        const withRoman = appendRoman(parsedQrc, data.romalrc);
+        const transLines = parseAuxLyricLines(data.tlyric);
+        if (transLines.length === 0) return withRoman;
+        return alignLyrics(withRoman, transLines, "translatedLyric");
+      }
+    }
+  }
 
   if (data.yrc && data.yrc.trim()) {
     const rawYrc = stripJsonMetadataLines(data.yrc);
@@ -168,7 +228,7 @@ export function parseLyrics(data: LyricData | null): LyricLine[] {
         data.ytlrc && data.ytlrc.trim() ? data.ytlrc : data.tlyric || "";
       const withRoman = appendRoman(parsedYrc, data.romalrc);
       if (!transRaw.trim()) return withRoman;
-      const transLines = parseLrc(stripJsonMetadataLines(transRaw));
+      const transLines = parseAuxLyricLines(transRaw);
       return alignLyrics(withRoman, transLines, "translatedLyric");
     }
   }
@@ -179,7 +239,7 @@ export function parseLyrics(data: LyricData | null): LyricLine[] {
   if (parsedLrc.length === 0) return [];
 
   const withRoman = appendRoman(parsedLrc, data.romalrc);
-  if (!data.tlyric || !data.tlyric.trim()) return withRoman;
-  const transLines = parseLrc(stripJsonMetadataLines(data.tlyric));
+  const transLines = parseAuxLyricLines(data.tlyric);
+  if (transLines.length === 0) return withRoman;
   return alignLyrics(withRoman, transLines, "translatedLyric");
 }

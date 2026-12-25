@@ -8,6 +8,7 @@ import { useUiStore } from "../store/useUiStore";
 import { GlassCloseButton } from "./GlassCloseButton";
 import { LiquidGlass } from "./LiquidGlass";
 
+type LoginPlatform = "ncm" | "qq";
 type LoginTab = "qr" | "web" | "cookie";
 
 export function LoginDialog() {
@@ -19,17 +20,38 @@ export function LoginDialog() {
 function LoginDialogContent() {
   const { t } = useI18n();
   const open = useUiStore((s) => s.loginOpen);
+  const initialPlatform = useUiStore((s) => s.loginPlatform);
   const setOpen = useUiStore((s) => s.setLoginOpen);
   const showToast = useUiStore((s) => s.showToast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const refreshAccountData = useAuthStore((s) => s.refreshAccountData);
+  const refreshQqAccountData = useAuthStore((s) => s.refreshQqAccountData);
 
   const qrSeqRef = useRef(0);
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   const { dialogProps, requestClose } = useDialogTransition(open, handleClose);
 
-  const [tab, setTab] = useState<LoginTab>("qr");
+  const [platform, setPlatform] = useState<LoginPlatform>(initialPlatform);
+  const [tab, setTab] = useState<LoginTab>(
+    initialPlatform === "qq" ? "web" : "qr",
+  );
+
+  const switchPlatform = (next: LoginPlatform) => {
+    if (next === platform) return;
+    setPlatform(next);
+    setWebOpened(false);
+    setWebSyncing(false);
+    setCookieError("");
+    setCookieInput("");
+    if (next === "qq") {
+      setTab("web");
+      setWebStatus(i18nT("login.qqWebInitial"));
+    } else {
+      setTab("qr");
+      setWebStatus(i18nT("login.webInitial"));
+    }
+  };
 
   const [qrSvg, setQrSvg] = useState<string>("");
   const [qrKey, setQrKey] = useState<string>("");
@@ -38,8 +60,13 @@ function LoginDialogContent() {
   const [qrExpired, setQrExpired] = useState(false);
   const [qrLoading, setQrLoading] = useState(false);
 
-  const [webListening, setWebListening] = useState(false);
-  const [webStatus, setWebStatus] = useState<string>(() => i18nT("login.webInitial"));
+  const [webOpened, setWebOpened] = useState(false);
+  const [webSyncing, setWebSyncing] = useState(false);
+  const [webStatus, setWebStatus] = useState<string>(() =>
+    initialPlatform === "qq"
+      ? i18nT("login.qqWebInitial")
+      : i18nT("login.webInitial"),
+  );
 
   const [cookieInput, setCookieInput] = useState("");
   const [cookieSubmitting, setCookieSubmitting] = useState(false);
@@ -47,7 +74,8 @@ function LoginDialogContent() {
 
   useEffect(() => {
     if (!open) {
-      setWebListening(false);
+      setWebOpened(false);
+      setWebSyncing(false);
     }
   }, [open]);
 
@@ -80,24 +108,32 @@ function LoginDialogContent() {
   }, []);
 
   useEffect(() => {
-    if (open && tab === "qr") {
+    if (open && platform === "ncm" && tab === "qr") {
       void loadQrCode();
     }
     return () => {
       // Invalidate any in-flight QR fetch on StrictMode unmount or tab switch
       qrSeqRef.current += 1;
     };
-  }, [open, tab, loadQrCode]);
+  }, [open, platform, tab, loadQrCode]);
 
-  // Poll QR scan status every 2s
+  // Poll QR scan status every 2s (sequential setTimeout avoids overlapping requests)
   useEffect(() => {
-    if (!open || tab !== "qr" || !qrKey || qrExpired || !isTauriRuntime()) {
+    if (
+      !open ||
+      platform !== "ncm" ||
+      tab !== "qr" ||
+      !qrKey ||
+      qrExpired ||
+      !isTauriRuntime()
+    ) {
       return;
     }
     let stopped = false;
+    let timerId: number | null = null;
     const activeKey = qrKey;
 
-    const timer = window.setInterval(async () => {
+    const poll = async () => {
       if (stopped) return;
       try {
         const res = await api.ncmQrCheck(activeKey);
@@ -106,6 +142,7 @@ function LoginDialogContent() {
         if (res.code === 800) {
           setQrExpired(true);
           setQrStatus(i18nT("login.qrExpired"));
+          return;
         } else if (res.code === 801) {
           setQrStatus(i18nT("login.qrScanPrompt"));
         } else if (res.code === 802) {
@@ -120,6 +157,7 @@ function LoginDialogContent() {
           await refreshAccountData();
           showToast(i18nT("login.successToast"));
           requestClose();
+          return;
         } else {
           // Surface any unexpected / risk-control code clearly (e.g. 8821, -462)
           setQrError(
@@ -133,14 +171,26 @@ function LoginDialogContent() {
         if (stopped) return;
         setQrError(i18nT("login.qrCheckFailed", { error: String(err) }));
       }
+      if (!stopped) {
+        timerId = window.setTimeout(() => {
+          void poll();
+        }, 2000);
+      }
+    };
+
+    timerId = window.setTimeout(() => {
+      void poll();
     }, 2000);
 
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
     };
   }, [
     open,
+    platform,
     tab,
     qrKey,
     qrExpired,
@@ -149,58 +199,75 @@ function LoginDialogContent() {
     showToast,
   ]);
 
-  // Poll WebView2 official login window cookies every 1.5s
-  useEffect(() => {
-    if (!open || !webListening || !isTauriRuntime()) return;
-    let stopped = false;
-
-    const timer = window.setInterval(async () => {
-      if (stopped) return;
-      try {
-        const profile = await api.ncmCheckWebLogin();
-        if (stopped) return;
-        if (profile) {
-          stopped = true;
-          setWebListening(false);
-          setWebStatus(i18nT("login.webSynced", { nickname: profile.nickname }));
-          await refreshAccountData();
-          showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
-          requestClose();
-        }
-      } catch {
-        // Window may still be loading
-      }
-    }, 1500);
-
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-    };
-  }, [open, webListening, refreshAccountData, requestClose, showToast]);
-
   const handleOpenWebLogin = async () => {
     if (!isTauriRuntime()) return;
     try {
-      await api.ncmOpenWebLogin();
-      setWebListening(true);
-      setWebStatus(i18nT("login.webOpened"));
+      if (platform === "qq") {
+        await api.qqOpenWebLogin();
+      } else {
+        await api.ncmOpenWebLogin();
+      }
+      setWebOpened(true);
+      setWebStatus(
+        platform === "qq"
+          ? i18nT("login.qqWebOpened")
+          : i18nT("login.webOpened"),
+      );
     } catch (err) {
       setWebStatus(i18nT("login.webOpenFailed", { error: String(err) }));
+    }
+  };
+
+  const handleSyncWebLogin = async () => {
+    if (!isTauriRuntime() || webSyncing) return;
+    setWebSyncing(true);
+    try {
+      const profile =
+        platform === "qq"
+          ? await api.qqCheckWebLogin()
+          : await api.ncmCheckWebLogin();
+      if (profile) {
+        setWebOpened(false);
+        setWebStatus(i18nT("login.webSynced", { nickname: profile.nickname }));
+        if (platform === "qq") {
+          await refreshQqAccountData();
+        } else {
+          await refreshAccountData();
+        }
+        showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
+        requestClose();
+        return;
+      }
+      setWebStatus(i18nT("login.webNotLoggedIn"));
+    } catch (err) {
+      setWebStatus(i18nT("login.webSyncFailed", { error: String(err) }));
+    } finally {
+      setWebSyncing(false);
     }
   };
 
   const handleCookieLogin = async () => {
     const trimmed = cookieInput.trim();
     if (!trimmed) {
-      setCookieError(i18nT("login.cookieMissing"));
+      setCookieError(
+        platform === "qq"
+          ? i18nT("login.qqCookieMissing")
+          : i18nT("login.cookieMissing"),
+      );
       return;
     }
     setCookieSubmitting(true);
     setCookieError("");
     try {
-      const profile = await api.ncmLoginCookie(trimmed);
-      await refreshAccountData();
-      showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
+      if (platform === "qq") {
+        const profile = await api.qqLoginCookie(trimmed);
+        await refreshQqAccountData();
+        showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
+      } else {
+        const profile = await api.ncmLoginCookie(trimmed);
+        await refreshAccountData();
+        showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
+      }
       setCookieInput("");
       requestClose();
     } catch (err) {
@@ -224,12 +291,12 @@ function LoginDialogContent() {
         className="w-full"
       >
         <div className="p-6">
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex items-center justify-between mb-4">
           <h1
             id="login-dialog-title"
             className="text-[18px] font-bold tracking-[-0.02em]"
           >
-            {t("login.title")}
+            {platform === "qq" ? t("login.qqTitle") : t("login.title")}
           </h1>
           <GlassCloseButton
             onClick={requestClose}
@@ -237,18 +304,62 @@ function LoginDialogContent() {
           />
         </div>
 
-        {/* Apple-style segmented control */}
+        {/* Platform Switcher */}
         <div
-          className="grid grid-cols-3 p-0.5 rounded-[14px] mb-6"
-          style={{ backgroundColor: "var(--bg-input)" }}
+          className="grid grid-cols-2 p-0.5 rounded-[14px] mb-3"
+          style={{
+            backgroundColor: "var(--bg-input)",
+            border: "1px solid var(--border-subtle)",
+          }}
           role="tablist"
         >
           {(
             [
-              { id: "qr", label: t("login.tabQr") },
-              { id: "web", label: t("login.tabWeb") },
-              { id: "cookie", label: t("login.tabCookie") },
-            ] as Array<{ id: LoginTab; label: string }>
+              { id: "ncm", label: t("login.platformNcm") },
+              { id: "qq", label: t("login.platformQq") },
+            ] as Array<{ id: LoginPlatform; label: string }>
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={platform === item.id}
+              onClick={() => switchPlatform(item.id)}
+              className="py-1.5 text-[12.5px] font-semibold rounded-[11px] transition-colors duration-150 cursor-pointer"
+              style={
+                platform === item.id
+                  ? {
+                      backgroundColor: "var(--bg-segment-active)",
+                      color: "var(--text-primary)",
+                    }
+                  : { color: "var(--text-secondary)" }
+              }
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Login Method Segmented Control */}
+        <div
+          className={`grid ${platform === "qq" ? "grid-cols-2" : "grid-cols-3"} p-0.5 rounded-[14px] mb-6`}
+          style={{
+            backgroundColor: "var(--bg-input)",
+            border: "1px solid var(--border-subtle)",
+          }}
+          role="tablist"
+        >
+          {(
+            platform === "qq"
+              ? ([
+                  { id: "web", label: t("login.tabWeb") },
+                  { id: "cookie", label: t("login.tabCookie") },
+                ] as Array<{ id: LoginTab; label: string }>)
+              : ([
+                  { id: "qr", label: t("login.tabQr") },
+                  { id: "web", label: t("login.tabWeb") },
+                  { id: "cookie", label: t("login.tabCookie") },
+                ] as Array<{ id: LoginTab; label: string }>)
           ).map((item) => (
             <button
               key={item.id}
@@ -256,26 +367,32 @@ function LoginDialogContent() {
               role="tab"
               aria-selected={tab === item.id}
               onClick={() => setTab(item.id)}
-              className={`py-1.5 text-[12.5px] font-medium rounded-[12px] transition-colors duration-150 cursor-pointer ${
+              className="py-1.5 text-[12.5px] font-medium rounded-[11px] transition-colors duration-150 cursor-pointer"
+              style={
                 tab === item.id
-                  ? "bg-[var(--bg-window)] shadow-sm text-[var(--text-primary)]"
-                  : "text-[var(--text-secondary)]"
-              }`}
+                  ? {
+                      backgroundColor: "var(--bg-segment-active)",
+                      color: "var(--text-primary)",
+                    }
+                  : { color: "var(--text-secondary)" }
+              }
             >
               {item.label}
             </button>
           ))}
         </div>
 
-        {tab === "qr" && (
+        {platform === "ncm" && tab === "qr" && (
           <div className="flex flex-col items-center py-2">
             <div className="relative w-[228px] h-[228px] rounded-[18px] bg-white p-3 shadow-sm flex items-center justify-center overflow-hidden border border-black/10">
               {qrLoading ? (
                 <Loader2 className="w-7 h-7 animate-spin text-neutral-400" />
               ) : qrSvg ? (
-                <div
-                  className="w-full h-full [&>svg]:w-full [&>svg]:h-full"
-                  dangerouslySetInnerHTML={{ __html: qrSvg }}
+                <img
+                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrSvg)}`}
+                  alt="QR Code"
+                  draggable={false}
+                  className="w-full h-full object-contain"
                 />
               ) : (
                 <div className="text-[13px] text-neutral-500 text-center px-4">
@@ -333,32 +450,61 @@ function LoginDialogContent() {
         )}
 
         {tab === "web" && (
-          <div className="py-3 space-y-5 text-center">
+          <div className="py-3 space-y-4 text-center">
             <p
               className="text-[13.5px] leading-relaxed"
               style={{ color: "var(--text-secondary)" }}
             >
               {webStatus}
             </p>
-            <button
-              type="button"
-              onClick={() => void handleOpenWebLogin()}
-              className="am-pressable inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-full text-[14px] font-semibold text-white hover:opacity-95 transition-opacity duration-150 cursor-pointer"
-              style={{ backgroundColor: "var(--accent)" }}
-            >
-              <ExternalLink className="w-4 h-4" />
-              <span>
-                {webListening ? t("login.webReopenBtn") : t("login.webOpenBtn")}
-              </span>
-            </button>
-            {webListening && (
-              <div
-                className="flex items-center justify-center gap-2 text-[12.5px]"
-                style={{ color: "var(--text-tertiary)" }}
-              >
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>{t("login.webWaiting")}</span>
+            {webOpened ? (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={webSyncing}
+                  onClick={() => void handleSyncWebLogin()}
+                  className="am-pressable inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-full text-[14px] font-semibold text-white hover:opacity-95 transition-opacity duration-150 disabled:opacity-50 cursor-pointer"
+                  style={{ backgroundColor: "var(--accent)" }}
+                >
+                  {webSyncing && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>
+                    {webSyncing
+                      ? t("login.webSyncing")
+                      : t("login.webSyncBtn")}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenWebLogin()}
+                  className="am-pressable inline-flex items-center justify-center gap-2 w-full py-2 rounded-full text-[13.5px] font-medium transition-opacity duration-150 hover:opacity-90 cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-input)",
+                    border: "1px solid var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>
+                    {platform === "qq"
+                      ? t("login.qqWebReopenBtn")
+                      : t("login.webReopenBtn")}
+                  </span>
+                </button>
               </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleOpenWebLogin()}
+                className="am-pressable inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-full text-[14px] font-semibold text-white hover:opacity-95 transition-opacity duration-150 cursor-pointer"
+                style={{ backgroundColor: "var(--accent)" }}
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>
+                  {platform === "qq"
+                    ? t("login.qqWebOpenBtn")
+                    : t("login.webOpenBtn")}
+                </span>
+              </button>
             )}
           </div>
         )}
@@ -369,18 +515,33 @@ function LoginDialogContent() {
               className="text-[13px] leading-relaxed"
               style={{ color: "var(--text-secondary)" }}
             >
-              {t("login.cookieHelpPrefix")}{" "}
-              <code>MUSIC_U=...</code>
-              {t("login.cookieHelpSuffix")}
+              {platform === "qq" ? (
+                <>
+                  {t("login.qqCookieHelpPrefix")} <code>uin</code>{" "}
+                  {t("login.qqCookieHelpMiddle")} <code>wxuin</code>{" "}
+                  {t("login.qqCookieHelpAnd")} <code>qqmusic_key</code>{" "}
+                  {t("login.qqCookieHelpSuffix")}
+                </>
+              ) : (
+                <>
+                  {t("login.cookieHelpPrefix")} <code>MUSIC_U=...</code>
+                  {t("login.cookieHelpSuffix")}
+                </>
+              )}
             </p>
             <textarea
               rows={4}
               value={cookieInput}
               onChange={(e) => setCookieInput(e.target.value)}
-              placeholder="MUSIC_U=xxxx; __csrf=yyyy"
+              placeholder={
+                platform === "qq"
+                  ? "uin=o12345678; qqmusic_key=Q_H_L_..."
+                  : "MUSIC_U=xxxx; __csrf=yyyy"
+              }
               className="w-full rounded-[16px] p-3 text-[13px] outline-none resize-none select-text focus:ring-2 focus:ring-[var(--accent)]/40"
               style={{
                 backgroundColor: "var(--bg-input)",
+                border: "1px solid var(--border-subtle)",
                 color: "var(--text-primary)",
               }}
             />

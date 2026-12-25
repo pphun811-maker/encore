@@ -232,6 +232,7 @@ export const en: Record<MessageKey, string> = {
   "menu.artist": "Artist: {name}",
   "menu.viewArtist": "Artist: {name}",
   "menu.viewAlbum": "Album: {name}",
+  "menu.matchAlbumCover": "Match and Change Album Cover",
   "menu.copyTrackInfo": "Copy Title & Artist",
   "menu.copiedToast": "Copied title and artist",
   "menu.copyFailedToast": "Failed to copy",
@@ -254,6 +255,9 @@ export const en: Record<MessageKey, string> = {
 
   // Login Dialog
   "login.title": "Sign In to NetEase Cloud Music",
+  "login.qqTitle": "Sign In to QQ Music",
+  "login.platformNcm": "NetEase",
+  "login.platformQq": "QQ Music",
   "login.closeAria": "Close sign-in dialog",
   "login.tabQr": "QR Code",
   "login.tabWeb": "Web Sign-In",
@@ -277,19 +281,37 @@ export const en: Record<MessageKey, string> = {
   "login.qrRefresh": "Refresh QR Code",
   "login.qrSwitchWeb": "QR not working? Try Web Sign-In",
   "login.webInitial":
-    "Open the official NetEase Cloud Music web page to sign in. Your account will sync automatically once signed in.",
+    "Open the official NetEase Cloud Music web page, sign in (or switch accounts), then click \"I'm Signed In, Sync Account\" below.",
   "login.webSynced": "Account synced: {nickname}, loading playlists…",
   "login.welcomeBack": "Welcome back, {nickname}",
   "login.webOpened":
-    "Complete sign-in in the NetEase window. It will close automatically once detected…",
+    "Sign in in the NetEase window (sign out first if switching accounts), then click the sync button below.",
   "login.webOpenFailed": "Failed to open window: {error}",
   "login.webReopenBtn": "Reopen NetEase Sign-In Window",
   "login.webOpenBtn": "Open NetEase Sign-In Window",
+  "login.qqWebInitial":
+    "Open the official QQ Music web page to sign in with QQ or WeChat, then click \"I'm Signed In, Sync Account\" below.",
+  "login.qqWebOpened":
+    "Sign in in the QQ Music window (sign out first if switching accounts), then click the sync button below.",
+  "login.qqWebReopenBtn": "Reopen QQ Music Sign-In Window",
+  "login.qqWebOpenBtn": "Open QQ Music Sign-In Window",
+  "login.webSyncBtn": "I'm Signed In, Sync Account",
+  "login.webSyncing": "Checking sign-in status…",
+  "login.webNotLoggedIn":
+    "No sign-in detected yet. Please finish signing in on the web page and try again.",
+  "login.webSyncFailed": "Failed to sync sign-in status: {error}",
   "login.webWaiting": "Waiting for you to sign in on the web page…",
   "login.cookieMissing": "Paste a Cookie string containing MUSIC_U",
+  "login.qqCookieMissing":
+    "Paste a Cookie string containing uin (or wxuin) and qqmusic_key",
   "login.cookieHelpPrefix":
     "Paste the full NetEase Cloud Music web Cookie from your browser (must include",
   "login.cookieHelpSuffix": "). Stored locally in your app data folder only.",
+  "login.qqCookieHelpPrefix":
+    "Sign in at y.qq.com in your browser, then paste the full Cookie containing",
+  "login.qqCookieHelpMiddle": "(or",
+  "login.qqCookieHelpAnd": ") and",
+  "login.qqCookieHelpSuffix": ". Stored locally in your app data folder only.",
   "login.cookieSubmitting": "Verifying Cookie…",
   "login.cookieSubmit": "Verify & Sign In",
 
@@ -333,6 +355,10 @@ export const en: Record<MessageKey, string> = {
   "settings.themeSystem": "System",
   "settings.themeLight": "Light",
   "settings.themeDark": "Dark",
+  "settings.liquidGlassStyle": "Liquid Glass Style",
+  "settings.liquidGlassStyleDesc": "Choose the global Liquid Glass material style",
+  "settings.liquidGlassClear": "Clear",
+  "settings.liquidGlassClassic": "Classic",
   "settings.reducedTransparency": "Reduce UI Transparency",
   "settings.reducedTransparencyDesc":
     "Disable edge refraction and increase panel opacity for higher contrast",
@@ -340,13 +366,12 @@ export const en: Record<MessageKey, string> = {
   "settings.gaussianGlassDesc": "Replace Liquid Glass with Gaussian blur",
   "settings.sectionLayout": "Layout",
   "settings.immersiveMargin": "Immersive Player Margins",
-  "settings.immersiveMarginDesc":
-    "Balanced keeps equal margins around all four edges of the window",
   "settings.marginBalanced": "Balanced",
   "settings.marginWide": "Wide",
   "settings.immersiveDockMode": "Immersive Dock Mode",
-  "settings.immersiveDockModeDesc":
-    "Choose how labels appear on the bottom bar: always visible, on hover, or icon-only",
+  "settings.perTrackImmersiveStyle": "Per-track Immersive Style",
+  "settings.perTrackImmersiveStyleDesc":
+    "Save a separate immersive style for each track",
   "settings.dockAlwaysText": "Always Labels",
   "settings.dockDynamic": "Dynamic",
   "settings.dockIconOnly": "Icons Only",
@@ -355,8 +380,6 @@ export const en: Record<MessageKey, string> = {
   "settings.heroClassic": "Classic",
   "settings.artistCover": "Artist Header",
   "settings.playlistSortMode": "Playlist Sorting",
-  "settings.playlistSortModeDesc":
-    "Keep NetEase's default order, or sort newest first by creation or update time",
   "settings.playlistSortNetease": "NetEase Default",
   "settings.playlistSortCreateTime": "Creation Time",
   "settings.playlistSortUpdateTime": "Update Time",
@@ -387,17 +410,53 @@ export const en: Record<MessageKey, string> = {
   "settings.karaokeModelDirCustomTag": "Custom folder",
   "settings.karaokeModelDirPickTitle": "Choose Vocal Model Folder",
   "settings.karaokeModelDirPickFailed": "Failed to pick folder: {error}",
+  "settings.coverEnrichTitle": "Album Cover Enrichment",
+  "settings.coverEnrichMode": "NetEase Cover Auto-Enrichment",
+  "settings.coverEnrichModeDescSmart":
+    "Automatically repair missing, placeholder, or broken covers using Apple Music, Deezer, and QQ Music.",
+  "settings.coverEnrichModeDescOff":
+    "Turn off auto-enrichment. Manual matching and replacement remain available, and you can still restore the NetEase original.",
+  "settings.coverEnrichModeDescPreferOriginal":
+    "Prefer high-confidence original covers from Apple Music and Deezer, falling back to smart repair when the NetEase cover is broken.",
+  "settings.coverEnrichOff": "Off",
+  "settings.coverEnrichSmart": "Smart Repair",
+  "settings.coverEnrichPreferOriginal": "Prefer Original",
+  "settings.coverEnrichCacheTitle": "Clear Auto Cover Cache",
+  "settings.coverEnrichCacheDesc":
+    "Clear automatic matches and detection records. Manual covers and pinned originals are kept.",
+  "settings.coverEnrichCacheClear": "Clear Cache",
+  "settings.coverEnrichCacheClearing": "Clearing…",
+  "settings.coverEnrichCacheClearedToast":
+    "Cleared {count} automatic cover cache entries",
+  "settings.coverEnrichCacheEmptyToast":
+    "No automatic cover cache to clear",
+  "settings.coverEnrichCacheClearFailed":
+    "Failed to clear auto cover cache: {error}",
   "settings.cacheUsedFiles": "{size} ({count} files)",
   "settings.showLyricTranslation": "Show Lyrics Translation",
   "settings.showLyricTranslationDesc":
     "Display translated lyrics alongside the original text in the immersive player",
   "settings.closeToTray": "Minimize to System Tray on Close",
-  "settings.closeToTrayDesc":
-    "Keep playing in the background; right-click the tray icon to control playback or quit",
   "settings.keyboardMode": "Keyboard Mode",
   "settings.keyboardModeDesc":
     "Use Tab to move between controls and Space or Enter to activate them",
   "settings.saveFailed": "Failed to save settings: {error}",
+
+  // App Update
+  "update.sectionTitle": "Software Update",
+  "update.currentVersion": "Current version v{version}",
+  "update.checkButton": "Check for Updates",
+  "update.checking": "Checking for updates…",
+  "update.upToDate": "You are up to date",
+  "update.available": "Version v{version} is available",
+  "update.promptAvailable": "Encore v{version} available",
+  "update.updateNow": "Update Now",
+  "update.later": "Later",
+  "update.downloading": "Downloading update…",
+  "update.downloadingPct": "Downloading update {pct}%",
+  "update.installing": "Installing update and restarting…",
+  "update.unconfigured": "Release signing key is not configured yet",
+  "update.failed": "Update failed: {error}",
 
   // Views: Discover
   "discover.scrollLeft": "Scroll {title} left",
@@ -558,6 +617,7 @@ export const en: Record<MessageKey, string> = {
   "albumWall.playLastAlbum": "Add Album to Queue End",
   "albumWall.addAlbumToPlaylist": "Add Album to Playlist…",
   "albumWall.viewAlbum": "View Album",
+  "albumWall.changeCover": "Match and Change Cover",
   "albumWall.menuAria": "Album actions menu",
   "albumWall.manageTitle": "Manage Album Wall",
   "albumWall.manageOnlyCollected": "Only show collected albums",
@@ -600,15 +660,51 @@ export const en: Record<MessageKey, string> = {
   "artist.noBio": "No artist biography available",
 
   // Views: Search
+  "search.noSongs": "No matching songs found",
   "search.noArtists": "No matching artists found",
+  "search.noAlbums": "No matching albums found",
   "search.artistStats": "{albums} albums / {songs} songs",
   "search.noPlaylists": "No matching playlists found",
+  "search.noResults": "No results for \"{keyword}\"",
   "search.heading": "Search: \"{keyword}\"",
+  "search.tabAll": "All",
   "search.tabSongs": "Songs",
   "search.tabArtists": "Artists",
+  "search.tabAlbums": "Albums",
   "search.tabPlaylists": "Playlists",
+  "search.tabLocal": "Local",
+  "search.topResult": "Top Result",
+  "search.sectionLocal": "Local Library",
+  "search.sectionLocalAlbums": "Local Albums",
+  "search.sectionLocalSongs": "Local Songs",
+  "search.sectionSongs": "Songs",
+  "search.sectionArtists": "Artists",
+  "search.sectionAlbums": "Albums",
+  "search.sectionPlaylists": "Playlists",
+  "search.seeAll": "See All",
+  "search.loadMore": "Load More Songs",
+  "search.loadingMore": "Loading more…",
+  "search.retry": "Retry",
   "search.searching": "Searching catalog…",
   "search.failed": "Search failed: {error}",
+  "search.artistBadge": "Artist",
+  "search.albumBadge": "Album",
+  "search.localAlbumBadge": "Local Album",
+  "search.localSongBadge": "Local",
+  "search.myPlaylistBadge": "My Playlist",
+  "search.collectedAlbumBadge": "Collected Album",
+  "search.songBadge": "Song",
+  "search.playlistBadge": "Playlist",
+  "search.playlistTracksCount": "{count} tracks",
+  "search.suggestAria": "Search suggestions",
+  "search.suggestRecent": "Recent",
+  "search.suggestLibrary": "Your Library",
+  "search.suggestClearRecent": "Clear",
+  "search.suggestRemoveRecent": "Remove entry",
+  "search.suggestKeywords": "Suggestions",
+  "search.suggestSearchFor": "Search for \"{keyword}\"",
+  "search.suggestTabHint": "Tab to fill",
+  "search.suggestEmpty": "Search songs, artists, albums, or playlists",
 
   // Views: Local Music
   "local.scanning": "Scanning",
@@ -628,6 +724,39 @@ export const en: Record<MessageKey, string> = {
   "local.scanFailed": "Failed to scan local music: {error}",
   "local.refreshedToast": "Local library refreshed, {count} songs",
   "local.refreshFailed": "Failed to refresh local music: {error}",
+
+  // Album Cover Picker
+  "coverPicker.title": "Match and Change Cover",
+  "coverPicker.unknownAlbum": "Unknown Album",
+  "coverPicker.matchButton": "Match Cover",
+  "coverPicker.searchPlaceholder": "Search covers by album or artist",
+  "coverPicker.search": "Search",
+  "coverPicker.searching": "Searching covers…",
+  "coverPicker.noResults":
+    "No matching covers found. Try a different query.",
+  "coverPicker.searchFailed": "Failed to search covers: {error}",
+  "coverPicker.loadingCurrent": "Loading current cover…",
+  "coverPicker.statusOriginal": "Current: NetEase original",
+  "coverPicker.statusOriginalPinned":
+    "Current: NetEase original (pinned)",
+  "coverPicker.statusAuto": "Current source: {source} auto",
+  "coverPicker.statusManual": "Current source: Manual replacement",
+  "coverPicker.statusLocalManual": "Current source: Local custom",
+  "coverPicker.sourceAppleMusic": "Apple Music",
+  "coverPicker.sourceDeezer": "Deezer",
+  "coverPicker.sourceQqMusic": "QQ Music",
+  "coverPicker.sourceKugouMusic": "KuGou Music",
+  "coverPicker.sourceCoverArtArchive": "Cover Art Archive",
+  "coverPicker.matchScore": "Match {score}%",
+  "coverPicker.pickLocal": "Choose Local Image",
+  "coverPicker.restoreOriginal": "Restore NetEase Original",
+  "coverPicker.applying": "Applying…",
+  "coverPicker.appliedToast": "Applied {source} cover",
+  "coverPicker.localAppliedToast": "Applied local cover",
+  "coverPicker.restoredToast": "Restored NetEase original cover",
+  "coverPicker.applyFailed": "Failed to apply cover: {error}",
+  "coverPicker.localFailed": "Failed to apply local cover: {error}",
+  "coverPicker.resetFailed": "Failed to restore original cover: {error}",
 
   // Store & Playback Toasts / Confirms
   "auth.loadFailed": "Failed to load account data: {error}",

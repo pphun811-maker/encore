@@ -3,6 +3,7 @@ import {
   Disc3,
   EyeOff,
   FolderOpen,
+  ImagePlus,
   ListEnd,
   ListPlus,
   Pencil,
@@ -16,6 +17,7 @@ import {
 import { useI18n } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
 import { useAlbumWallStore } from "../store/useAlbumWallStore";
+import { useCoverOverrideStore } from "../store/useCoverOverrideStore";
 import { useLocalStore } from "../store/useLocalStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -33,6 +35,10 @@ async function resolveAlbumTracks(menu: AlbumContextMenuState): Promise<Track[]>
     return album.trackIds
       .map((id) => byId.get(id))
       .filter((t): t is Track => Boolean(t));
+  }
+  if (menu.source === "qq" && menu.qqMid && isTauriRuntime()) {
+    const detail = await api.qqAlbumDetail(menu.qqMid);
+    return detail.tracks;
   }
   if (menu.source === "ncm" && menu.ncmId && isTauriRuntime()) {
     const detail = await api.ncmAlbumDetail(menu.ncmId);
@@ -68,6 +74,7 @@ function AlbumContextMenuContent({
   const setRoute = useUiStore((s) => s.setRoute);
   const setAddToPlaylistBatch = useUiStore((s) => s.setAddToPlaylistBatch);
   const showToast = useUiStore((s) => s.showToast);
+  const openCoverPicker = useCoverOverrideStore((s) => s.openPicker);
 
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
@@ -77,19 +84,25 @@ function AlbumContextMenuContent({
   const wall = useAlbumWallStore((s) => s.wall);
   const isNcmAlbumSaved = useAlbumWallStore((s) => s.isNcmAlbumSaved);
   const toggleNcmAlbumSaved = useAlbumWallStore((s) => s.toggleNcmAlbumSaved);
+  const isQqAlbumSaved = useAlbumWallStore((s) => s.isQqAlbumSaved);
+  const toggleQqAlbumOnWall = useAlbumWallStore((s) => s.toggleQqAlbumOnWall);
   const setAlbumHidden = useAlbumWallStore((s) => s.setAlbumHidden);
   const removeOrHideLocalAlbum = useAlbumWallStore((s) => s.removeOrHideLocalAlbum);
   const setRenameTarget = useAlbumWallStore((s) => s.setRenameTarget);
   const togglePin = useAlbumWallStore((s) => s.togglePin);
 
   const isLocal = menu.source === "local";
+  const isQq = menu.source === "qq";
   const isPinned = wall.pinnedKeys.includes(menu.key);
   const isManualOnly = isLocal && !wall.showLocalAlbums;
-  const isSaved =
-    !isLocal && menu.ncmId !== undefined ? isNcmAlbumSaved(menu.ncmId) : false;
+  const isSaved = isQq
+    ? Boolean(menu.qqMid && isQqAlbumSaved(menu.qqMid))
+    : !isLocal && menu.ncmId !== undefined
+      ? isNcmAlbumSaved(menu.ncmId)
+      : false;
   const clickableArtists = isLocal
     ? []
-    : menu.artists.filter((a) => a.id > 0);
+    : menu.artists.filter((a) => (isQq ? Boolean(a.mid) : a.id > 0));
 
   const runWithTracks = (action: (tracks: Track[]) => void) => {
     const snapshot = menu;
@@ -202,7 +215,7 @@ function AlbumContextMenuContent({
 
   rows.push(separator("sep-wall"));
 
-  if (!isLocal) {
+  if (!isLocal && !isQq) {
     rows.push(
       <button
         key="add-to-playlist"
@@ -296,6 +309,37 @@ function AlbumContextMenuContent({
         </span>
       </button>,
     );
+  } else if (isQq && menu.qqMid) {
+    rows.push(
+      <button
+        key="toggle-saved"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          toggleQqAlbumOnWall({
+            id: menu.ncmId ?? 0,
+            name: menu.name,
+            picUrl: menu.picUrl,
+            artists: menu.artists,
+            size: menu.size,
+            publishTime: menu.publishTime ?? null,
+            source: "qq",
+            mid: menu.qqMid!,
+          });
+          closeMenu();
+        }}
+        className={itemClass}
+      >
+        {isSaved ? (
+          <Trash2 className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+        ) : (
+          <Disc3 className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+        )}
+        <span>
+          {isSaved ? t("album.uncollect") : t("album.addToWall")}
+        </span>
+      </button>,
+    );
   } else if (!isLocal && menu.ncmId !== undefined) {
     rows.push(
       <button
@@ -337,6 +381,13 @@ function AlbumContextMenuContent({
       onClick={() => {
         if (isLocal && menu.localKey) {
           setRoute({ kind: "local-album", key: menu.localKey });
+        } else if (isQq && menu.qqMid) {
+          setRoute({
+            kind: "album",
+            id: menu.ncmId ?? 0,
+            source: "qq",
+            mid: menu.qqMid,
+          });
         } else if (menu.ncmId !== undefined) {
           setRoute({ kind: "album", id: menu.ncmId });
         }
@@ -349,14 +400,50 @@ function AlbumContextMenuContent({
     </button>,
   );
 
-  for (const artist of clickableArtists.slice(0, 3)) {
+  if (!isLocal && !isQq && menu.ncmId !== undefined && menu.ncmId > 0) {
     rows.push(
       <button
-        key={`artist-${artist.id}`}
+        key="match-cover"
         type="button"
         role="menuitem"
         onClick={() => {
-          setRoute({ kind: "artist", id: artist.id });
+          const albumId = menu.ncmId!;
+          const artistName =
+            menu.artists
+              .map((artist) => artist.name)
+              .filter(Boolean)
+              .join(" / ") || t("common.unknownArtist");
+          const overrideUrl =
+            useCoverOverrideStore.getState().overrides[albumId];
+          openCoverPicker({
+            albumId,
+            albumName: menu.originalName ?? menu.name,
+            artistName,
+            originalPicUrl: menu.picUrl,
+            currentPicUrl: overrideUrl ?? menu.picUrl,
+          });
+          closeMenu();
+        }}
+        className={itemClass}
+      >
+        <ImagePlus className="w-4 h-4 shrink-0" />
+        <span>{t("albumWall.changeCover")}</span>
+      </button>,
+    );
+  }
+
+  for (const artist of clickableArtists.slice(0, 3)) {
+    rows.push(
+      <button
+        key={`artist-${artist.mid || artist.id}`}
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          setRoute(
+            isQq && artist.mid
+              ? { kind: "artist", id: artist.id, source: "qq", mid: artist.mid }
+              : { kind: "artist", id: artist.id },
+          );
           closeMenu();
         }}
         className={itemClass}

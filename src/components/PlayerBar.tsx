@@ -3,7 +3,7 @@ import { ChevronDown, Loader2, Maximize2, ThumbsDown } from "lucide-react";
 import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
-import { isLocalTrack } from "../lib/track";
+import { isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -61,8 +61,8 @@ function PlayerScrubber({
           with the "..." dots' right edge via a 7px outer margin (24px button insets
           the 14px glyph by ~7px) instead of inner padding. */}
       <span
-        className="text-[10px] font-medium tabular-nums shrink-0 opacity-80 leading-none"
-        style={{ color: "var(--text-tertiary)" }}
+        className="text-[10px] font-medium tabular-nums shrink-0 leading-none"
+        style={{ color: "var(--text-tertiary-strong)" }}
       >
         {formatSeconds(displayTime)}
       </span>
@@ -84,8 +84,8 @@ function PlayerScrubber({
         className="flex-1 !h-3.5"
       />
       <span
-        className="text-[10px] font-medium tabular-nums text-right mr-[7px] shrink-0 opacity-80 leading-none"
-        style={{ color: "var(--text-tertiary)" }}
+        className="text-[10px] font-medium tabular-nums text-right mr-[7px] shrink-0 leading-none"
+        style={{ color: "var(--text-tertiary-strong)" }}
       >
         -{formatSeconds(remaining)}
       </span>
@@ -123,7 +123,8 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const trashCurrentFm = usePlayerStore((s) => s.trashCurrentFm);
 
   const likedIds = useAuthStore((s) => s.likedIds);
-  const toggleLike = useAuthStore((s) => s.toggleLike);
+  const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
@@ -145,7 +146,12 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const [volBumpKey, setVolBumpKey] = useState(0);
 
   const localTrack = isLocalTrack(track);
-  const liked = track && !localTrack ? likedIds.has(track.id) : false;
+  const liked =
+    track && !localTrack
+      ? isQqTrack(track)
+        ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
+        : likedIds.has(track.id)
+      : false;
   // The marquee needs a string for its reset key; it is built from the same names
   // `<ArtistLinks>` renders, so the key changes exactly when the visible text does.
   const artistLabel = track
@@ -155,7 +161,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
   const handleToggleLike = () => {
     if (!track || localTrack) return;
     setHeartPopKey((k) => k + 1);
-    void toggleLike(track.id);
+    void toggleLikeTrack(track);
   };
 
   const handleOpenMore = (e: MouseEvent<HTMLButtonElement>) => {
@@ -183,7 +189,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
         aria-hidden={dockCollapsed || undefined}
         inert={dockCollapsed || undefined}
         className={`absolute left-1/2 -translate-x-1/2 w-[min(calc(100%-16px),960px)] z-30 select-none ${
-          dockCollapsed ? "pointer-events-none" : ""
+          dockCollapsed ? "pointer-events-none" : "pointer-events-auto"
         }`}
         style={{
           // Animate layout offset instead of transform: while a transformed
@@ -591,7 +597,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
           onClick={() => setDockCollapsed(false)}
           aria-label={t("player.expandDock")}
           data-tooltip={t("player.expandDock")}
-          className="group absolute bottom-1 left-1/2 -translate-x-1/2 z-30 h-7 px-10 flex items-center justify-center rounded-full cursor-pointer"
+          className="pointer-events-auto group absolute bottom-1 left-1/2 -translate-x-1/2 z-30 h-7 px-10 flex items-center justify-center rounded-full cursor-pointer"
         >
           <span
             className="block w-12 h-[5px] rounded-full opacity-45 group-hover:opacity-85 group-hover:w-14 group-active:scale-[0.97] transition-[width,opacity,transform] duration-150"

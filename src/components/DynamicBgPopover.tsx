@@ -5,6 +5,7 @@ import {
   resolveStaticBgAlbumEffect,
   STATIC_BG_BLUR_MAX_PX,
   staticBgAlbumKey,
+  STATIC_BG_SHARED_KEY,
 } from "../lib/staticBgAlbum";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -187,9 +188,17 @@ function DynamicBgPopoverContent({
   const staticBgCornerLyrics = useUiStore(
     (s) => s.settings.staticBgCornerLyrics,
   );
-  const currentAlbumKey = usePlayerStore((s) =>
+  const trackAlbumKey = usePlayerStore((s) =>
     staticBgAlbumKey(s.queue[s.currentIndex] ?? null),
   );
+  const perTrackStyle = useUiStore(
+    (s) => s.settings.perTrackImmersiveStyle,
+  );
+  // With per-track styles off the sliders edit one shared entry; every album's
+  // own entry stays saved and resumes when the switch is turned back on.
+  const currentAlbumKey = perTrackStyle
+    ? trackAlbumKey
+    : STATIC_BG_SHARED_KEY;
   const albumOverride = useUiStore((s) =>
     currentAlbumKey
       ? s.staticBgAlbumOverrides[currentAlbumKey]
@@ -297,16 +306,16 @@ function DynamicBgPopoverContent({
 
             {isDynamicMode ? (
               <div className="space-y-3">
-                {/* Style 1..5 */}
-                <div className="space-y-1.5">
-                  <div
-                    className="text-[11.5px] font-medium"
+                {/* Style 1..5 — same inline row as the static style picker */}
+                <div className="flex items-center gap-3">
+                  <span
+                    className="text-[12px] font-medium shrink-0"
                     style={{ color: "var(--text-secondary)" }}
                   >
                     {t("dynbg.style")}
-                  </div>
+                  </span>
                   <div
-                    className="grid grid-cols-5 gap-1 p-0.5 rounded-[10px]"
+                    className="grid grid-cols-5 gap-1 p-0.5 rounded-[10px] flex-1 min-w-0"
                     style={{ backgroundColor: "var(--bg-input)" }}
                   >
                     {BG_STYLES.map((s) => {
@@ -353,7 +362,7 @@ function DynamicBgPopoverContent({
                     </div>
                     <div
                       className="text-[11px] mt-0.5"
-                      style={{ color: "var(--text-tertiary)" }}
+                      style={{ color: "var(--text-tertiary-strong)" }}
                     >
                       {t("dynbg.bpmSyncDesc")}
                     </div>
@@ -369,26 +378,26 @@ function DynamicBgPopoverContent({
 
                 {/* Speed 1..3 (manual mode only; dimmed when BPM takes over) */}
                 <div
-                  className={`space-y-1.5 transition-opacity duration-150 ${
+                  className={`flex items-center gap-3 transition-opacity duration-150 ${
                     dynamicBgBpmSync ? "opacity-40" : "opacity-100"
                   }`}
                 >
-                  <div
-                    className="flex items-center justify-between text-[11.5px] font-medium"
+                  <span
+                    className="text-[12px] font-medium shrink-0"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    <span>{t("dynbg.speed")}</span>
+                    {t("dynbg.speed")}
                     {dynamicBgBpmSync && (
                       <span
-                        className="text-[10.5px]"
-                        style={{ color: "var(--text-tertiary)" }}
+                        className="ml-2 text-[10.5px]"
+                        style={{ color: "var(--text-tertiary-strong)" }}
                       >
                         {t("dynbg.bpmManaged")}
                       </span>
                     )}
-                  </div>
+                  </span>
                   <div
-                    className="grid grid-cols-3 gap-1 p-0.5 rounded-[10px]"
+                    className="grid grid-cols-3 gap-1 p-0.5 rounded-[10px] flex-1 min-w-0"
                     style={{ backgroundColor: "var(--bg-input)" }}
                   >
                     {BG_SPEEDS.map((sp) => {
@@ -467,7 +476,7 @@ function DynamicBgPopoverContent({
                     <span>{t("dynbg.staticBrightness")}</span>
                     <span
                       className="text-[10.5px] tabular-nums"
-                      style={{ color: "var(--text-tertiary)" }}
+                      style={{ color: "var(--text-tertiary-strong)" }}
                     >
                       {Math.round(staticBgBrightness * 100)}%
                     </span>
@@ -479,7 +488,6 @@ function DynamicBgPopoverContent({
                     step={1}
                     variant="theme"
                     tone="accent"
-                    showThumb
                     ariaLabel={t("dynbg.staticBrightnessAria")}
                     onChange={(v) =>
                       void updateSettings({
@@ -545,27 +553,29 @@ function DynamicBgPopoverContent({
                           <span className="truncate">{t("dynbg.staticBlur")}</span>
                           <span
                             className="text-[10.5px] tabular-nums shrink-0"
-                            style={{ color: "var(--text-tertiary)" }}
+                            style={{ color: "var(--text-tertiary-strong)" }}
                           >
-                            {Math.round(albumEffect.blurPx)}px
+                            {Math.round(
+                              (albumEffect.blurPx / STATIC_BG_BLUR_MAX_PX) *
+                                100,
+                            )}%
                           </span>
                         </div>
                         <AmSlider
                           value={albumEffect.blurPx}
                           min={0}
                           max={STATIC_BG_BLUR_MAX_PX}
-                          step={1}
+                          step={STATIC_BG_BLUR_MAX_PX / 100}
                           disabled={!currentAlbumKey}
                           variant="theme"
                           tone="accent"
-                          showThumb
                           commitOnRelease
                           ariaLabel={t("dynbg.staticBlurAria")}
                           onPreviewChange={(v) => {
                             if (v === null || !currentAlbumKey) return;
                             setStaticBgAlbumOverride(
                               currentAlbumKey,
-                              { blur: Math.round(v) },
+                              { blur: v },
                               false,
                             );
                           }}
@@ -573,7 +583,7 @@ function DynamicBgPopoverContent({
                             if (!currentAlbumKey) return;
                             setStaticBgAlbumOverride(
                               currentAlbumKey,
-                              { blur: Math.round(v) },
+                              { blur: v },
                               true,
                             );
                           }}
@@ -594,7 +604,7 @@ function DynamicBgPopoverContent({
                           </span>
                           <span
                             className="text-[10.5px] tabular-nums shrink-0"
-                            style={{ color: "var(--text-tertiary)" }}
+                            style={{ color: "var(--text-tertiary-strong)" }}
                           >
                             {Math.round(albumEffect.positionY)}%
                           </span>
@@ -607,7 +617,6 @@ function DynamicBgPopoverContent({
                           disabled={staticBgScroll || !currentAlbumKey}
                           variant="theme"
                           tone="accent"
-                          showThumb
                           commitOnRelease
                           ariaLabel={t("dynbg.staticPositionAria")}
                           onPreviewChange={(v) => {

@@ -10,22 +10,42 @@ pub struct TrackSpec {
     pub is_local: bool,
     pub audio_level: String,
     pub duration_ms: u64,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_mid: Option<String>,
 }
 
 impl TrackSpec {
+    pub fn effective_source(&self) -> &str {
+        if self.is_local || self.source == "local" {
+            "local"
+        } else if self.source == "qq" {
+            "qq"
+        } else {
+            "ncm"
+        }
+    }
+
     /// Returns the content identity without `track_nonce` (used to detect whether two specs
     /// point to the same underlying audio file / stream).
-    pub fn source_key(&self) -> (u64, bool, &str) {
-        (self.track_id, self.is_local, self.audio_level.as_str())
+    pub fn source_key(&self) -> (u64, &str, &str) {
+        (
+            self.track_id,
+            self.effective_source(),
+            self.audio_level.as_str(),
+        )
     }
 
     /// Returns the full queue-slot identity including `track_nonce` (distinguishes duplicate
     /// tracks stacked in the queue or `loop-one` self-transitions).
-    pub fn slot_fingerprint(&self) -> (u64, u64, bool, &str) {
+    pub fn slot_fingerprint(&self) -> (u64, u64, &str, &str) {
         (
             self.track_id,
             self.track_nonce,
-            self.is_local,
+            self.effective_source(),
             self.audio_level.as_str(),
         )
     }
