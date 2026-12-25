@@ -25,7 +25,7 @@ import {
 } from "../lib/dragGhost";
 import { formatDuration, resizeCover } from "../lib/format";
 import { MOTION_EASE, prefersReducedMotion } from "../lib/motion";
-import { getTrackUid, isLocalTrack, isQqTrack } from "../lib/track";
+import { getTrackUid, isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -110,6 +110,7 @@ export const TrackList = memo(function TrackList({
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const amLikedIds = useAuthStore((s) => s.amLikedIds);
   const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const setRoute = useUiStore((s) => s.setRoute);
@@ -590,6 +591,7 @@ export const TrackList = memo(function TrackList({
     isPlaying,
     likedIds,
     qqLikedMids,
+    amLikedIds,
     canReorder,
     dragIndex,
     onReorder,
@@ -671,11 +673,17 @@ export const TrackList = memo(function TrackList({
           const isCurrent = getTrackUid(track) === activeTrackUid;
           const local = mode === "local" || isLocalTrack(track);
           const qq = !local && isQqTrack(track);
+          const am = !local && isAmTrack(track);
           const liked =
             !local &&
             (qq
               ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
-              : likedIds.has(track.id));
+              : am
+                ? Boolean(
+                    (track.catalogId || track.sourceId) &&
+                      amLikedIds.has((track.catalogId || track.sourceId)!),
+                  )
+                : likedIds.has(track.id));
 
           const handlePlayClick = () => {
             if (isCurrent) {
@@ -888,6 +896,7 @@ export const TrackList = memo(function TrackList({
                   >
                     <ArtistLinks
                       artists={track.artists}
+                      source={track.source}
                       className="truncate"
                     />
                     {showReason && track.reason && (
@@ -908,7 +917,27 @@ export const TrackList = memo(function TrackList({
                   className="text-[13px] truncate"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  {qq ? (
+                  {am ? (
+                    track.album.mid ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRoute({
+                            kind: "album",
+                            id: track.album.id,
+                            source: "am",
+                            mid: track.album.mid,
+                          });
+                        }}
+                        className="max-w-full truncate text-left hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+                      >
+                        {track.album.name}
+                      </button>
+                    ) : (
+                      <span>{track.album.name}</span>
+                    )
+                  ) : qq ? (
                     track.album.mid ? (
                       <button
                         type="button"
@@ -978,7 +1007,7 @@ export const TrackList = memo(function TrackList({
                 >
                   <ListPlus className="w-3.5 h-3.5" />
                 </button>
-                {!local && !qq && (
+                {!local && !qq && !am && (
                   <button
                     type="button"
                     onClick={() => setAddToPlaylistTrack(track)}

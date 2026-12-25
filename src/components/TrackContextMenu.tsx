@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { formatArtists } from "../lib/format";
-import { isLocalTrack, isQqTrack } from "../lib/track";
+import { isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { useCoverOverrideStore } from "../store/useCoverOverrideStore";
 import {
@@ -46,6 +46,7 @@ function TrackContextMenuContent({
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const amLikedIds = useAuthStore((s) => s.amLikedIds);
   const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const playNextInQueue = usePlayerStore((s) => s.playNextInQueue);
@@ -58,14 +59,20 @@ function TrackContextMenuContent({
   const { track, queueIndex, onRemoveFromPlaylist } = menu;
   const local = isLocalTrack(track);
   const qq = !local && isQqTrack(track);
+  const am = !local && isAmTrack(track);
   const liked =
     !local &&
     (qq
       ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
-      : likedIds.has(track.id));
+      : am
+        ? Boolean(
+            (track.catalogId || track.sourceId) &&
+              amLikedIds.has((track.catalogId || track.sourceId)!),
+          )
+        : likedIds.has(track.id));
   const clickableArtists = local
     ? []
-    : track.artists.filter((a) => (qq ? Boolean(a.mid) : a.id > 0));
+    : track.artists.filter((a) => (qq || am ? Boolean(a.mid) : a.id > 0));
 
   const itemClass =
     "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[14px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";
@@ -131,7 +138,7 @@ function TrackContextMenuContent({
 
   if (!local) {
     rows.push(separator("sep-library"));
-    if (!qq) {
+    if (!qq && !am) {
       rows.push(
         <button
           key="add-to-playlist"
@@ -169,7 +176,7 @@ function TrackContextMenuContent({
     );
   }
 
-  const canOpenAlbum = qq ? Boolean(track.album.mid) : track.album.id > 0;
+  const canOpenAlbum = qq || am ? Boolean(track.album.mid) : track.album.id > 0;
   if (clickableArtists.length > 0 || canOpenAlbum) {
     rows.push(separator("sep-links"));
     for (const artist of clickableArtists.slice(0, 3)) {
@@ -180,9 +187,11 @@ function TrackContextMenuContent({
           role="menuitem"
           onClick={() => {
             setRoute(
-              qq && artist.mid
-                ? { kind: "artist", id: artist.id, source: "qq", mid: artist.mid }
-                : { kind: "artist", id: artist.id },
+              am && artist.mid
+                ? { kind: "artist", id: artist.id, source: "am", mid: artist.mid }
+                : qq && artist.mid
+                  ? { kind: "artist", id: artist.id, source: "qq", mid: artist.mid }
+                  : { kind: "artist", id: artist.id },
             );
             closeTrackMenu();
           }}
@@ -203,14 +212,21 @@ function TrackContextMenuContent({
           role="menuitem"
           onClick={() => {
             setRoute(
-              qq && track.album.mid
+              am && track.album.mid
                 ? {
                     kind: "album",
                     id: track.album.id,
-                    source: "qq",
+                    source: "am",
                     mid: track.album.mid,
                   }
-                : { kind: "album", id: track.album.id },
+                : qq && track.album.mid
+                  ? {
+                      kind: "album",
+                      id: track.album.id,
+                      source: "qq",
+                      mid: track.album.mid,
+                    }
+                  : { kind: "album", id: track.album.id },
             );
             closeTrackMenu();
           }}
@@ -223,7 +239,7 @@ function TrackContextMenuContent({
         </button>,
       );
     }
-    if (!local && !qq && track.album.id > 0) {
+    if (!local && !qq && !am && track.album.id > 0) {
       rows.push(
         <button
           key="match-album-cover"

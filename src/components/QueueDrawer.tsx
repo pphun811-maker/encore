@@ -702,7 +702,7 @@ function QueueDrawerContent({
               className="text-[11.5px] leading-[17px] truncate mt-0.5"
               style={{ color: "var(--text-secondary)" }}
             >
-              <ArtistLinks artists={track.artists} />
+              <ArtistLinks artists={track.artists} source={track.source} />
             </div>
           </div>
         </div>

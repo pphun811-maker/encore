@@ -117,6 +117,10 @@ function SettingsDialogContent({
   const logout = useAuthStore((s) => s.logout);
   const qqUser = useAuthStore((s) => s.qqUser);
   const logoutQq = useAuthStore((s) => s.logoutQq);
+  const amUser = useAuthStore((s) => s.amUser);
+  const amStorefront = useAuthStore((s) => s.amStorefront);
+  const amHasSubscription = useAuthStore((s) => s.amHasSubscription);
+  const logoutAm = useAuthStore((s) => s.logoutAm);
 
   const updateStatus = useUpdateStore((s) => s.status);
   const currentVersion = useUpdateStore((s) => s.currentVersion);
@@ -482,6 +486,103 @@ function SettingsDialogContent({
                 }}
               >
                 登录 QQ 音乐
+              </button>
+            )}
+
+            {/* Apple Music Account */}
+            {amUser ? (
+              <div
+                className="flex items-center justify-between gap-3 px-4 py-3 rounded-[18px]"
+                style={{
+                  backgroundColor: "var(--bg-input)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {amUser.avatarUrl ? (
+                    <div className="am-cover-hairline w-10 h-10 rounded-full overflow-hidden shrink-0">
+                      <img
+                        src={resizeCover(amUser.avatarUrl, 96)}
+                        alt={amUser.nickname}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center text-[12px] font-bold"
+                      style={{
+                        backgroundColor: "var(--lg-inset-bg)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      AM
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[14px] font-semibold truncate">
+                        {amUser.nickname}
+                      </span>
+                      {amStorefront && (
+                        <span
+                          className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold uppercase shrink-0"
+                          style={{
+                            backgroundColor: "var(--lg-inset-bg)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          {amStorefront}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className="flex flex-wrap items-center gap-2 text-[11.5px] mt-0.5"
+                      style={{ color: "var(--text-tertiary)" }}
+                    >
+                      <span>{t("sidebar.amPlatformLabel")}</span>
+                      <span
+                        className="font-medium"
+                        style={{
+                          color: amHasSubscription
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        {amHasSubscription
+                          ? t("settings.amSubscribed")
+                          : t("settings.amPreviewOnly")}
+                      </span>
+                      <span>{t("settings.amQualityNote")}</span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void logoutAm();
+                  }}
+                  className="am-pressable px-3 h-8 rounded-full text-[12.5px] font-semibold flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                  style={{ color: "var(--accent)" }}
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{t("settings.signOut")}</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  requestClose();
+                  setLoginOpen(true, "am");
+                }}
+                className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-input)",
+                  border: "1px solid var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {t("settings.signInAm")}
               </button>
             )}
           </section>

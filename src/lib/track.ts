@@ -8,9 +8,14 @@ export function isQqTrack(track: Track | null | undefined): boolean {
   return track?.source === "qq";
 }
 
+export function isAmTrack(track: Track | null | undefined): boolean {
+  return track?.source === "am";
+}
+
 export function getTrackSource(track: Track | null | undefined): TrackSource {
   if (isLocalTrack(track)) return "local";
   if (track?.source === "qq") return "qq";
+  if (track?.source === "am") return "am";
   return "ncm";
 }
 
@@ -19,6 +24,9 @@ export function getTrackUid(track: Track | null | undefined): string {
   const source = getTrackSource(track);
   if (source === "qq") {
     return `qq:${track.sourceId || track.id}`;
+  }
+  if (source === "am") {
+    return `am:${track.catalogId || track.sourceId || track.id}`;
   }
   return `${source}:${track.id}`;
 }

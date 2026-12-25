@@ -1,3 +1,4 @@
+pub mod am;
 pub mod audio_engine;
 pub mod audio_proxy;
 pub mod bpm;
@@ -22,6 +23,11 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::RwLock;
 
+use crate::am::player::{
+    am_player_destroy, am_player_init, am_player_load, am_player_pause, am_player_play,
+    am_player_probe_drm, am_player_seek, am_player_set_volume, am_player_stop, AmPlayerBridge,
+};
+use crate::am::{extract_media_user_token, AmClient};
 use crate::audio_engine::source::MultiSourceUrlResolver;
 use crate::audio_engine::types::TrackSpec;
 use crate::audio_engine::{AudioEngine, TauriEventSink};
@@ -35,10 +41,10 @@ use crate::karaoke::runtime::KaraokeRuntimeStatus;
 use crate::karaoke::{KaraokeManager, KaraokeStartResult};
 use crate::local::{LocalLibrary, LocalLibrarySnapshot};
 use crate::ncm::models::{
-    AlbumDetail, ArtistAlbumsPage, ArtistDetail, ListenStats, LyricData, NcmSubAlbumSyncResult,
-    PlayReportResult, PlaylistDetail, PlaylistOriginBatchResult, PlaylistOriginRequest,
-    PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult, SearchSuggestResult,
-    SongUrlData, Track, UserProfile,
+    AlbumDetail, AmAccountInfo, ArtistAlbumsPage, ArtistDetail, ListenStats, LyricData,
+    NcmSubAlbumSyncResult, PlayReportResult, PlaylistDetail, PlaylistOriginBatchResult,
+    PlaylistOriginRequest, PlaylistSummary, QrCheckResponse, QrKeyResponse, SearchResult,
+    SearchSuggestResult, SongUrlData, Track, UserProfile,
 };
 use crate::ncm::NcmClient;
 use crate::qq::{has_qq_auth_cookies, QqClient};
@@ -327,6 +333,16 @@ fn smtc_set_metadata(state: State<'_, AppState>, meta: Option<SmtcMetadata>) {
 }
 
 #[tauri::command]
+fn smtc_sync_playback(
+    state: State<'_, AppState>,
+    position_sec: f64,
+    duration_sec: f64,
+    is_playing: bool,
+) {
+    state.smtc.sync_clock(position_sec, duration_sec, is_playing);
+}
+
+#[tauri::command]
 fn set_locale(app: tauri::AppHandle, locale: String) {
     tray::set_locale(&app, &locale);
     #[cfg(windows)]
@@ -511,6 +527,7 @@ async fn ncm_qr_check(
 
 const NCM_COOKIE_DOMAINS: &[&str] = &["163.com", "126.net", "netease.com"];
 const QQ_COOKIE_DOMAINS: &[&str] = &["qq.com"];
+const AM_COOKIE_DOMAINS: &[&str] = &["apple.com", "music.apple.com", "idmsa.apple.com"];
 
 fn cookie_domain_matches(domain: &str, targets: &[&str]) -> bool {
     let normalized = domain.trim().trim_start_matches('.').to_ascii_lowercase();
@@ -1399,6 +1416,9 @@ pub(crate) fn request_graceful_quit(app: &tauri::AppHandle) {
         let _ = win.emit("app:before-quit", ());
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
+            if let Some(state) = handle.try_state::<AppState>() {
+                state.am_player.destroy(&handle).await;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
             handle.exit(0);
         });
@@ -1643,6 +1663,204 @@ async fn qq_album_detail(
     state.qq.album_detail(&mid).await
 }
 
+// ==================== Apple Music Commands ====================
+
+#[tauri::command]
+async fn am_open_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    build_web_login_window(
+        &app,
+        "am-web-login",
+        "https://music.apple.com/",
+        "登录 Apple Music — 登录后点击同步",
+        1080.0,
+        740.0,
+        AM_COOKIE_DOMAINS,
+        "打开 Apple Music 登录窗口失败",
+    )
+    .await
+}
+
+#[tauri::command]
+async fn am_check_web_login(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<AmAccountInfo>, String> {
+    let Some(win) = app.get_webview_window("am-web-login") else {
+        return Ok(None);
+    };
+
+    let target_url: tauri::Url = "https://music.apple.com/"
+        .parse()
+        .map_err(|e| format!("无效 URL: {e}"))?;
+
+    // Must run off the main thread on Windows WebView2 to avoid deadlock.
+    let cookies = tokio::task::spawn_blocking(move || win.cookies_for_url(target_url))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("读取 Apple Music 登录态失败: {e}"))?;
+
+    let raw_token = cookies.into_iter().find_map(|c| {
+        if c.name().trim().eq_ignore_ascii_case("media-user-token") {
+            extract_media_user_token(c.value())
+        } else {
+            None
+        }
+    });
+
+    let Some(token) = raw_token else {
+        return Ok(None);
+    };
+
+    state.am.import_token(&token).await?;
+    match state.am.account_info().await {
+        Ok(Some(info)) => {
+            if let Some(w) = app.get_webview_window("am-web-login") {
+                let _ = w.close();
+            }
+            Ok(Some(info))
+        }
+        Ok(None) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+#[tauri::command]
+async fn am_close_web_login(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("am-web-login") {
+        let _ = w.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn am_import_token(
+    state: State<'_, AppState>,
+    token: String,
+) -> Result<AmAccountInfo, String> {
+    state.am.import_token(&token).await?;
+    match state.am.account_info().await {
+        Ok(Some(info)) => Ok(info),
+        Ok(None) => {
+            let _ = state.am.clear_session().await;
+            Err("media-user-token 无效或已过期，请重新从 music.apple.com 复制".to_string())
+        }
+        Err(err) => {
+            let _ = state.am.clear_session().await;
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+async fn am_logout(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.am_player.destroy(&app).await;
+    if let Some(w) = app.get_webview_window("am-web-login") {
+        let _ = w.close();
+    }
+    clear_webview_cookies_for_domains(&app, AM_COOKIE_DOMAINS).await;
+    state.am.clear_session().await?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn am_account_info(state: State<'_, AppState>) -> Result<Option<AmAccountInfo>, String> {
+    state.am.account_info().await
+}
+
+#[tauri::command]
+async fn am_user_playlists(state: State<'_, AppState>) -> Result<Vec<PlaylistSummary>, String> {
+    state.am.user_playlists().await
+}
+
+#[tauri::command]
+async fn am_playlist_detail(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<PlaylistDetail, String> {
+    state.am.playlist_detail(&playlist_id).await
+}
+
+#[tauri::command]
+async fn am_liked_ids(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state.am.liked_ids().await
+}
+
+#[tauri::command]
+async fn am_like_song(
+    state: State<'_, AppState>,
+    song_id: String,
+    like: bool,
+) -> Result<(), String> {
+    state.am.like_song(&song_id, like).await
+}
+
+#[tauri::command]
+async fn am_search(
+    state: State<'_, AppState>,
+    keywords: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<SearchResult, String> {
+    state
+        .am
+        .search(&keywords, limit.unwrap_or(25), offset.unwrap_or(0))
+        .await
+}
+
+#[tauri::command]
+async fn am_search_suggest(
+    state: State<'_, AppState>,
+    keywords: String,
+) -> Result<SearchSuggestResult, String> {
+    state.am.search_suggest(&keywords).await
+}
+
+#[tauri::command]
+async fn am_album_detail(
+    state: State<'_, AppState>,
+    album_id: String,
+) -> Result<AlbumDetail, String> {
+    state.am.album_detail(&album_id).await
+}
+
+#[tauri::command]
+async fn am_artist_detail(
+    state: State<'_, AppState>,
+    artist_id: String,
+) -> Result<ArtistDetail, String> {
+    state.am.artist_detail(&artist_id).await
+}
+
+#[tauri::command]
+async fn am_artist_albums(
+    state: State<'_, AppState>,
+    artist_id: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<ArtistAlbumsPage, String> {
+    state
+        .am
+        .artist_albums(&artist_id, limit.unwrap_or(25), offset.unwrap_or(0))
+        .await
+}
+
+#[tauri::command]
+async fn am_library_albums(
+    state: State<'_, AppState>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<ArtistAlbumsPage, String> {
+    state
+        .am
+        .library_albums(limit.unwrap_or(50), offset.unwrap_or(0))
+        .await
+}
+
+#[tauri::command]
+async fn am_lyrics(state: State<'_, AppState>, song_id: String) -> Result<LyricData, String> {
+    state.am.lyrics(&song_id).await
+}
+
 #[tauri::command]
 fn updater_is_configured(app: tauri::AppHandle) -> bool {
     app.config()
@@ -1717,6 +1935,8 @@ pub fn run() {
             cache.migrate_karaoke_stems_from(&karaoke_runtime_dir.join("karaoke-cache"));
             let ncm = NcmClient::new_with_device_id(cookies, Some(device_id));
             let qq = QqClient::new(storage.load_qq_cookies());
+            let am = AmClient::new(storage.load_am_session(), storage.clone());
+            let am_player = Arc::new(AmPlayerBridge::new());
 
             let local_library = Arc::new(LocalLibrary::new(
                 storage.local_library_path(),
@@ -1772,6 +1992,8 @@ pub fn run() {
             app.manage(AppState {
                 ncm,
                 qq,
+                am,
+                am_player,
                 cache,
                 in_flight,
                 local_library,
@@ -1977,11 +2199,38 @@ pub fn run() {
             qq_artist_albums,
             qq_artist_songs,
             qq_album_detail,
+            am_open_web_login,
+            am_check_web_login,
+            am_close_web_login,
+            am_import_token,
+            am_logout,
+            am_account_info,
+            am_user_playlists,
+            am_playlist_detail,
+            am_liked_ids,
+            am_like_song,
+            am_search,
+            am_search_suggest,
+            am_album_detail,
+            am_artist_detail,
+            am_artist_albums,
+            am_library_albums,
+            am_lyrics,
+            am_player_probe_drm,
+            am_player_init,
+            am_player_load,
+            am_player_play,
+            am_player_pause,
+            am_player_seek,
+            am_player_set_volume,
+            am_player_stop,
+            am_player_destroy,
             updater_is_configured,
             app_ready_to_quit,
             set_taskbar_playing,
             set_taskbar_cover,
             smtc_set_metadata,
+            smtc_sync_playback,
             set_locale,
         ])
         .run(tauri::generate_context!())

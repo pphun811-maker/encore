@@ -27,7 +27,7 @@ import { MOTION_EASE, MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { queueAnchorScrollTop } from "../lib/queueAnchor";
 import { useFlipReorder } from "../lib/useFlipReorder";
 import { useScrollEdges } from "../lib/useScrollEdges";
-import { isLocalTrack, isQqTrack } from "../lib/track";
+import { isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
 import { reducedMotion } from "../lib/liquid-glass.js";
 import { staticBgAlbumKey } from "../lib/staticBgAlbum";
 import { useAuthStore } from "../store/useAuthStore";
@@ -814,6 +814,7 @@ function LyricsOverlayContent({
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const amLikedIds = useAuthStore((s) => s.amLikedIds);
   const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const windowVisible = useWindowVisible();
@@ -1938,11 +1939,17 @@ function LyricsOverlayContent({
   if (!track) return null;
 
   const localTrack = isLocalTrack(track);
+  const amTrack = !localTrack && isAmTrack(track);
   const liked =
     !localTrack &&
     (isQqTrack(track)
       ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
-      : likedIds.has(track.id));
+      : amTrack
+        ? Boolean(
+            (track.catalogId || track.sourceId) &&
+              amLikedIds.has((track.catalogId || track.sourceId)!),
+          )
+        : likedIds.has(track.id));
   const isArtworkOnly = isSingleColumnStage;
   const isBalancedMargin = immersiveMarginMode === "balanced";
   const stageSideMargin = isBalancedMargin
@@ -2271,6 +2278,7 @@ function LyricsOverlayContent({
                 <div className="am-immersive-artist min-w-0 truncate">
                   <ArtistLinks
                     artists={track.artists}
+                    source={track.source}
                     linkClassName="hover:text-white cursor-pointer transition-colors duration-150"
                   />
                 </div>
@@ -2763,9 +2771,10 @@ function LyricsOverlayContent({
             onOpenChange={handleDynamicBgOpenChange}
           />
 
-          <div className="inline-flex items-center shrink-0">
-            <div
-              data-dock-item="karaoke"
+          {!amTrack && (
+            <div className="inline-flex items-center shrink-0">
+              <div
+                data-dock-item="karaoke"
               data-karaoke={karaokeView}
               onClick={(e) => {
                 // Active view owns a slider; its icon button handles the
@@ -2857,6 +2866,7 @@ function LyricsOverlayContent({
               </div>
             </div>
           </div>
+          )}
 
           {hasTranslation && (
             <button

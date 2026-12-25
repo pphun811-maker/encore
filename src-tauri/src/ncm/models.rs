@@ -61,6 +61,8 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_mid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_path: Option<String>,
@@ -103,6 +105,8 @@ pub struct PlaylistSummary {
     pub stable_update_time: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +129,8 @@ pub struct PlaylistDetail {
     pub tracks: Vec<Track>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,6 +160,9 @@ pub struct LyricData {
     /// QQ 音乐 QRC 逐字歌词（可能是十六进制加密串或明文 XML）
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub qrc: String,
+    /// Apple Music TTML 歌词（逐字或逐行 XML）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ttml: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -222,6 +231,8 @@ pub struct SearchSuggestPlaylist {
     pub track_count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -387,4 +398,25 @@ pub struct NcmSubAlbumSyncResult {
     pub head_id: u64,
     pub head_sub_time: i64,
     pub unchanged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmAccountInfo {
+    pub profile: UserProfile,
+    pub storefront: String,
+    pub has_subscription: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmDrmStatus {
+    pub supported: bool,
+    pub key_system: String,
+    pub widevine: bool,
+    pub playready: bool,
+    pub authorized: bool,
+    pub storefront: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }

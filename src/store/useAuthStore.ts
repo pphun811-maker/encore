@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { t } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
-import { isLocalTrack, isQqTrack } from "../lib/track";
+import { isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
 import {
   setPlaylistMembershipOwner,
   syncPlaylistMemberships,
@@ -13,11 +13,16 @@ import { useUiStore } from "./useUiStore";
 interface AuthState {
   user: UserProfile | null;
   qqUser: UserProfile | null;
+  amUser: UserProfile | null;
+  amStorefront: string;
+  amHasSubscription: boolean;
   initializing: boolean;
   playlists: PlaylistSummary[];
   qqPlaylists: PlaylistSummary[];
+  amPlaylists: PlaylistSummary[];
   likedIds: Set<number>;
   qqLikedMids: Set<string>;
+  amLikedIds: Set<string>;
   dailySongs: Track[];
   recommendPlaylists: PlaylistSummary[];
   discoverLoading: boolean;
@@ -25,6 +30,7 @@ interface AuthState {
   bootstrap: () => Promise<void>;
   refreshAccountData: () => Promise<void>;
   refreshQqAccountData: () => Promise<void>;
+  refreshAmAccountData: () => Promise<void>;
   refreshPlaylists: () => Promise<void>;
   patchPlaylist: (
     id: number,
@@ -34,6 +40,7 @@ interface AuthState {
   ) => void;
   logout: () => Promise<void>;
   logoutQq: () => Promise<void>;
+  logoutAm: () => Promise<void>;
   toggleLike: (trackId: number) => Promise<void>;
   toggleLikeTrack: (track: Track) => Promise<void>;
   markLiked: (trackId: number) => Promise<void>;
@@ -45,15 +52,21 @@ interface AuthState {
 // can never restore a signed-out session.
 let authEpoch = 0;
 let qqAuthEpoch = 0;
+let amAuthEpoch = 0;
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   qqUser: null,
+  amUser: null,
+  amStorefront: "",
+  amHasSubscription: false,
   initializing: true,
   playlists: [],
   qqPlaylists: [],
+  amPlaylists: [],
   likedIds: new Set<number>(),
   qqLikedMids: new Set<string>(),
+  amLikedIds: new Set<string>(),
   dailySongs: [],
   recommendPlaylists: [],
   discoverLoading: false,
@@ -65,17 +78,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     const epoch = ++authEpoch;
     const qqEpoch = ++qqAuthEpoch;
+    const amEpoch = ++amAuthEpoch;
     set({ initializing: true });
     try {
-      const [ncmProfile, qqProfile] = await Promise.all([
+      const [ncmProfile, qqProfile, amAccount] = await Promise.all([
         api.ncmAccountInfo().catch(() => null),
         api.qqAccountInfo().catch(() => null),
+        api.amAccountInfo().catch(() => null),
       ]);
       if (epoch === authEpoch) {
         set({ user: ncmProfile });
       }
       if (qqEpoch === qqAuthEpoch) {
         set({ qqUser: qqProfile });
+      }
+      if (amEpoch === amAuthEpoch) {
+        set({
+          amUser: amAccount?.profile ?? null,
+          amStorefront: amAccount?.storefront ?? "",
+          amHasSubscription: amAccount?.hasSubscription ?? false,
+        });
       }
       set({ initializing: false });
       await Promise.all([
@@ -84,6 +106,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           : Promise.resolve(),
         qqProfile && qqEpoch === qqAuthEpoch
           ? get().refreshQqAccountData()
+          : Promise.resolve(),
+        amAccount && amEpoch === amAuthEpoch
+          ? get().refreshAmAccountData()
           : Promise.resolve(),
       ]);
     } catch {
@@ -180,6 +205,42 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  refreshAmAccountData: async () => {
+    if (!isTauriRuntime()) return;
+    const epoch = amAuthEpoch;
+    try {
+      const account = await api.amAccountInfo();
+      if (epoch !== amAuthEpoch) return;
+      if (!account) {
+        set({
+          amUser: null,
+          amStorefront: "",
+          amHasSubscription: false,
+          amPlaylists: [],
+          amLikedIds: new Set(),
+        });
+        return;
+      }
+      set({
+        amUser: account.profile,
+        amStorefront: account.storefront,
+        amHasSubscription: account.hasSubscription,
+      });
+      const [amPlaylists, likedArr] = await Promise.all([
+        api.amUserPlaylists().catch(() => []),
+        api.amLikedIds().catch(() => []),
+      ]);
+      if (epoch !== amAuthEpoch) return;
+      set({
+        amPlaylists,
+        amLikedIds: new Set(likedArr),
+      });
+    } catch (err) {
+      if (epoch !== amAuthEpoch) return;
+      useUiStore.getState().showToast(t("auth.loadFailed", { error: String(err) }));
+    }
+  },
+
   refreshPlaylists: async () => {
     const { user } = get();
     if (!user || !isTauriRuntime()) return;
@@ -234,7 +295,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       qqPlaylists: [],
       qqLikedMids: new Set(),
     });
-    useUiStore.getState().showToast("已退出 QQ 音乐");
+    useUiStore.getState().showToast(t("auth.qqSignedOut"));
+  },
+
+  logoutAm: async () => {
+    amAuthEpoch += 1;
+    if (isTauriRuntime()) {
+      try {
+        await api.amLogout();
+      } catch {
+        // Ignore
+      }
+    }
+    set({
+      amUser: null,
+      amStorefront: "",
+      amHasSubscription: false,
+      amPlaylists: [],
+      amLikedIds: new Set(),
+    });
+    useUiStore.getState().showToast(t("auth.amSignedOut"));
   },
 
   toggleLike: async (trackId) => {
@@ -309,19 +389,58 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const mid = track.sourceId?.trim();
       return mid ? get().qqLikedMids.has(mid) : false;
     }
+    if (isAmTrack(track)) {
+      const songId = (track.catalogId || track.sourceId)?.trim();
+      return songId ? get().amLikedIds.has(songId) : false;
+    }
     return get().likedIds.has(track.id);
   },
 
   toggleLikeTrack: async (track) => {
     if (isLocalTrack(track)) return;
+    if (isAmTrack(track)) {
+      const { amUser, amLikedIds } = get();
+      if (!amUser) {
+        useUiStore.getState().setLoginOpen(true, "am");
+        useUiStore.getState().showToast(t("auth.amSignInRequired"));
+        return;
+      }
+      const songId = (track.catalogId || track.sourceId)?.trim();
+      if (!songId) return;
+      const currentlyLiked = amLikedIds.has(songId);
+      const nextLiked = !currentlyLiked;
+
+      const updated = new Set(amLikedIds);
+      if (nextLiked) updated.add(songId);
+      else updated.delete(songId);
+      set({ amLikedIds: updated });
+
+      try {
+        await api.amLikeSong(songId, nextLiked);
+        useUiStore
+          .getState()
+          .showToast(nextLiked ? t("auth.liked") : t("auth.unliked"));
+      } catch (err) {
+        set((state) => {
+          const reverted = new Set(state.amLikedIds);
+          if (currentlyLiked) reverted.add(songId);
+          else reverted.delete(songId);
+          return { amLikedIds: reverted };
+        });
+        useUiStore
+          .getState()
+          .showToast(t("auth.actionFailed", { error: String(err) }));
+      }
+      return;
+    }
     if (!isQqTrack(track)) {
       await get().toggleLike(track.id);
       return;
     }
     const { qqUser, qqLikedMids } = get();
     if (!qqUser) {
-      useUiStore.getState().setLoginOpen(true);
-      useUiStore.getState().showToast("请先登录 QQ 音乐");
+      useUiStore.getState().setLoginOpen(true, "qq");
+      useUiStore.getState().showToast(t("auth.qqSignInRequired"));
       return;
     }
     const mid = track.sourceId?.trim();

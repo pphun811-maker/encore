@@ -619,6 +619,7 @@ impl NcmClient {
                 .max(0) as u64,
             tracks,
             source: Some("ncm".to_string()),
+            mid: None,
         })
     }
 
@@ -1505,6 +1506,7 @@ impl NcmClient {
             ytlrc,
             romalrc,
             qrc: String::new(),
+            ttml: String::new(),
         })
     }
 
@@ -2979,6 +2981,7 @@ mod report_tests {
             reason: None,
             source: "ncm".to_string(),
             source_id: None,
+            catalog_id: None,
             media_mid: None,
             local_path: None,
             file_format: String::new(),
@@ -3212,6 +3215,7 @@ mod report_tests {
             reason: None,
             source: "ncm".to_string(),
             source_id: None,
+            catalog_id: None,
             media_mid: None,
             local_path: None,
             file_format: String::new(),
@@ -3500,6 +3504,7 @@ fn parse_search_suggest_web(
                         cover_img_url,
                         track_count,
                         source: Some("ncm".to_string()),
+                        mid: None,
                     })
                 })
                 .take(2)
@@ -3632,6 +3637,7 @@ fn parse_track(item: &Value, reason: Option<String>) -> Option<Track> {
         reason,
         source: "ncm".to_string(),
         source_id: None,
+        catalog_id: None,
         media_mid: None,
         local_path: None,
         file_format: String::new(),
@@ -3754,6 +3760,7 @@ fn parse_playlist_summary(item: &Value) -> Option<PlaylistSummary> {
         update_time: update_time.max(track_update_time),
         stable_update_time,
         source: Some("ncm".to_string()),
+        mid: None,
     })
 }
 
@@ -4088,6 +4095,7 @@ fn parse_recommend_playlist(item: &Value) -> Option<PlaylistSummary> {
         update_time: update_time.max(track_update_time),
         stable_update_time: update_time.max(track_update_time),
         source: Some("ncm".to_string()),
+        mid: None,
     })
 }
 

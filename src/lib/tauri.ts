@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AlbumDetail,
   AlbumWallState,
+  AmAccountInfo,
+  AmDrmStatus,
   AppSettings,
   ArtistAlbumsPage,
   ArtistDetail,
@@ -37,7 +39,7 @@ export interface AudioTrackSpec {
   isLocal: boolean;
   audioLevel: AudioLevel;
   durationMs: number;
-  source?: "ncm" | "local" | "qq";
+  source?: "ncm" | "local" | "qq" | "am";
   sourceId?: string | null;
   mediaMid?: string | null;
 }
@@ -365,6 +367,66 @@ export const api = {
   qqArtistSongs: (mid: string) => invoke<Track[]>("qq_artist_songs", { mid }),
   qqAlbumDetail: (mid: string) =>
     invoke<AlbumDetail>("qq_album_detail", { mid }),
+  amOpenWebLogin: () => invoke<void>("am_open_web_login"),
+  amCheckWebLogin: () => invoke<AmAccountInfo | null>("am_check_web_login"),
+  amCloseWebLogin: () => invoke<void>("am_close_web_login"),
+  amImportToken: (token: string) =>
+    invoke<AmAccountInfo>("am_import_token", { token }),
+  amLogout: () => invoke<void>("am_logout"),
+  amAccountInfo: () => invoke<AmAccountInfo | null>("am_account_info"),
+  amUserPlaylists: () => invoke<PlaylistSummary[]>("am_user_playlists"),
+  amPlaylistDetail: (playlistId: string) =>
+    invoke<PlaylistDetail>("am_playlist_detail", { playlistId }),
+  amLikedIds: () => invoke<string[]>("am_liked_ids"),
+  amLikeSong: (songId: string, like: boolean) =>
+    invoke<void>("am_like_song", { songId, like }),
+  amSearch: (keywords: string, limit = 25, offset = 0) =>
+    invoke<SearchResult>("am_search", { keywords, limit, offset }),
+  amSearchSuggest: (keywords: string) =>
+    invoke<SearchSuggestResult>("am_search_suggest", { keywords }),
+  amAlbumDetail: (albumId: string) =>
+    invoke<AlbumDetail>("am_album_detail", { albumId }),
+  amArtistDetail: (artistId: string) =>
+    invoke<ArtistDetail>("am_artist_detail", { artistId }),
+  amArtistAlbums: (artistId: string, limit = 25, offset = 0) =>
+    invoke<ArtistAlbumsPage>("am_artist_albums", { artistId, limit, offset }),
+  amLibraryAlbums: (limit = 25, offset = 0) =>
+    invoke<ArtistAlbumsPage>("am_library_albums", { limit, offset }),
+  amLyrics: (songId: string) => invoke<LyricData>("am_lyrics", { songId }),
+  smtcSyncPlayback: (
+    positionSec: number,
+    durationSec: number,
+    isPlaying: boolean,
+  ) =>
+    invoke<void>("smtc_sync_playback", {
+      positionSec,
+      durationSec,
+      isPlaying,
+    }),
+  amPlayerProbeDrm: () => invoke<AmDrmStatus>("am_player_probe_drm"),
+  amPlayerInit: () => invoke<AmDrmStatus>("am_player_init"),
+  amPlayerLoad: (
+    trackNonce: number,
+    songId: string,
+    catalogId: string | null | undefined,
+    startSec: number,
+    autoPlay: boolean,
+  ) =>
+    invoke<void>("am_player_load", {
+      trackNonce,
+      songId,
+      catalogId: catalogId ?? null,
+      startSec,
+      autoPlay,
+    }),
+  amPlayerPlay: () => invoke<void>("am_player_play"),
+  amPlayerPause: () => invoke<void>("am_player_pause"),
+  amPlayerSeek: (positionSec: number) =>
+    invoke<void>("am_player_seek", { positionSec }),
+  amPlayerSetVolume: (volume: number, muted: boolean) =>
+    invoke<void>("am_player_set_volume", { volume, muted }),
+  amPlayerStop: () => invoke<void>("am_player_stop"),
+  amPlayerDestroy: () => invoke<void>("am_player_destroy"),
   updaterIsConfigured: () => invoke<boolean>("updater_is_configured"),
   appReadyToQuit: () => invoke<void>("app_ready_to_quit"),
 };

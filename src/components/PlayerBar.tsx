@@ -3,7 +3,7 @@ import { ChevronDown, Loader2, Maximize2, ThumbsDown } from "lucide-react";
 import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { formatSeconds, resizeCover } from "../lib/format";
-import { isLocalTrack, isQqTrack } from "../lib/track";
+import { isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -124,6 +124,7 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const amLikedIds = useAuthStore((s) => s.amLikedIds);
   const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
@@ -150,7 +151,12 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
     track && !localTrack
       ? isQqTrack(track)
         ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
-        : likedIds.has(track.id)
+        : isAmTrack(track)
+          ? Boolean(
+              (track.catalogId || track.sourceId) &&
+                amLikedIds.has((track.catalogId || track.sourceId)!),
+            )
+          : likedIds.has(track.id)
       : false;
   // The marquee needs a string for its reset key; it is built from the same names
   // `<ArtistLinks>` renders, so the key changes exactly when the visible text does.
@@ -403,7 +409,12 @@ export function PlayerBar({ covered = false }: { covered?: boolean }) {
                       >
                         <AmMarquee
                           text={artistLabel}
-                          content={<ArtistLinks artists={track.artists} />}
+                          content={
+                            <ArtistLinks
+                              artists={track.artists}
+                              source={track.source}
+                            />
+                          }
                           active={
                             isPlaying &&
                             windowVisible &&

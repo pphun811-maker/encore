@@ -441,6 +441,7 @@ impl QqClient {
                                 update_time: 0,
                                 stable_update_time: 0,
                                 source: Some("qq".to_string()),
+                                mid: None,
                             });
                             break;
                         }
@@ -485,6 +486,7 @@ impl QqClient {
                             update_time: 0,
                             stable_update_time: 0,
                             source: Some("qq".to_string()),
+                            mid: None,
                         });
                     }
                 }
@@ -541,6 +543,7 @@ impl QqClient {
                         update_time: parse_i64_any(item.get("modify_time")) * 1000,
                         stable_update_time: parse_i64_any(item.get("modify_time")) * 1000,
                         source: Some("qq".to_string()),
+                        mid: None,
                     });
                 }
             }
@@ -567,6 +570,7 @@ impl QqClient {
                             update_time: 0,
                             stable_update_time: 0,
                             source: Some("qq".to_string()),
+                            mid: None,
                         },
                     );
                 }
@@ -627,6 +631,7 @@ impl QqClient {
                         update_time: parse_i64_any(item.get("createtime")) * 1000,
                         stable_update_time: parse_i64_any(item.get("createtime")) * 1000,
                         source: Some("qq".to_string()),
+                        mid: None,
                     });
                 }
             }
@@ -733,6 +738,7 @@ impl QqClient {
             update_time: parse_u64_any(dirinfo.get("mtime")).unwrap_or(0) * 1000,
             tracks,
             source: Some("qq".to_string()),
+            mid: None,
         })
     }
 
@@ -1115,6 +1121,7 @@ impl QqClient {
                     reason: None,
                     source: "qq".to_string(),
                     source_id: Some(mid.clone()),
+                    catalog_id: None,
                     media_mid: Some(mid.clone()),
                     local_path: None,
                     file_format: String::new(),
@@ -1415,6 +1422,7 @@ impl QqClient {
             ytlrc: String::new(),
             romalrc,
             qrc,
+            ttml: String::new(),
         })
     }
 
@@ -2254,6 +2262,7 @@ fn parse_qq_track(v: &Value) -> Option<Track> {
         reason: None,
         source: "qq".to_string(),
         source_id: Some(song_mid),
+        catalog_id: None,
         media_mid: Some(media_mid),
         local_path: None,
         file_format: String::new(),
@@ -2405,6 +2414,7 @@ fn parse_qq_search_playlist(v: &Value) -> Option<PlaylistSummary> {
         update_time: 0,
         stable_update_time: 0,
         source: Some("qq".to_string()),
+        mid: None,
     })
 }
 
@@ -2439,6 +2449,7 @@ fn parse_cdlist_entry(cd: &Value, disstid: u64) -> PlaylistDetail {
         update_time: parse_u64_any(cd.get("ctime")).unwrap_or(0) * 1000,
         tracks,
         source: Some("qq".to_string()),
+        mid: None,
     }
 }
 

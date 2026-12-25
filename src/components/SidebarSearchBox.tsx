@@ -235,10 +235,11 @@ export function SidebarSearchBox({
       void Promise.all([
         api.ncmSearchSuggest(trimmed).catch(() => null),
         api.qqSearchSuggest(trimmed).catch(() => null),
+        api.amSearchSuggest(trimmed).catch(() => null),
       ])
-        .then(([ncmRes, qqRes]) => {
+        .then(([ncmRes, qqRes, amRes]) => {
           if (requestSeqRef.current !== seq) return;
-          if (!ncmRes && !qqRes) {
+          if (!ncmRes && !qqRes && !amRes) {
             setSuggest(null);
             return;
           }
@@ -247,6 +248,7 @@ export function SidebarSearchBox({
           for (const kw of [
             ...(ncmRes?.keywords ?? []),
             ...(qqRes?.keywords ?? []),
+            ...(amRes?.keywords ?? []),
           ]) {
             const key = kw.toLowerCase();
             if (!kwSeen.has(key) && keywords.length < 6) {
@@ -259,16 +261,22 @@ export function SidebarSearchBox({
             songs: [
               ...(ncmRes?.songs ?? []).slice(0, 3),
               ...(qqRes?.songs ?? []).slice(0, 2),
+              ...(amRes?.songs ?? []).slice(0, 2),
             ],
             artists: [
               ...(ncmRes?.artists ?? []).slice(0, 2),
               ...(qqRes?.artists ?? []).slice(0, 2),
+              ...(amRes?.artists ?? []).slice(0, 2),
             ],
             albums: [
               ...(ncmRes?.albums ?? []).slice(0, 2),
               ...(qqRes?.albums ?? []).slice(0, 2),
+              ...(amRes?.albums ?? []).slice(0, 2),
             ],
-            playlists: ncmRes?.playlists ?? [],
+            playlists: [
+              ...(ncmRes?.playlists ?? []),
+              ...(amRes?.playlists ?? []).slice(0, 2),
+            ],
           };
           writeCachedSuggest(cacheKey, merged);
           setSuggest(merged);
@@ -471,6 +479,15 @@ export function SidebarSearchBox({
           submitSearch(item.keyword);
           return;
         case "artist":
+          if (item.artist.source === "am" && item.artist.mid) {
+            setRoute({
+              kind: "artist",
+              id: item.artist.id,
+              source: "am",
+              mid: item.artist.mid,
+            });
+            return;
+          }
           if (item.artist.source === "qq" && item.artist.mid) {
             setRoute({
               kind: "artist",
@@ -489,6 +506,15 @@ export function SidebarSearchBox({
           setRoute({ kind: "artist", id: item.artist.id });
           return;
         case "album":
+          if (item.album.source === "am" && item.album.mid) {
+            setRoute({
+              kind: "album",
+              id: item.album.id,
+              source: "am",
+              mid: item.album.mid,
+            });
+            return;
+          }
           if (item.album.source === "qq" && item.album.mid) {
             setRoute({
               kind: "album",
@@ -508,6 +534,15 @@ export function SidebarSearchBox({
           setRoute({ kind: "album", id: item.album.id });
           return;
         case "playlist":
+          if (item.playlist.source === "am") {
+            setRoute({
+              kind: "playlist",
+              id: item.playlist.id,
+              source: "am",
+              mid: item.playlist.mid || String(item.playlist.id),
+            });
+            return;
+          }
           recordSearchVisit({
             kind: "playlist",
             playlistId: item.playlist.id,

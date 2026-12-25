@@ -8,8 +8,8 @@ import { useUiStore } from "../store/useUiStore";
 import { GlassCloseButton } from "./GlassCloseButton";
 import { LiquidGlass } from "./LiquidGlass";
 
-type LoginPlatform = "ncm" | "qq";
-type LoginTab = "qr" | "web" | "cookie";
+type LoginPlatform = "ncm" | "qq" | "am";
+type LoginTab = "qr" | "web" | "cookie" | "token";
 
 export function LoginDialog() {
   const open = useUiStore((s) => s.loginOpen);
@@ -27,6 +27,7 @@ function LoginDialogContent() {
   const gaussianGlass = useUiStore((s) => s.gaussianGlass);
   const refreshAccountData = useAuthStore((s) => s.refreshAccountData);
   const refreshQqAccountData = useAuthStore((s) => s.refreshQqAccountData);
+  const refreshAmAccountData = useAuthStore((s) => s.refreshAmAccountData);
 
   const qrSeqRef = useRef(0);
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
@@ -34,7 +35,7 @@ function LoginDialogContent() {
 
   const [platform, setPlatform] = useState<LoginPlatform>(initialPlatform);
   const [tab, setTab] = useState<LoginTab>(
-    initialPlatform === "qq" ? "web" : "qr",
+    initialPlatform === "ncm" ? "qr" : "web",
   );
 
   const switchPlatform = (next: LoginPlatform) => {
@@ -47,6 +48,9 @@ function LoginDialogContent() {
     if (next === "qq") {
       setTab("web");
       setWebStatus(i18nT("login.qqWebInitial"));
+    } else if (next === "am") {
+      setTab("web");
+      setWebStatus(i18nT("login.amWebInitial"));
     } else {
       setTab("qr");
       setWebStatus(i18nT("login.webInitial"));
@@ -65,7 +69,9 @@ function LoginDialogContent() {
   const [webStatus, setWebStatus] = useState<string>(() =>
     initialPlatform === "qq"
       ? i18nT("login.qqWebInitial")
-      : i18nT("login.webInitial"),
+      : initialPlatform === "am"
+        ? i18nT("login.amWebInitial")
+        : i18nT("login.webInitial"),
   );
 
   const [cookieInput, setCookieInput] = useState("");
@@ -204,6 +210,8 @@ function LoginDialogContent() {
     try {
       if (platform === "qq") {
         await api.qqOpenWebLogin();
+      } else if (platform === "am") {
+        await api.amOpenWebLogin();
       } else {
         await api.ncmOpenWebLogin();
       }
@@ -211,7 +219,9 @@ function LoginDialogContent() {
       setWebStatus(
         platform === "qq"
           ? i18nT("login.qqWebOpened")
-          : i18nT("login.webOpened"),
+          : platform === "am"
+            ? i18nT("login.amWebOpened")
+            : i18nT("login.webOpened"),
       );
     } catch (err) {
       setWebStatus(i18nT("login.webOpenFailed", { error: String(err) }));
@@ -222,6 +232,23 @@ function LoginDialogContent() {
     if (!isTauriRuntime() || webSyncing) return;
     setWebSyncing(true);
     try {
+      if (platform === "am") {
+        const account = await api.amCheckWebLogin();
+        if (account) {
+          setWebOpened(false);
+          setWebStatus(
+            i18nT("login.webSynced", { nickname: account.profile.nickname }),
+          );
+          await refreshAmAccountData();
+          showToast(
+            i18nT("login.welcomeBack", { nickname: account.profile.nickname }),
+          );
+          requestClose();
+          return;
+        }
+        setWebStatus(i18nT("login.webNotLoggedIn"));
+        return;
+      }
       const profile =
         platform === "qq"
           ? await api.qqCheckWebLogin()
@@ -252,14 +279,22 @@ function LoginDialogContent() {
       setCookieError(
         platform === "qq"
           ? i18nT("login.qqCookieMissing")
-          : i18nT("login.cookieMissing"),
+          : platform === "am"
+            ? i18nT("login.amTokenMissing")
+            : i18nT("login.cookieMissing"),
       );
       return;
     }
     setCookieSubmitting(true);
     setCookieError("");
     try {
-      if (platform === "qq") {
+      if (platform === "am") {
+        const account = await api.amImportToken(trimmed);
+        await refreshAmAccountData();
+        showToast(
+          i18nT("login.welcomeBack", { nickname: account.profile.nickname }),
+        );
+      } else if (platform === "qq") {
         const profile = await api.qqLoginCookie(trimmed);
         await refreshQqAccountData();
         showToast(i18nT("login.welcomeBack", { nickname: profile.nickname }));
@@ -296,7 +331,11 @@ function LoginDialogContent() {
             id="login-dialog-title"
             className="text-[18px] font-bold tracking-[-0.02em]"
           >
-            {platform === "qq" ? t("login.qqTitle") : t("login.title")}
+            {platform === "qq"
+              ? t("login.qqTitle")
+              : platform === "am"
+                ? t("login.amTitle")
+                : t("login.title")}
           </h1>
           <GlassCloseButton
             onClick={requestClose}
@@ -306,7 +345,7 @@ function LoginDialogContent() {
 
         {/* Platform Switcher */}
         <div
-          className="grid grid-cols-2 p-0.5 rounded-[14px] mb-3"
+          className="grid grid-cols-3 p-0.5 rounded-[14px] mb-3"
           style={{
             backgroundColor: "var(--bg-input)",
             border: "1px solid var(--border-subtle)",
@@ -317,6 +356,7 @@ function LoginDialogContent() {
             [
               { id: "ncm", label: t("login.platformNcm") },
               { id: "qq", label: t("login.platformQq") },
+              { id: "am", label: t("login.platformAm") },
             ] as Array<{ id: LoginPlatform; label: string }>
           ).map((item) => (
             <button
@@ -342,7 +382,7 @@ function LoginDialogContent() {
 
         {/* Login Method Segmented Control */}
         <div
-          className={`grid ${platform === "qq" ? "grid-cols-2" : "grid-cols-3"} p-0.5 rounded-[14px] mb-6`}
+          className={`grid ${platform === "ncm" ? "grid-cols-3" : "grid-cols-2"} p-0.5 rounded-[14px] mb-6`}
           style={{
             backgroundColor: "var(--bg-input)",
             border: "1px solid var(--border-subtle)",
@@ -355,11 +395,16 @@ function LoginDialogContent() {
                   { id: "web", label: t("login.tabWeb") },
                   { id: "cookie", label: t("login.tabCookie") },
                 ] as Array<{ id: LoginTab; label: string }>)
-              : ([
-                  { id: "qr", label: t("login.tabQr") },
-                  { id: "web", label: t("login.tabWeb") },
-                  { id: "cookie", label: t("login.tabCookie") },
-                ] as Array<{ id: LoginTab; label: string }>)
+              : platform === "am"
+                ? ([
+                    { id: "web", label: t("login.tabWeb") },
+                    { id: "token", label: t("login.tabToken") },
+                  ] as Array<{ id: LoginTab; label: string }>)
+                : ([
+                    { id: "qr", label: t("login.tabQr") },
+                    { id: "web", label: t("login.tabWeb") },
+                    { id: "cookie", label: t("login.tabCookie") },
+                  ] as Array<{ id: LoginTab; label: string }>)
           ).map((item) => (
             <button
               key={item.id}
@@ -487,7 +532,9 @@ function LoginDialogContent() {
                   <span>
                     {platform === "qq"
                       ? t("login.qqWebReopenBtn")
-                      : t("login.webReopenBtn")}
+                      : platform === "am"
+                        ? t("login.amWebReopenBtn")
+                        : t("login.webReopenBtn")}
                   </span>
                 </button>
               </div>
@@ -502,20 +549,35 @@ function LoginDialogContent() {
                 <span>
                   {platform === "qq"
                     ? t("login.qqWebOpenBtn")
-                    : t("login.webOpenBtn")}
+                    : platform === "am"
+                      ? t("login.amWebOpenBtn")
+                      : t("login.webOpenBtn")}
                 </span>
               </button>
+            )}
+            {platform === "am" && (
+              <p
+                className="text-[12px] leading-relaxed"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                {t("login.amWebNote")}
+              </p>
             )}
           </div>
         )}
 
-        {tab === "cookie" && (
+        {(tab === "cookie" || tab === "token") && (
           <div className="space-y-4">
             <p
               className="text-[13px] leading-relaxed"
               style={{ color: "var(--text-secondary)" }}
             >
-              {platform === "qq" ? (
+              {platform === "am" ? (
+                <>
+                  {t("login.amTokenHelpPrefix")} <code>media-user-token</code>{" "}
+                  {t("login.amTokenHelpSuffix")}
+                </>
+              ) : platform === "qq" ? (
                 <>
                   {t("login.qqCookieHelpPrefix")} <code>uin</code>{" "}
                   {t("login.qqCookieHelpMiddle")} <code>wxuin</code>{" "}
@@ -534,9 +596,11 @@ function LoginDialogContent() {
               value={cookieInput}
               onChange={(e) => setCookieInput(e.target.value)}
               placeholder={
-                platform === "qq"
-                  ? "uin=o12345678; qqmusic_key=Q_H_L_..."
-                  : "MUSIC_U=xxxx; __csrf=yyyy"
+                platform === "am"
+                  ? t("login.amTokenPlaceholder")
+                  : platform === "qq"
+                    ? "uin=o12345678; qqmusic_key=Q_H_L_..."
+                    : "MUSIC_U=xxxx; __csrf=yyyy"
               }
               className="w-full rounded-[16px] p-3 text-[13px] outline-none resize-none select-text focus:ring-2 focus:ring-[var(--accent)]/40"
               style={{
@@ -557,7 +621,13 @@ function LoginDialogContent() {
               className="am-pressable w-full py-2.5 rounded-full text-[14px] font-semibold text-white transition-opacity duration-150 disabled:opacity-50 cursor-pointer"
               style={{ backgroundColor: "var(--accent)" }}
             >
-              {cookieSubmitting ? t("login.cookieSubmitting") : t("login.cookieSubmit")}
+              {cookieSubmitting
+                ? platform === "am"
+                  ? t("login.amTokenSubmitting")
+                  : t("login.cookieSubmitting")
+                : platform === "am"
+                  ? t("login.amTokenSubmit")
+                  : t("login.cookieSubmit")}
             </button>
           </div>
         )}

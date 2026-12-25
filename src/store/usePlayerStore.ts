@@ -4,7 +4,7 @@ import { parseLyrics } from "../lib/lyrics";
 import { setLocalMediaProxyConfig } from "../lib/localMedia";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { api, isTauriRuntime, type AudioTrackSpec } from "../lib/tauri";
-import { getTrackSource, getTrackUid, isLocalTrack, isQqTrack } from "../lib/track";
+import { getTrackSource, getTrackUid, isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
 import type {
   AudioLevel,
   KaraokePhase,
@@ -283,6 +283,7 @@ export function resolveNextTrackSpec(
   if (!track) return null;
 
   const source = getTrackSource(track);
+  if (source === "am") return null;
   const key = `${trackNonce}:${nextIndex}:${source}:${track.sourceId ?? track.id}:${playMode}:${fmMode ? 1 : 0}:${audioLevel}`;
   if (lastNextSlotMemo && lastNextSlotMemo.key === key) {
     return lastNextSlotMemo.resolved;
@@ -1408,7 +1409,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         ? await api.localLyric(trackId)
         : isQqTrack(track)
           ? await api.qqLyric(trackId, track.sourceId ?? "")
-          : await api.ncmLyric(trackId);
+          : isAmTrack(track)
+            ? await api.amLyrics(track.catalogId || track.sourceId || String(trackId))
+            : await api.ncmLyric(trackId);
       const parsed = parseLyrics(data);
       rememberCachedLyrics(trackUid, parsed);
       if (activeLyricsUid !== trackUid) return;
@@ -1434,7 +1437,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         ? await api.localLyric(trackId)
         : isQqTrack(track)
           ? await api.qqLyric(trackId, track.sourceId ?? "")
-          : await api.ncmLyric(trackId);
+          : isAmTrack(track)
+            ? await api.amLyrics(track.catalogId || track.sourceId || String(trackId))
+            : await api.ncmLyric(trackId);
       rememberCachedLyrics(trackUid, parseLyrics(data));
     } catch {
       // Best-effort prefetch; active load handles fallback cleanly

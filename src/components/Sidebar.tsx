@@ -42,6 +42,8 @@ export function Sidebar() {
   const playlists = useAuthStore((s) => s.playlists);
   const qqUser = useAuthStore((s) => s.qqUser);
   const qqPlaylists = useAuthStore((s) => s.qqPlaylists);
+  const amUser = useAuthStore((s) => s.amUser);
+  const amPlaylists = useAuthStore((s) => s.amPlaylists);
 
   const route = useUiStore((s) => s.route);
   const setRoute = useUiStore((s) => s.setRoute);
@@ -61,6 +63,8 @@ export function Sidebar() {
   const [subscribedCollapsed, setSubscribedCollapsed] = useState(false);
   const [qqCreatedCollapsed, setQqCreatedCollapsed] = useState(false);
   const [qqSubscribedCollapsed, setQqSubscribedCollapsed] = useState(false);
+  const [amCreatedCollapsed, setAmCreatedCollapsed] = useState(false);
+  const [amSubscribedCollapsed, setAmSubscribedCollapsed] = useState(false);
 
   // While the panel morphs between sidebar and pill only the geometry can interpolate — the two
   // states render different trees — so the tree being left is kept for one short cross-dissolve
@@ -187,6 +191,19 @@ export function Sidebar() {
       };
     }, [qqPlaylists, qqUser]);
 
+  const { amCreatedPlaylists, amSubscribedPlaylists } = useMemo(() => {
+    if (!amUser) {
+      return {
+        amCreatedPlaylists: [] as PlaylistSummary[],
+        amSubscribedPlaylists: [] as PlaylistSummary[],
+      };
+    }
+    return {
+      amCreatedPlaylists: amPlaylists.filter((p) => !p.subscribed),
+      amSubscribedPlaylists: amPlaylists.filter((p) => p.subscribed),
+    };
+  }, [amPlaylists, amUser]);
+
   // Same edge-driven fade as the queue drawer (`.am-queue-mask`), not a second
   // gradient of our own. The revision has to carry every change the observed
   // element cannot see as a resize: the nav unmounts in the pill state, so the
@@ -196,7 +213,7 @@ export function Sidebar() {
   // with the morph, and the expanded tree re-binds through this same revision.)
   const navEdges = useScrollEdges(
     navRef,
-    `${sidebarCollapsed}-${createdPlaylists.length}-${subscribedPlaylists.length}-${createdCollapsed}-${subscribedCollapsed}-${likedPlaylist ? 1 : 0}-${qqCreatedPlaylists.length}-${qqSubscribedPlaylists.length}-${qqCreatedCollapsed}-${qqSubscribedCollapsed}-${qqLikedPlaylist ? 1 : 0}`,
+    `${sidebarCollapsed}-${createdPlaylists.length}-${subscribedPlaylists.length}-${createdCollapsed}-${subscribedCollapsed}-${likedPlaylist ? 1 : 0}-${qqCreatedPlaylists.length}-${qqSubscribedPlaylists.length}-${qqCreatedCollapsed}-${qqSubscribedCollapsed}-${qqLikedPlaylist ? 1 : 0}-${amCreatedPlaylists.length}-${amSubscribedPlaylists.length}-${amCreatedCollapsed}-${amSubscribedCollapsed}`,
   );
 
   const handlePlaylistPointerDown = (
@@ -800,50 +817,219 @@ export function Sidebar() {
             )}
           </div>
         )}
+        {/* Apple Music Created Playlists */}
+        {amUser && amCreatedPlaylists.length > 0 && (
+          <div>
+            <button
+              type="button"
+              onClick={() => setAmCreatedCollapsed((v) => !v)}
+              aria-expanded={!amCreatedCollapsed}
+              className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
+              style={{ color: "var(--text-tertiary)" }}
+            >
+              <span>{t("sidebar.amPlaylists")}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                  amCreatedCollapsed ? "-rotate-90" : "rotate-0"
+                }`}
+              />
+            </button>
+            {!amCreatedCollapsed && (
+              <div className="space-y-1">
+                {amCreatedPlaylists.map((pl) => {
+                  const active =
+                    route.kind === "playlist" &&
+                    route.source === "am" &&
+                    route.id === pl.id;
+                  return (
+                    <button
+                      key={`am-${pl.mid || pl.id}`}
+                      type="button"
+                      onClick={() =>
+                        setRoute({
+                          kind: "playlist",
+                          id: pl.id,
+                          source: "am",
+                          mid: pl.mid || String(pl.id),
+                        })
+                      }
+                      className={playlistBtnClass(active)}
+                      style={navBtnStyle(active)}
+                    >
+                      {pl.coverImgUrl ? (
+                        <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[10px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
+                          <img
+                            src={resizeCover(pl.coverImgUrl, 96)}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                        </span>
+                      ) : (
+                        <span className="w-[36px] h-[36px] rounded-[10px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
+                          <AmPlaylistIcon
+                            className="w-4 h-4"
+                            style={{
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-tertiary)",
+                            }}
+                          />
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium truncate leading-snug">
+                          {pl.name}
+                        </div>
+                        <div
+                          className="text-[11px] truncate tabular-nums mt-0.5"
+                          style={{ color: "var(--text-tertiary)" }}
+                        >
+                          {t("common.songsCount", { count: pl.trackCount })}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Apple Music Subscribed Playlists */}
+        {amUser && amSubscribedPlaylists.length > 0 && (
+          <div>
+            <button
+              type="button"
+              onClick={() => setAmSubscribedCollapsed((v) => !v)}
+              aria-expanded={!amSubscribedCollapsed}
+              className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
+              style={{ color: "var(--text-tertiary)" }}
+            >
+              <span>{t("sidebar.amSubscribedPlaylists")}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                  amSubscribedCollapsed ? "-rotate-90" : "rotate-0"
+                }`}
+              />
+            </button>
+            {!amSubscribedCollapsed && (
+              <div className="space-y-1">
+                {amSubscribedPlaylists.map((pl) => {
+                  const active =
+                    route.kind === "playlist" &&
+                    route.source === "am" &&
+                    route.id === pl.id;
+                  return (
+                    <button
+                      key={`am-sub-${pl.mid || pl.id}`}
+                      type="button"
+                      onClick={() =>
+                        setRoute({
+                          kind: "playlist",
+                          id: pl.id,
+                          source: "am",
+                          mid: pl.mid || String(pl.id),
+                        })
+                      }
+                      className={playlistBtnClass(active)}
+                      style={navBtnStyle(active)}
+                    >
+                      {pl.coverImgUrl ? (
+                        <span className="am-cover-hairline block w-[36px] h-[36px] rounded-[10px] overflow-hidden shrink-0 bg-[var(--bg-card)] shadow-[0_3px_8px_-2px_rgba(0,0,0,0.28)]">
+                          <img
+                            src={resizeCover(pl.coverImgUrl, 96)}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                        </span>
+                      ) : (
+                        <span className="w-[36px] h-[36px] rounded-[10px] flex items-center justify-center shrink-0 bg-[var(--lg-inset-bg)]">
+                          <AmPlaylistIcon
+                            className="w-4 h-4"
+                            style={{
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-tertiary)",
+                            }}
+                          />
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium truncate leading-snug">
+                          {pl.name}
+                        </div>
+                        <div
+                          className="text-[11px] truncate tabular-nums mt-0.5"
+                          style={{ color: "var(--text-tertiary)" }}
+                        >
+                          {t("common.songsCount", { count: pl.trackCount })}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </nav>
 
       {/* Account & Settings Footer — a single row two avatars tall (28px each,
           so h-14) with everything on its vertical centre. No divider: the
           nav's own bottom fade is what separates it from the list. */}
       <div className="h-14 px-2.5 shrink-0 flex items-center justify-between gap-1.5">
-        {user || qqUser ? (
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="am-pressable flex items-center gap-2.5 min-w-0 flex-1 px-2 py-1.5 rounded-[14px] hover:bg-[var(--lg-inset-bg)] text-left cursor-pointer"
-          >
-            {(user?.avatarUrl || qqUser?.avatarUrl) ? (
-              <img
-                src={resizeCover((user ?? qqUser)!.avatarUrl, 96)}
-                alt={(user ?? qqUser)!.nickname}
-                className="w-7 h-7 rounded-full object-cover shrink-0 bg-[var(--bg-card)] ring-1 ring-black/10"
-              />
-            ) : (
-              <span
-                className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold"
-                style={{
-                  backgroundColor: "var(--lg-inset-bg)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                QQ
-              </span>
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-semibold truncate leading-tight">
-                {(user ?? qqUser)!.nickname}
-              </div>
-              {user && qqUser && (
-                <div
-                  className="text-[10.5px] truncate leading-tight mt-0.5"
-                  style={{ color: "var(--text-tertiary)" }}
+        {(() => {
+          const primaryUser = user ?? qqUser ?? amUser;
+          const activePlatforms = [
+            user ? t("search.platformNcm") : null,
+            qqUser ? t("search.platformQq") : null,
+            amUser ? t("sidebar.amPlatformLabel") : null,
+          ].filter(Boolean);
+          if (!primaryUser) return null;
+          return (
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="am-pressable flex items-center gap-2.5 min-w-0 flex-1 px-2 py-1.5 rounded-[14px] hover:bg-[var(--lg-inset-bg)] text-left cursor-pointer"
+            >
+              {primaryUser.avatarUrl ? (
+                <img
+                  src={resizeCover(primaryUser.avatarUrl, 96)}
+                  alt={primaryUser.nickname}
+                  className="w-7 h-7 rounded-full object-cover shrink-0 bg-[var(--bg-card)] ring-1 ring-black/10"
+                />
+              ) : (
+                <span
+                  className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold"
+                  style={{
+                    backgroundColor: "var(--lg-inset-bg)",
+                    color: "var(--text-primary)",
+                  }}
                 >
-                  网易云 / QQ 音乐
-                </div>
+                  {user ? "N" : qqUser ? "QQ" : "AM"}
+                </span>
               )}
-            </div>
-          </button>
-        ) : (
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-semibold truncate leading-tight">
+                  {primaryUser.nickname}
+                </div>
+                {activePlatforms.length > 1 && (
+                  <div
+                    className="text-[10.5px] truncate leading-tight mt-0.5"
+                    style={{ color: "var(--text-tertiary)" }}
+                  >
+                    {activePlatforms.join(" / ")}
+                  </div>
+                )}
+              </div>
+            </button>
+          );
+        })()}
+        {!(user || qqUser || amUser) && (
           <button
             type="button"
             onClick={() => setLoginOpen(true)}

@@ -180,6 +180,7 @@ export const en: Record<MessageKey, string> = {
   "karaoke.separateFailedFallback":
     "Vocal separation failed, keeping original audio",
   "karaoke.startFailed": "Failed to start vocal separation",
+  "karaoke.amUnsupported": "Apple Music DRM tracks do not support AI karaoke separation",
 
   // Playback Background Popover
   "dynbg.title": "Dynamic Background",
@@ -256,12 +257,15 @@ export const en: Record<MessageKey, string> = {
   // Login Dialog
   "login.title": "Sign In to NetEase Cloud Music",
   "login.qqTitle": "Sign In to QQ Music",
+  "login.amTitle": "Sign In to Apple Music",
   "login.platformNcm": "NetEase",
   "login.platformQq": "QQ Music",
+  "login.platformAm": "Apple Music",
   "login.closeAria": "Close sign-in dialog",
   "login.tabQr": "QR Code",
   "login.tabWeb": "Web Sign-In",
   "login.tabCookie": "Import Cookie",
+  "login.tabToken": "Import Token",
   "login.qrGenerating": "Generating QR code…",
   "login.qrDesktopOnly": "QR sign-in requires the desktop app",
   "login.qrScanPrompt": "Scan with the NetEase Cloud Music app",
@@ -295,6 +299,12 @@ export const en: Record<MessageKey, string> = {
     "Sign in in the QQ Music window (sign out first if switching accounts), then click the sync button below.",
   "login.qqWebReopenBtn": "Reopen QQ Music Sign-In Window",
   "login.qqWebOpenBtn": "Open QQ Music Sign-In Window",
+  "login.amWebInitial":
+    "Open the official Apple Music web page to sign in, then click \"I'm Signed In, Sync Account\" below.",
+  "login.amWebOpened":
+    "Sign in in the Apple Music window (sign out first if switching accounts), then click the sync button below.",
+  "login.amWebReopenBtn": "Reopen Apple Music Sign-In Window",
+  "login.amWebOpenBtn": "Open Apple Music Sign-In Window",
   "login.webSyncBtn": "I'm Signed In, Sync Account",
   "login.webSyncing": "Checking sign-in status…",
   "login.webNotLoggedIn":
@@ -304,6 +314,17 @@ export const en: Record<MessageKey, string> = {
   "login.cookieMissing": "Paste a Cookie string containing MUSIC_U",
   "login.qqCookieMissing":
     "Paste a Cookie string containing uin (or wxuin) and qqmusic_key",
+  "login.amTokenMissing":
+    "Paste a media-user-token value or a Cookie string containing it",
+  "login.amTokenHelpPrefix":
+    "Sign in at music.apple.com in your browser, then paste the",
+  "login.amTokenHelpSuffix":
+    "value or full Cookie string. Stored locally in your app data folder only.",
+  "login.amTokenPlaceholder": "Paste media-user-token value or full Cookie",
+  "login.amTokenSubmitting": "Verifying token…",
+  "login.amTokenSubmit": "Verify & Sign In",
+  "login.amWebNote":
+    "Web playback supports up to 256 kbps AAC. Non-subscribed accounts play previews only.",
   "login.cookieHelpPrefix":
     "Paste the full NetEase Cloud Music web Cookie from your browser (must include",
   "login.cookieHelpSuffix": "). Stored locally in your app data folder only.",
@@ -327,6 +348,22 @@ export const en: Record<MessageKey, string> = {
   "settings.sectionAccount": "NetEase Account",
   "settings.signOut": "Sign Out",
   "settings.signInNcm": "Sign In to NetEase Cloud Music",
+  "settings.signInAm": "Sign In to Apple Music",
+  "settings.amSubscribed": "Subscribed",
+  "settings.amPreviewOnly": "No Subscription (Preview Only)",
+  "settings.amRegion": "Region {region}",
+  "settings.amQualityNote": "Web playback up to 256 kbps AAC",
+  "sidebar.amPlaylists": "Apple Music Playlists",
+  "sidebar.amSubscribedPlaylists": "Apple Music Subscriptions",
+  "sidebar.amPlatformLabel": "Apple Music",
+  "search.platformAria": "Search music platform",
+  "search.platformNcm": "NetEase",
+  "search.platformQq": "QQ Music",
+  "search.platformAm": "Apple Music",
+  "artist.amMissingId": "Missing Apple Music artist ID",
+  "quality.amLabel": "Apple Music",
+  "quality.amCodec": "AAC 256",
+  "quality.amTooltip": "Apple Music web playback supports up to 256 kbps AAC",
   "settings.sectionFootprint": "Listening Activity",
   "settings.totalListenTime": "All-Time Listening",
   "settings.weekListenTime": "This Week",
@@ -758,7 +795,11 @@ export const en: Record<MessageKey, string> = {
   // Store & Playback Toasts / Confirms
   "auth.loadFailed": "Failed to load account data: {error}",
   "auth.signedOut": "Signed out of NetEase account",
+  "auth.qqSignedOut": "Signed out of QQ Music",
+  "auth.amSignedOut": "Signed out of Apple Music",
   "auth.signInRequired": "Please sign in to your NetEase account first",
+  "auth.qqSignInRequired": "Please sign in to QQ Music first",
+  "auth.amSignInRequired": "Please sign in to Apple Music first",
   "auth.liked": "Added to Liked Songs",
   "auth.unliked": "Removed from Liked Songs",
   "auth.actionFailed": "Action failed: {error}",

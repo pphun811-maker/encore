@@ -100,6 +100,12 @@ export function resizeCover(url: string | undefined, size = 300): string {
   if (safe.includes("mzstatic.com/")) {
     const appleSize =
       size <= 150 ? 200 : size <= 300 ? 400 : size <= 600 ? 600 : 1200;
+    if (safe.includes("{w}x{h}")) {
+      return safe
+        .replace(/\{w\}x\{h\}bb/g, `${appleSize}x${appleSize}bb`)
+        .replace(/\{w\}x\{h\}/g, `${appleSize}x${appleSize}`)
+        .replace(/\{f\}/g, "jpg");
+    }
     return safe.replace(
       /\/\d+x\d+bb(\.[a-z0-9]+)$/i,
       `/${appleSize}x${appleSize}bb$1`,

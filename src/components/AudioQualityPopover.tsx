@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { getAudioLevelLabel } from "../lib/format";
 import { GLASS_FADE_MS } from "../lib/motion";
+import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 import type { AudioLevel } from "../types/music";
 import { AmLosslessIcon } from "./AppleMusicIcons";
@@ -29,6 +30,9 @@ export function AudioQualityTrigger({
 }: AudioQualityTriggerProps) {
   const { t } = useI18n();
   const audioLevel = useUiStore((s) => s.settings.audioLevel);
+  const isAmTrack = usePlayerStore(
+    (s) => s.queue[s.currentIndex]?.source === "am",
+  );
   const updateSettings = useUiStore((s) => s.updateSettings);
   const showToast = useUiStore((s) => s.showToast);
   const reducedTransparency = useUiStore((s) => s.reducedTransparency);
@@ -108,6 +112,30 @@ export function AudioQualityTrigger({
 
   const isOverlay = variant === "overlay";
   const currentInfo = getAudioLevelLabel(audioLevel);
+
+  if (isAmTrack) {
+    return isOverlay ? (
+      <span
+        data-tooltip={t("quality.amTooltip")}
+        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/[0.1] text-white/80 select-none"
+      >
+        <span className="text-[10.5px] font-semibold tracking-tight">
+          {t("quality.amCodec")}
+        </span>
+      </span>
+    ) : (
+      <span
+        data-tooltip={t("quality.amTooltip")}
+        aria-label={t("quality.amTooltip")}
+        className="h-6 px-1.5 rounded-full flex items-center gap-1 select-none shrink-0"
+        style={{ color: "var(--text-secondary)" }}
+      >
+        <span className="text-[10px] font-semibold tracking-tight">
+          {t("quality.amCodec")}
+        </span>
+      </span>
+    );
+  }
 
   return (
     <>

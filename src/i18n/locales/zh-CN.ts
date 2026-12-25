@@ -176,6 +176,7 @@ export const zhCN = {
   "karaoke.loadFailedFallback": "双轨伴奏加载失败，已切回原声播放",
   "karaoke.separateFailedFallback": "伴奏分离失败，已保持原声播放",
   "karaoke.startFailed": "启动伴奏分离失败",
+  "karaoke.amUnsupported": "Apple Music DRM 音轨暂不支持 AI 伴奏分离",
 
   // Playback Background Popover
   "dynbg.title": "动态背景",
@@ -251,12 +252,15 @@ export const zhCN = {
   // Login Dialog
   "login.title": "登录网易云音乐",
   "login.qqTitle": "登录 QQ 音乐",
+  "login.amTitle": "登录 Apple Music",
   "login.platformNcm": "网易云音乐",
   "login.platformQq": "QQ 音乐",
+  "login.platformAm": "Apple Music",
   "login.closeAria": "关闭登录窗口",
   "login.tabQr": "二维码扫码",
   "login.tabWeb": "官方网页登录",
   "login.tabCookie": "Cookie 导入",
+  "login.tabToken": "Token 导入",
   "login.qrGenerating": "正在生成二维码…",
   "login.qrDesktopOnly": "请在 Tauri 桌面客户端内扫码登录",
   "login.qrScanPrompt": "请使用网易云音乐 App 扫码登录",
@@ -288,6 +292,12 @@ export const zhCN = {
     "请在弹出的 QQ 音乐官网窗口中完成登录（如需切换账号可先在网页内退出），完成后点击下方按钮同步…",
   "login.qqWebReopenBtn": "重新唤起 QQ 音乐官网窗口",
   "login.qqWebOpenBtn": "打开 QQ 音乐官方登录窗口",
+  "login.amWebInitial":
+    "点击下方按钮打开 Apple Music 官方网页登录，完成后回到这里点击「我已完成登录，同步账号」。",
+  "login.amWebOpened":
+    "请在弹出的 Apple Music 官网窗口中完成登录（如需切换账号可先在网页内退出），完成后点击下方按钮同步…",
+  "login.amWebReopenBtn": "重新唤起 Apple Music 官网窗口",
+  "login.amWebOpenBtn": "打开 Apple Music 官方登录窗口",
   "login.webSyncBtn": "我已完成登录，同步账号",
   "login.webSyncing": "正在读取登录状态…",
   "login.webNotLoggedIn":
@@ -296,6 +306,16 @@ export const zhCN = {
   "login.webWaiting": "正在等待你在官方页面完成登录…",
   "login.cookieMissing": "请粘贴包含 MUSIC_U 的 Cookie 字符串",
   "login.qqCookieMissing": "请粘贴包含 uin（或 wxuin）和 qqmusic_key 的 Cookie",
+  "login.amTokenMissing": "请粘贴 media-user-token 或包含该字段的 Cookie",
+  "login.amTokenHelpPrefix":
+    "在浏览器登录 music.apple.com 后，粘贴 Cookie 中的",
+  "login.amTokenHelpSuffix":
+    "值或完整 Cookie 字符串，仅保存在本地应用数据目录。",
+  "login.amTokenPlaceholder": "粘贴 media-user-token 值或完整 Cookie",
+  "login.amTokenSubmitting": "正在验证 Token…",
+  "login.amTokenSubmit": "验证并登录",
+  "login.amWebNote":
+    "Web 端在线播放最高支持 256 kbps AAC，未订阅账号仅可播放试听片段。",
   "login.cookieHelpPrefix":
     "粘贴浏览器中网易云音乐网页版的完整 Cookie（至少需包含",
   "login.cookieHelpSuffix": "），仅保存在本地应用数据目录。",
@@ -318,6 +338,22 @@ export const zhCN = {
   "settings.sectionAccount": "网易云账号",
   "settings.signOut": "退出登录",
   "settings.signInNcm": "登录网易云音乐账号",
+  "settings.signInAm": "登录 Apple Music",
+  "settings.amSubscribed": "已订阅",
+  "settings.amPreviewOnly": "未订阅（仅试听）",
+  "settings.amRegion": "地区 {region}",
+  "settings.amQualityNote": "网页播放上限 256 kbps AAC",
+  "sidebar.amPlaylists": "Apple Music 歌单",
+  "sidebar.amSubscribedPlaylists": "Apple Music 订阅歌单",
+  "sidebar.amPlatformLabel": "Apple Music",
+  "search.platformAria": "搜索音乐平台",
+  "search.platformNcm": "网易云",
+  "search.platformQq": "QQ 音乐",
+  "search.platformAm": "Apple Music",
+  "artist.amMissingId": "缺少 Apple Music 歌手标识",
+  "quality.amLabel": "Apple Music",
+  "quality.amCodec": "AAC 256",
+  "quality.amTooltip": "Apple Music 网页播放最高支持 256 kbps AAC",
   "settings.sectionFootprint": "网易云听歌足迹",
   "settings.totalListenTime": "累计听歌时长",
   "settings.weekListenTime": "本周听歌时长",
@@ -740,7 +776,11 @@ export const zhCN = {
   // Store & Playback Toasts / Confirms
   "auth.loadFailed": "加载账号数据失败: {error}",
   "auth.signedOut": "已退出网易云账号",
+  "auth.qqSignedOut": "已退出 QQ 音乐",
+  "auth.amSignedOut": "已退出 Apple Music",
   "auth.signInRequired": "请先登录网易云账号",
+  "auth.qqSignInRequired": "请先登录 QQ 音乐",
+  "auth.amSignInRequired": "请先登录 Apple Music",
   "auth.liked": "已添加到我喜欢的音乐",
   "auth.unliked": "已取消喜欢",
   "auth.actionFailed": "操作失败: {error}",

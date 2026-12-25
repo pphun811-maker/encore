@@ -1,5 +1,11 @@
 import type { LyricLine } from "@applemusic-like-lyrics/core";
-import { decryptQrcHex, parseLrc, parseQrc, parseYrc } from "@applemusic-like-lyrics/lyric";
+import {
+  decryptQrcHex,
+  parseLrc,
+  parseQrc,
+  parseTTML,
+  parseYrc,
+} from "@applemusic-like-lyrics/lyric";
 import type { LyricData } from "../types/music";
 
 const ALIGN_TOLERANCE_MS = 300;
@@ -61,7 +67,24 @@ function clampTrailingWordTimings(line: LyricLine): LyricLine["words"] {
   return words;
 }
 
-function normalizeParsedLines(lines: LyricLine[], isWordLevel: boolean): LyricLine[] {
+function hasWordLevelTiming(lines: readonly LyricLine[]): boolean {
+  return lines.some(
+    (line) =>
+      line.words.length > 1 ||
+      line.words.some(
+        (w) =>
+          w.startTime > 0 &&
+          w.endTime > w.startTime &&
+          (w.startTime > line.startTime + 20 || w.endTime < line.endTime - 20),
+      ),
+  );
+}
+
+function normalizeParsedLines(
+  lines: LyricLine[],
+  isWordLevel: boolean,
+  preserveMissingLineTiming = false,
+): LyricLine[] {
   const valid = lines
     .filter((line) => getLineText(line).length > 0)
     .sort((a, b) => a.startTime - b.startTime);
@@ -75,7 +98,12 @@ function normalizeParsedLines(lines: LyricLine[], isWordLevel: boolean): LyricLi
         : line.startTime + 6000;
     }
 
-    const words = isWordLevel
+    const lineHasTimedWords =
+      isWordLevel &&
+      (!preserveMissingLineTiming ||
+        line.words.some((w) => w.endTime > w.startTime && (w.startTime > 0 || w.endTime > 0)));
+
+    const words = lineHasTimedWords
       ? clampTrailingWordTimings(line).map((w) => ({
           ...w,
           endTime: Math.max(w.startTime + 30, w.endTime),
@@ -88,8 +116,10 @@ function normalizeParsedLines(lines: LyricLine[], isWordLevel: boolean): LyricLi
           },
         ];
     const normalizedEndTime =
-      isWordLevel && words.length > 0
-        ? Math.max(...words.map((word) => word.endTime))
+      lineHasTimedWords && words.length > 0
+        ? preserveMissingLineTiming
+          ? Math.max(endTime, ...words.map((word) => word.endTime))
+          : Math.max(...words.map((word) => word.endTime))
         : endTime;
 
     return {
@@ -191,8 +221,8 @@ function parseAuxLyricLines(raw: string | undefined): LyricLine[] {
 }
 
 /**
- * Parse NetEase (YRC/LRC) and QQ Music (QRC/LRC) lyrics into AMLL `LyricLine[]`.
- * Prefers word-by-word QRC/YRC, falling back cleanly to line-by-line LRC.
+ * Parse Apple Music (TTML), NetEase (YRC/LRC), and QQ Music (QRC/LRC) lyrics into AMLL `LyricLine[]`.
+ * Prefers TTML and word-by-word QRC/YRC, falling back cleanly to line-by-line LRC.
  */
 export function parseLyrics(data: LyricData | null): LyricLine[] {
   if (!data) return [];
@@ -202,6 +232,32 @@ export function parseLyrics(data: LyricData | null): LyricLine[] {
     if (romanLines.length === 0) return lines;
     return alignLyrics(lines, romanLines, "romanLyric");
   };
+
+  if (data.ttml && data.ttml.trim()) {
+    try {
+      const parsed = parseTTML(data.ttml);
+      if (parsed.lines.length > 0) {
+        const isWordLevel = hasWordLevelTiming(parsed.lines);
+        let normalized = normalizeParsedLines(parsed.lines, isWordLevel, true);
+        if (normalized.length > 0) {
+          const hasNativeRoman = normalized.some((line) => line.romanLyric.trim().length > 0);
+          const hasNativeTrans = normalized.some((line) => line.translatedLyric.trim().length > 0);
+          if (!hasNativeRoman && data.romalrc?.trim()) {
+            normalized = appendRoman(normalized, data.romalrc);
+          }
+          if (!hasNativeTrans && data.tlyric?.trim()) {
+            const transLines = parseAuxLyricLines(data.tlyric);
+            if (transLines.length > 0) {
+              normalized = alignLyrics(normalized, transLines, "translatedLyric");
+            }
+          }
+          return normalized;
+        }
+      }
+    } catch (err) {
+      console.warn("[lyrics] parseTTML failed, falling back:", err);
+    }
+  }
 
   if (data.qrc && data.qrc.trim()) {
     const qrcText = extractQrcContent(data.qrc);

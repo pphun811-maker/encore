@@ -4,6 +4,7 @@ import {
   CURRENT_WALL_SCHEMA_VERSION,
   DEFAULT_DENSITY_LEVEL,
   MAX_DENSITY_LEVEL,
+  amAlbumWallKey,
   ncmAlbumWallKey,
   normalizeCoverCacheKey,
   qqAlbumWallKey,
@@ -216,9 +217,11 @@ interface AlbumWallStore {
 
   isNcmAlbumSaved: (albumId: number) => boolean;
   isQqAlbumSaved: (mid: string) => boolean;
+  isAmAlbumSaved: (mid: string) => boolean;
   isLocalAlbumOnWall: (localKey: string) => boolean;
   addManualAlbum: (album: Omit<ManualWallAlbum, "addedAt">) => void;
   toggleQqAlbumOnWall: (album: Omit<ManualWallAlbum, "addedAt"> & { mid: string }) => void;
+  toggleAmAlbumOnWall: (album: Omit<ManualWallAlbum, "addedAt"> & { mid: string }) => void;
   toggleManualAlbumSilent: (album: Omit<ManualWallAlbum, "addedAt">) => void;
   setManualAlbumsBatch: (
     albums: Array<Omit<ManualWallAlbum, "addedAt">>,
@@ -510,6 +513,51 @@ export const useAlbumWallStore = create<AlbumWallStore>((set, get) => {
         );
         const manualAlbums: ManualWallAlbum[] = [
           { ...album, source: "qq", mid: clean, addedAt: Date.now() },
+          ...filtered,
+        ];
+        return { ...cur, hiddenKeys, manualAlbums };
+      });
+      useUiStore
+        .getState()
+        .showToast(
+          already
+            ? t("albumWall.removedToast", { name: album.name })
+            : t("albumWall.addedToast", { name: album.name }),
+        );
+    },
+
+    isAmAlbumSaved: (mid) => {
+      const clean = mid.trim();
+      if (!clean) return false;
+      const wall = get().wall;
+      const key = amAlbumWallKey(clean);
+      if (wall.hiddenKeys.includes(key)) return false;
+      return wall.manualAlbums.some(
+        (a) => a.source === "am" && a.mid === clean,
+      );
+    },
+
+    toggleAmAlbumOnWall: (album) => {
+      const clean = album.mid.trim();
+      if (!clean) return;
+      const key = amAlbumWallKey(clean);
+      const already = get().isAmAlbumSaved(clean);
+      mutateWall((cur) => {
+        if (already) {
+          return {
+            ...cur,
+            manualAlbums: cur.manualAlbums.filter(
+              (a) => !(a.source === "am" && a.mid === clean),
+            ),
+            pinnedKeys: cur.pinnedKeys.filter((k) => k !== key),
+          };
+        }
+        const hiddenKeys = cur.hiddenKeys.filter((k) => k !== key);
+        const filtered = cur.manualAlbums.filter(
+          (a) => !(a.source === "am" && a.mid === clean),
+        );
+        const manualAlbums: ManualWallAlbum[] = [
+          { ...album, source: "am", mid: clean, addedAt: Date.now() },
           ...filtered,
         ];
         return { ...cur, hiddenKeys, manualAlbums };

@@ -11,7 +11,7 @@ import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useI18n } from "../i18n";
 import { formatSeconds } from "../lib/format";
 import { MOTION_MS } from "../lib/motion";
-import { isLocalTrack, isQqTrack } from "../lib/track";
+import { isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
@@ -164,6 +164,7 @@ export function CompactCornerControls({
 
   const likedIds = useAuthStore((s) => s.likedIds);
   const qqLikedMids = useAuthStore((s) => s.qqLikedMids);
+  const amLikedIds = useAuthStore((s) => s.amLikedIds);
   const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const localTrack = isLocalTrack(track);
@@ -171,7 +172,12 @@ export function CompactCornerControls({
     !localTrack &&
     (isQqTrack(track)
       ? Boolean(track.sourceId && qqLikedMids.has(track.sourceId))
-      : likedIds.has(track.id));
+      : isAmTrack(track)
+        ? Boolean(
+            (track.catalogId || track.sourceId) &&
+              amLikedIds.has((track.catalogId || track.sourceId)!),
+          )
+        : likedIds.has(track.id));
 
   const [pillVisible, setPillVisible] = useState(true);
   const [entered, setEntered] = useState(false);
@@ -599,6 +605,7 @@ export function CompactCornerControls({
             <div className="am-immersive-artist min-w-0 truncate">
               <ArtistLinks
                 artists={track.artists}
+                source={track.source}
                 linkClassName="hover:text-white cursor-pointer transition-colors duration-150"
               />
             </div>

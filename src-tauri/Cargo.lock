@@ -959,6 +959,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "walkdir 3.1.0",
+ "webview2-com",
  "windows",
  "windows-core",
  "zip 2.6.1",

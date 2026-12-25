@@ -158,6 +158,7 @@ impl LocalLibrary {
             ytlrc: String::new(),
             romalrc: String::new(),
             qrc: String::new(),
+            ttml: String::new(),
         })
     }
 
@@ -423,6 +424,7 @@ fn scan_file(
         reason: None,
         source: "local".to_string(),
         source_id: None,
+        catalog_id: None,
         media_mid: None,
         local_path: Some(canonical.to_string_lossy().to_string()),
         file_format: file_format.to_string(),
@@ -960,6 +962,7 @@ fn empty_lyrics() -> LyricData {
         ytlrc: String::new(),
         romalrc: String::new(),
         qrc: String::new(),
+        ttml: String::new(),
     }
 }
 

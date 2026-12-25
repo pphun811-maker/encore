@@ -153,7 +153,11 @@ function readLiquidGlassStyle(): LiquidGlassStyle {
 function routesEqual(a: ActiveRoute, b: ActiveRoute): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "playlist" && b.kind === "playlist") {
-    return a.id === b.id && (a.source ?? "ncm") === (b.source ?? "ncm");
+    return (
+      a.id === b.id &&
+      (a.source ?? "ncm") === (b.source ?? "ncm") &&
+      (a.mid ?? "") === (b.mid ?? "")
+    );
   }
   if (a.kind === "artist" && b.kind === "artist") {
     return (
@@ -194,7 +198,7 @@ interface UiState {
   queuePanelView: QueuePanelView;
   lyricsOpen: boolean;
   loginOpen: boolean;
-  loginPlatform: "ncm" | "qq";
+  loginPlatform: "ncm" | "qq" | "am";
   settingsOpen: boolean;
   playlistCreateOpen: boolean;
   playlistEditTarget: PlaylistEditTarget | null;
@@ -233,7 +237,7 @@ interface UiState {
   toggleQueuePanel: (view: QueuePanelView) => void;
   setLyricsOpen: (open: boolean) => void;
   toggleLyrics: () => void;
-  setLoginOpen: (open: boolean, platform?: "ncm" | "qq") => void;
+  setLoginOpen: (open: boolean, platform?: "ncm" | "qq" | "am") => void;
   setSettingsOpen: (open: boolean) => void;
   setPlaylistCreateOpen: (open: boolean) => void;
   setPlaylistEditTarget: (target: PlaylistEditTarget | null) => void;

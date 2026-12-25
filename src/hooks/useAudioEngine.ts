@@ -2,6 +2,19 @@ import { useCallback, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "../i18n";
 import { getWindowActivity, useWindowVisible } from "./useWindowActivity";
+import {
+  amPlayer,
+  getAmClockDuration,
+  getLiveAmTime,
+  isAmClockValid,
+  resetAmClock,
+  setAmClockPlaying,
+  snapAmClock,
+  syncAmClockFromEvent,
+  type AmClockEvent,
+  type AmEndedEvent,
+  type AmStateEvent,
+} from "../lib/amPlayer";
 import { getCachedTrackBpm, setCachedTrackBpm } from "../lib/audioTempo";
 import { formatArtists, resizeCover } from "../lib/format";
 import { KaraokeMixerEngine } from "../lib/karaokeEngine";
@@ -245,6 +258,10 @@ export function getLiveAudioTime(): number {
     return Math.max(0, pendingSeek);
   }
   if (isTauriRuntime()) {
+    const curSource = store.currentTrack()?.source;
+    if (curSource === "am") {
+      return getLiveAmTime(store.trackNonce, store.currentTime);
+    }
     if (nativeClock.valid && nativeClock.trackNonce === store.trackNonce) {
       if (!nativeClock.playing) {
         return nativeClock.anchorPosSec;
@@ -286,6 +303,14 @@ export function useAudioEngine() {
   const lastNextSpecKeyRef = useRef<string>("");
   const nativeKaraokeActiveRef = useRef<boolean>(false);
   const settledNonceRef = useRef<number | null>(null);
+
+  /** Apple Music hidden WebView2 bridge anti-reentrancy & generation state. */
+  const amActiveRef = useRef<boolean>(false);
+  const amActiveNonceRef = useRef<number>(0);
+  const amLoadedKeyRef = useRef<string>("");
+  const amPlayingRef = useRef<boolean>(false);
+  const amLoadGenRef = useRef<number>(0);
+  const amEndedNonceRef = useRef<number | null>(null);
 
   const consecutiveErrorsRef = useRef(0);
   const lastSavedRef = useRef(0);
@@ -342,7 +367,13 @@ export function useAudioEngine() {
     if (session.startReported || session.startReporting) return;
     const user = useAuthStore.getState().user;
     if (!user || (session.userId && user.userId !== session.userId)) return;
-    if (isLocalTrack(session.track) || isQqTrack(session.track)) return;
+    if (
+      isLocalTrack(session.track) ||
+      isQqTrack(session.track) ||
+      session.track.source === "am"
+    ) {
+      return;
+    }
     const rawDurSec =
       session.track.durationMs > 0
         ? session.track.durationMs / 1000
@@ -448,7 +479,11 @@ export function useAudioEngine() {
       const user = useAuthStore.getState().user;
       if (!user) return Promise.resolve();
       if (session.userId && user.userId !== session.userId) return Promise.resolve();
-      if (isLocalTrack(session.track) || isQqTrack(session.track)) {
+      if (
+        isLocalTrack(session.track) ||
+        isQqTrack(session.track) ||
+        session.track.source === "am"
+      ) {
         return Promise.resolve();
       }
 
@@ -622,12 +657,14 @@ export function useAudioEngine() {
   const trackNonce = usePlayerStore((s) => s.trackNonce);
   const isLocal = isLocalTrack(currentTrack);
   const trackSource = getTrackSource(currentTrack);
+  const isAm = trackSource === "am";
   const trackSourceId = currentTrack?.sourceId ?? null;
+  const trackCatalogId = currentTrack?.catalogId ?? null;
   const trackMediaMid = currentTrack?.mediaMid ?? null;
 
   // Prefetch track BPM via Rust Symphonia on track change so opening immersive view is instant (0ms)
   useEffect(() => {
-    if (!trackId || !dynamicBackground || !dynamicBgBpmSync || !nativeMode) return;
+    if (!trackId || isAm || !dynamicBackground || !dynamicBgBpmSync || !nativeMode) return;
     if (getCachedTrackBpm(trackId) !== null) return;
     let cancelled = false;
     void api
@@ -689,11 +726,19 @@ export function useAudioEngine() {
   // Immediately refresh store playback time when returning from minimized/hidden so
   // scrubbers jump straight to the live position.
   useEffect(() => {
-    if (!nativeMode || !windowVisible || !nativeClock.valid) return;
+    if (!nativeMode || !windowVisible) return;
+    if (isAm) {
+      if (!isAmClockValid(trackNonce)) return;
+      usePlayerStore
+        .getState()
+        .setTime(getLiveAudioTime(), getAmClockDuration(trackNonce) || undefined);
+      return;
+    }
+    if (!nativeClock.valid) return;
     usePlayerStore
       .getState()
       .setTime(getLiveAudioTime(), nativeClock.durationSec || undefined);
-  }, [nativeMode, windowVisible]);
+  }, [nativeMode, windowVisible, isAm, trackNonce]);
 
   // =========================================================================
   // TAURI NATIVE RUST AUDIO ENGINE PATH
@@ -709,6 +754,9 @@ export function useAudioEngine() {
       listen<AudioClockEvent>("audio:clock", (event) => {
         const payload = event.payload;
         const store = usePlayerStore.getState();
+        if (store.currentTrack()?.source === "am" || amActiveRef.current) {
+          return;
+        }
         if (
           payload.trackNonce !== store.trackNonce &&
           payload.trackNonce !== engineActiveNonceRef.current
@@ -739,6 +787,9 @@ export function useAudioEngine() {
       listen<AudioTrackTransitionEvent>("audio:track-transition", (event) => {
         const { fromTrackNonce, toTrackNonce, reason, durationSec } = event.payload;
         const store = usePlayerStore.getState();
+        if (store.currentTrack()?.source === "am" || amActiveRef.current) {
+          return;
+        }
 
         // Settle the finishing track's play session once as `"playend"` before advancing store.
         if (settledNonceRef.current !== fromTrackNonce) {
@@ -808,6 +859,9 @@ export function useAudioEngine() {
       listen<AudioStateEvent>("audio:state", (event) => {
         const payload = event.payload;
         const store = usePlayerStore.getState();
+        if (store.currentTrack()?.source === "am" || amActiveRef.current) {
+          return;
+        }
         if (
           payload.trackNonce !== 0 &&
           payload.trackNonce !== store.trackNonce &&
@@ -832,6 +886,78 @@ export function useAudioEngine() {
             }
           }
         }
+      }),
+      listen<AmClockEvent>("am:clock", (event) => {
+        const payload = event.payload;
+        const store = usePlayerStore.getState();
+        if (store.currentTrack()?.source !== "am") {
+          return;
+        }
+        if (
+          payload.trackNonce !== store.trackNonce &&
+          payload.trackNonce !== amActiveNonceRef.current
+        ) {
+          return;
+        }
+        syncAmClockFromEvent(payload);
+        amPlayingRef.current = payload.isPlaying;
+        const winActivity = getWindowActivity();
+        if (winActivity.visible || !payload.isPlaying) {
+          store.setTime(payload.positionSec, payload.durationSec);
+        }
+        const now = Date.now();
+        if (now - lastSavedRef.current > 5000) {
+          lastSavedRef.current = now;
+          store.persistNow();
+        }
+      }),
+      listen<AmStateEvent>("am:state", (event) => {
+        const payload = event.payload;
+        const store = usePlayerStore.getState();
+        if (store.currentTrack()?.source !== "am") {
+          return;
+        }
+        if (
+          payload.trackNonce !== 0 &&
+          payload.trackNonce !== store.trackNonce &&
+          payload.trackNonce !== amActiveNonceRef.current
+        ) {
+          return;
+        }
+        store.setIsBuffering(payload.buffering);
+        if (payload.error) {
+          amPlayingRef.current = false;
+          setAmClockPlaying(false);
+          const track = store.currentTrack();
+          if (track) {
+            reportUnplayableAndMaybeSkip(track, payload.error);
+          } else {
+            useUiStore.getState().showToast(payload.error);
+          }
+        }
+      }),
+      listen<AmEndedEvent>("am:ended", (event) => {
+        const payload = event.payload;
+        const store = usePlayerStore.getState();
+        if (store.currentTrack()?.source !== "am") {
+          return;
+        }
+        if (payload.trackNonce !== store.trackNonce) {
+          return;
+        }
+        if (amEndedNonceRef.current === payload.trackNonce) {
+          return;
+        }
+        consecutiveErrorsRef.current = 0;
+        amPlayingRef.current = false;
+        setAmClockPlaying(false);
+        const isLoopOne = store.playMode === "loop-one" && !store.fmMode;
+        if (isLoopOne) {
+          amEndedNonceRef.current = null;
+        } else {
+          amEndedNonceRef.current = payload.trackNonce;
+        }
+        void store.nextTrack(true);
       }),
       listen<SmtcControlEvent>("smtc:control", (event) => {
         const { action, positionSec } = event.payload;
@@ -888,7 +1014,7 @@ export function useAudioEngine() {
     };
   }, [nativeMode, advancePlaySession, flushPlaySession, reportUnplayableAndMaybeSkip]);
 
-  // 2. Native track loading (skips when `engineLoadedKeyRef` already matches a gapless transition).
+  // 2. Hybrid track loading (strict mutual exclusion between Rust WASAPI and AM WebView2 bridge).
   useEffect(() => {
     if (!nativeMode || !hydrated) return;
 
@@ -906,7 +1032,100 @@ export function useAudioEngine() {
         void api.audioSetNext(null).catch(() => {});
         void api.smtcSetMetadata(null).catch(() => {});
       }
+      if (amLoadedKeyRef.current !== "" || amActiveRef.current) {
+        amLoadGenRef.current += 1;
+        amActiveRef.current = false;
+        amLoadedKeyRef.current = "";
+        amActiveNonceRef.current = 0;
+        amPlayingRef.current = false;
+        amEndedNonceRef.current = null;
+        resetAmClock();
+        void amPlayer.stop().catch(() => {});
+        void api.smtcSetMetadata(null).catch(() => {});
+      }
       return;
+    }
+
+    if (isAm) {
+      // Stop Rust native audio completely before activating AM WebView2 DRM bridge.
+      if (engineLoadedKeyRef.current !== "" || engineActiveNonceRef.current !== 0) {
+        nativeLoadGenRef.current += 1;
+        pendingLoadPromiseRef.current = null;
+        engineLoadedKeyRef.current = "";
+        engineActiveNonceRef.current = 0;
+        enginePlayingRef.current = false;
+        nativeKaraokeActiveRef.current = false;
+        lastNextSpecKeyRef.current = "";
+        resetNativeClock();
+        void api.audioStop().catch(() => {});
+        void api.audioSetNext(null).catch(() => {});
+      }
+
+      const amKey = `${trackNonce}:am:${trackSourceId || trackId}:${trackCatalogId || ""}`;
+      if (amLoadedKeyRef.current === amKey) return;
+
+      const store = usePlayerStore.getState();
+      if (store.karaokeEnabled) {
+        store.setKaraokeEnabled(false);
+      }
+
+      let startSec = 0;
+      if (
+        store.pendingSeekTime !== null &&
+        Number.isFinite(store.pendingSeekTime)
+      ) {
+        startSec = Math.max(0, store.pendingSeekTime);
+        store.clearPendingSeek();
+      }
+
+      const autoPlay = store.isPlaying;
+      const loadGen = ++amLoadGenRef.current;
+
+      amActiveRef.current = true;
+      amActiveNonceRef.current = trackNonce;
+      amLoadedKeyRef.current = amKey;
+      amPlayingRef.current = autoPlay;
+      amEndedNonceRef.current = null;
+      store.setIsBuffering(true);
+      snapAmClock(
+        trackNonce,
+        startSec,
+        currentTrack.durationMs > 0 ? currentTrack.durationMs / 1000 : store.duration,
+        autoPlay,
+      );
+
+      void amPlayer
+        .load({
+          trackNonce,
+          songId: trackSourceId || String(trackId),
+          catalogId: trackCatalogId,
+          startSec,
+          autoPlay,
+        })
+        .then(() => {
+          if (loadGen !== amLoadGenRef.current) return;
+          consecutiveErrorsRef.current = 0;
+        })
+        .catch((err) => {
+          if (loadGen !== amLoadGenRef.current) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          amPlayingRef.current = false;
+          setAmClockPlaying(false);
+          reportUnplayableAndMaybeSkip(currentTrack, msg);
+        });
+      return;
+    }
+
+    // Switching away from AM track: stop AM bridge cleanly before starting WASAPI.
+    if (amLoadedKeyRef.current !== "" || amActiveRef.current) {
+      amLoadGenRef.current += 1;
+      amActiveRef.current = false;
+      amLoadedKeyRef.current = "";
+      amActiveNonceRef.current = 0;
+      amPlayingRef.current = false;
+      amEndedNonceRef.current = null;
+      resetAmClock();
+      void amPlayer.stop().catch(() => {});
     }
 
     const nextKey = `${trackNonce}:${trackSource}:${trackId}:${audioLevel}`;
@@ -982,18 +1201,32 @@ export function useAudioEngine() {
     trackNonce,
     audioLevel,
     isLocal,
+    isAm,
+    trackSource,
+    trackSourceId,
+    trackCatalogId,
+    trackMediaMid,
     currentTrack,
     reportUnplayableAndMaybeSkip,
   ]);
 
   // 3. Keep Rust `NextSlot` synchronized with queue, playMode, FM, and audioLevel.
+  // Skip Rust preloading whenever current or next track is Apple Music.
   useEffect(() => {
     if (!nativeMode || !hydrated) return;
 
-    if (!currentTrack) {
+    if (!currentTrack || isAm) {
       if (lastNextSpecKeyRef.current !== "none") {
         lastNextSpecKeyRef.current = "none";
         void api.audioSetNext(null).catch(() => {});
+      }
+      if (currentTrack && isAm && queue.length > 1) {
+        const nextIdx =
+          playMode === "loop-one" ? currentIndex : (currentIndex + 1) % queue.length;
+        const nextTrack = queue[nextIdx];
+        if (nextTrack && nextTrack !== currentTrack) {
+          void usePlayerStore.getState().prefetchLyricsForTrack(nextTrack);
+        }
       }
       return;
     }
@@ -1006,6 +1239,14 @@ export function useAudioEngine() {
       { queue, currentIndex, trackNonce, playMode, fmMode },
       audioLevel,
     );
+    if (resolved && resolved.track.source === "am") {
+      if (lastNextSpecKeyRef.current !== "none") {
+        lastNextSpecKeyRef.current = "none";
+        void api.audioSetNext(null).catch(() => {});
+      }
+      void usePlayerStore.getState().prefetchLyricsForTrack(resolved.track);
+      return;
+    }
     const key = resolved
       ? `${resolved.spec.trackNonce}:${resolved.spec.trackId}:${
           resolved.spec.isLocal ? 1 : 0
@@ -1029,11 +1270,32 @@ export function useAudioEngine() {
     fmLoading,
     audioLevel,
     currentTrack,
+    isAm,
   ]);
 
-  // 4. Native Play / Pause synchronization.
+  // 4. Hybrid Play / Pause synchronization.
   useEffect(() => {
     if (!nativeMode || !hydrated || !trackId) return;
+
+    if (isAm) {
+      if (isPlaying === amPlayingRef.current) return;
+      amPlayingRef.current = isPlaying;
+      setAmClockPlaying(isPlaying, getLiveAudioTime());
+
+      if (isPlaying) {
+        void amPlayer.play().catch((err) => {
+          amPlayingRef.current = false;
+          setAmClockPlaying(false);
+          usePlayerStore.getState().setIsPlaying(false);
+          const msg = err instanceof Error ? err.message : String(err);
+          useUiStore.getState().showToast(msg);
+        });
+      } else {
+        void amPlayer.pause().catch(() => {});
+      }
+      return;
+    }
+
     if (isPlaying === enginePlayingRef.current) return;
     enginePlayingRef.current = isPlaying;
 
@@ -1061,15 +1323,16 @@ export function useAudioEngine() {
     } else {
       void api.audioPause().catch(() => {});
     }
-  }, [nativeMode, hydrated, isPlaying, trackId, trackNonce]);
+  }, [nativeMode, hydrated, isPlaying, trackId, trackNonce, isAm]);
 
-  // 5. Native Volume & Mute synchronization.
+  // 5. Volume & Mute synchronization (AM bridge caches volume without lazy-spawning on startup).
   useEffect(() => {
     if (!nativeMode) return;
     void api.audioSetVolume(volume, muted).catch(() => {});
+    void amPlayer.setVolume(volume, muted).catch(() => {});
   }, [nativeMode, volume, muted]);
 
-  // 6. Native Explicit Seek requests.
+  // 6. Hybrid Explicit Seek requests.
   useEffect(() => {
     if (!nativeMode || !hydrated || pendingSeekTime === null) return;
     const store = usePlayerStore.getState();
@@ -1079,6 +1342,34 @@ export function useAudioEngine() {
     }
     const target = Math.max(0, pendingSeekTime);
     store.clearPendingSeek();
+
+    if (isAm) {
+      const amDur = getAmClockDuration(trackNonce);
+      snapAmClock(
+        trackNonce,
+        target,
+        amDur > 0 ? amDur : store.duration,
+        store.isPlaying,
+      );
+      amEndedNonceRef.current = null;
+      void amPlayer
+        .seek(target)
+        .then(() => {
+          if (usePlayerStore.getState().isPlaying && !amPlayingRef.current) {
+            amPlayingRef.current = true;
+            setAmClockPlaying(true);
+            return amPlayer.play().catch((err) => {
+              amPlayingRef.current = false;
+              setAmClockPlaying(false);
+              usePlayerStore.getState().setIsPlaying(false);
+              const msg = err instanceof Error ? err.message : String(err);
+              useUiStore.getState().showToast(msg);
+            });
+          }
+        })
+        .catch(() => {});
+      return;
+    }
 
     snapNativeClock(
       trackNonce,
@@ -1113,7 +1404,7 @@ export function useAudioEngine() {
         }
       })
       .catch(() => {});
-  }, [nativeMode, hydrated, seekNonce, pendingSeekTime, trackId, trackNonce]);
+  }, [nativeMode, hydrated, seekNonce, pendingSeekTime, trackId, trackNonce, isAm]);
 
   // 7. Native Karaoke vocal level (15ms smooth ramp in Rust).
   useEffect(() => {
@@ -1141,6 +1432,17 @@ export function useAudioEngine() {
       }
       void api.karaokeReleaseSession().catch(() => {});
       store.setKaraokeStatus({ phase: "idle", progress: 0, message: "" });
+      return;
+    }
+
+    if (isAm) {
+      karaokeGenRef.current += 1;
+      karaokeJobIdRef.current = null;
+      nativeKaraokeActiveRef.current = false;
+      void api.karaokeCancel().catch(() => {});
+      store.setKaraokeStatus({ phase: "idle", progress: 0, message: "" });
+      useUiStore.getState().showToast(t("karaoke.amUnsupported"));
+      store.setKaraokeEnabled(false);
       return;
     }
 
@@ -1293,6 +1595,7 @@ export function useAudioEngine() {
     trackId,
     trackNonce,
     isLocal,
+    isAm,
     audioLevel,
   ]);
 
@@ -1310,7 +1613,7 @@ export function useAudioEngine() {
       }
     };
 
-    if (!karaokeEnabled || !karaokePreRenderNext || !trackId) {
+    if (!karaokeEnabled || !karaokePreRenderNext || !trackId || isAm) {
       clearScheduledPrefetch();
       return;
     }
@@ -1329,7 +1632,12 @@ export function useAudioEngine() {
       { queue, currentIndex, trackNonce, playMode, fmMode },
       audioLevel,
     );
-    if (!resolved || resolved.isLoopOne || resolved.track.id === trackId) {
+    if (
+      !resolved ||
+      resolved.isLoopOne ||
+      resolved.track.id === trackId ||
+      resolved.track.source === "am"
+    ) {
       clearScheduledPrefetch();
       return;
     }
@@ -1419,9 +1727,11 @@ export function useAudioEngine() {
 
     const token = getLocalMediaProxyToken();
     const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
-    const nextSrc = isLocal
-      ? localAudioUrl(trackId)
-      : `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}${tokenParam}`;
+    const nextSrc = isAm
+      ? ""
+      : isLocal
+        ? localAudioUrl(trackId)
+        : `http://127.0.0.1:${proxyPort}/stream/${trackId}?level=${audioLevel}${tokenParam}`;
     if (!nextSrc) {
       karaokeActiveRef.current = false;
       karaokeActiveGlobal = false;

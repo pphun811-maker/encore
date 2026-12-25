@@ -36,6 +36,10 @@ async function resolveAlbumTracks(menu: AlbumContextMenuState): Promise<Track[]>
       .map((id) => byId.get(id))
       .filter((t): t is Track => Boolean(t));
   }
+  if (menu.source === "am" && menu.amMid && isTauriRuntime()) {
+    const detail = await api.amAlbumDetail(menu.amMid);
+    return detail.tracks;
+  }
   if (menu.source === "qq" && menu.qqMid && isTauriRuntime()) {
     const detail = await api.qqAlbumDetail(menu.qqMid);
     return detail.tracks;
@@ -86,6 +90,8 @@ function AlbumContextMenuContent({
   const toggleNcmAlbumSaved = useAlbumWallStore((s) => s.toggleNcmAlbumSaved);
   const isQqAlbumSaved = useAlbumWallStore((s) => s.isQqAlbumSaved);
   const toggleQqAlbumOnWall = useAlbumWallStore((s) => s.toggleQqAlbumOnWall);
+  const isAmAlbumSaved = useAlbumWallStore((s) => s.isAmAlbumSaved);
+  const toggleAmAlbumOnWall = useAlbumWallStore((s) => s.toggleAmAlbumOnWall);
   const setAlbumHidden = useAlbumWallStore((s) => s.setAlbumHidden);
   const removeOrHideLocalAlbum = useAlbumWallStore((s) => s.removeOrHideLocalAlbum);
   const setRenameTarget = useAlbumWallStore((s) => s.setRenameTarget);
@@ -93,16 +99,19 @@ function AlbumContextMenuContent({
 
   const isLocal = menu.source === "local";
   const isQq = menu.source === "qq";
+  const isAm = menu.source === "am";
   const isPinned = wall.pinnedKeys.includes(menu.key);
   const isManualOnly = isLocal && !wall.showLocalAlbums;
-  const isSaved = isQq
-    ? Boolean(menu.qqMid && isQqAlbumSaved(menu.qqMid))
-    : !isLocal && menu.ncmId !== undefined
-      ? isNcmAlbumSaved(menu.ncmId)
-      : false;
+  const isSaved = isAm
+    ? Boolean(menu.amMid && isAmAlbumSaved(menu.amMid))
+    : isQq
+      ? Boolean(menu.qqMid && isQqAlbumSaved(menu.qqMid))
+      : !isLocal && menu.ncmId !== undefined
+        ? isNcmAlbumSaved(menu.ncmId)
+        : false;
   const clickableArtists = isLocal
     ? []
-    : menu.artists.filter((a) => (isQq ? Boolean(a.mid) : a.id > 0));
+    : menu.artists.filter((a) => (isQq || isAm ? Boolean(a.mid) : a.id > 0));
 
   const runWithTracks = (action: (tracks: Track[]) => void) => {
     const snapshot = menu;
@@ -215,7 +224,7 @@ function AlbumContextMenuContent({
 
   rows.push(separator("sep-wall"));
 
-  if (!isLocal && !isQq) {
+  if (!isLocal && !isQq && !isAm) {
     rows.push(
       <button
         key="add-to-playlist"
@@ -309,6 +318,37 @@ function AlbumContextMenuContent({
         </span>
       </button>,
     );
+  } else if (isAm && menu.amMid) {
+    rows.push(
+      <button
+        key="toggle-saved"
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          toggleAmAlbumOnWall({
+            id: menu.ncmId ?? 0,
+            name: menu.name,
+            picUrl: menu.picUrl,
+            artists: menu.artists,
+            size: menu.size,
+            publishTime: menu.publishTime ?? null,
+            source: "am",
+            mid: menu.amMid!,
+          });
+          closeMenu();
+        }}
+        className={itemClass}
+      >
+        {isSaved ? (
+          <Trash2 className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+        ) : (
+          <Disc3 className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+        )}
+        <span>
+          {isSaved ? t("album.uncollect") : t("album.addToWall")}
+        </span>
+      </button>,
+    );
   } else if (isQq && menu.qqMid) {
     rows.push(
       <button
@@ -381,6 +421,13 @@ function AlbumContextMenuContent({
       onClick={() => {
         if (isLocal && menu.localKey) {
           setRoute({ kind: "local-album", key: menu.localKey });
+        } else if (isAm && menu.amMid) {
+          setRoute({
+            kind: "album",
+            id: menu.ncmId ?? 0,
+            source: "am",
+            mid: menu.amMid,
+          });
         } else if (isQq && menu.qqMid) {
           setRoute({
             kind: "album",
@@ -400,7 +447,7 @@ function AlbumContextMenuContent({
     </button>,
   );
 
-  if (!isLocal && !isQq && menu.ncmId !== undefined && menu.ncmId > 0) {
+  if (!isLocal && !isQq && !isAm && menu.ncmId !== undefined && menu.ncmId > 0) {
     rows.push(
       <button
         key="match-cover"
@@ -440,9 +487,11 @@ function AlbumContextMenuContent({
         role="menuitem"
         onClick={() => {
           setRoute(
-            isQq && artist.mid
-              ? { kind: "artist", id: artist.id, source: "qq", mid: artist.mid }
-              : { kind: "artist", id: artist.id },
+            isAm && artist.mid
+              ? { kind: "artist", id: artist.id, source: "am", mid: artist.mid }
+              : isQq && artist.mid
+                ? { kind: "artist", id: artist.id, source: "qq", mid: artist.mid }
+                : { kind: "artist", id: artist.id },
           );
           closeMenu();
         }}

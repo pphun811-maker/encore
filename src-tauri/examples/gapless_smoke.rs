@@ -110,6 +110,7 @@ fn build_local_entry(id: u64, path: PathBuf) -> LocalEntry {
             reason: None,
             source: "local".to_string(),
             source_id: None,
+            catalog_id: None,
             media_mid: None,
             local_path: Some(path.to_string_lossy().to_string()),
             file_format: String::new(),

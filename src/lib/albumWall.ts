@@ -290,6 +290,10 @@ export function qqAlbumWallKey(mid: string): string {
   return `qq:${mid}`;
 }
 
+export function amAlbumWallKey(mid: string): string {
+  return `am:${mid}`;
+}
+
 export function normalizeCoverCacheKey(picUrl: string): string {
   if (!picUrl) return "";
   const safe = picUrl.startsWith("http://") ? `https://${picUrl.slice(7)}` : picUrl;
@@ -355,6 +359,7 @@ export interface BuildWallResult {
     all: number;
     ncm: number;
     qq: number;
+    am: number;
     local: number;
   };
 }
@@ -507,7 +512,40 @@ export function buildWallAlbums(
 
   const qqItems: WallAlbumItem[] = [];
   const seenQqMids = new Set<string>();
+  const amItems: WallAlbumItem[] = [];
+  const seenAmMids = new Set<string>();
   for (const manual of wall.manualAlbums) {
+    if (manual.source === "am") {
+      const mid = manual.mid?.trim();
+      if (!mid || seenAmMids.has(mid)) continue;
+      seenAmMids.add(mid);
+      const key = amAlbumWallKey(mid);
+      if (hiddenSet.has(key)) continue;
+      const publishTime =
+        manual.publishTime && manual.publishTime > 0 ? manual.publishTime : null;
+      const artistText = formatArtistNames(manual.artists);
+      const customName = customTitles[key]?.trim();
+      amItems.push({
+        key,
+        source: "am",
+        amMid: mid,
+        name: customName || manual.name,
+        originalName: manual.name,
+        artists: manual.artists,
+        artistText,
+        picUrl: manual.picUrl,
+        trackCount: manual.size > 0 ? manual.size : 0,
+        addedAt: manual.addedAt || 0,
+        year: yearFromPublishTime(publishTime),
+        publishTime,
+        aliases: [],
+        pinned: pinnedOrder.has(key),
+        isManual: true,
+        isNcmSubscribed: false,
+        isPurchased: false,
+      });
+      continue;
+    }
     if (manual.source === "qq") {
       const mid = manual.mid?.trim();
       if (!mid || seenQqMids.has(mid)) continue;
@@ -585,7 +623,7 @@ export function buildWallAlbums(
   }
 
   const ncmItems = Array.from(ncmMap.values());
-  const onlineItems = [...qqItems, ...ncmItems];
+  const onlineItems = [...amItems, ...qqItems, ...ncmItems];
 
   // Deduplicated "All" list: prefer local lossless over online when normalized (name, artist) matches.
   // Skip per-album NFKC normalization when there are no local albums to deduplicate against.
@@ -608,6 +646,7 @@ export function buildWallAlbums(
     all: allItems.length,
     ncm: ncmItems.length,
     qq: qqItems.length,
+    am: amItems.length,
     local: localItems.length,
   };
 
@@ -618,7 +657,9 @@ export function buildWallAlbums(
         ? [...ncmItems]
         : options.sourceFilter === "qq"
           ? [...qqItems]
-          : allItems;
+          : options.sourceFilter === "am"
+            ? [...amItems]
+            : allItems;
 
   // Live in-wall query filter
   const q = options.query.trim().toLowerCase();

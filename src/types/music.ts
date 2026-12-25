@@ -67,6 +67,7 @@ export interface ArtistBrief {
   id: number;
   name: string;
   mid?: string;
+  source?: "ncm" | "qq" | "am";
 }
 
 export interface ArtistSummary {
@@ -76,7 +77,7 @@ export interface ArtistSummary {
   aliases: string[];
   albumSize: number;
   musicSize: number;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   mid?: string;
 }
 
@@ -85,9 +86,10 @@ export interface AlbumBrief {
   name: string;
   picUrl: string;
   mid?: string;
+  source?: "ncm" | "qq" | "am";
 }
 
-export type TrackSource = "ncm" | "local" | "qq";
+export type TrackSource = "ncm" | "local" | "qq" | "am";
 
 export interface Track {
   id: number;
@@ -99,12 +101,29 @@ export interface Track {
   reason?: string | null;
   source?: TrackSource;
   sourceId?: string | null;
+  catalogId?: string | null;
   mediaMid?: string | null;
   localPath?: string | null;
   fileFormat?: string;
   bitDepth?: number;
   sampleRate?: number;
   sizeBytes?: number;
+}
+
+export interface AmAccountInfo {
+  profile: UserProfile;
+  storefront: string;
+  hasSubscription: boolean;
+}
+
+export interface AmDrmStatus {
+  supported: boolean;
+  keySystem: string;
+  widevine: boolean;
+  playready: boolean;
+  authorized: boolean;
+  storefront: string;
+  error?: string | null;
 }
 
 export interface PlaylistSummary {
@@ -122,7 +141,8 @@ export interface PlaylistSummary {
   updateTime: number;
   /** 适合作为缓存键的稳定更新时间；部分网易云特殊歌单的 trackUpdateTime 每次请求都会变。 */
   stableUpdateTime?: number;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
+  mid?: string;
 }
 
 export interface PlaylistDetail {
@@ -139,7 +159,8 @@ export interface PlaylistDetail {
   specialType: number;
   updateTime: number;
   tracks: Track[];
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
+  mid?: string;
 }
 
 export interface SongUrlData {
@@ -161,6 +182,8 @@ export interface LyricData {
   romalrc?: string;
   /** QQ 音乐 QRC 逐字歌词 */
   qrc?: string;
+  /** Apple Music TTML 逐字/逐行歌词 */
+  ttml?: string;
 }
 
 export type LyricWord = AmllLyricWord;
@@ -184,7 +207,7 @@ export interface SearchSuggestSong {
   albumName: string;
   picUrl: string;
   track?: Track | null;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   mid?: string;
 }
 
@@ -192,7 +215,7 @@ export interface SearchSuggestArtist {
   id: number;
   name: string;
   picUrl: string;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   mid?: string;
 }
 
@@ -201,7 +224,7 @@ export interface SearchSuggestAlbum {
   name: string;
   artistName: string;
   picUrl: string;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   mid?: string;
 }
 
@@ -210,7 +233,8 @@ export interface SearchSuggestPlaylist {
   name: string;
   coverImgUrl: string;
   trackCount: number;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
+  mid?: string;
 }
 
 export interface SearchSuggestResult {
@@ -228,7 +252,7 @@ export interface AlbumSummary {
   publishTime: number;
   size: number;
   artistName: string;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   mid?: string;
 }
 
@@ -241,7 +265,7 @@ export interface ArtistDetail {
   musicSize: number;
   albumSize: number;
   hotSongs: Track[];
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   mid?: string;
 }
 
@@ -260,7 +284,7 @@ export interface AlbumDetail {
   company: string;
   description: string;
   tracks: Track[];
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   mid?: string;
 }
 
@@ -460,7 +484,7 @@ export interface ManualWallAlbum {
   size: number;
   addedAt: number;
   publishTime?: number | null;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   mid?: string;
 }
 
@@ -487,7 +511,7 @@ export type AlbumWallSortBy =
 
 export type AlbumWallSortDir = "asc" | "desc";
 
-export type AlbumWallSourceFilter = "all" | "ncm" | "qq" | "local";
+export type AlbumWallSourceFilter = "all" | "ncm" | "qq" | "am" | "local";
 
 export interface AlbumWallState {
   schemaVersion?: number;
@@ -515,11 +539,12 @@ export interface AlbumWallState {
 }
 
 export interface WallAlbumItem {
-  /** Stable unique key: "ncm:<id>", "qq:<mid>", or "local:<hash>" */
+  /** Stable unique key: "ncm:<id>", "qq:<mid>", "am:<mid>", or "local:<hash>" */
   key: string;
-  source: "ncm" | "qq" | "local";
+  source: "ncm" | "qq" | "am" | "local";
   ncmId?: number;
   qqMid?: string;
+  amMid?: string;
   localKey?: string;
   name: string;
   originalName: string;
@@ -543,9 +568,10 @@ export interface AlbumContextMenuState {
   x: number;
   y: number;
   key: string;
-  source: "ncm" | "qq" | "local";
+  source: "ncm" | "qq" | "am" | "local";
   ncmId?: number;
   qqMid?: string;
+  amMid?: string;
   localKey?: string;
   name: string;
   originalName?: string;
@@ -618,8 +644,8 @@ export type ActiveRoute =
   | { kind: "fm" }
   | { kind: "albums" }
   | { kind: "local" }
-  | { kind: "playlist"; id: number; source?: "ncm" | "qq" }
-  | { kind: "artist"; id: number; source?: "ncm" | "qq"; mid?: string }
-  | { kind: "album"; id: number; source?: "ncm" | "qq"; mid?: string }
+  | { kind: "playlist"; id: number; source?: "ncm" | "qq" | "am"; mid?: string }
+  | { kind: "artist"; id: number; source?: "ncm" | "qq" | "am"; mid?: string }
+  | { kind: "album"; id: number; source?: "ncm" | "qq" | "am"; mid?: string }
   | { kind: "local-album"; key: string }
   | { kind: "search"; keyword: string };

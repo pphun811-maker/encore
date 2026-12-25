@@ -7,6 +7,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::ncm::models::{ArtistBrief, NcmSubAlbum, Track};
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AmSessionData {
+    pub media_user_token: String,
+    pub storefront: String,
+    pub dev_token: String,
+    pub dev_token_fetched_at: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -447,6 +456,10 @@ impl Storage {
         self.base_dir.join("qq-cookies.json")
     }
 
+    fn am_session_path(&self) -> PathBuf {
+        self.base_dir.join("am-session.json")
+    }
+
     fn settings_path(&self) -> PathBuf {
         self.base_dir.join("settings.json")
     }
@@ -517,6 +530,27 @@ impl Storage {
     pub fn save_qq_cookies(&self, cookies: &HashMap<String, String>) -> Result<(), String> {
         let json = serde_json::to_string_pretty(cookies).map_err(|e| e.to_string())?;
         atomic_write_string(&self.qq_cookies_path(), &json)
+    }
+
+    pub fn load_am_session(&self) -> AmSessionData {
+        fs::read_to_string(self.am_session_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_am_session(&self, session: &AmSessionData) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(session).map_err(|e| e.to_string())?;
+        atomic_write_string(&self.am_session_path(), &json)
+    }
+
+    pub fn clear_am_session(&self) -> Result<(), String> {
+        let path = self.am_session_path();
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err.to_string()),
+        }
     }
 
     pub fn load_settings(&self) -> AppSettings {
@@ -825,6 +859,42 @@ mod tests {
         assert_eq!(migrated_settings.cover_enrich_mode, "smart");
         let persisted_raw = fs::read_to_string(dir.join("settings.json")).unwrap();
         assert!(persisted_raw.contains(r#""coverEnrichMode": "smart""#));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persists_and_clears_am_session_atomically() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("encore-am-session-test-{stamp}"));
+        let storage = Storage::new(dir.clone());
+
+        let initial = storage.load_am_session();
+        assert!(initial.media_user_token.is_empty());
+        assert!(initial.dev_token.is_empty());
+
+        let session = AmSessionData {
+            media_user_token: "test+token/123==".to_string(),
+            storefront: "us".to_string(),
+            dev_token: "jwt.token.here".to_string(),
+            dev_token_fetched_at: 1_700_000_000,
+        };
+        storage.save_am_session(&session).unwrap();
+        let reloaded = storage.load_am_session();
+        assert_eq!(reloaded.media_user_token, "test+token/123==");
+        assert_eq!(reloaded.storefront, "us");
+        assert_eq!(reloaded.dev_token, "jwt.token.here");
+        assert_eq!(reloaded.dev_token_fetched_at, 1_700_000_000);
+
+        storage.clear_am_session().unwrap();
+        let after_clear = storage.load_am_session();
+        assert!(after_clear.media_user_token.is_empty());
+        assert!(after_clear.dev_token.is_empty());
+        // Clearing when already missing is a no-op.
+        storage.clear_am_session().unwrap();
 
         let _ = fs::remove_dir_all(&dir);
     }

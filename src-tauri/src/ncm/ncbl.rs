@@ -692,6 +692,7 @@ mod tests {
             reason: None,
             source: "ncm".to_string(),
             source_id: None,
+            catalog_id: None,
             media_mid: None,
             local_path: None,
             file_format: String::new(),

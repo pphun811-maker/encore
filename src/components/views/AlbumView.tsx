@@ -27,7 +27,7 @@ import { TrackList } from "../TrackList";
 
 interface AlbumViewProps {
   albumId?: number;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   albumMid?: string;
   localAlbumKey?: string;
 }
@@ -70,6 +70,7 @@ export function AlbumView({
   const { t } = useI18n();
   const isLocalMode = Boolean(localAlbumKey);
   const isQqMode = !isLocalMode && source === "qq";
+  const isAmMode = !isLocalMode && source === "am";
   const [ncmDetail, setNcmDetail] = useState<AlbumDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
@@ -87,6 +88,7 @@ export function AlbumView({
   const syncNcm = useAlbumWallStore((s) => s.syncNcm);
   const toggleNcmAlbumSaved = useAlbumWallStore((s) => s.toggleNcmAlbumSaved);
   const toggleQqAlbumOnWall = useAlbumWallStore((s) => s.toggleQqAlbumOnWall);
+  const toggleAmAlbumOnWall = useAlbumWallStore((s) => s.toggleAmAlbumOnWall);
   const toggleLocalAlbumOnWall = useAlbumWallStore((s) => s.toggleLocalAlbumOnWall);
   const recordAlbumMeta = useAlbumWallStore((s) => s.recordAlbumMeta);
   const authUser = useAuthStore((s) => s.user);
@@ -100,7 +102,7 @@ export function AlbumView({
   const openCoverPicker = useCoverOverrideStore((s) => s.openPicker);
   const triggerAutoEnrich = useCoverOverrideStore((s) => s.triggerAutoEnrich);
   const overrideCover = useCoverOverrideStore((s) =>
-    !isLocalMode && !isQqMode && albumId && albumId > 0
+    !isLocalMode && !isQqMode && !isAmMode && albumId && albumId > 0
       ? s.overrides[albumId]
       : undefined,
   );
@@ -141,6 +143,33 @@ export function AlbumView({
       setError("");
       setPalette(null);
       return;
+    }
+    if (isAmMode) {
+      if (!albumMid || !isTauriRuntime()) {
+        setLoading(false);
+        return;
+      }
+      let cancelled = false;
+      setLoading(true);
+      setError("");
+      setPalette(null);
+      void api
+        .amAlbumDetail(albumMid)
+        .then((res) => {
+          if (!cancelled) {
+            setNcmDetail(res);
+            setLoading(false);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setError(String(err));
+            setLoading(false);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
     }
     if (isQqMode) {
       if (!albumMid || !isTauriRuntime()) {
@@ -198,11 +227,11 @@ export function AlbumView({
     return () => {
       cancelled = true;
     };
-  }, [albumId, albumMid, isQqMode, isLocalMode, localLoaded, recordAlbumMeta]);
+  }, [albumId, albumMid, isQqMode, isAmMode, isLocalMode, localLoaded, recordAlbumMeta]);
 
   // 打开网易云专辑页时轻量校验收藏状态（未登录或无变化时不会重新拉取）
   useEffect(() => {
-    if (isLocalMode || isQqMode || !albumId || !authUser) return;
+    if (isLocalMode || isQqMode || isAmMode || !albumId || !authUser) return;
     const elapsed = Date.now() - wallNcmSyncedAt;
     if (
       wallNcmSyncedUserId !== authUser.userId ||
@@ -211,24 +240,30 @@ export function AlbumView({
       void syncNcm(authUser.userId, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLocalMode, isQqMode, albumId, authUser?.userId, wallNcmSyncedUserId, wallNcmSyncedAt, syncNcm]);
+  }, [isLocalMode, isQqMode, isAmMode, albumId, authUser?.userId, wallNcmSyncedUserId, wallNcmSyncedAt, syncNcm]);
 
   const detail = isLocalMode ? (localResolved?.detail ?? null) : ncmDetail;
   const effectivePicUrl = overrideCover || detail?.picUrl || "";
   const localSummary = localResolved?.summary ?? null;
   const wallKey = isLocalMode
     ? (localAlbumKey ?? "")
-    : isQqMode
-      ? (detail?.mid || albumMid ? `qq:${detail?.mid || albumMid}` : "")
-      : detail && detail.id > 0
-        ? `ncm:${detail.id}`
-        : "";
+    : isAmMode
+      ? (detail?.mid || albumMid ? `am:${detail?.mid || albumMid}` : "")
+      : isQqMode
+        ? (detail?.mid || albumMid ? `qq:${detail?.mid || albumMid}` : "")
+        : detail && detail.id > 0
+          ? `ncm:${detail.id}`
+          : "";
   const customAlbumTitle = useAlbumWallStore((s) =>
     wallKey ? s.wall.customTitles?.[wallKey] ?? "" : "",
   );
   const onAlbumWall = useAlbumWallStore((s) => {
     if (isLocalMode) {
       return localAlbumKey ? s.isLocalAlbumOnWall(localAlbumKey) : false;
+    }
+    if (isAmMode) {
+      const mid = detail?.mid || albumMid || "";
+      return mid ? s.isAmAlbumSaved(mid) : false;
     }
     if (isQqMode) {
       const mid = detail?.mid || albumMid || "";
@@ -254,6 +289,7 @@ export function AlbumView({
       !overrideCover &&
       !isLocalMode &&
       !isQqMode &&
+      !isAmMode &&
       albumId &&
       albumId > 0 &&
       isTauriRuntime()
@@ -272,10 +308,10 @@ export function AlbumView({
         cancelled = true;
       };
     }
-  }, [overrideCover, isLocalMode, isQqMode, albumId]);
+  }, [overrideCover, isLocalMode, isQqMode, isAmMode, albumId]);
 
   useEffect(() => {
-    if (isLocalMode || isQqMode || !ncmDetail || ncmDetail.id <= 0) return;
+    if (isLocalMode || isQqMode || isAmMode || !ncmDetail || ncmDetail.id <= 0) return;
     if (coverEnrichMode === "off") return;
     const artistName = ncmDetail.artists
       .map((artist) => artist.name)
@@ -293,6 +329,7 @@ export function AlbumView({
     coverEnrichMode,
     isLocalMode,
     isQqMode,
+    isAmMode,
     triggerAutoEnrich,
   ]);
 
@@ -390,7 +427,7 @@ export function AlbumView({
                 alt={detail.name}
                 className="w-full h-full object-cover"
               />
-              {!isLocalMode && !isQqMode && detail.id > 0 && (
+              {!isLocalMode && !isQqMode && !isAmMode && detail.id > 0 && (
                 <button
                   type="button"
                   onClick={() =>
@@ -426,7 +463,10 @@ export function AlbumView({
               className="text-[17px] font-semibold"
               style={{ color: "var(--accent)" }}
             >
-              <ArtistLinks artists={detail.artists} />
+              <ArtistLinks
+                artists={detail.artists}
+                source={isLocalMode ? "local" : source}
+              />
             </div>
 
             <div
@@ -506,6 +546,21 @@ export function AlbumView({
                   onClick={() => {
                     if (isLocalMode && localAlbumKey) {
                       toggleLocalAlbumOnWall(localAlbumKey, displayAlbumName);
+                    } else if (isAmMode) {
+                      const mid = detail.mid || albumMid || "";
+                      if (mid) {
+                        toggleAmAlbumOnWall({
+                          id: detail.id,
+                          name: detail.name,
+                          picUrl: detail.picUrl,
+                          artists: detail.artists,
+                          size: detail.tracks.length,
+                          publishTime:
+                            detail.publishTime > 0 ? detail.publishTime : null,
+                          source: "am",
+                          mid,
+                        });
+                      }
                     } else if (isQqMode) {
                       const mid = detail.mid || albumMid || "";
                       if (mid) {

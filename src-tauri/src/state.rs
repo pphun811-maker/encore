@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use tokio::sync::RwLock;
 
+use crate::am::player::AmPlayerBridge;
+use crate::am::AmClient;
 use crate::audio_engine::AudioEngine;
 use crate::audio_proxy::cache::{AudioCache, InFlightDownloads};
 use crate::cover_enrich::CoverEnrichService;
@@ -17,6 +19,8 @@ use crate::storage::{AppSettings, Storage};
 pub struct AppState {
     pub ncm: NcmClient,
     pub qq: QqClient,
+    pub am: AmClient,
+    pub am_player: Arc<AmPlayerBridge>,
     pub cache: Arc<AudioCache>,
     pub in_flight: InFlightDownloads,
     pub local_library: Arc<LocalLibrary>,

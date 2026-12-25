@@ -10,6 +10,7 @@ import { ChevronRight, Loader2, MoreHorizontal } from "lucide-react";
 import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
 import { useI18n } from "../../i18n";
 import {
+  amAlbumWallKey,
   getDensityPreset,
   ncmAlbumWallKey,
   qqAlbumWallKey,
@@ -46,7 +47,7 @@ interface SearchViewProps {
 }
 
 type SearchTab = "all" | "local" | "songs" | "artists" | "albums" | "playlists";
-type SearchSource = "ncm" | "qq";
+type SearchSource = "ncm" | "qq" | "am";
 
 let lastSearchSource: SearchSource = "ncm";
 
@@ -446,9 +447,11 @@ export function SearchView({ keyword }: SearchViewProps) {
     setLoading(true);
     setError("");
     const req =
-      searchSource === "qq"
-        ? api.qqSearch(keyword, SEARCH_PAGE_SIZE, 0)
-        : api.ncmSearch(keyword, SEARCH_PAGE_SIZE, 0);
+      searchSource === "am"
+        ? api.amSearch(keyword, Math.min(SEARCH_PAGE_SIZE, 25), 0)
+        : searchSource === "qq"
+          ? api.qqSearch(keyword, SEARCH_PAGE_SIZE, 0)
+          : api.ncmSearch(keyword, SEARCH_PAGE_SIZE, 0);
     void req
       .then((res) => {
         if (!cancelled) {
@@ -479,15 +482,22 @@ export function SearchView({ keyword }: SearchViewProps) {
   }, [result?.albums]);
 
   const handleQuickPlayAlbum = useCallback(
-    async (albumId: number, albumMid?: string, source?: "ncm" | "qq") => {
+    async (
+      albumId: number,
+      albumMid?: string,
+      source?: "ncm" | "qq" | "am",
+    ) => {
       if (quickPlayingAlbumId === albumId) return;
       setQuickPlayingAlbumId(albumId);
       try {
-        const isQq = source === "qq" || searchSource === "qq";
+        const isAm = source === "am" || searchSource === "am";
+        const isQq = !isAm && (source === "qq" || searchSource === "qq");
         const detail =
-          isQq && albumMid
-            ? await api.qqAlbumDetail(albumMid)
-            : await api.ncmAlbumDetail(albumId);
+          isAm && albumMid
+            ? await api.amAlbumDetail(albumMid)
+            : isQq && albumMid
+              ? await api.qqAlbumDetail(albumMid)
+              : await api.ncmAlbumDetail(albumId);
         if (detail.tracks.length > 0) {
           playTrackList(detail.tracks, 0, false, null, {
             type: "album",
@@ -504,14 +514,21 @@ export function SearchView({ keyword }: SearchViewProps) {
   );
 
   const handleQuickPlayPlaylist = useCallback(
-    async (playlistId: number, source?: "ncm" | "qq") => {
+    async (
+      playlistId: number,
+      source?: "ncm" | "qq" | "am",
+      playlistMid?: string,
+    ) => {
       if (quickPlayingPlaylistId === playlistId) return;
       setQuickPlayingPlaylistId(playlistId);
       try {
-        const isQq = source === "qq" || searchSource === "qq";
-        const detail = isQq
-          ? await api.qqPlaylistDetail(playlistId)
-          : await api.ncmPlaylistDetail(playlistId);
+        const isAm = source === "am" || searchSource === "am";
+        const isQq = !isAm && (source === "qq" || searchSource === "qq");
+        const detail = isAm
+          ? await api.amPlaylistDetail(playlistMid || String(playlistId))
+          : isQq
+            ? await api.qqPlaylistDetail(playlistId)
+            : await api.ncmPlaylistDetail(playlistId);
         if (detail.tracks.length > 0) {
           playTrackList(detail.tracks, 0, false, playlistId, {
             type: "list",
@@ -538,14 +555,20 @@ export function SearchView({ keyword }: SearchViewProps) {
       if (!cardKey) return;
       const al = albumByKeyRef.current.get(cardKey);
       if (!al) return;
-      const alIsQq = al.source === "qq" || searchSource === "qq";
+      const alIsAm = al.source === "am" || searchSource === "am";
+      const alIsQq = !alIsAm && (al.source === "qq" || searchSource === "qq");
       openAlbumMenu({
         x,
         y,
-        key: alIsQq && al.mid ? qqAlbumWallKey(al.mid) : ncmAlbumWallKey(al.id),
-        source: alIsQq ? "qq" : "ncm",
-        ncmId: alIsQq ? undefined : al.id,
+        key: alIsAm && al.mid
+          ? amAlbumWallKey(al.mid)
+          : alIsQq && al.mid
+            ? qqAlbumWallKey(al.mid)
+            : ncmAlbumWallKey(al.id),
+        source: alIsAm ? "am" : alIsQq ? "qq" : "ncm",
+        ncmId: alIsAm || alIsQq ? undefined : al.id,
         qqMid: alIsQq ? al.mid : undefined,
+        amMid: alIsAm ? al.mid : undefined,
         name: al.name,
         artists: al.artistName ? [{ id: 0, name: al.artistName }] : [],
         picUrl: al.picUrl,
@@ -564,6 +587,10 @@ export function SearchView({ keyword }: SearchViewProps) {
       if (!cardKey) return;
       const al = albumByKeyRef.current.get(cardKey);
       const id = Number(cardKey);
+      if (al && (al.source === "am" || searchSource === "am") && al.mid) {
+        setRoute({ kind: "album", id: al.id, source: "am", mid: al.mid });
+        return;
+      }
       if (al && (al.source === "qq" || searchSource === "qq") && al.mid) {
         setRoute({ kind: "album", id: al.id, source: "qq", mid: al.mid });
         return;
@@ -618,8 +645,9 @@ export function SearchView({ keyword }: SearchViewProps) {
 
   const openArtistFromSearch = useCallback(
     (artist: ArtistSummary) => {
-      const isQq = artist.source === "qq" || searchSource === "qq";
-      if (!isQq) {
+      const isAm = artist.source === "am" || searchSource === "am";
+      const isQq = !isAm && (artist.source === "qq" || searchSource === "qq");
+      if (!isQq && !isAm) {
         recordSearchVisit({
           kind: "artist",
           artistId: artist.id,
@@ -628,9 +656,11 @@ export function SearchView({ keyword }: SearchViewProps) {
         });
       }
       setRoute(
-        isQq
-          ? { kind: "artist", id: artist.id, source: "qq", mid: artist.mid }
-          : { kind: "artist", id: artist.id },
+        isAm
+          ? { kind: "artist", id: artist.id, source: "am", mid: artist.mid }
+          : isQq
+            ? { kind: "artist", id: artist.id, source: "qq", mid: artist.mid }
+            : { kind: "artist", id: artist.id },
       );
     },
     [searchSource, setRoute],
@@ -638,8 +668,9 @@ export function SearchView({ keyword }: SearchViewProps) {
 
   const openPlaylistFromSearch = useCallback(
     (pl: PlaylistSummary) => {
-      const isQq = pl.source === "qq" || searchSource === "qq";
-      if (!isQq) {
+      const isAm = pl.source === "am" || searchSource === "am";
+      const isQq = !isAm && (pl.source === "qq" || searchSource === "qq");
+      if (!isQq && !isAm) {
         recordSearchVisit({
           kind: "playlist",
           playlistId: pl.id,
@@ -649,9 +680,16 @@ export function SearchView({ keyword }: SearchViewProps) {
         });
       }
       setRoute(
-        isQq
-          ? { kind: "playlist", id: pl.id, source: "qq" }
-          : { kind: "playlist", id: pl.id },
+        isAm
+          ? {
+              kind: "playlist",
+              id: pl.id,
+              source: "am",
+              mid: pl.mid || String(pl.id),
+            }
+          : isQq
+            ? { kind: "playlist", id: pl.id, source: "qq" }
+            : { kind: "playlist", id: pl.id },
       );
     },
     [searchSource, setRoute],
@@ -698,9 +736,15 @@ export function SearchView({ keyword }: SearchViewProps) {
     setLoadingMore(true);
     try {
       const next =
-        searchSource === "qq"
-          ? await api.qqSearch(keyword, SEARCH_PAGE_SIZE, result.songs.length)
-          : await api.ncmSearch(keyword, SEARCH_PAGE_SIZE, result.songs.length);
+        searchSource === "am"
+          ? await api.amSearch(
+              keyword,
+              Math.min(SEARCH_PAGE_SIZE, 25),
+              result.songs.length,
+            )
+          : searchSource === "qq"
+            ? await api.qqSearch(keyword, SEARCH_PAGE_SIZE, result.songs.length)
+            : await api.ncmSearch(keyword, SEARCH_PAGE_SIZE, result.songs.length);
       setResult((prev) => {
         if (!prev) return prev;
         const seen = new Set(prev.songs.map((s) => `${s.source ?? "ncm"}:${s.sourceId ?? s.id}`));
@@ -799,11 +843,14 @@ export function SearchView({ keyword }: SearchViewProps) {
     if (topMatch.kind === "album") {
       const { album } = topMatch;
       const openTopAlbum = () => {
-        const isQq = album.source === "qq" || searchSource === "qq";
+        const isAm = album.source === "am" || searchSource === "am";
+        const isQq = !isAm && (album.source === "qq" || searchSource === "qq");
         setRoute(
-          isQq && album.mid
-            ? { kind: "album", id: album.id, source: "qq", mid: album.mid }
-            : { kind: "album", id: album.id },
+          isAm && album.mid
+            ? { kind: "album", id: album.id, source: "am", mid: album.mid }
+            : isQq && album.mid
+              ? { kind: "album", id: album.id, source: "qq", mid: album.mid }
+              : { kind: "album", id: album.id },
         );
       };
       return (
@@ -860,7 +907,7 @@ export function SearchView({ keyword }: SearchViewProps) {
               ariaLabel={album.name}
               tooltip={t("discover.playPlaylistTitle")}
               loading={quickPlayingAlbumId === album.id}
-              onClick={() => void handleQuickPlayAlbum(album.id)}
+              onClick={() => void handleQuickPlayAlbum(album.id, album.mid, album.source)}
             />
           </div>
         </div>
@@ -948,7 +995,7 @@ export function SearchView({ keyword }: SearchViewProps) {
               style={{ color: "var(--text-secondary)" }}
               onClick={(e) => e.stopPropagation()}
             >
-              <ArtistLinks artists={song.artists} />
+              <ArtistLinks artists={song.artists} source={song.source ?? searchSource} />
             </div>
           </div>
         </div>
@@ -1091,7 +1138,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                         style={{ color: "var(--text-secondary)" }}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <ArtistLinks artists={track.artists} />
+                        <ArtistLinks artists={track.artists} source={track.source} />
                       </div>
                     </div>
 
@@ -1236,7 +1283,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                             style={{ color: "var(--text-secondary)" }}
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <ArtistLinks artists={track.artists} />
+                            <ArtistLinks artists={track.artists} source={track.source} />
                           </div>
                         </div>
 
@@ -1322,7 +1369,12 @@ export function SearchView({ keyword }: SearchViewProps) {
                   key={al.id}
                   cardKey={String(al.id)}
                   ncmAlbumId={
-                    al.source === "qq" || searchSource === "qq" ? 0 : al.id
+                    al.source === "qq" ||
+                    al.source === "am" ||
+                    searchSource === "qq" ||
+                    searchSource === "am"
+                      ? 0
+                      : al.id
                   }
                   name={al.name}
                   artistText={al.artistName}
@@ -1360,7 +1412,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                   playlist={pl}
                   quickPlaying={quickPlayingPlaylistId === pl.id}
                   onOpen={() => openPlaylistFromSearch(pl)}
-                  onQuickPlay={() => void handleQuickPlayPlaylist(pl.id)}
+                  onQuickPlay={() => void handleQuickPlayPlaylist(pl.id, pl.source, pl.mid)}
                 />
               ))}
             </div>
@@ -1460,7 +1512,12 @@ export function SearchView({ keyword }: SearchViewProps) {
               key={al.id}
               cardKey={String(al.id)}
               ncmAlbumId={
-                al.source === "qq" || searchSource === "qq" ? 0 : al.id
+                al.source === "qq" ||
+                al.source === "am" ||
+                searchSource === "qq" ||
+                searchSource === "am"
+                  ? 0
+                  : al.id
               }
               name={al.name}
               artistText={al.artistName}
@@ -1496,7 +1553,7 @@ export function SearchView({ keyword }: SearchViewProps) {
             playlist={pl}
             quickPlaying={quickPlayingPlaylistId === pl.id}
             onOpen={() => openPlaylistFromSearch(pl)}
-            onQuickPlay={() => void handleQuickPlayPlaylist(pl.id)}
+            onQuickPlay={() => void handleQuickPlayPlaylist(pl.id, pl.source, pl.mid)}
           />
         ))}
       </div>
@@ -1512,7 +1569,7 @@ export function SearchView({ keyword }: SearchViewProps) {
           </h1>
           <div
             role="tablist"
-            aria-label="搜索音乐平台"
+            aria-label={t("search.platformAria")}
             className="inline-flex items-center p-[3px] rounded-full shrink-0"
             style={{
               backgroundColor: "var(--bg-input)",
@@ -1521,8 +1578,9 @@ export function SearchView({ keyword }: SearchViewProps) {
           >
             {(
               [
-                { id: "ncm", label: "网易云" },
-                { id: "qq", label: "QQ 音乐" },
+                { id: "ncm", label: t("search.platformNcm") },
+                { id: "qq", label: t("search.platformQq") },
+                { id: "am", label: t("search.platformAm") },
               ] as Array<{ id: SearchSource; label: string }>
             ).map((opt) => {
               const active = searchSource === opt.id;

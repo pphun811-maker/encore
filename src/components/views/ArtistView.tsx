@@ -9,6 +9,7 @@ import {
 import { Loader2, Shuffle } from "lucide-react";
 import { useI18n } from "../../i18n";
 import {
+  amAlbumWallKey,
   getDensityPreset,
   ncmAlbumWallKey,
   qqAlbumWallKey,
@@ -34,7 +35,7 @@ import { TrackList } from "../TrackList";
 
 interface ArtistViewProps {
   artistId: number;
-  source?: "ncm" | "qq";
+  source?: "ncm" | "qq" | "am";
   artistMid?: string;
 }
 
@@ -132,7 +133,12 @@ export function ArtistView({
 }: ArtistViewProps) {
   const { t } = useI18n();
   const isQq = source === "qq";
-  const artistCacheKey = isQq ? `qq:${artistMid || artistId}` : `ncm:${artistId}`;
+  const isAm = source === "am";
+  const artistCacheKey = isAm
+    ? `am:${artistMid || artistId}`
+    : isQq
+      ? `qq:${artistMid || artistId}`
+      : `ncm:${artistId}`;
   const [detail, setDetail] = useState<ArtistDetail | null>(null);
   const [palette, setPalette] = useState<CoverPalette | null>(null);
   const [loading, setLoading] = useState(true);
@@ -190,6 +196,11 @@ export function ArtistView({
       setLoading(false);
       return;
     }
+    if (isAm && !artistMid) {
+      setLoading(false);
+      setError(t("artist.amMissingId"));
+      return;
+    }
     if (isQq && !artistMid) {
       setLoading(false);
       setError("缺少 QQ 音乐歌手标识");
@@ -199,9 +210,11 @@ export function ArtistView({
     setLoading(true);
     setError("");
     setPalette(null);
-    const req = isQq
-      ? api.qqArtistDetail(artistMid!)
-      : api.ncmArtistDetail(artistId);
+    const req = isAm
+      ? api.amArtistDetail(artistMid!)
+      : isQq
+        ? api.qqArtistDetail(artistMid!)
+        : api.ncmArtistDetail(artistId);
     void req
       .then((res) => {
         if (!cancelled) {
@@ -218,7 +231,7 @@ export function ArtistView({
     return () => {
       cancelled = true;
     };
-  }, [artistId, artistMid, isQq, artistCacheKey]);
+  }, [artistId, artistMid, isQq, isAm, artistCacheKey, t]);
 
   useEffect(() => {
     if (!detail?.picUrl) return;
@@ -245,13 +258,19 @@ export function ArtistView({
     const requestId = albumRequestIdRef.current;
     const offset = albumOffsetRef.current;
     try {
-      const page = isQq
-        ? await api.qqArtistAlbums(
+      const page = isAm
+        ? await api.amArtistAlbums(
             artistMid || detail?.mid || "",
-            offset,
             ARTIST_ALBUM_PAGE_SIZE,
+            offset,
           )
-        : await api.ncmArtistAlbums(artistId, offset, ARTIST_ALBUM_PAGE_SIZE);
+        : isQq
+          ? await api.qqArtistAlbums(
+              artistMid || detail?.mid || "",
+              offset,
+              ARTIST_ALBUM_PAGE_SIZE,
+            )
+          : await api.ncmArtistAlbums(artistId, offset, ARTIST_ALBUM_PAGE_SIZE);
       if (requestId !== albumRequestIdRef.current) return;
       const combined =
         offset === 0 ? page.albums : [...albumsRef.current, ...page.albums];
@@ -332,6 +351,7 @@ export function ArtistView({
 
   useEffect(() => {
     if (
+      isAm ||
       !songQuery.trim() ||
       allSongs !== null ||
       allSongsLoadingRef.current ||
@@ -359,7 +379,7 @@ export function ArtistView({
         setAllSongsError(String(err));
         setAllSongsLoading(false);
       });
-  }, [songQuery, artistId, artistMid, detail?.mid, isQq, allSongs, allSongsError]);
+  }, [songQuery, artistId, artistMid, detail?.mid, isQq, isAm, allSongs, allSongsError]);
 
   useEffect(() => {
     if (!detail) {
@@ -418,9 +438,11 @@ export function ArtistView({
       setQuickPlayingAlbumId(albumId);
       try {
         const album =
-          isQq && albumMid
-            ? await api.qqAlbumDetail(albumMid)
-            : await api.ncmAlbumDetail(albumId);
+          isAm && albumMid
+            ? await api.amAlbumDetail(albumMid)
+            : isQq && albumMid
+              ? await api.qqAlbumDetail(albumMid)
+              : await api.ncmAlbumDetail(albumId);
         if (album.tracks.length > 0) {
           playTrackList(album.tracks, 0, false, null, {
             type: "album",
@@ -435,7 +457,7 @@ export function ArtistView({
         setQuickPlayingAlbumId((cur) => (cur === albumId ? null : cur));
       }
     },
-    [isQq, playTrackList, showToast, t],
+    [isQq, isAm, playTrackList, showToast, t],
   );
 
   const openArtistAlbumMenuByKey = useCallback(
@@ -450,14 +472,20 @@ export function ArtistView({
       if (!cardKey || !curDetail) return;
       const al = albumByKeyRef.current.get(cardKey);
       if (!al) return;
-      const alIsQq = isQq || al.source === "qq";
+      const alIsAm = isAm || al.source === "am";
+      const alIsQq = !alIsAm && (isQq || al.source === "qq");
       openAlbumMenu({
         x,
         y,
-        key: alIsQq && al.mid ? qqAlbumWallKey(al.mid) : ncmAlbumWallKey(al.id),
-        source: alIsQq ? "qq" : "ncm",
-        ncmId: alIsQq ? undefined : al.id,
+        key: alIsAm && al.mid
+          ? amAlbumWallKey(al.mid)
+          : alIsQq && al.mid
+            ? qqAlbumWallKey(al.mid)
+            : ncmAlbumWallKey(al.id),
+        source: alIsAm ? "am" : alIsQq ? "qq" : "ncm",
+        ncmId: alIsAm || alIsQq ? undefined : al.id,
         qqMid: alIsQq ? al.mid : undefined,
+        amMid: alIsAm ? al.mid : undefined,
         name: al.name,
         artists: [
           {
@@ -474,7 +502,7 @@ export function ArtistView({
         triggerEl,
       });
     },
-    [isQq, openAlbumMenu],
+    [isQq, isAm, openAlbumMenu],
   );
 
   const handleAlbumCardOpen = useCallback(
@@ -482,13 +510,15 @@ export function ArtistView({
       if (!cardKey) return;
       const al = albumByKeyRef.current.get(cardKey);
       const id = Number(cardKey);
-      if (isQq && al?.mid) {
+      if (isAm && al?.mid) {
+        setRoute({ kind: "album", id: al.id, source: "am", mid: al.mid });
+      } else if (isQq && al?.mid) {
         setRoute({ kind: "album", id: al.id, source: "qq", mid: al.mid });
       } else if (Number.isFinite(id) && id > 0) {
         setRoute({ kind: "album", id });
       }
     },
-    [isQq, setRoute],
+    [isQq, isAm, setRoute],
   );
 
   const handleAlbumCardQuickPlay = useCallback(
@@ -874,8 +904,13 @@ export function ArtistView({
                 >
                   {albums.map((al) => (
                     <AlbumWallCard
-                      key={al.id}
+                      key={al.mid || al.id}
                       cardKey={String(al.id)}
+                      ncmAlbumId={
+                        isQq || isAm || al.source === "qq" || al.source === "am"
+                          ? 0
+                          : al.id
+                      }
                       name={al.name}
                       artistText={al.artistName || detail.name}
                       picUrl={al.picUrl}
