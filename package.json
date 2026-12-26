@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:fast": "tauri build --no-bundle -- --profile release-fast",
     "preview": "vite preview",
     "tauri": "tauri"
   },

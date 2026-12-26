@@ -7,7 +7,7 @@ edition = "2021"
 
 [lib]
 name = "encore_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -91,3 +91,12 @@ codegen-units = 1
 lto = true
 opt-level = 3
 strip = true
+
+# Fast local release profile for daily desktop exe builds (`pnpm build:fast`).
+# Keeps full -O3 runtime performance while enabling parallel codegen and
+# incremental compilation instead of single-threaded Fat LTO.
+[profile.release-fast]
+inherits = "release"
+codegen-units = 16
+lto = false
+incremental = true
