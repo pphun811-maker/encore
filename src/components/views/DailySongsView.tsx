@@ -1,11 +1,16 @@
+import { useEffect } from "react";
 import { Loader2, Shuffle } from "lucide-react";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { useI18n } from "../../i18n";
+import { getTrackUid } from "../../lib/track";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
+import type { TrackOrigin } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
 import { TrackList } from "../TrackList";
+
+const DAILY_ORIGIN: TrackOrigin = { kind: "daily" };
 
 export function DailySongsView() {
   const { t, locale } = useI18n();
@@ -16,7 +21,30 @@ export function DailySongsView() {
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
+  const showToast = useUiStore((s) => s.showToast);
+  const matchingLocate = useUiStore((s) =>
+    s.pendingLocate?.origin.kind === "daily" ? s.pendingLocate : null,
+  );
   const leadCover = dailySongs[0]?.album.picUrl;
+
+  useEffect(() => {
+    if (!matchingLocate) return;
+    if (!user) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(t("menu.locateSignInRequired"));
+      return;
+    }
+    if (discoverLoading && dailySongs.length === 0) return;
+    const exists = dailySongs.some(
+      (tr) =>
+        getTrackUid(tr) === matchingLocate.trackUid ||
+        tr.id === matchingLocate.trackId,
+    );
+    if (!exists) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(t("menu.locateTrackNotFound"));
+    }
+  }, [matchingLocate, user, discoverLoading, dailySongs, showToast, t]);
 
   useRouteAmbient(user ? leadCover : undefined);
 
@@ -96,10 +124,17 @@ export function DailySongsView() {
                 type="button"
                 disabled={dailySongs.length === 0}
                 onClick={() =>
-                  playTrackList(dailySongs, 0, false, null, {
-                    type: "dailySongRecommend",
-                    id: 0,
-                  })
+                  playTrackList(
+                    dailySongs,
+                    0,
+                    false,
+                    null,
+                    {
+                      type: "dailySongRecommend",
+                      id: 0,
+                    },
+                    DAILY_ORIGIN,
+                  )
                 }
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                 style={{
@@ -116,10 +151,15 @@ export function DailySongsView() {
                 type="button"
                 disabled={dailySongs.length === 0}
                 onClick={() =>
-                  playShuffled(dailySongs, null, {
-                    type: "dailySongRecommend",
-                    id: 0,
-                  })
+                  playShuffled(
+                    dailySongs,
+                    null,
+                    {
+                      type: "dailySongRecommend",
+                      id: 0,
+                    },
+                    DAILY_ORIGIN,
+                  )
                 }
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
@@ -146,6 +186,8 @@ export function DailySongsView() {
             tracks={dailySongs}
             showReason
             playSource={{ type: "dailySongRecommend", id: 0 }}
+            trackOrigin={DAILY_ORIGIN}
+            locateRequest={matchingLocate}
           />
         )}
       </div>

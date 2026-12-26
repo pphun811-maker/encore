@@ -1812,6 +1812,7 @@ fn parse_am_track_inner(v: &Value, fallback_album: Option<(&str, &str, &str)>) -
         bit_depth: 0,
         sample_rate: 44_100,
         size_bytes: 0,
+        origin: None,
     })
 }
 

@@ -785,6 +785,62 @@ mod tests {
     }
 
     #[test]
+    fn round_trips_per_track_origin_and_keeps_distinct_origins_for_same_track_id() {
+        let raw = r#"{
+            "queue": [
+                {
+                    "id": 1001,
+                    "name": "Same Song",
+                    "artists": [],
+                    "album": { "id": 10, "name": "Alb", "picUrl": "" },
+                    "durationMs": 200000,
+                    "fee": 0,
+                    "origin": { "kind": "playlist", "id": 888, "source": "ncm" }
+                },
+                {
+                    "id": 1001,
+                    "name": "Same Song",
+                    "artists": [],
+                    "album": { "id": 10, "name": "Alb", "picUrl": "" },
+                    "durationMs": 200000,
+                    "fee": 0,
+                    "origin": { "kind": "search", "keyword": "Same Song", "searchSource": "qq", "searchTab": "songs" }
+                },
+                {
+                    "id": 1002,
+                    "name": "Legacy Song",
+                    "artists": [],
+                    "album": { "id": 11, "name": "Legacy", "picUrl": "" },
+                    "durationMs": 180000,
+                    "fee": 0
+                }
+            ],
+            "currentIndex": 0,
+            "currentTime": 0.0,
+            "volume": 0.85,
+            "playMode": "order",
+            "fmMode": false
+        }"#;
+        let parsed: PersistedPlaybackState = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.queue.len(), 3);
+        assert_eq!(
+            parsed.queue[0].origin,
+            Some(serde_json::json!({ "kind": "playlist", "id": 888, "source": "ncm" }))
+        );
+        assert_eq!(
+            parsed.queue[1].origin,
+            Some(serde_json::json!({ "kind": "search", "keyword": "Same Song", "searchSource": "qq", "searchTab": "songs" }))
+        );
+        assert_eq!(parsed.queue[2].origin, None);
+
+        let reserialized = serde_json::to_string(&parsed).unwrap();
+        let reparsed: PersistedPlaybackState = serde_json::from_str(&reserialized).unwrap();
+        assert_eq!(reparsed.queue[0].origin, parsed.queue[0].origin);
+        assert_eq!(reparsed.queue[1].origin, parsed.queue[1].origin);
+        assert_eq!(reparsed.queue[2].origin, None);
+    }
+
+    #[test]
     fn migrates_legacy_cover_overrides_purging_auto_while_preserving_manual_and_pinned() {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)

@@ -16,6 +16,7 @@ import { resizeCover } from "../../lib/format";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../../lib/motion";
 import { sortPlaylists } from "../../lib/playlistOrder";
 import { api, isTauriRuntime } from "../../lib/tauri";
+import { withTrackOrigin } from "../../lib/trackOrigin";
 import { useAuthStore } from "../../store/useAuthStore";
 import {
   guardManualNextList,
@@ -475,7 +476,7 @@ export function DiscoverView() {
                     openTrackMenu({
                       x: e.clientX,
                       y: e.clientY,
-                      track,
+                      track: withTrackOrigin(track, { kind: "daily" }),
                       tracks: dailySongs,
                       trackIndex: idx,
                       hold: true,
@@ -575,7 +576,7 @@ export function DiscoverView() {
                         openTrackMenu({
                           x: rect.right,
                           y: rect.bottom + 4,
-                          track,
+                          track: withTrackOrigin(track, { kind: "daily" }),
                           tracks: dailySongs,
                           trackIndex: idx,
                         });

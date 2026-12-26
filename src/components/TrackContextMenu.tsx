@@ -6,6 +6,7 @@ import {
   ImagePlus,
   ListEnd,
   ListPlus,
+  LocateFixed,
   Plus,
   Trash2,
   UserRound,
@@ -13,6 +14,11 @@ import {
 import { useI18n } from "../i18n";
 import { formatArtists } from "../lib/format";
 import { isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
+import {
+  isValidTrackOrigin,
+  playSourceToTrackOrigin,
+  withTrackOrigin,
+} from "../lib/trackOrigin";
 import { useAuthStore } from "../store/useAuthStore";
 import { useCoverOverrideStore } from "../store/useCoverOverrideStore";
 import {
@@ -40,6 +46,7 @@ function TrackContextMenuContent({
   const { t } = useI18n();
   const closeTrackMenu = useUiStore((s) => s.closeTrackMenu);
   const setRoute = useUiStore((s) => s.setRoute);
+  const locateTrackSource = useUiStore((s) => s.locateTrackSource);
   const setAddToPlaylistTrack = useUiStore((s) => s.setAddToPlaylistTrack);
   const showToast = useUiStore((s) => s.showToast);
   const openCoverPicker = useCoverOverrideStore((s) => s.openPicker);
@@ -55,9 +62,22 @@ function TrackContextMenuContent({
   // extends that list, so the entry stays hidden until there is one.
   const hasManualNext = usePlayerStore((s) => s.insertedNextIds.length > 0);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
+  const playSource = usePlayerStore((s) => s.playSource);
+  const fmMode = usePlayerStore((s) => s.fmMode);
 
-  const { track, queueIndex, onRemoveFromPlaylist } = menu;
+  const { track, queueIndex, fromQueue, onRemoveFromPlaylist } = menu;
+  const isQueueContext = queueIndex !== undefined || Boolean(fromQueue);
   const local = isLocalTrack(track);
+  const resolvedOrigin = isQueueContext
+    ? isValidTrackOrigin(track.origin)
+      ? track.origin
+      : queueIndex !== undefined
+        ? playSourceToTrackOrigin(playSource, fmMode) ??
+          (local ? ({ kind: "local" } as const) : null)
+        : null
+    : null;
+  const showLocateSource = isQueueContext;
+  const canLocateSource = Boolean(resolvedOrigin);
   const qq = !local && isQqTrack(track);
   const am = !local && isAmTrack(track);
   const liked =
@@ -177,8 +197,37 @@ function TrackContextMenuContent({
   }
 
   const canOpenAlbum = qq || am ? Boolean(track.album.mid) : track.album.id > 0;
-  if (clickableArtists.length > 0 || canOpenAlbum) {
+  if (showLocateSource || clickableArtists.length > 0 || canOpenAlbum) {
     rows.push(separator("sep-links"));
+    if (showLocateSource) {
+      rows.push(
+        <button
+          key="locate-source"
+          type="button"
+          role="menuitem"
+          disabled={!canLocateSource}
+          aria-disabled={!canLocateSource || undefined}
+          data-tooltip={!canLocateSource ? t("menu.locateNoSource") : undefined}
+          onClick={() => {
+            if (!resolvedOrigin) return;
+            locateTrackSource(
+              isValidTrackOrigin(track.origin)
+                ? track
+                : withTrackOrigin(track, resolvedOrigin),
+            );
+            closeTrackMenu();
+          }}
+          className={
+            canLocateSource
+              ? itemClass
+              : "w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[14px] text-[13px] font-medium text-left opacity-45 cursor-not-allowed"
+          }
+        >
+          <LocateFixed className="w-4 h-4 shrink-0" />
+          <span>{t("menu.locateSource")}</span>
+        </button>,
+      );
+    }
     for (const artist of clickableArtists.slice(0, 3)) {
       rows.push(
         <button

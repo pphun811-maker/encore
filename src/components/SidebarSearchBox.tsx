@@ -39,6 +39,7 @@ import {
   type SearchHistoryEntry,
 } from "../lib/searchHistory";
 import { api, isTauriRuntime } from "../lib/tauri";
+import { isLocalTrack } from "../lib/track";
 import { useScrollEdges } from "../lib/useScrollEdges";
 import { useLocalStore } from "../store/useLocalStore";
 import { usePlayerStore } from "../store/usePlayerStore";
@@ -377,9 +378,22 @@ export function SidebarSearchBox({
 
   const queueNextTrack = useCallback(
     (track: Track) => {
-      playNextInQueue(track);
+      const origin = trimmed
+        ? isLocalTrack(track)
+          ? ({ kind: "search", keyword: trimmed, searchTab: "local" } as const)
+          : ({
+              kind: "search",
+              keyword: trimmed,
+              searchSource:
+                track.source === "qq" || track.source === "am"
+                  ? track.source
+                  : "ncm",
+              searchTab: "all",
+            } as const)
+        : null;
+      playNextInQueue(track, origin);
     },
-    [playNextInQueue],
+    [playNextInQueue, trimmed],
   );
 
   const executeItem = useCallback(
@@ -439,7 +453,12 @@ export function SidebarSearchBox({
         case "library": {
           const match = item.match;
           if (match.kind === "local-track") {
-            playTrackAfterCurrent(match.track);
+            playTrackAfterCurrent(
+              match.track,
+              trimmed
+                ? { kind: "search", keyword: trimmed, searchTab: "local" }
+                : null,
+            );
             return;
           }
           if (match.kind === "local-album") {
@@ -554,7 +573,17 @@ export function SidebarSearchBox({
           return;
         case "song": {
           if (item.song.track) {
-            playTrackAfterCurrent(item.song.track);
+            playTrackAfterCurrent(
+              item.song.track,
+              trimmed
+                ? {
+                    kind: "search",
+                    keyword: trimmed,
+                    searchSource: item.song.source ?? "ncm",
+                    searchTab: "all",
+                  }
+                : null,
+            );
             return;
           }
           const query = item.song.artistName
@@ -565,7 +594,7 @@ export function SidebarSearchBox({
         }
       }
     },
-    [closePopover, inputRef, playTrackAfterCurrent, setRoute, submitSearch],
+    [closePopover, inputRef, playTrackAfterCurrent, setRoute, submitSearch, trimmed],
   );
 
   const handleSubmit = (e: FormEvent) => {

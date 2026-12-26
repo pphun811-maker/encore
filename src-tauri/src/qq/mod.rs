@@ -1128,6 +1128,7 @@ impl QqClient {
                     bit_depth: 0,
                     sample_rate: 0,
                     size_bytes: 0,
+                    origin: None,
                 };
                 out.songs.push(SearchSuggestSong {
                     id,
@@ -2269,6 +2270,7 @@ fn parse_qq_track(v: &Value) -> Option<Track> {
         bit_depth: 0,
         sample_rate: 0,
         size_bytes: 0,
+        origin: None,
     })
 }
 

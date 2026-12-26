@@ -15,6 +15,13 @@ import {
 } from "../lib/staticBgAlbum";
 import { recordSearchHistory } from "../lib/searchHistory";
 import { api, isTauriRuntime } from "../lib/tauri";
+import { getTrackUid } from "../lib/track";
+import {
+  isValidTrackOrigin,
+  originToRoute,
+  originToRouteKey,
+  routeToKey,
+} from "../lib/trackOrigin";
 import type {
   ActiveRoute,
   AlbumContextMenuState,
@@ -26,6 +33,7 @@ import type {
   ImmersiveMarginMode,
   KaraokeQuality,
   ArtistHeroStyle,
+  LocateTrackRequest,
   PlaylistHeroStyle,
   PlaylistSortMode,
   StaticBgAlbumOverride,
@@ -212,10 +220,13 @@ interface UiState {
   confirm: ConfirmRequest | null;
   pageHeader: PageHeaderContext | null;
   routeAmbient: RouteAmbient | null;
+  pendingLocate: LocateTrackRequest | null;
 
   setRoute: (route: ActiveRoute) => void;
   goBack: () => void;
   goForward: () => void;
+  locateTrackSource: (track: Track) => boolean;
+  clearPendingLocate: (nonce?: number) => void;
   setSearchInput: (value: string) => void;
   submitSearch: (keyword: string) => void;
   liveSearch: (keyword: string) => void;
@@ -260,6 +271,7 @@ interface UiState {
 }
 
 let toastTimer: number | null = null;
+let locateNonceSeq = 0;
 
 function normalizeDynamicBgStyle(value: unknown): DynamicBgStyle {
   const num = Number(value);
@@ -437,15 +449,20 @@ export const useUiStore = create<UiState>((set, get) => ({
   confirm: null,
   pageHeader: null,
   routeAmbient: null,
+  pendingLocate: null,
 
   setRoute: (route) =>
     set((state) => {
+      const keepLocate =
+        state.pendingLocate !== null &&
+        originToRouteKey(state.pendingLocate.origin) === routeToKey(route);
       if (routesEqual(state.route, route)) {
         return {
           lyricsOpen: false,
           contextMenu: null,
           playlistMenu: null,
           albumMenu: null,
+          ...(keepLocate ? {} : { pendingLocate: null }),
         };
       }
       const truncated = state.history.slice(0, state.historyIndex + 1);
@@ -460,6 +477,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         albumMenu: null,
         pageHeader: null,
         routeAmbient: null,
+        ...(keepLocate ? {} : { pendingLocate: null }),
       };
     }),
 
@@ -477,6 +495,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         albumMenu: null,
         pageHeader: null,
         routeAmbient: null,
+        pendingLocate: null,
       };
     }),
 
@@ -494,7 +513,50 @@ export const useUiStore = create<UiState>((set, get) => ({
         albumMenu: null,
         pageHeader: null,
         routeAmbient: null,
+        pendingLocate: null,
       };
+    }),
+
+  locateTrackSource: (track) => {
+    const origin = track.origin;
+    if (!isValidTrackOrigin(origin)) {
+      get().showToast(t("menu.locateNoSource"));
+      return false;
+    }
+    const targetRoute = originToRoute(origin);
+    const shouldCenter = origin.kind !== "search" && origin.kind !== "fm";
+    const nonce = ++locateNonceSeq;
+    const request: LocateTrackRequest = {
+      nonce,
+      origin: { ...origin },
+      trackUid: getTrackUid(track),
+      trackId: track.id,
+      trackName: track.name,
+      shouldCenter,
+    };
+    set({
+      pendingLocate: request,
+      queueOpen: false,
+      lyricsOpen: false,
+      contextMenu: null,
+      ...(origin.kind === "search"
+        ? { searchInput: origin.keyword.trim() }
+        : {}),
+    });
+    get().setRoute(targetRoute);
+    if (shouldCenter && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("am:collapse-hero"));
+    }
+    return true;
+  },
+
+  clearPendingLocate: (nonce) =>
+    set((state) => {
+      if (!state.pendingLocate) return state;
+      if (nonce !== undefined && state.pendingLocate.nonce !== nonce) {
+        return state;
+      }
+      return { pendingLocate: null };
     }),
 
   setSearchInput: (searchInput) => set({ searchInput }),

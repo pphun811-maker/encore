@@ -2988,6 +2988,7 @@ mod report_tests {
             bit_depth: 0,
             sample_rate: 0,
             size_bytes: 0,
+            origin: None,
         }
     }
 
@@ -3222,6 +3223,7 @@ mod report_tests {
             bit_depth: 0,
             sample_rate: 0,
             size_bytes: 0,
+            origin: None,
         };
 
         // Combined title + artist query: full matches (American Football) beat partial cover (Merlin)
@@ -3644,6 +3646,7 @@ fn parse_track(item: &Value, reason: Option<String>) -> Option<Track> {
         bit_depth: 0,
         sample_rate: 0,
         size_bytes: 0,
+        origin: None,
     })
 }
 

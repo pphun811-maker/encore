@@ -74,6 +74,8 @@ pub struct Track {
     pub sample_rate: u32,
     #[serde(default)]
     pub size_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<serde_json::Value>,
 }
 
 fn default_track_source() -> String {

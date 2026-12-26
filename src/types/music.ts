@@ -91,6 +91,60 @@ export interface AlbumBrief {
 
 export type TrackSource = "ncm" | "local" | "qq" | "am";
 
+export type SearchOriginSource = "ncm" | "qq" | "am";
+export type SearchOriginTab =
+  | "all"
+  | "local"
+  | "songs"
+  | "artists"
+  | "albums"
+  | "playlists";
+
+/**
+ * Per-queue-entry source context recording where this specific track copy was
+ * played or added from, so "定位到来源" can jump back even when the same song
+ * appears multiple times in the queue from different origins.
+ */
+export type TrackOrigin =
+  | {
+      kind: "playlist";
+      id: number;
+      source?: "ncm" | "qq" | "am";
+      mid?: string;
+    }
+  | {
+      kind: "album";
+      id: number;
+      source?: "ncm" | "qq" | "am";
+      mid?: string;
+    }
+  | { kind: "local-album"; key: string }
+  | {
+      kind: "artist";
+      id: number;
+      source?: "ncm" | "qq" | "am";
+      mid?: string;
+      artistQuery?: string;
+    }
+  | { kind: "daily" }
+  | { kind: "local" }
+  | { kind: "fm" }
+  | {
+      kind: "search";
+      keyword: string;
+      searchSource?: SearchOriginSource;
+      searchTab?: SearchOriginTab;
+    };
+
+export interface LocateTrackRequest {
+  nonce: number;
+  origin: TrackOrigin;
+  trackUid: string;
+  trackId: number;
+  trackName: string;
+  shouldCenter: boolean;
+}
+
 export interface Track {
   id: number;
   name: string;
@@ -108,6 +162,8 @@ export interface Track {
   bitDepth?: number;
   sampleRate?: number;
   sizeBytes?: number;
+  /** Source context attached when queued/played (per queue instance, never mutated in place). */
+  origin?: TrackOrigin | null;
 }
 
 export interface AmAccountInfo {
@@ -372,6 +428,8 @@ export interface TrackContextMenuState {
   tracks?: Track[];
   trackIndex?: number;
   queueIndex?: number;
+  /** True when opened from a queue / history row so "定位到来源" is offered even for history rows. */
+  fromQueue?: boolean;
   playbackMode?: "replace" | "insert-next";
   onRemoveFromPlaylist?: () => void | Promise<void>;
   /**

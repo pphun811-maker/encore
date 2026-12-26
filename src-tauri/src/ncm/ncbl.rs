@@ -699,6 +699,7 @@ mod tests {
             bit_depth: 0,
             sample_rate: 0,
             size_bytes: 0,
+            origin: None,
         }
     }
 

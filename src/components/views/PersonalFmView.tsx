@@ -39,6 +39,18 @@ export function PersonalFmView() {
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const setLyricsOpen = useUiStore((s) => s.setLyricsOpen);
   const setRoute = useUiStore((s) => s.setRoute);
+  const showToast = useUiStore((s) => s.showToast);
+  const matchingLocate = useUiStore((s) =>
+    s.pendingLocate?.origin.kind === "fm" ? s.pendingLocate : null,
+  );
+
+  useEffect(() => {
+    if (!matchingLocate) return;
+    useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+    if (!user) {
+      showToast(t("menu.locateSignInRequired"));
+    }
+  }, [matchingLocate, user, showToast, t]);
 
   useEffect(() => {
     if (user && !fmMode && !fmLoading) {

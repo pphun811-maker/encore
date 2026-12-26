@@ -4161,6 +4161,7 @@ mod tests {
             bit_depth: 0,
             sample_rate: 0,
             size_bytes: 0,
+            origin: None,
         };
 
         let mut tracks = vec![make_track("ncm", 100), make_track("qq", 100), make_track("ncm", 200)];

@@ -329,9 +329,18 @@ export function useFullBleedHeroExpand(enabled: boolean) {
       }
     };
 
+    const onCollapseHero = () => {
+      if (stageRef.current > 0) {
+        clearTimers();
+        setStage(0);
+      }
+    };
+
     main.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("am:collapse-hero", onCollapseHero);
     return () => {
       main.removeEventListener("wheel", onWheel);
+      window.removeEventListener("am:collapse-hero", onCollapseHero);
       clearTimers();
       panController.cancel();
       panMeasureRef.current = () => null;

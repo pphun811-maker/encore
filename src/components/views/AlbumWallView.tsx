@@ -1015,6 +1015,26 @@ export function AlbumWallView() {
           tracks = detail.tracks;
         }
         if (tracks.length > 0) {
+          const origin =
+            item.source === "local" && item.localKey
+              ? ({ kind: "local-album", key: item.localKey } as const)
+              : item.source === "am" && item.amMid
+                ? ({
+                    kind: "album",
+                    id: item.ncmId ?? 0,
+                    source: "am",
+                    mid: item.amMid,
+                  } as const)
+                : item.source === "qq" && item.qqMid
+                  ? ({
+                      kind: "album",
+                      id: item.ncmId ?? 0,
+                      source: "qq",
+                      mid: item.qqMid,
+                    } as const)
+                  : item.ncmId !== undefined && item.ncmId > 0
+                    ? ({ kind: "album", id: item.ncmId, source: "ncm" } as const)
+                    : null;
           playTrackList(
             tracks,
             0,
@@ -1023,6 +1043,7 @@ export function AlbumWallView() {
             item.source === "ncm" && item.ncmId !== undefined && item.ncmId > 0
               ? { type: "album", id: item.ncmId }
               : null,
+            origin,
           );
         } else {
           showToast(t("artist.albumNoPlayable"));

@@ -2160,6 +2160,56 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   contain: layout paint style;
 }
 
+/* One-shot highlight pulse after "定位到来源" centers a target track row.
+ * Runs exactly once (no continuous loop, zero idle glass recomposition). */
+@keyframes am-locate-row-flash {
+  0% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+  16% {
+    background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent);
+  }
+  38% {
+    background-color: color-mix(in srgb, var(--accent) 8%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  56% {
+    background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+.am-track-row-locate-flash {
+  animation: am-locate-row-flash 1.45s cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes am-locate-row-flash-reduced {
+    0% {
+      background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+    }
+    70% {
+      background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+    }
+    100% {
+      background-color: transparent;
+      box-shadow: inset 0 0 0 1px transparent;
+    }
+  }
+
+  .am-track-row-locate-flash {
+    animation: am-locate-row-flash-reduced 1.2s ease-out 1 forwards;
+  }
+}
+
 /* Virtualized queue lists (drawer / immersive queue) only mount the visible
  * window; keep containment per row so hover/paint invalidation stays local. */
 .am-queue-drawer-row,

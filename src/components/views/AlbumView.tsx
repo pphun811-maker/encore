@@ -9,6 +9,7 @@ import { formatHoursMinutes, resizeCover } from "../../lib/format";
 import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { api, isTauriRuntime } from "../../lib/tauri";
+import { getTrackUid } from "../../lib/track";
 import { useAlbumWallStore } from "../../store/useAlbumWallStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useLocalStore } from "../../store/useLocalStore";
@@ -18,7 +19,7 @@ import {
   usePlayerStore,
 } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
-import type { AlbumDetail, Track } from "../../types/music";
+import type { AlbumDetail, Track, TrackOrigin } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
 import { ArtistLinks } from "../ArtistLinks";
 import { ClampedText } from "../ClampedText";
@@ -273,6 +274,61 @@ export function AlbumView({
   });
   const displayAlbumName = customAlbumTitle.trim() || detail?.name || "";
 
+  const albumOrigin = useMemo<TrackOrigin | null>(() => {
+    if (isLocalMode) {
+      return localAlbumKey ? { kind: "local-album", key: localAlbumKey } : null;
+    }
+    if (isAmMode) {
+      const mid = detail?.mid || albumMid;
+      return mid
+        ? { kind: "album", id: detail?.id ?? albumId ?? 0, source: "am", mid }
+        : null;
+    }
+    if (isQqMode) {
+      const mid = detail?.mid || albumMid;
+      return mid
+        ? { kind: "album", id: detail?.id ?? albumId ?? 0, source: "qq", mid }
+        : null;
+    }
+    const id = detail?.id ?? albumId ?? 0;
+    return id > 0 ? { kind: "album", id, source: "ncm" } : null;
+  }, [albumId, albumMid, detail?.id, detail?.mid, isAmMode, isLocalMode, isQqMode, localAlbumKey]);
+
+  const matchingLocate = useUiStore((s) => {
+    const req = s.pendingLocate;
+    if (!req) return null;
+    if (isLocalMode) {
+      return req.origin.kind === "local-album" &&
+        req.origin.key === localAlbumKey
+        ? req
+        : null;
+    }
+    if (req.origin.kind !== "album") return null;
+    if ((req.origin.source ?? "ncm") !== source) return null;
+    if (isAmMode || isQqMode) {
+      return (req.origin.mid || "") === (albumMid || "") ? req : null;
+    }
+    return req.origin.id === albumId ? req : null;
+  });
+
+  useEffect(() => {
+    if (!matchingLocate || loading) return;
+    if (error || !detail) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(t("menu.locateSourceUnavailable"));
+      return;
+    }
+    const exists = detail.tracks.some(
+      (tr) =>
+        getTrackUid(tr) === matchingLocate.trackUid ||
+        tr.id === matchingLocate.trackId,
+    );
+    if (!exists) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(t("menu.locateTrackNotFound"));
+    }
+  }, [matchingLocate, loading, error, detail, showToast, t]);
+
   const previousOverrideStateRef = useRef<{
     albumId: number | undefined;
     cover: string | undefined;
@@ -368,11 +424,13 @@ export function AlbumView({
                 !isLocalMode && detail.id > 0
                   ? { type: "album", id: detail.id }
                   : null,
+                albumOrigin,
               )
           : undefined,
     });
     return () => setPageHeader(null);
   }, [
+    albumOrigin,
     detail,
     displayAlbumName,
     effectivePicUrl,
@@ -505,6 +563,7 @@ export function AlbumView({
                     !isLocalMode && detail.id > 0
                       ? { type: "album", id: detail.id }
                       : null,
+                    albumOrigin,
                   )
                 }
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
@@ -528,6 +587,7 @@ export function AlbumView({
                     !isLocalMode && detail.id > 0
                       ? { type: "album", id: detail.id }
                       : null,
+                    albumOrigin,
                   )
                 }
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
@@ -656,6 +716,8 @@ export function AlbumView({
               ? { type: "album", id: detail.id }
               : null
           }
+          trackOrigin={albumOrigin}
+          locateRequest={matchingLocate}
         />
 
         {/* Apple Music Album Release & Copyright Footer (zero middle-dot separators) */}

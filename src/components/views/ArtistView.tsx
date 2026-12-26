@@ -23,9 +23,10 @@ import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { useFullBleedHeroExpand } from "../../hooks/useFullBleedHeroExpand";
 import { api, isTauriRuntime } from "../../lib/tauri";
+import { getTrackUid } from "../../lib/track";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
-import type { AlbumSummary, ArtistDetail, Track } from "../../types/music";
+import type { AlbumSummary, ArtistDetail, Track, TrackOrigin } from "../../types/music";
 import { AlbumWallCard } from "../AlbumWallCard";
 import { CapsuleTabs } from "../CapsuleTabs";
 import { AmPlayIcon } from "../AppleMusicIcons";
@@ -183,6 +184,43 @@ export function ArtistView({
   }, [expanded]);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const showToast = useUiStore((s) => s.showToast);
+
+  const artistOriginBase = useMemo<TrackOrigin>(
+    () =>
+      isAm
+        ? {
+            kind: "artist",
+            id: detail?.id ?? artistId,
+            source: "am",
+            mid: artistMid || detail?.mid,
+          }
+        : isQq
+          ? {
+              kind: "artist",
+              id: detail?.id ?? artistId,
+              source: "qq",
+              mid: artistMid || detail?.mid,
+            }
+          : { kind: "artist", id: detail?.id ?? artistId, source: "ncm" },
+    [artistId, artistMid, detail?.id, detail?.mid, isAm, isQq],
+  );
+
+  const artistListOrigin = useMemo<TrackOrigin>(() => {
+    const trimmed = songQuery.trim();
+    return trimmed
+      ? { ...artistOriginBase, artistQuery: trimmed }
+      : artistOriginBase;
+  }, [artistOriginBase, songQuery]);
+
+  const matchingLocate = useUiStore((s) => {
+    const req = s.pendingLocate;
+    if (!req || req.origin.kind !== "artist") return null;
+    if ((req.origin.source ?? "ncm") !== source) return null;
+    if (isAm || isQq) {
+      return (req.origin.mid || "") === (artistMid || "") ? req : null;
+    }
+    return req.origin.id === artistId ? req : null;
+  });
 
   useEffect(() => {
     setActiveTab(artistTabCache.get(artistCacheKey) ?? "songs");
@@ -392,14 +430,21 @@ export function ArtistView({
       onPlay:
         detail.hotSongs.length > 0
           ? () =>
-              playTrackList(detail.hotSongs, 0, false, null, {
-                type: "artist",
-                id: detail.id,
-              })
+              playTrackList(
+                detail.hotSongs,
+                0,
+                false,
+                null,
+                {
+                  type: "artist",
+                  id: detail.id,
+                },
+                artistOriginBase,
+              )
           : undefined,
     });
     return () => setPageHeader(null);
-  }, [detail, playTrackList, setPageHeader]);
+  }, [artistOriginBase, detail, playTrackList, setPageHeader]);
 
   useRouteAmbient(detail?.picUrl, palette?.fromImage ? palette.deep : null);
 
@@ -420,6 +465,82 @@ export function ArtistView({
     setActiveTab(tab);
     artistTabCache.set(artistCacheKey, tab);
   };
+
+  useEffect(() => {
+    if (!matchingLocate || loading) return;
+    if (error || !detail) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(i18nT("menu.locateSourceUnavailable"));
+      return;
+    }
+    if (activeTab !== "songs") {
+      setActiveTab("songs");
+      artistTabCache.set(artistCacheKey, "songs");
+      return;
+    }
+    const matchesTarget = (tr: Track) =>
+      getTrackUid(tr) === matchingLocate.trackUid ||
+      tr.id === matchingLocate.trackId;
+
+    const inHotSongs = detail.hotSongs.some(matchesTarget);
+    if (inHotSongs) {
+      if (songQuery.trim() && !filteredSongs.some(matchesTarget)) {
+        setSongQuery("");
+      }
+      return;
+    }
+
+    // Track is outside hotSongs (e.g. played from artist-wide song search).
+    if (isAm) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(i18nT("menu.locateTrackNotFound"));
+      return;
+    }
+
+    const fallbackQuery =
+      (matchingLocate.origin.kind === "artist"
+        ? matchingLocate.origin.artistQuery?.trim()
+        : "") || matchingLocate.trackName.trim();
+
+    if (!songQuery.trim() && fallbackQuery) {
+      setSongQuery(fallbackQuery);
+      return;
+    }
+    if (allSongsLoading) return;
+    if (allSongsError) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(i18nT("menu.locateSourceUnavailable"));
+      return;
+    }
+    if (allSongs !== null) {
+      if (!allSongs.some(matchesTarget)) {
+        useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+        showToast(i18nT("menu.locateTrackNotFound"));
+        return;
+      }
+      if (
+        !filteredSongs.some(matchesTarget) &&
+        matchingLocate.trackName.trim() &&
+        songQuery.trim() !== matchingLocate.trackName.trim()
+      ) {
+        setSongQuery(matchingLocate.trackName.trim());
+      }
+    }
+  }, [
+    matchingLocate,
+    loading,
+    error,
+    detail,
+    activeTab,
+    artistCacheKey,
+    songQuery,
+    filteredSongs,
+    isAm,
+    allSongs,
+    allSongsLoading,
+    allSongsError,
+    showToast,
+  ]);
 
   const quickPlayingAlbumIdRef = useRef<number | null>(quickPlayingAlbumId);
   quickPlayingAlbumIdRef.current = quickPlayingAlbumId;
@@ -444,10 +565,23 @@ export function ArtistView({
               ? await api.qqAlbumDetail(albumMid)
               : await api.ncmAlbumDetail(albumId);
         if (album.tracks.length > 0) {
-          playTrackList(album.tracks, 0, false, null, {
-            type: "album",
-            id: albumId,
-          });
+          const albumOrigin: TrackOrigin =
+            isAm && albumMid
+              ? { kind: "album", id: albumId, source: "am", mid: albumMid }
+              : isQq && albumMid
+                ? { kind: "album", id: albumId, source: "qq", mid: albumMid }
+                : { kind: "album", id: albumId, source: "ncm" };
+          playTrackList(
+            album.tracks,
+            0,
+            false,
+            null,
+            {
+              type: "album",
+              id: albumId,
+            },
+            albumOrigin,
+          );
         } else {
           showToast(t("artist.albumNoPlayable"));
         }
@@ -579,10 +713,17 @@ export function ArtistView({
                     type="button"
                     disabled={detail.hotSongs.length === 0}
                     onClick={() =>
-                      playTrackList(detail.hotSongs, 0, false, null, {
-                        type: "artist",
-                        id: detail.id,
-                      })
+                      playTrackList(
+                        detail.hotSongs,
+                        0,
+                        false,
+                        null,
+                        {
+                          type: "artist",
+                          id: detail.id,
+                        },
+                        artistOriginBase,
+                      )
                     }
                     className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                     style={{
@@ -599,10 +740,15 @@ export function ArtistView({
                     type="button"
                     disabled={detail.hotSongs.length === 0}
                     onClick={() =>
-                      playShuffled(detail.hotSongs, null, {
-                        type: "artist",
-                        id: detail.id,
-                      })
+                      playShuffled(
+                        detail.hotSongs,
+                        null,
+                        {
+                          type: "artist",
+                          id: detail.id,
+                        },
+                        artistOriginBase,
+                      )
                     }
                     className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                     style={{
@@ -843,6 +989,8 @@ export function ArtistView({
               <TrackList
                 tracks={filteredSongs}
                 playSource={{ type: "artist", id: detail.id }}
+                trackOrigin={artistListOrigin}
+                locateRequest={matchingLocate}
               />
             )}
           </section>

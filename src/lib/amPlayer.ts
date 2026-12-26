@@ -38,6 +38,9 @@ export interface AmLoadParams {
 
 const CLOCK_HARD_RESYNC_SEC = 0.25;
 
+const MAX_AM_CLOCK_EXTRAPOLATION_SEC = 1.5;
+const AM_CLOCK_STORE_DRIFT_GUARD_SEC = 1.8;
+
 interface AmClockAnchor {
   trackNonce: number;
   anchorPosSec: number;
@@ -48,15 +51,19 @@ interface AmClockAnchor {
   valid: boolean;
 }
 
-const amClock: AmClockAnchor = {
-  trackNonce: 0,
-  anchorPosSec: 0,
-  anchorPerfMs: 0,
-  durationSec: 0,
-  rate: 1,
-  playing: false,
-  valid: false,
-};
+const GLOBAL_AM_CLOCK_KEY = "__encoreAmClock";
+const amClockHost = globalThis as Record<string, unknown>;
+const amClock: AmClockAnchor =
+  (amClockHost[GLOBAL_AM_CLOCK_KEY] as AmClockAnchor | undefined) ??
+  ((amClockHost[GLOBAL_AM_CLOCK_KEY] = {
+    trackNonce: 0,
+    anchorPosSec: 0,
+    anchorPerfMs: 0,
+    durationSec: 0,
+    rate: 1,
+    playing: false,
+    valid: false,
+  }) as AmClockAnchor);
 
 function clampTime(sec: number, durationSec: number): number {
   if (!Number.isFinite(sec) || sec < 0) return 0;
@@ -148,14 +155,35 @@ export function setAmClockPlaying(playing: boolean, liveTime?: number): void {
   amClock.playing = playing;
 }
 
-export function getLiveAmTime(trackNonce: number, fallbackTime: number): number {
+export function getLiveAmTime(
+  trackNonce: number,
+  fallbackTime: number,
+  isPlaying = true,
+  windowVisible = true,
+): number {
   if (amClock.valid && amClock.trackNonce === trackNonce) {
-    if (!amClock.playing) {
+    if (!amClock.playing || !isPlaying) {
       return amClock.anchorPosSec;
     }
-    const elapsed =
-      Math.max(0, (performance.now() - amClock.anchorPerfMs) / 1000) * amClock.rate;
-    return clampTime(amClock.anchorPosSec + elapsed, amClock.durationSec);
+    const rawElapsed = Math.max(
+      0,
+      (performance.now() - amClock.anchorPerfMs) / 1000,
+    );
+    const boundedElapsed =
+      Math.min(rawElapsed, MAX_AM_CLOCK_EXTRAPOLATION_SEC) * amClock.rate;
+    const extrapolated = clampTime(
+      amClock.anchorPosSec + boundedElapsed,
+      amClock.durationSec,
+    );
+    if (
+      windowVisible &&
+      Number.isFinite(fallbackTime) &&
+      Math.abs(extrapolated - fallbackTime) > AM_CLOCK_STORE_DRIFT_GUARD_SEC
+    ) {
+      snapAmClock(trackNonce, fallbackTime, amClock.durationSec, true);
+      return fallbackTime;
+    }
+    return extrapolated;
   }
   return fallbackTime;
 }

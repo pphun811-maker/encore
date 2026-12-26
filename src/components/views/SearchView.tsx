@@ -25,6 +25,7 @@ import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../../lib/motion";
 import { recordSearchVisit } from "../../lib/searchHistory";
 import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { api, isTauriRuntime } from "../../lib/tauri";
+import { withTrackOrigin } from "../../lib/trackOrigin";
 import { useLocalStore } from "../../store/useLocalStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -34,6 +35,7 @@ import type {
   PlaylistSummary,
   SearchResult,
   Track,
+  TrackOrigin,
 } from "../../types/music";
 import { AlbumWallCard } from "../AlbumWallCard";
 import { AlbumWallPlayButton } from "../AlbumWallPlayButton";
@@ -344,14 +346,31 @@ function SearchArtistCard({
 
 export function SearchView({ keyword }: SearchViewProps) {
   const { t } = useI18n();
-  const [searchSource, setSearchSourceState] = useState<SearchSource>(
-    () => lastSearchSource,
-  );
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  const matchingLocate = useUiStore((s) => {
+    const req = s.pendingLocate;
+    if (!req || req.origin.kind !== "search") return null;
+    return req.origin.keyword.trim().toLowerCase() === normalizedKeyword
+      ? req
+      : null;
+  });
+  const [searchSource, setSearchSourceState] = useState<SearchSource>(() => {
+    const req = useUiStore.getState().pendingLocate;
+    if (
+      req?.origin.kind === "search" &&
+      req.origin.keyword.trim().toLowerCase() === normalizedKeyword &&
+      req.origin.searchSource
+    ) {
+      lastSearchSource = req.origin.searchSource;
+      return req.origin.searchSource;
+    }
+    return lastSearchSource;
+  });
   const setSearchSource = useCallback((next: SearchSource) => {
     lastSearchSource = next;
     setSearchSourceState(next);
   }, []);
-  const cacheKey = `${searchSource}:${keyword.trim().toLowerCase()}`;
+  const cacheKey = `${searchSource}:${normalizedKeyword}`;
 
   const setRoute = useUiStore((s) => s.setRoute);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
@@ -386,9 +405,18 @@ export function SearchView({ keyword }: SearchViewProps) {
   );
   const localTotal = localHits.tracks.length + localHits.albums.length;
 
-  const [tab, setTabState] = useState<SearchTab>(
-    () => searchTabCache.get(cacheKey) ?? "all",
-  );
+  const [tab, setTabState] = useState<SearchTab>(() => {
+    const req = useUiStore.getState().pendingLocate;
+    if (
+      req?.origin.kind === "search" &&
+      req.origin.keyword.trim().toLowerCase() === normalizedKeyword &&
+      req.origin.searchTab
+    ) {
+      searchTabCache.set(cacheKey, req.origin.searchTab);
+      return req.origin.searchTab;
+    }
+    return searchTabCache.get(cacheKey) ?? "all";
+  });
   const [result, setResult] = useState<SearchResult | null>(() => {
     const cached = searchResultCache.get(cacheKey);
     return cached && cached.nonce === searchNonce ? cached.result : null;
@@ -418,8 +446,53 @@ export function SearchView({ keyword }: SearchViewProps) {
   // Sync restored tab when navigating between different search keywords.
   useEffect(() => {
     const saved = searchTabCache.get(cacheKey) ?? "all";
-    setTabState(saved === "local" && localTotal === 0 ? "all" : saved);
-  }, [cacheKey, localTotal]);
+    setTabState(
+      saved === "local" && localLoaded && localTotal === 0 ? "all" : saved,
+    );
+  }, [cacheKey, localLoaded, localTotal]);
+
+  // Restore search platform & tab when arriving via "定位到来源" (no forced centering).
+  useEffect(() => {
+    if (!matchingLocate || matchingLocate.origin.kind !== "search") return;
+    const targetSource = matchingLocate.origin.searchSource ?? searchSource;
+    const targetTab = matchingLocate.origin.searchTab;
+    if (matchingLocate.origin.searchSource && targetSource !== searchSource) {
+      setSearchSource(targetSource);
+    }
+    if (targetTab) {
+      searchTabCache.set(`${targetSource}:${normalizedKeyword}`, targetTab);
+      setTabState(targetTab);
+    }
+    useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+  }, [matchingLocate, normalizedKeyword, searchSource, setSearchSource]);
+
+  const searchOrigin = useMemo<TrackOrigin>(
+    () => ({
+      kind: "search",
+      keyword,
+      searchSource,
+      searchTab: tab,
+    }),
+    [keyword, searchSource, tab],
+  );
+  const localTabOrigin = useMemo<TrackOrigin>(
+    () => ({
+      kind: "search",
+      keyword,
+      searchSource,
+      searchTab: "local",
+    }),
+    [keyword, searchSource],
+  );
+  const songsTabOrigin = useMemo<TrackOrigin>(
+    () => ({
+      kind: "search",
+      keyword,
+      searchSource,
+      searchTab: "songs",
+    }),
+    [keyword, searchSource],
+  );
 
   const egg = searchEasterEgg(keyword);
   const headingText = egg ?? t("search.heading", { keyword });
@@ -499,10 +572,23 @@ export function SearchView({ keyword }: SearchViewProps) {
               ? await api.qqAlbumDetail(albumMid)
               : await api.ncmAlbumDetail(albumId);
         if (detail.tracks.length > 0) {
-          playTrackList(detail.tracks, 0, false, null, {
-            type: "album",
-            id: albumId,
-          });
+          const albumOrigin: TrackOrigin =
+            isAm && albumMid
+              ? { kind: "album", id: albumId, source: "am", mid: albumMid }
+              : isQq && albumMid
+                ? { kind: "album", id: albumId, source: "qq", mid: albumMid }
+                : { kind: "album", id: albumId, source: "ncm" };
+          playTrackList(
+            detail.tracks,
+            0,
+            false,
+            null,
+            {
+              type: "album",
+              id: albumId,
+            },
+            albumOrigin,
+          );
         }
       } catch (err) {
         showToast(String(err));
@@ -530,10 +616,27 @@ export function SearchView({ keyword }: SearchViewProps) {
             ? await api.qqPlaylistDetail(playlistId)
             : await api.ncmPlaylistDetail(playlistId);
         if (detail.tracks.length > 0) {
-          playTrackList(detail.tracks, 0, false, playlistId, {
-            type: "list",
-            id: playlistId,
-          });
+          const playlistOrigin: TrackOrigin = isAm
+            ? {
+                kind: "playlist",
+                id: playlistId,
+                source: "am",
+                mid: playlistMid || String(playlistId),
+              }
+            : isQq
+              ? { kind: "playlist", id: playlistId, source: "qq" }
+              : { kind: "playlist", id: playlistId, source: "ncm" };
+          playTrackList(
+            detail.tracks,
+            0,
+            false,
+            playlistId,
+            {
+              type: "list",
+              id: playlistId,
+            },
+            playlistOrigin,
+          );
         }
       } catch (err) {
         showToast(String(err));
@@ -637,7 +740,10 @@ export function SearchView({ keyword }: SearchViewProps) {
       const idSet = new Set(al.trackIds);
       const tracks = localSnapshot.tracks.filter((tr) => idSet.has(tr.id));
       if (tracks.length > 0) {
-        playTrackList(tracks, 0, false);
+        playTrackList(tracks, 0, false, null, null, {
+          kind: "local-album",
+          key: cardKey,
+        });
       }
     },
     [localHits.albums, localSnapshot, playTrackList],
@@ -924,7 +1030,7 @@ export function SearchView({ keyword }: SearchViewProps) {
           if (isActive) {
             togglePlay();
           } else {
-            playTrackAfterCurrent(song);
+            playTrackAfterCurrent(song, searchOrigin);
           }
         }}
         onPointerDown={(e) => {
@@ -934,7 +1040,7 @@ export function SearchView({ keyword }: SearchViewProps) {
           openTrackMenu({
             x: e.clientX,
             y: e.clientY,
-            track: song,
+            track: withTrackOrigin(song, searchOrigin),
             playbackMode: "insert-next",
             hold: true,
           });
@@ -944,7 +1050,7 @@ export function SearchView({ keyword }: SearchViewProps) {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             if (isActive) togglePlay();
-            else playTrackAfterCurrent(song);
+            else playTrackAfterCurrent(song, searchOrigin);
           }
         }}
         className="group w-full h-full min-h-[196px] rounded-[20px] p-5 text-left flex flex-col justify-between gap-4 cursor-pointer transition-colors duration-150 hover:bg-[var(--bg-hover)]"
@@ -1066,7 +1172,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                     tabIndex={0}
                     onClick={() => {
                       if (isActive) togglePlay();
-                      else playTrackAfterCurrent(track);
+                      else playTrackAfterCurrent(track, searchOrigin);
                     }}
                     onPointerDown={(e) => {
                       if (e.button !== 2) return;
@@ -1075,7 +1181,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                       openTrackMenu({
                         x: e.clientX,
                         y: e.clientY,
-                        track,
+                        track: withTrackOrigin(track, searchOrigin),
                         playbackMode: "insert-next",
                         hold: true,
                       });
@@ -1085,7 +1191,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         if (isActive) togglePlay();
-                        else playTrackAfterCurrent(track);
+                        else playTrackAfterCurrent(track, searchOrigin);
                       }
                     }}
                     className="group flex items-center gap-3 px-2.5 h-[52px] rounded-[12px] cursor-pointer transition-colors duration-120 hover:bg-[var(--bg-hover)]"
@@ -1157,6 +1263,7 @@ export function SearchView({ keyword }: SearchViewProps) {
               tracks={shownTracks}
               mode="local"
               playbackMode="insert-next"
+              trackOrigin={localTabOrigin}
             />
           ))}
       </section>
@@ -1224,7 +1331,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                         tabIndex={0}
                         onClick={() => {
                           if (isActive) togglePlay();
-                          else playTrackAfterCurrent(track);
+                          else playTrackAfterCurrent(track, searchOrigin);
                         }}
                         onPointerDown={(e) => {
                           if (e.button !== 2) return;
@@ -1233,7 +1340,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                           openTrackMenu({
                             x: e.clientX,
                             y: e.clientY,
-                            track,
+                            track: withTrackOrigin(track, searchOrigin),
                             playbackMode: "insert-next",
                             hold: true,
                           });
@@ -1243,7 +1350,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
                             if (isActive) togglePlay();
-                            else playTrackAfterCurrent(track);
+                            else playTrackAfterCurrent(track, searchOrigin);
                           }
                         }}
                         className="group flex items-center gap-3 px-2.5 h-[52px] rounded-[12px] cursor-pointer transition-colors duration-120 hover:bg-[var(--bg-hover)]"
@@ -1305,7 +1412,7 @@ export function SearchView({ keyword }: SearchViewProps) {
                             openTrackMenu({
                               x: rect.right,
                               y: rect.bottom + 4,
-                              track,
+                              track: withTrackOrigin(track, searchOrigin),
                               playbackMode: "insert-next",
                             });
                           }}
@@ -1444,7 +1551,11 @@ export function SearchView({ keyword }: SearchViewProps) {
       const hasMore = result.songs.length < result.totalSongs;
       return (
         <div className="space-y-4 pb-6">
-          <TrackList tracks={result.songs} playbackMode="insert-next" />
+          <TrackList
+            tracks={result.songs}
+            playbackMode="insert-next"
+            trackOrigin={songsTabOrigin}
+          />
           {hasMore && (
             <div className="flex justify-center pt-2">
               <button

@@ -117,6 +117,7 @@ fn build_local_entry(id: u64, path: PathBuf) -> LocalEntry {
             bit_depth: 0,
             sample_rate: 0,
             size_bytes: 0,
+            origin: None,
         },
         audio_path: path,
         cover_path: None,

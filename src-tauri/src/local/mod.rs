@@ -431,6 +431,7 @@ fn scan_file(
         bit_depth,
         sample_rate,
         size_bytes: metadata.len(),
+        origin: None,
     };
 
     let entry = LocalEntry {

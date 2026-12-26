@@ -51,6 +51,8 @@ const MIN_COMPLETE_REPORT_SECONDS = 10;
 const MIN_PARTIAL_REPORT_SECONDS = 30;
 const CLOCK_HARD_RESYNC_SEC = 0.25;
 const SEEK_CLOCK_GUARD_MS = 1500;
+const MAX_CLOCK_EXTRAPOLATION_SEC = 1.5;
+const CLOCK_STORE_DRIFT_GUARD_SEC = 1.8;
 
 interface NativeClockAnchor {
   trackNonce: number;
@@ -62,15 +64,21 @@ interface NativeClockAnchor {
   valid: boolean;
 }
 
-const nativeClock: NativeClockAnchor = {
-  trackNonce: 0,
-  anchorPosSec: 0,
-  anchorPerfMs: 0,
-  durationSec: 0,
-  rate: 1,
-  playing: false,
-  valid: false,
-};
+// Keep a single clock anchor across Vite HMR reloads so `audio:clock` writers
+// and `getLiveAudioTime()` readers can never split onto separate instances.
+const GLOBAL_NATIVE_CLOCK_KEY = "__encoreNativeClock";
+const nativeClockHost = globalThis as Record<string, unknown>;
+const nativeClock: NativeClockAnchor =
+  (nativeClockHost[GLOBAL_NATIVE_CLOCK_KEY] as NativeClockAnchor | undefined) ??
+  (nativeClockHost[GLOBAL_NATIVE_CLOCK_KEY] = {
+    trackNonce: 0,
+    anchorPosSec: 0,
+    anchorPerfMs: 0,
+    durationSec: 0,
+    rate: 1,
+    playing: false,
+    valid: false,
+  }) as NativeClockAnchor;
 
 function clampTime(sec: number, durationSec: number): number {
   if (!Number.isFinite(sec) || sec < 0) return 0;
@@ -259,17 +267,47 @@ export function getLiveAudioTime(): number {
   }
   if (isTauriRuntime()) {
     const curSource = store.currentTrack()?.source;
+    const winVisible = getWindowActivity().visible;
     if (curSource === "am") {
-      return getLiveAmTime(store.trackNonce, store.currentTime);
+      return getLiveAmTime(
+        store.trackNonce,
+        store.currentTime,
+        store.isPlaying,
+        winVisible,
+      );
     }
     if (nativeClock.valid && nativeClock.trackNonce === store.trackNonce) {
-      if (!nativeClock.playing) {
+      if (!nativeClock.playing || !store.isPlaying) {
         return nativeClock.anchorPosSec;
       }
-      const elapsed =
-        Math.max(0, (performance.now() - nativeClock.anchorPerfMs) / 1000) *
-        nativeClock.rate;
-      return clampTime(nativeClock.anchorPosSec + elapsed, nativeClock.durationSec);
+      // Rust emits `audio:clock` at 4 Hz (250ms) while playing. Cap open-loop
+      // extrapolation so a stalled/detached clock can never sprint to end-of-song.
+      const rawElapsed = Math.max(
+        0,
+        (performance.now() - nativeClock.anchorPerfMs) / 1000,
+      );
+      const boundedElapsed =
+        Math.min(rawElapsed, MAX_CLOCK_EXTRAPOLATION_SEC) * nativeClock.rate;
+      const extrapolated = clampTime(
+        nativeClock.anchorPosSec + boundedElapsed,
+        nativeClock.durationSec,
+      );
+      // While the window is visible, `store.currentTime` is synced by `audio:clock`
+      // every 250ms; if the local anchor ever diverges from it, re-anchor immediately.
+      if (
+        winVisible &&
+        Number.isFinite(store.currentTime) &&
+        Math.abs(extrapolated - store.currentTime) > CLOCK_STORE_DRIFT_GUARD_SEC
+      ) {
+        snapNativeClock(
+          store.trackNonce,
+          store.currentTime,
+          nativeClock.durationSec || store.duration,
+          true,
+        );
+        return store.currentTime;
+      }
+      return extrapolated;
     }
     return store.currentTime;
   }
@@ -757,11 +795,32 @@ export function useAudioEngine() {
         if (store.currentTrack()?.source === "am" || amActiveRef.current) {
           return;
         }
+        // Strictly require the clock tick to match the active store trackNonce so
+        // trailing ticks from a previous track can never poison the new track's time.
+        if (payload.trackNonce !== store.trackNonce) {
+          return;
+        }
+
+        // Ignore trailing end-of-song ticks while non-gapless loop-one seeks back to 0.
         if (
-          payload.trackNonce !== store.trackNonce &&
-          payload.trackNonce !== engineActiveNonceRef.current
+          awaitingLoopOneResetRef.current === payload.trackNonce &&
+          payload.positionSec > 2.0
         ) {
           return;
+        }
+
+        // Ignore stale pre-seek ticks emitted before Rust processes `audio_seek`.
+        const recentSeek = lastSeekTargetRef.current;
+        if (recentSeek && recentSeek.nonce === payload.trackNonce) {
+          const ageMs = performance.now() - recentSeek.atPerfMs;
+          if (ageMs < SEEK_CLOCK_GUARD_MS) {
+            if (Math.abs(payload.positionSec - recentSeek.target) > 2.5) {
+              return;
+            }
+            lastSeekTargetRef.current = null;
+          } else {
+            lastSeekTargetRef.current = null;
+          }
         }
 
         syncNativeClockFromEvent(payload);
@@ -893,10 +952,7 @@ export function useAudioEngine() {
         if (store.currentTrack()?.source !== "am") {
           return;
         }
-        if (
-          payload.trackNonce !== store.trackNonce &&
-          payload.trackNonce !== amActiveNonceRef.current
-        ) {
+        if (payload.trackNonce !== store.trackNonce) {
           return;
         }
         syncAmClockFromEvent(payload);
@@ -1011,6 +1067,8 @@ export function useAudioEngine() {
     return () => {
       cancelled = true;
       unsubs.forEach((u) => u());
+      resetNativeClock();
+      resetAmClock();
     };
   }, [nativeMode, advancePlaySession, flushPlaySession, reportUnplayableAndMaybeSkip]);
 
@@ -1087,11 +1145,13 @@ export function useAudioEngine() {
       amPlayingRef.current = autoPlay;
       amEndedNonceRef.current = null;
       store.setIsBuffering(true);
+      // Anchor as paused until `am:clock` reports live playback so network load
+      // time never advances the lyric clock ahead of actual audio.
       snapAmClock(
         trackNonce,
         startSec,
         currentTrack.durationMs > 0 ? currentTrack.durationMs / 1000 : store.duration,
-        autoPlay,
+        false,
       );
 
       void amPlayer
@@ -1154,11 +1214,13 @@ export function useAudioEngine() {
     enginePlayingRef.current = autoPlay;
     nativeKaraokeActiveRef.current = false;
     store.setIsBuffering(true);
+    // Anchor as paused until Rust finishes loading and emits live `audio:clock`
+    // ticks so buffering/decoding delay never races the lyric clock ahead.
     snapNativeClock(
       trackNonce,
       startSec,
       currentTrack.durationMs > 0 ? currentTrack.durationMs / 1000 : store.duration,
-      autoPlay,
+      false,
     );
 
     const loadPromise = api
@@ -1299,7 +1361,7 @@ export function useAudioEngine() {
     if (isPlaying === enginePlayingRef.current) return;
     enginePlayingRef.current = isPlaying;
 
-    if (nativeClock.valid) {
+    if (nativeClock.valid && nativeClock.trackNonce === trackNonce) {
       if (isPlaying) {
         nativeClock.anchorPerfMs = performance.now();
         nativeClock.rate = 1;

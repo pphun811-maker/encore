@@ -72,8 +72,12 @@ interface InternalLyricPlayer {
   resetScroll?: () => void;
   getElement?: () => HTMLElement;
   onResize?: () => void;
+  getCurrentTime?: () => number;
+  getLyricLines?: () => Array<{ endTime?: number }>;
   timelineController?: {
-    getSnapshot?: () => { scrollToIndex?: number } | undefined;
+    getSnapshot?: () =>
+      | { scrollToIndex?: number; isEndOfSong?: boolean }
+      | undefined;
   };
 }
 
@@ -300,6 +304,20 @@ function syncEnabledLineAnimations(
   }
 }
 
+function getMaxLyricEndMs(player: unknown): number {
+  const internal = player as InternalLyricPlayer | undefined;
+  const lines = internal?.getLyricLines?.();
+  if (!Array.isArray(lines) || lines.length === 0) return 0;
+  let maxEnd = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const end = lines[i]?.endTime;
+    if (typeof end === "number" && Number.isFinite(end) && end > maxEnd) {
+      maxEnd = end;
+    }
+  }
+  return maxEnd;
+}
+
 function getFocalLineIndex(player: unknown): number | null {
   const internal = player as InternalLyricPlayer | undefined;
   const idx = internal?.timelineController?.getSnapshot?.()?.scrollToIndex;
@@ -476,6 +494,7 @@ export function useAmllLyricDriver({
   const wasSuspendedRef = useRef(true);
   const lastPushedMsRef = useRef<number>(-1);
   const lastPrunedLineRef = useRef<number | null>(null);
+  const maxLyricEndMsRef = useRef<number>(0);
   const snapGuardUntilRef = useRef<number>(0);
   const snapGuardLineRef = useRef<number | null>(null);
   const lastExplicitSeekRef = useRef({ nonce: seekNonce, preview: scrubPreview });
@@ -626,6 +645,7 @@ export function useAmllLyricDriver({
     positionedTrackRef.current = trackId;
     positionedLyricsKeyRef.current = lyricsKey;
     snappedPlayerRef.current = player;
+    maxLyricEndMsRef.current = getMaxLyricEndMs(player);
     wasSuspendedRef.current = false;
     lastPushedMsRef.current = targetMs;
     return true;
@@ -697,7 +717,30 @@ export function useAmllLyricDriver({
           const jumpedBack = prevMs >= 0 && ms < prevMs - 500;
           const jumpedFar =
             prevMs >= 0 && Math.abs(ms - prevMs) > 1500;
-          if (jumpedBack && ms < 2500 && prevMs > 10_000) {
+
+          // Self-healing invariant: if AMLL ever thinks the song has ended while
+          // playback is still well before the final line, or its internal timeline
+          // drifted far from live audio (while user isn't scrolling), force a full
+          // layout snap so lyrics can never stay stuck at the bottom.
+          const internal = player as unknown as InternalLyricPlayer;
+          const snapshot = internal.timelineController?.getSnapshot?.();
+          const maxEndMs = maxLyricEndMsRef.current;
+          const stuckAtEnd =
+            Boolean(snapshot?.isEndOfSong) &&
+            maxEndMs > 0 &&
+            ms < maxEndMs - 1000;
+          const playerTimeMs = internal.getCurrentTime?.();
+          const internalDrift =
+            !internal.scrollState?.isAutoAlignSuspended &&
+            typeof playerTimeMs === "number" &&
+            Number.isFinite(playerTimeMs) &&
+            Math.abs(playerTimeMs - ms) > 2500;
+
+          if (
+            (jumpedBack && prevMs - ms > 3000) ||
+            stuckAtEnd ||
+            internalDrift
+          ) {
             snapPlayerLayout(player, viewportRef.current, ms, true);
             snapGuardUntilRef.current = now + INITIAL_SNAP_GUARD_MS;
             snapGuardLineRef.current = getFocalLineIndex(player);

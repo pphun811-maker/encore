@@ -5,6 +5,12 @@ import { setLocalMediaProxyConfig } from "../lib/localMedia";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { api, isTauriRuntime, type AudioTrackSpec } from "../lib/tauri";
 import { getTrackSource, getTrackUid, isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
+import {
+  isValidTrackOrigin,
+  playSourceToTrackOrigin,
+  withTrackOrigin,
+  withTracksOrigin,
+} from "../lib/trackOrigin";
 import type {
   AudioLevel,
   KaraokePhase,
@@ -13,6 +19,7 @@ import type {
   PlaySourceContext,
   PlaySourceType,
   Track,
+  TrackOrigin,
 } from "../types/music";
 import { useUiStore } from "./useUiStore";
 
@@ -87,18 +94,28 @@ interface PlayerState {
     fmMode?: boolean,
     sourcePlaylistId?: number | null,
     playSource?: PlaySourceContext | null,
+    trackOrigin?: TrackOrigin | null,
   ) => void;
   playShuffled: (
     tracks: Track[],
     sourcePlaylistId?: number | null,
     playSource?: PlaySourceContext | null,
+    trackOrigin?: TrackOrigin | null,
   ) => void;
-  playNextInQueue: (track: Track) => void;
-  appendToInsertedNext: (track: Track) => void;
-  playTracksNextInQueue: (tracks: Track[], label?: string) => void;
-  appendTracksToQueue: (tracks: Track[], label?: string) => void;
+  playNextInQueue: (track: Track, trackOrigin?: TrackOrigin | null) => void;
+  appendToInsertedNext: (track: Track, trackOrigin?: TrackOrigin | null) => void;
+  playTracksNextInQueue: (
+    tracks: Track[],
+    label?: string,
+    trackOrigin?: TrackOrigin | null,
+  ) => void;
+  appendTracksToQueue: (
+    tracks: Track[],
+    label?: string,
+    trackOrigin?: TrackOrigin | null,
+  ) => void;
   clearInsertedNext: () => void;
-  playTrackAfterCurrent: (track: Track) => void;
+  playTrackAfterCurrent: (track: Track, trackOrigin?: TrackOrigin | null) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
@@ -137,10 +154,29 @@ interface PlayerState {
 }
 
 let persistDebounceTimer: number | null = null;
-let monotonicTrackNonce = 0;
+
+// Persist the monotonic trackNonce counter on globalThis seeded from wall time
+// so Vite HMR reloads of `usePlayerStore` never reset nonces back to 1 and
+// collide with an already-running Rust WASAPI trackNonce.
+const GLOBAL_NONCE_KEY = "__encoreMonotonicTrackNonce";
+const globalNonceHost = globalThis as Record<string, unknown>;
+let monotonicTrackNonce =
+  typeof globalNonceHost[GLOBAL_NONCE_KEY] === "number" &&
+  Number.isFinite(globalNonceHost[GLOBAL_NONCE_KEY])
+    ? (globalNonceHost[GLOBAL_NONCE_KEY] as number)
+    : Math.floor(Date.now() / 1000) * 1000;
+globalNonceHost[GLOBAL_NONCE_KEY] = monotonicTrackNonce;
+
+function syncMonotonicTrackNonce(next: number) {
+  if (next > monotonicTrackNonce) {
+    monotonicTrackNonce = next;
+    globalNonceHost[GLOBAL_NONCE_KEY] = monotonicTrackNonce;
+  }
+}
 
 function allocateTrackNonce(): number {
   monotonicTrackNonce += 1;
+  globalNonceHost[GLOBAL_NONCE_KEY] = monotonicTrackNonce;
   return monotonicTrackNonce;
 }
 
@@ -332,8 +368,53 @@ function shuffleWithCurrentFirst(
 
 function indexOfTrack(tracks: Track[], track: Track | null): number {
   if (!track) return 0;
+  const byRef = tracks.indexOf(track);
+  if (byRef >= 0) return byRef;
   const found = tracks.findIndex((t) => t.id === track.id);
   return found >= 0 ? found : 0;
+}
+
+function trackOriginsEqual(
+  a: TrackOrigin | null | undefined,
+  b: TrackOrigin | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case "playlist":
+      return (
+        b.kind === "playlist" &&
+        a.id === b.id &&
+        (a.source ?? "ncm") === (b.source ?? "ncm") &&
+        (a.mid ?? "") === (b.mid ?? "")
+      );
+    case "album":
+      return (
+        b.kind === "album" &&
+        a.id === b.id &&
+        (a.source ?? "ncm") === (b.source ?? "ncm") &&
+        (a.mid ?? "") === (b.mid ?? "")
+      );
+    case "local-album":
+      return b.kind === "local-album" && a.key === b.key;
+    case "artist":
+      return (
+        b.kind === "artist" &&
+        a.id === b.id &&
+        (a.source ?? "ncm") === (b.source ?? "ncm") &&
+        (a.mid ?? "") === (b.mid ?? "") &&
+        (a.artistQuery ?? "") === (b.artistQuery ?? "")
+      );
+    case "search":
+      return (
+        b.kind === "search" &&
+        a.keyword === b.keyword &&
+        (a.searchSource ?? "ncm") === (b.searchSource ?? "ncm") &&
+        (a.searchTab ?? "all") === (b.searchTab ?? "all")
+      );
+    default:
+      return true;
+  }
 }
 
 const HISTORY_LIMIT = 15;
@@ -544,14 +625,26 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
               id: typeof persisted.sourceId === "number" ? persisted.sourceId : 0,
             }
           : null;
+      const legacyOrigin = playSourceToTrackOrigin(
+        restoredSource,
+        persisted.fmMode,
+      );
+      const hydrateTrackOrigin = (item: Track): Track => {
+        if (isValidTrackOrigin(item.origin)) return item;
+        if (legacyOrigin) return withTrackOrigin(item, legacyOrigin);
+        if (isLocalTrack(item)) return withTrackOrigin(item, { kind: "local" });
+        return item;
+      };
+      const hydratedQueue = persisted.queue.map(hydrateTrackOrigin);
+      const hydratedOrderedQueue =
+        persisted.playMode === "shuffle" && persisted.orderedQueue?.length
+          ? persisted.orderedQueue.map(hydrateTrackOrigin)
+          : null;
       setLocalMediaProxyConfig(port, token);
       set({
         proxyPort: port,
-        queue: persisted.queue,
-        orderedQueue:
-          persisted.playMode === "shuffle" && persisted.orderedQueue?.length
-            ? persisted.orderedQueue
-            : null,
+        queue: hydratedQueue,
+        orderedQueue: hydratedOrderedQueue,
         history: persisted.history?.slice(0, HISTORY_LIMIT) ?? [],
         currentIndex: validIndex,
         trackNonce: track ? allocateTrackNonce() : 0,
@@ -665,6 +758,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     fmMode = false,
     sourcePlaylistId = null,
     playSource = null,
+    trackOrigin = null,
   ) => {
     if (tracks.length === 0) return;
     // Starting another list replaces the queue outright, so the manual block
@@ -672,20 +766,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (
       !fmMode &&
       guardManualNextList(() =>
-        get().playTrackList(tracks, startIndex, fmMode, sourcePlaylistId, playSource),
+        get().playTrackList(
+          tracks,
+          startIndex,
+          fmMode,
+          sourcePlaylistId,
+          playSource,
+          trackOrigin,
+        ),
       )
     ) {
       return;
     }
     const clamped = Math.max(0, Math.min(startIndex, tracks.length - 1));
     const prevTrack = get().currentTrack();
-    const shouldShuffle = get().playMode === "shuffle" && !fmMode && tracks.length > 1;
-    const orderedQueue = shouldShuffle ? [...tracks] : null;
-    const queue = shouldShuffle
-      ? shuffleWithCurrentFirst(tracks, clamped)
-      : tracks;
-    const currentIdx = shouldShuffle ? 0 : clamped;
-    const track = queue[currentIdx];
     const resolvedSource: PlaySourceContext | null = fmMode
       ? { type: "userfm", id: 0 }
       : playSource
@@ -693,6 +787,30 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         : sourcePlaylistId && sourcePlaylistId > 0
           ? { type: "list", id: sourcePlaylistId }
           : null;
+    const resolvedOrigin: TrackOrigin | null =
+      trackOrigin ??
+      (fmMode
+        ? { kind: "fm" }
+        : resolvedSource?.type === "dailySongRecommend"
+          ? { kind: "daily" }
+          : resolvedSource?.type === "album" && resolvedSource.id > 0
+            ? { kind: "album", id: resolvedSource.id, source: "ncm" }
+            : resolvedSource?.type === "artist" && resolvedSource.id > 0
+              ? { kind: "artist", id: resolvedSource.id, source: "ncm" }
+              : resolvedSource?.type === "list" && resolvedSource.id > 0
+                ? { kind: "playlist", id: resolvedSource.id, source: "ncm" }
+                : null);
+    const taggedTracks = resolvedOrigin
+      ? withTracksOrigin(tracks, resolvedOrigin)
+      : tracks;
+    const shouldShuffle =
+      get().playMode === "shuffle" && !fmMode && taggedTracks.length > 1;
+    const orderedQueue = shouldShuffle ? [...taggedTracks] : null;
+    const queue = shouldShuffle
+      ? shuffleWithCurrentFirst(taggedTracks, clamped)
+      : taggedTracks;
+    const currentIdx = shouldShuffle ? 0 : clamped;
+    const track = queue[currentIdx];
     const resolvedPlaylistId =
       resolvedSource?.type === "list" && resolvedSource.id > 0
         ? resolvedSource.id
@@ -717,30 +835,53 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     get().persistNow();
   },
 
-  playShuffled: (tracks, sourcePlaylistId = null, playSource = null) => {
+  playShuffled: (
+    tracks,
+    sourcePlaylistId = null,
+    playSource = null,
+    trackOrigin = null,
+  ) => {
     if (tracks.length === 0) return;
     const startIdx = Math.floor(Math.random() * tracks.length);
     set({ playMode: "shuffle" });
-    get().playTrackList(tracks, startIdx, false, sourcePlaylistId, playSource);
+    get().playTrackList(
+      tracks,
+      startIdx,
+      false,
+      sourcePlaylistId,
+      playSource,
+      trackOrigin,
+    );
   },
 
-  playNextInQueue: (track) => {
+  playNextInQueue: (track, trackOrigin = null) => {
+    const item = trackOrigin ? withTrackOrigin(track, trackOrigin) : track;
     const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
     if (queue.length === 0) {
-      get().playTrackList([track], 0, false);
+      get().playTrackList([item], 0, false);
       return;
     }
 
     const current = queue[currentIndex] ?? null;
     const insertAt = Math.min(currentIndex + 1, queue.length);
+    const manualEnd =
+      insertAt + manualNextBlockLength(queue, currentIndex, insertedNextIds);
 
     // Where does this song already sit ahead of the playhead?
+    // If a copy already sits inside the manual-next block with a *different*
+    // source origin, keep it untouched so both entries retain their own origin.
     let existingAt = -1;
     for (let i = insertAt; i < queue.length; i += 1) {
-      if (queue[i].id === track.id) {
-        existingAt = i;
-        break;
+      if (queue[i].id !== item.id) continue;
+      if (
+        i > insertAt &&
+        i < manualEnd &&
+        !trackOriginsEqual(queue[i].origin, item.origin)
+      ) {
+        continue;
       }
+      existingAt = i;
+      break;
     }
 
     // Asking for the song that is *already* queued next means "play it again",
@@ -748,26 +889,32 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // A copy sitting further down the list is moved up instead of duplicated:
     // one click must never make the same song play twice.
     const stacking = existingAt === insertAt;
+    const replacedEntry =
+      existingAt >= 0 && !stacking ? queue[existingAt] : null;
     const nextQueue = [...queue];
     if (existingAt >= 0 && !stacking) nextQueue.splice(existingAt, 1);
-    nextQueue.splice(insertAt, 0, track);
+    nextQueue.splice(insertAt, 0, item);
 
     let nextOrdered: Track[] | null = null;
     if (orderedQueue) {
       nextOrdered = [...orderedQueue];
-      if (existingAt >= 0 && !stacking) {
-        const at = nextOrdered.findIndex((t) => t.id === track.id);
+      if (replacedEntry) {
+        const byRef = nextOrdered.indexOf(replacedEntry);
+        const at =
+          byRef >= 0
+            ? byRef
+            : nextOrdered.findIndex((t) => t.id === item.id);
         if (at >= 0) nextOrdered.splice(at, 1);
       }
-      nextOrdered = insertAfterTrack(nextOrdered, track, current);
+      nextOrdered = insertAfterTrack(nextOrdered, item, current);
     }
 
     set({
       queue: nextQueue,
-      insertedNextIds: [...insertedNextIds, track.id],
+      insertedNextIds: [...insertedNextIds, item.id],
       orderedQueue: nextOrdered,
     });
-    useUiStore.getState().showToast(t("playback.addedNext", { name: track.name }));
+    useUiStore.getState().showToast(t("playback.addedNext", { name: item.name }));
     get().persistNow();
   },
 
@@ -777,10 +924,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
    * Only offered while such a block already exists; if it somehow does not, the
    * track just becomes the next song (bootstrapping the block).
    */
-  appendToInsertedNext: (track) => {
+  appendToInsertedNext: (track, trackOrigin = null) => {
+    const item = trackOrigin ? withTrackOrigin(track, trackOrigin) : track;
     const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
     if (queue.length === 0 || insertedNextIds.length === 0) {
-      get().playNextInQueue(track);
+      get().playNextInQueue(item);
       return;
     }
 
@@ -797,22 +945,28 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // song that already ends the block stacks another play on purpose.
     let existingAt = -1;
     for (let i = insertAt; i < queue.length; i += 1) {
-      if (queue[i].id === track.id) {
+      if (queue[i].id === item.id) {
         existingAt = i;
         break;
       }
     }
     const stacking = existingAt === insertAt;
+    const replacedEntry =
+      existingAt >= 0 && !stacking ? queue[existingAt] : null;
 
     const nextQueue = [...queue];
     if (existingAt >= 0 && !stacking) nextQueue.splice(existingAt, 1);
-    nextQueue.splice(insertAt, 0, track);
+    nextQueue.splice(insertAt, 0, item);
 
     let nextOrdered: Track[] | null = null;
     if (orderedQueue) {
       nextOrdered = [...orderedQueue];
-      if (existingAt >= 0 && !stacking) {
-        const at = nextOrdered.findIndex((t) => t.id === track.id);
+      if (replacedEntry) {
+        const byRef = nextOrdered.indexOf(replacedEntry);
+        const at =
+          byRef >= 0
+            ? byRef
+            : nextOrdered.findIndex((t) => t.id === item.id);
         if (at >= 0) nextOrdered.splice(at, 1);
       }
       // Anchor on the song that currently ends the block so the restored order
@@ -820,68 +974,79 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const anchor = queue[end - 1] ?? null;
       let at = -1;
       if (anchor) {
-        for (let i = nextOrdered.length - 1; i >= 0; i -= 1) {
-          if (nextOrdered[i].id === anchor.id) {
-            at = i;
-            break;
+        const anchorByRef = nextOrdered.lastIndexOf(anchor);
+        if (anchorByRef >= 0) {
+          at = anchorByRef;
+        } else {
+          for (let i = nextOrdered.length - 1; i >= 0; i -= 1) {
+            if (nextOrdered[i].id === anchor.id) {
+              at = i;
+              break;
+            }
           }
         }
       }
-      nextOrdered.splice(at >= 0 ? at + 1 : nextOrdered.length, 0, track);
+      nextOrdered.splice(at >= 0 ? at + 1 : nextOrdered.length, 0, item);
     }
 
     set({
       queue: nextQueue,
       orderedQueue: nextOrdered,
-      insertedNextIds: [...insertedNextIds, track.id],
+      insertedNextIds: [...insertedNextIds, item.id],
     });
-    useUiStore.getState().showToast(t("playback.addedLast", { name: track.name }));
+    useUiStore.getState().showToast(t("playback.addedLast", { name: item.name }));
     get().persistNow();
   },
 
-  playTracksNextInQueue: (tracks, label) => {
+  playTracksNextInQueue: (tracks, label, trackOrigin = null) => {
     if (tracks.length === 0) return;
+    const items = trackOrigin ? withTracksOrigin(tracks, trackOrigin) : tracks;
     const { queue, orderedQueue, currentIndex, insertedNextIds } = get();
     if (queue.length === 0) {
-      get().playTrackList(tracks, 0, false);
+      get().playTrackList(items, 0, false);
       return;
     }
     const insertAt = Math.min(currentIndex + 1, queue.length);
     const nextQueue = [...queue];
-    nextQueue.splice(insertAt, 0, ...tracks);
+    nextQueue.splice(insertAt, 0, ...items);
 
     let nextOrdered: Track[] | null = null;
     if (orderedQueue) {
       const current = queue[currentIndex] ?? null;
       nextOrdered = [...orderedQueue];
-      const anchorIdx = current
-        ? nextOrdered.findIndex((item) => item.id === current.id)
-        : -1;
-      nextOrdered.splice(anchorIdx >= 0 ? anchorIdx + 1 : 0, 0, ...tracks);
+      const byRef = current ? nextOrdered.indexOf(current) : -1;
+      const anchorIdx =
+        byRef >= 0
+          ? byRef
+          : current
+            ? nextOrdered.findIndex((item) => item.id === current.id)
+            : -1;
+      nextOrdered.splice(anchorIdx >= 0 ? anchorIdx + 1 : 0, 0, ...items);
     }
 
     set({
       queue: nextQueue,
       orderedQueue: nextOrdered,
-      insertedNextIds: [...tracks.map((item) => item.id), ...insertedNextIds],
+      insertedNextIds: [...items.map((item) => item.id), ...insertedNextIds],
     });
     useUiStore
       .getState()
       .showToast(
-        t("playback.addedNext", { name: label || tracks[0].album.name || tracks[0].name }),
+        t("playback.addedNext", { name: label || items[0].album.name || items[0].name }),
       );
     get().persistNow();
   },
 
-  appendTracksToQueue: (tracks, label) => {
+  appendTracksToQueue: (tracks, label, trackOrigin = null) => {
     if (tracks.length === 0) return;
+    const items = trackOrigin ? withTracksOrigin(tracks, trackOrigin) : tracks;
     const { queue, orderedQueue } = get();
     if (queue.length === 0) {
-      get().playTrackList(tracks, 0, false);
+      get().playTrackList(items, 0, false);
       return;
     }
-    const nextQueue = [...queue, ...tracks];
-    const nextOrdered = orderedQueue ? [...orderedQueue, ...tracks] : null;
+    const nextQueue = [...queue, ...items];
+    const nextOrdered = orderedQueue ? [...orderedQueue, ...items] : null;
     set({
       queue: nextQueue,
       orderedQueue: nextOrdered,
@@ -889,7 +1054,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     useUiStore
       .getState()
       .showToast(
-        t("playback.addedLast", { name: label || tracks[0].album.name || tracks[0].name }),
+        t("playback.addedLast", { name: label || items[0].album.name || items[0].name }),
       );
     get().persistNow();
   },
@@ -919,34 +1084,45 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     get().persistNow();
   },
 
-  playTrackAfterCurrent: (track) => {
+  playTrackAfterCurrent: (track, trackOrigin = null) => {
+    const item = trackOrigin ? withTrackOrigin(track, trackOrigin) : track;
     const { queue, orderedQueue, currentIndex } = get();
     if (queue.length === 0) {
-      get().playTrackList([track], 0, false);
+      get().playTrackList([item], 0, false);
       return;
     }
 
     const current = queue[currentIndex];
-    const nextQueue = queue.filter((item) => item.id !== track.id);
-    const currentPos = current
-      ? nextQueue.findIndex((item) => item.id === current.id)
-      : -1;
+    // Preserve any other copy of the same song that has a different origin so
+    // playing a track from Search never overwrites an existing entry's source.
+    const nextQueue = queue.filter(
+      (entry) =>
+        entry.id !== item.id ||
+        !trackOriginsEqual(entry.origin, item.origin),
+    );
+    const currentByRef = current ? nextQueue.indexOf(current) : -1;
+    const currentPos =
+      currentByRef >= 0
+        ? currentByRef
+        : current
+          ? nextQueue.findIndex((entry) => entry.id === current.id)
+          : -1;
     const nextIndex = currentPos >= 0 ? currentPos + 1 : nextQueue.length;
-    nextQueue.splice(nextIndex, 0, track);
+    nextQueue.splice(nextIndex, 0, item);
 
     set({
       queue: nextQueue,
       orderedQueue: orderedQueue
-        ? insertAfterTrack(orderedQueue, track, current)
+        ? insertAfterTrack(orderedQueue, item, current)
         : null,
       currentIndex: nextIndex,
       trackNonce: allocateTrackNonce(),
       isPlaying: true,
       currentTime: 0,
-      duration: track.durationMs / 1000,
+      duration: item.durationMs / 1000,
       pendingSeekTime: null,
     });
-    void get().loadLyricsForTrack(track);
+    void get().loadLyricsForTrack(item);
     get().persistNow();
   },
 
@@ -961,7 +1137,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     let nextOrdered: Track[] | null = null;
     if (orderedQueue) {
       nextOrdered = [...orderedQueue];
-      const at = nextOrdered.findIndex((t) => t.id === removed.id);
+      const byRef = nextOrdered.indexOf(removed);
+      const at =
+        byRef >= 0
+          ? byRef
+          : nextOrdered.findIndex((t) => t.id === removed.id);
       if (at >= 0) nextOrdered.splice(at, 1);
     }
 
@@ -1252,7 +1432,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return false;
     }
     if (toTrackNonce > monotonicTrackNonce) {
-      monotonicTrackNonce = toTrackNonce;
+      syncMonotonicTrackNonce(toTrackNonce);
     }
 
     const { queue, currentIndex, playMode, fmMode } = state;
@@ -1368,7 +1548,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     try {
       const batch = await api.ncmPersonalFm();
       const existingIds = new Set(get().queue.map((t) => t.id));
-      const fresh = batch.filter((t) => !existingIds.has(t.id));
+      const fresh = withTracksOrigin(
+        batch.filter((t) => !existingIds.has(t.id)),
+        { kind: "fm" },
+      );
       if (fresh.length > 0) {
         set((s) => ({ queue: [...s.queue, ...fresh] }));
       }

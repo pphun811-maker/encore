@@ -26,10 +26,16 @@ import {
 import { formatDuration, resizeCover } from "../lib/format";
 import { MOTION_EASE, prefersReducedMotion } from "../lib/motion";
 import { getTrackUid, isAmTrack, isLocalTrack, isQqTrack } from "../lib/track";
+import { scrollToTopAsync, withTrackOrigin } from "../lib/trackOrigin";
 import { useAuthStore } from "../store/useAuthStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
-import type { PlaySourceContext, Track } from "../types/music";
+import type {
+  LocateTrackRequest,
+  PlaySourceContext,
+  Track,
+  TrackOrigin,
+} from "../types/music";
 import { AmPauseIcon, AmPlayIcon } from "./AppleMusicIcons";
 import { ArtistLinks } from "./ArtistLinks";
 
@@ -44,6 +50,10 @@ interface TrackListProps {
   sourcePlaylistId?: number | null;
   /** Optional explicit NetEase playback source context (e.g. album or dailySongRecommend) */
   playSource?: PlaySourceContext | null;
+  /** Per-track source origin recorded when songs are played or queued from this list */
+  trackOrigin?: TrackOrigin | null;
+  /** Pending "定位到来源" locate request targeting a track inside this list */
+  locateRequest?: LocateTrackRequest | null;
   /** Local library rows hide NetEase-only like / collect actions */
   mode?: "ncm" | "local";
   /** Search results play as a temporary next track instead of replacing the queue */
@@ -90,6 +100,8 @@ export const TrackList = memo(function TrackList({
   variant = "playlist",
   sourcePlaylistId = null,
   playSource = null,
+  trackOrigin = null,
+  locateRequest = null,
   mode = "ncm",
   playbackMode = "replace",
   reorderable = false,
@@ -123,6 +135,13 @@ export const TrackList = memo(function TrackList({
   const flyingRef = useRef<HTMLElement | null>(null);
   const settleAnimRef = useRef<Animation | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [highlightedRow, setHighlightedRow] = useState<{
+    index: number;
+    nonce: number;
+  } | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const handledLocateNonceRef = useRef<number>(0);
+  const locateRunIdRef = useRef<number>(0);
 
   const isAlbumMode = variant === "album";
   const rowHeight = isAlbumMode ? 48 : 56;
@@ -144,9 +163,16 @@ export const TrackList = memo(function TrackList({
 
   const playTrackAt = (index: number) => {
     if (playbackMode === "insert-next") {
-      playTrackAfterCurrent(tracks[index]);
+      playTrackAfterCurrent(tracks[index], trackOrigin);
     } else {
-      playTrackList(tracks, index, false, sourcePlaylistId, playSource);
+      playTrackList(
+        tracks,
+        index,
+        false,
+        sourcePlaylistId,
+        playSource,
+        trackOrigin,
+      );
     }
   };
 
@@ -583,6 +609,110 @@ export const TrackList = memo(function TrackList({
     if (session) applySlotTransforms(session);
   }, [rowRange.start, rowRange.end]);
 
+  // Invalidate any in-flight scroll promise / highlight timer on real unmount.
+  useEffect(
+    () => () => {
+      locateRunIdRef.current += 1;
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  // Locate a target track inside this (virtualized) list: compute its exact
+  // vertical center in the main scroller, smoothly scroll there, await scroll
+  // completion, ensure the virtual window mounts the row, then flash once.
+  //
+  // StrictMode-safe: do NOT mark `handledLocateNonceRef` or clear `pendingLocate`
+  // synchronously before the animation frame fires, otherwise React 19 StrictMode's
+  // mount→cleanup→remount cycle cancels the first RAF and skips the second.
+  useEffect(() => {
+    if (!locateRequest || !locateRequest.shouldCenter) return;
+    if (handledLocateNonceRef.current === locateRequest.nonce) return;
+
+    let targetIdx = tracks.findIndex(
+      (tr) => getTrackUid(tr) === locateRequest.trackUid,
+    );
+    if (targetIdx < 0) {
+      targetIdx = tracks.findIndex((tr) => tr.id === locateRequest.trackId);
+    }
+    if (targetIdx < 0) return;
+
+    const locateNonce = locateRequest.nonce;
+    let rafCancelled = false;
+    const raf = requestAnimationFrame(() => {
+      if (rafCancelled) return;
+      if (handledLocateNonceRef.current === locateNonce) return;
+      const list = listRef.current;
+      if (!list) return;
+      const scroller =
+        scrollerRef.current ??
+        findScroller(list) ??
+        list.closest<HTMLElement>("[data-app-scroll='true']") ??
+        document.querySelector<HTMLElement>("[data-app-scroll='true']");
+      if (!scroller) return;
+      scrollerRef.current = scroller;
+
+      handledLocateNonceRef.current = locateNonce;
+      useUiStore.getState().clearPendingLocate(locateNonce);
+
+      const runId = ++locateRunIdRef.current;
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      setHighlightedRow(null);
+
+      const computeCenterScrollTop = () => {
+        const scrollerRect = scroller.getBoundingClientRect();
+        const listRect = list.getBoundingClientRect();
+        const listTopInScroller =
+          listRect.top - scrollerRect.top + scroller.scrollTop;
+        const rowCenterInScroller =
+          listTopInScroller + targetIdx * rowStride + rowHeight / 2;
+        const maxScroll = Math.max(
+          0,
+          scroller.scrollHeight - scroller.clientHeight,
+        );
+        return Math.max(
+          0,
+          Math.min(
+            maxScroll,
+            Math.round(rowCenterInScroller - scroller.clientHeight / 2),
+          ),
+        );
+      };
+
+      const targetScrollTop = computeCenterScrollTop();
+      const behavior: ScrollBehavior = prefersReducedMotion()
+        ? "auto"
+        : "smooth";
+
+      void scrollToTopAsync(scroller, targetScrollTop, behavior).then(() => {
+        if (locateRunIdRef.current !== runId) return;
+        const correctedTop = computeCenterScrollTop();
+        if (Math.abs(scroller.scrollTop - correctedTop) > 4) {
+          scroller.scrollTop = correctedTop;
+        }
+        updateRowRange();
+        setHighlightedRow({ index: targetIdx, nonce: locateNonce });
+        highlightTimerRef.current = window.setTimeout(() => {
+          highlightTimerRef.current = null;
+          setHighlightedRow((prev) =>
+            prev && prev.nonce === locateNonce ? null : prev,
+          );
+        }, 1550);
+      });
+    });
+
+    return () => {
+      rafCancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [locateRequest, tracks, rowHeight, rowStride, updateRowRange]);
+
   // Any state that a row's JSX closes over invalidates the element cache; a pure
   // scroll-window shift keeps every already-mounted row's element identical.
   const rowDeps = [
@@ -594,6 +724,8 @@ export const TrackList = memo(function TrackList({
     amLikedIds,
     canReorder,
     dragIndex,
+    highlightedRow?.index ?? -1,
+    highlightedRow?.nonce ?? 0,
     onReorder,
     onRemoveFromPlaylist,
     playbackMode,
@@ -604,6 +736,7 @@ export const TrackList = memo(function TrackList({
     sourcePlaylistId,
     playSource?.type ?? null,
     playSource?.id ?? null,
+    trackOrigin,
     rowStride,
     locale,
     playTrackList,
@@ -718,7 +851,7 @@ export const TrackList = memo(function TrackList({
                 openTrackMenu({
                   x: e.clientX,
                   y: e.clientY,
-                  track,
+                  track: withTrackOrigin(track, trackOrigin),
                   tracks,
                   trackIndex: idx,
                   playbackMode,
@@ -739,7 +872,9 @@ export const TrackList = memo(function TrackList({
                   : `${
                       idx % 2 === 1 ? "bg-[var(--bg-zebra)]" : ""
                     } hover:bg-[var(--bg-hover)]`
-              } ${dragIndex === idx ? "am-queue-drag-placeholder" : ""}`}
+              } ${dragIndex === idx ? "am-queue-drag-placeholder" : ""} ${
+                highlightedRow?.index === idx ? "am-track-row-locate-flash" : ""
+              }`}
             >
               {/* Track Index (in Album mode: swaps to Apple Music play button on hover) */}
               <div className="relative flex items-center justify-center h-8">
@@ -999,7 +1134,7 @@ export const TrackList = memo(function TrackList({
                 )}
                 <button
                   type="button"
-                  onClick={() => playNextInQueue(track)}
+                  onClick={() => playNextInQueue(track, trackOrigin)}
                   aria-label={t("menu.playNext")}
                   data-tooltip={t("menu.playNext")}
                   className="am-pressable w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 hover:bg-[var(--bg-hover)] cursor-pointer"
@@ -1027,7 +1162,7 @@ export const TrackList = memo(function TrackList({
                     openTrackMenu({
                       x: rect.right,
                       y: rect.bottom + 4,
-                      track,
+                      track: withTrackOrigin(track, trackOrigin),
                       tracks,
                       trackIndex: idx,
                       playbackMode,

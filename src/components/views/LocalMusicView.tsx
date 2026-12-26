@@ -15,16 +15,21 @@ import {
   resizeCover,
 } from "../../lib/format";
 import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
+import { getTrackUid } from "../../lib/track";
 import { useLocalStore } from "../../store/useLocalStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
+import type { TrackOrigin } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
 import { ListSearchBox } from "../ListSearchBox";
 import { TrackList } from "../TrackList";
 
+const LOCAL_ORIGIN: TrackOrigin = { kind: "local" };
+
 export function LocalMusicView() {
   const { t, locale } = useI18n();
   const snapshot = useLocalStore((s) => s.snapshot);
+  const loaded = useLocalStore((s) => s.loaded);
   const loading = useLocalStore((s) => s.loading);
   const scanning = useLocalStore((s) => s.scanning);
   const error = useLocalStore((s) => s.error);
@@ -35,6 +40,10 @@ export function LocalMusicView() {
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
+  const showToast = useUiStore((s) => s.showToast);
+  const matchingLocate = useUiStore((s) =>
+    s.pendingLocate?.origin.kind === "local" ? s.pendingLocate : null,
+  );
 
   const [query, setQuery] = useState("");
 
@@ -78,6 +87,46 @@ export function LocalMusicView() {
   useRouteAmbient(leadCover);
 
   useEffect(() => {
+    if (!matchingLocate) return;
+    if (!loaded || (loading && !snapshot)) return;
+    if (!snapshot?.root || tracks.length === 0) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(t("menu.locateSourceUnavailable"));
+      return;
+    }
+    const exists = tracks.some(
+      (tr) =>
+        getTrackUid(tr) === matchingLocate.trackUid ||
+        tr.id === matchingLocate.trackId,
+    );
+    if (!exists) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(t("menu.locateTrackNotFound"));
+      return;
+    }
+    if (query.trim()) {
+      const inFiltered = filteredTracks.some(
+        (tr) =>
+          getTrackUid(tr) === matchingLocate.trackUid ||
+          tr.id === matchingLocate.trackId,
+      );
+      if (!inFiltered) {
+        setQuery("");
+      }
+    }
+  }, [
+    matchingLocate,
+    loaded,
+    loading,
+    snapshot,
+    tracks,
+    query,
+    filteredTracks,
+    showToast,
+    t,
+  ]);
+
+  useEffect(() => {
     if (!snapshot?.root) {
       setPageHeader(null);
       return;
@@ -87,7 +136,7 @@ export function LocalMusicView() {
       coverUrl: leadCover,
       onPlay:
         tracks.length > 0
-          ? () => playTrackList(tracks, 0, false, null)
+          ? () => playTrackList(tracks, 0, false, null, null, LOCAL_ORIGIN)
           : undefined,
     });
     return () => setPageHeader(null);
@@ -235,7 +284,9 @@ export function LocalMusicView() {
               <button
                 type="button"
                 disabled={tracks.length === 0 || scanning}
-                onClick={() => playTrackList(tracks, 0, false, null)}
+                onClick={() =>
+                  playTrackList(tracks, 0, false, null, null, LOCAL_ORIGIN)
+                }
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                 style={{
                   background:
@@ -250,7 +301,7 @@ export function LocalMusicView() {
               <button
                 type="button"
                 disabled={tracks.length === 0 || scanning}
-                onClick={() => playShuffled(tracks, null)}
+                onClick={() => playShuffled(tracks, null, null, LOCAL_ORIGIN)}
                 className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 style={{
                   ...SOLID_CAPSULE_GLOSS,
@@ -347,7 +398,12 @@ export function LocalMusicView() {
                 ariaLabel={t("local.filterPlaceholder")}
               />
             </div>
-            <TrackList tracks={filteredTracks} mode="local" />
+            <TrackList
+              tracks={filteredTracks}
+              mode="local"
+              trackOrigin={LOCAL_ORIGIN}
+              locateRequest={matchingLocate}
+            />
           </>
         )}
       </div>

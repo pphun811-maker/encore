@@ -51,6 +51,7 @@ import { prefersReducedMotion } from "./lib/motion";
 import { installScrollActivity } from "./lib/scrollActivity";
 import { useTaskbarCover } from "./lib/taskbarCover";
 import { isTauriRuntime } from "./lib/tauri";
+import { originToRouteKey, routeToKey } from "./lib/trackOrigin";
 import { useAlbumWallStore } from "./store/useAlbumWallStore";
 import { useAuthStore } from "./store/useAuthStore";
 import { useCoverOverrideStore } from "./store/useCoverOverrideStore";
@@ -386,18 +387,7 @@ export function App() {
   // Each page keeps its own scroll position. Offsets are remembered per route key and
   // restored when that route is opened again; async content that grows after mount is
   // handled by re-applying the target until it can be reached or the user scrolls.
-  const routeKey =
-    route.kind === "playlist"
-      ? `playlist-${route.source ?? "ncm"}-${route.id}`
-      : route.kind === "artist"
-        ? `artist-${route.source ?? "ncm"}-${route.mid || route.id}`
-        : route.kind === "album"
-          ? `album-${route.source ?? "ncm"}-${route.mid || route.id}`
-          : route.kind === "local-album"
-            ? `local-album-${route.key}`
-            : route.kind === "search"
-              ? `search-${route.keyword}`
-              : route.kind;
+  const routeKey = routeToKey(route);
   const scrollPositionsRef = useRef<Map<string, number>>(new Map());
   const activeScrollRouteRef = useRef<string>("");
   const pendingScrollRestoreRef = useRef<{ key: string; target: number } | null>(
@@ -408,6 +398,15 @@ export function App() {
     const el = mainScrollRef.current;
     if (!el) return;
     activeScrollRouteRef.current = routeKey;
+    const pendingLocate = useUiStore.getState().pendingLocate;
+    const locatingThisRoute =
+      pendingLocate !== null &&
+      pendingLocate.shouldCenter &&
+      originToRouteKey(pendingLocate.origin) === routeKey;
+    if (locatingThisRoute) {
+      pendingScrollRestoreRef.current = null;
+      return;
+    }
     const target = Math.max(0, scrollPositionsRef.current.get(routeKey) ?? 0);
 
     const maxScrollable = () => Math.max(0, el.scrollHeight - el.clientHeight);
@@ -448,6 +447,7 @@ export function App() {
       window.removeEventListener("pointerdown", stopPendingRestore, true);
       window.removeEventListener("touchstart", stopPendingRestore, true);
       window.removeEventListener("keydown", stopPendingRestore, true);
+      window.removeEventListener("am:collapse-hero", stopPendingRestore);
     };
 
     if (target > maxScrollable()) {
@@ -457,6 +457,15 @@ export function App() {
       const firstChild = el.firstElementChild;
       observer = new ResizeObserver(() => {
         if (stopped) return;
+        const activeLocate = useUiStore.getState().pendingLocate;
+        if (
+          activeLocate &&
+          activeLocate.shouldCenter &&
+          originToRouteKey(activeLocate.origin) === routeKey
+        ) {
+          stopPendingRestore();
+          return;
+        }
         applyTarget();
         if (maxScrollable() >= target) stopPendingRestore();
       });
@@ -474,6 +483,7 @@ export function App() {
         passive: true,
       });
       window.addEventListener("keydown", stopPendingRestore, true);
+      window.addEventListener("am:collapse-hero", stopPendingRestore);
     }
 
     return stopPendingRestore;

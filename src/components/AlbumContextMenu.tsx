@@ -21,7 +21,7 @@ import { useCoverOverrideStore } from "../store/useCoverOverrideStore";
 import { useLocalStore } from "../store/useLocalStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
-import type { AlbumContextMenuState, Track } from "../types/music";
+import type { AlbumContextMenuState, Track, TrackOrigin } from "../types/music";
 import { useContextMenuPresence } from "../hooks/useContextMenuPresence";
 import { AmContextMenu } from "./AmContextMenu";
 import { AmPlayIcon } from "./AppleMusicIcons";
@@ -113,6 +113,22 @@ function AlbumContextMenuContent({
     ? []
     : menu.artists.filter((a) => (isQq || isAm ? Boolean(a.mid) : a.id > 0));
 
+  const albumOrigin: TrackOrigin | null = isLocal
+    ? menu.localKey
+      ? { kind: "local-album", key: menu.localKey }
+      : null
+    : isAm
+      ? menu.amMid
+        ? { kind: "album", id: menu.ncmId ?? 0, source: "am", mid: menu.amMid }
+        : null
+      : isQq
+        ? menu.qqMid
+          ? { kind: "album", id: menu.ncmId ?? 0, source: "qq", mid: menu.qqMid }
+          : null
+        : menu.ncmId !== undefined && menu.ncmId > 0
+          ? { kind: "album", id: menu.ncmId, source: "ncm" }
+          : null;
+
   const runWithTracks = (action: (tracks: Track[]) => void) => {
     const snapshot = menu;
     closeMenu();
@@ -159,6 +175,7 @@ function AlbumContextMenuContent({
             !isLocal && menu.ncmId !== undefined && menu.ncmId > 0
               ? { type: "album", id: menu.ncmId }
               : null,
+            albumOrigin,
           ),
         )
       }
@@ -182,6 +199,7 @@ function AlbumContextMenuContent({
             !isLocal && menu.ncmId !== undefined && menu.ncmId > 0
               ? { type: "album", id: menu.ncmId }
               : null,
+            albumOrigin,
           ),
         )
       }
@@ -198,7 +216,9 @@ function AlbumContextMenuContent({
       type="button"
       role="menuitem"
       onClick={() =>
-        runWithTracks((tracks) => playTracksNextInQueue(tracks, menu.name))
+        runWithTracks((tracks) =>
+          playTracksNextInQueue(tracks, menu.name, albumOrigin),
+        )
       }
       className={itemClass}
     >
@@ -213,7 +233,9 @@ function AlbumContextMenuContent({
       type="button"
       role="menuitem"
       onClick={() =>
-        runWithTracks((tracks) => appendTracksToQueue(tracks, menu.name))
+        runWithTracks((tracks) =>
+          appendTracksToQueue(tracks, menu.name, albumOrigin),
+        )
       }
       className={itemClass}
     >

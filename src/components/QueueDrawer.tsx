@@ -81,6 +81,7 @@ function DrawerLyrics({
 }) {
   const { t } = useI18n();
   const lyrics = usePlayerStore((s) => s.lyrics);
+  const lyricsTrackId = usePlayerStore((s) => s.lyricsTrackId);
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const trackNonce = usePlayerStore((s) => s.trackNonce);
@@ -131,11 +132,16 @@ function DrawerLyrics({
     };
   }, []);
 
-  const displayLyrics = useMemo(() => structuredClone(lyrics), [lyrics]);
+  const lyricsMatchTrack =
+    !track || lyricsTrackId === null || lyricsTrackId === track.id;
+  const displayLyrics = useMemo(
+    () => (lyricsMatchTrack ? structuredClone(lyrics) : []),
+    [lyrics, lyricsMatchTrack],
+  );
   const initialLyricTimeMs = useMemo(
     () => Math.max(0, Math.round(getLiveAudioTime() * 1000)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [displayLyrics],
+    [displayLyrics, trackNonce],
   );
   const hasTranslation = useMemo(
     () => lyrics.some((line) => Boolean(line.translatedLyric)),
@@ -902,6 +908,16 @@ function QueueDrawerContent({
                           data-flip-key={flipKey}
                           type="button"
                           onClick={() => playTrackNow(track)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openTrackMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              track,
+                              fromQueue: true,
+                            });
+                          }}
                           className={`am-pressable-subtle group w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[10px] text-left cursor-pointer ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-[var(--bg-hover)] transition-colors duration-200`}
                         >
                           <div className="am-cover-hairline relative w-8 h-8 rounded-[6px] overflow-hidden shrink-0 bg-[var(--bg-card)]">

@@ -63,6 +63,7 @@ export function hydrateDevPreview(): void {
     durationMs: (195 + idx * 17) * 1000,
     fee: 8,
     reason: idx % 2 === 0 ? "根据你的红心偏好推荐" : undefined,
+    origin: { kind: "daily" },
   }));
 
   const playlists: PlaylistSummary[] = covers.map((coverImgUrl, idx) => ({
@@ -141,6 +142,7 @@ export function hydrateDevPreview(): void {
       sizeBytes: 45_000_000 + index * 12_000_000,
       fee: 0,
       reason: undefined,
+      origin: { kind: "local" },
     }));
 
     useLocalStore.setState({

@@ -281,6 +281,7 @@ function ImmersiveQueuePanel({
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
   const playTrackNow = usePlayerStore((s) => s.playTrackNow);
   const reorderQueue = usePlayerStore((s) => s.reorderQueue);
+  const openTrackMenu = useUiStore((s) => s.openTrackMenu);
 
   const activeQueueRowRef = useRef<HTMLButtonElement | null>(null);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
@@ -456,6 +457,17 @@ function ImmersiveQueuePanel({
             ? (event) => queueReorder.onPointerDown(flipKey, event)
             : undefined
         }
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (queueReorder.activeKey) return;
+          openTrackMenu({
+            x: e.clientX,
+            y: e.clientY,
+            track: item,
+            queueIndex: idx,
+          });
+        }}
         className={`am-queue-immersive-row group/queue relative rounded-[14px] ${
           isReordering ? "am-queue-drag-placeholder" : ""
         }`}
@@ -566,6 +578,16 @@ function ImmersiveQueuePanel({
                   data-flip-key={flipKey}
                   type="button"
                   onClick={() => playTrackNow(item)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openTrackMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      track: item,
+                      fromQueue: true,
+                    });
+                  }}
                   className={`am-queue-history-row am-pressable-subtle group w-full flex items-center gap-3 px-3 py-2 rounded-[14px] text-left cursor-pointer transition-[color,background-color,opacity] duration-200 ${PLAYED_ROW_MUTED_CLASS} hover:opacity-100 hover:bg-white/[0.04]`}
                 >
                   <div className="am-cover-hairline relative w-9 h-9 rounded-[7px] overflow-hidden shrink-0 bg-white/10">
@@ -776,6 +798,7 @@ function LyricsOverlayContent({
   const muted = usePlayerStore((s) => s.muted);
   const playMode = usePlayerStore((s) => s.playMode);
   const lyrics = usePlayerStore((s) => s.lyrics);
+  const lyricsTrackId = usePlayerStore((s) => s.lyricsTrackId);
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
   const compactPresence = useExitPresence(
     isCompactCornerControls && mounted,
@@ -1154,17 +1177,20 @@ function LyricsOverlayContent({
 
   // Keep the array reference stable so translation visibility is a pure CSS
   // change and AMLL never rebuilds/repositions its whole lyric layout.
+  // Guard against rendering a previous track's lyrics during a track transition.
+  const lyricsMatchTrack =
+    !track || lyricsTrackId === null || lyricsTrackId === track.id;
   const displayLyrics = useMemo(() => {
-    return structuredClone(lyrics);
-  }, [lyrics]);
+    return lyricsMatchTrack ? structuredClone(lyrics) : [];
+  }, [lyrics, lyricsMatchTrack]);
 
   // Seed AMLL's initial mount/remount time with the live playhead whenever
-  // lyrics load or the right-side LyricPlayer remounts (e.g. leaving corner
-  // lyrics or pure-artwork stage) so it never initializes at a stale timestamp.
+  // lyrics load, track switches, or the right-side LyricPlayer remounts so it
+  // never initializes at a stale timestamp.
   const initialLyricTimeMs = useMemo(
     () => Math.max(0, Math.round(getLiveAudioTime() * 1000)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [displayLyrics, isSingleColumnStage],
+    [displayLyrics, isSingleColumnStage, trackNonce],
   );
 
   const { playing: lyricPlaying, wakeLyrics } = useAmllLyricDriver({

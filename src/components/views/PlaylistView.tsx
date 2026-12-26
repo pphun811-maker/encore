@@ -14,6 +14,7 @@ import { SOLID_CAPSULE_GLOSS } from "../../lib/solidCapsuleGloss";
 import { useRouteAmbient } from "../../hooks/useRouteAmbient";
 import { useFullBleedHeroExpand } from "../../hooks/useFullBleedHeroExpand";
 import { api, isTauriRuntime } from "../../lib/tauri";
+import { getTrackUid } from "../../lib/track";
 import { noteTrackRemovedFromPlaylist } from "../../lib/playlistMembership";
 import {
   getCachedPlaylistDetail,
@@ -22,7 +23,7 @@ import {
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
-import type { PlaylistDetail } from "../../types/music";
+import type { PlaylistDetail, TrackOrigin } from "../../types/music";
 import { AmPlayIcon } from "../AppleMusicIcons";
 import { HeroCenterTitle } from "../HeroCenterTitle";
 import { ListSearchBox } from "../ListSearchBox";
@@ -163,6 +164,33 @@ export function PlaylistView({
   const user = useAuthStore((s) => s.user);
   const refreshPlaylists = useAuthStore((s) => s.refreshPlaylists);
   const patchPlaylist = useAuthStore((s) => s.patchPlaylist);
+
+  const playlistOrigin = useMemo<TrackOrigin>(
+    () =>
+      isAm
+        ? {
+            kind: "playlist",
+            id: detail?.id ?? playlistId,
+            source: "am",
+            mid: resolvedAmMid,
+          }
+        : isQq
+          ? { kind: "playlist", id: detail?.id ?? playlistId, source: "qq" }
+          : { kind: "playlist", id: detail?.id ?? playlistId, source: "ncm" },
+    [detail?.id, isAm, isQq, playlistId, resolvedAmMid],
+  );
+
+  const matchingLocate = useUiStore((s) => {
+    const req = s.pendingLocate;
+    if (!req || req.origin.kind !== "playlist") return null;
+    if ((req.origin.source ?? "ncm") !== source) return null;
+    if (isAm) {
+      return (req.origin.mid || String(req.origin.id)) === resolvedAmMid
+        ? req
+        : null;
+    }
+    return req.origin.id === playlistId ? req : null;
+  });
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -362,11 +390,19 @@ export function PlaylistView({
       coverUrl: detail.coverImgUrl,
       onPlay:
         detail.tracks.length > 0
-          ? () => playTrackList(detail.tracks, 0, false, detail.id)
+          ? () =>
+              playTrackList(
+                detail.tracks,
+                0,
+                false,
+                detail.id,
+                null,
+                playlistOrigin,
+              )
           : undefined,
     });
     return () => setPageHeader(null);
-  }, [detail, playTrackList, setPageHeader]);
+  }, [detail, playTrackList, playlistOrigin, setPageHeader]);
 
   useRouteAmbient(
     detail?.coverImgUrl,
@@ -389,6 +425,35 @@ export function PlaylistView({
       return haystack.includes(keyword);
     });
   }, [detail?.tracks, query]);
+
+  useEffect(() => {
+    if (!matchingLocate || loading) return;
+    if (error || !detail) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(i18nT("menu.locateSourceUnavailable"));
+      return;
+    }
+    const exists = detail.tracks.some(
+      (tr) =>
+        getTrackUid(tr) === matchingLocate.trackUid ||
+        tr.id === matchingLocate.trackId,
+    );
+    if (!exists) {
+      useUiStore.getState().clearPendingLocate(matchingLocate.nonce);
+      showToast(i18nT("menu.locateTrackNotFound"));
+      return;
+    }
+    if (query.trim()) {
+      const inFiltered = filteredTracks.some(
+        (tr) =>
+          getTrackUid(tr) === matchingLocate.trackUid ||
+          tr.id === matchingLocate.trackId,
+      );
+      if (!inFiltered) {
+        setQuery("");
+      }
+    }
+  }, [matchingLocate, loading, error, detail, query, filteredTracks, showToast]);
 
   const isOwnPlaylist =
     !isQq && !isAm && detail !== null && user !== null && detail.creatorId === user.userId;
@@ -549,7 +614,9 @@ export function PlaylistView({
       <button
         type="button"
         disabled={detail.tracks.length === 0}
-        onClick={() => playTrackList(detail.tracks, 0, false, detail.id)}
+        onClick={() =>
+          playTrackList(detail.tracks, 0, false, detail.id, null, playlistOrigin)
+        }
         className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
         style={{
           background:
@@ -564,7 +631,7 @@ export function PlaylistView({
       <button
         type="button"
         disabled={detail.tracks.length === 0}
-        onClick={() => playShuffled(detail.tracks, detail.id)}
+        onClick={() => playShuffled(detail.tracks, detail.id, null, playlistOrigin)}
         className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
         style={{
           ...SOLID_CAPSULE_GLOSS,
@@ -868,6 +935,8 @@ export function PlaylistView({
           <TrackList
             tracks={filteredTracks}
             sourcePlaylistId={detail.id}
+            trackOrigin={playlistOrigin}
+            locateRequest={matchingLocate}
             reorderable={
               canReorderPlaylist && !hasQuery && !playlistSaving && !loading
             }
