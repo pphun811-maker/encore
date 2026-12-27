@@ -48,11 +48,25 @@ const CLEARED_HANDLER_KEY = "__encoreCoverOverrideClearedHandler";
 
 let bootstrapPromise: Promise<void> | null = null;
 let listenersBound = false;
+const SESSION_CHECKED_LIMIT = 500;
 const sessionChecked = new Map<
   number,
   { mode: CoverEnrichMode; originalPicUrl: string }
 >();
 const inFlightAuto = new Set<string>();
+
+function rememberSessionChecked(
+  albumId: number,
+  entry: { mode: CoverEnrichMode; originalPicUrl: string },
+) {
+  if (sessionChecked.has(albumId)) sessionChecked.delete(albumId);
+  sessionChecked.set(albumId, entry);
+  while (sessionChecked.size > SESSION_CHECKED_LIMIT) {
+    const oldest = sessionChecked.keys().next().value;
+    if (oldest === undefined) break;
+    sessionChecked.delete(oldest);
+  }
+}
 
 function normalizeOverrides(
   raw: Record<string, string> | null | undefined,
@@ -289,7 +303,7 @@ export const useCoverOverrideStore = create<CoverOverrideState>((set, get) => ({
         result.status !== "off" &&
         result.reason !== "probe-network-error"
       ) {
-        sessionChecked.set(albumId, { mode, originalPicUrl });
+        rememberSessionChecked(albumId, { mode, originalPicUrl });
       }
       if (
         result.coverUrl &&

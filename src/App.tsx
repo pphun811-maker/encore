@@ -112,6 +112,16 @@ function isTextEntryElement(target: Element | null): boolean {
   return true;
 }
 
+/**
+ * Isolated leaf host for `useAudioEngine()` so its ~17 store subscriptions
+ * (queue, volume, seek, karaoke phase, etc.) never re-render the root `<App />` shell.
+ */
+function AudioEngineHost() {
+  const { audioRef, handlers } = useAudioEngine();
+  if (isTauriRuntime()) return null;
+  return <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />;
+}
+
 export function App() {
   const { t } = useI18n();
   const route = useUiStore((s) => s.route);
@@ -137,7 +147,6 @@ export function App() {
   useTaskbarCover();
   const windowVisible = useWindowVisible();
 
-  const { audioRef, handlers } = useAudioEngine();
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const [mainScrolled, setMainScrolled] = useState(false);
   const [heroScrolled, setHeroScrolled] = useState(false);
@@ -763,7 +772,13 @@ export function App() {
         pending.key !== activeKey ||
         Math.abs(top - pending.target) <= 1
       ) {
-        scrollPositionsRef.current.set(activeKey, top);
+        const map = scrollPositionsRef.current;
+        if (map.has(activeKey)) map.delete(activeKey);
+        map.set(activeKey, top);
+        if (map.size > 80) {
+          const oldest = map.keys().next().value;
+          if (oldest !== undefined) map.delete(oldest);
+        }
       }
     }
     const next = top > 20;
@@ -833,10 +848,8 @@ export function App() {
             }
       }
     >
-      {/* Fallback HTML audio element for non-Tauri browser preview only; Tauri uses native Rust WASAPI + SMTC */}
-      {!isTauriRuntime() && (
-        <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />
-      )}
+      {/* Audio engine host (native Rust WASAPI + SMTC in Tauri, fallback `<audio>` in browser preview) */}
+      <AudioEngineHost />
 
       {/* Main app shell: hidden from compositor once opaque LyricsOverlay fully covers it */}
       <div

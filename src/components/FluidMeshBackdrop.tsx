@@ -36,6 +36,8 @@ interface FluidMeshBackdropProps {
   speed?: DynamicBgSpeed;
   bpmSync?: boolean;
   windowVisible?: boolean;
+  /** True when the immersive overlay itself is visible (false while warming behind a closed overlay). */
+  overlayVisible?: boolean;
   onBpmChange?: (bpm: number | null) => void;
 }
 
@@ -98,6 +100,68 @@ const RENDER_FPS_CAP = 31;
 // Safety settle timeout so static mode is guaranteed to stop WebGL rAF even if a cover fails to load.
 const STATIC_SETTLE_MS = 1400;
 const TEMPO_APPLY_INTERVAL_MS = 32;
+// Debounce background warm-up cover swaps when the overlay is closed on desktop so rapid skipping
+// never spins WebGL or queues redundant textures behind the home screen.
+const HIDDEN_WARM_COVER_DEBOUNCE_MS = 500;
+
+interface InternalMeshState {
+  mesh?: { dispose?: () => void };
+  texture?: { dispose?: () => void };
+}
+
+interface InternalWebGLRenderer {
+  gl?: WebGLRenderingContext | null;
+  meshStates?: InternalMeshState[];
+}
+
+function getInternalRenderer(bg: AbstractBaseRenderer): InternalWebGLRenderer | null {
+  try {
+    const wrapped = (bg as unknown as { getRenderer?: () => unknown }).getRenderer?.();
+    return (wrapped ?? bg) as InternalWebGLRenderer;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * AMLL's `MeshGradientRenderer` appends a new 50x50 mesh + GL texture on every `setAlbum()`
+ * and only disposes older entries inside `onRedraw()` once `latest.alpha >= 1.1`. If paused
+ * mid-transition or while hidden, older entries would otherwise accumulate unboundedly in VRAM.
+ */
+function pruneMeshGradientStates(bg: AbstractBaseRenderer): void {
+  const renderer = getInternalRenderer(bg);
+  const states = renderer?.meshStates;
+  if (!Array.isArray(states) || states.length <= 1) return;
+  const stale = states.splice(0, states.length - 1);
+  for (const state of stale) {
+    try {
+      state.mesh?.dispose?.();
+      state.texture?.dispose?.();
+    } catch {
+      // Ignore already-disposed GL objects
+    }
+  }
+}
+
+/**
+ * Dispose a backdrop renderer and ensure `WEBGL_lose_context` is invoked even on AMLL's
+ * `MeshGradientRenderer` (whose own `dispose()` omits `loseContext()`).
+ */
+function disposeBackdropRenderer(bg: AbstractBaseRenderer): void {
+  const gl = getInternalRenderer(bg)?.gl ?? null;
+  try {
+    bg.dispose();
+  } catch {
+    // Ignore duplicate dispose
+  }
+  try {
+    if (gl && !gl.isContextLost()) {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  } catch {
+    // Ignore context loss errors
+  }
+}
 
 function createRendererForStyle(style: DynamicBgStyle): AbstractBaseRenderer | null {
   try {
@@ -152,12 +216,17 @@ export function FluidMeshBackdrop({
   speed = 2,
   bpmSync = true,
   windowVisible = true,
+  overlayVisible = true,
   onBpmChange,
 }: FluidMeshBackdropProps) {
   const proxyPort = usePlayerStore((s) => s.proxyPort);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const bgRef = useRef<AbstractBaseRenderer | null>(null);
   const staticSettleTimerRef = useRef<number | null>(null);
+  const coverDebounceTimerRef = useRef<number | null>(null);
+  const appliedCoverRef = useRef<string>("");
+  const pendingCoverRef = useRef<string>("");
+  const coverLoadGenRef = useRef<number>(0);
   const tempoMonitorRef = useRef<LiveAudioTempoMonitor | null>(null);
   const lastReportedBpmRef = useRef<number | null>(null);
   const onBpmChangeRef = useRef(onBpmChange);
@@ -255,6 +324,7 @@ export function FluidMeshBackdrop({
   const hasCoverRef = useRef(Boolean(proxiedCover));
   const hasLyricRef = useRef(hasLyric);
   const proxiedCoverRef = useRef(proxiedCover);
+  const overlayVisibleRef = useRef(overlayVisible);
   const isUnmountingRef = useRef(false);
 
   canRenderRef.current = canRender;
@@ -263,6 +333,7 @@ export function FluidMeshBackdrop({
   hasCoverRef.current = Boolean(proxiedCover);
   hasLyricRef.current = hasLyric;
   proxiedCoverRef.current = proxiedCover;
+  overlayVisibleRef.current = overlayVisible;
 
   useEffect(() => {
     isUnmountingRef.current = false;
@@ -289,6 +360,13 @@ export function FluidMeshBackdrop({
     }
   };
 
+  const clearCoverDebounceTimer = () => {
+    if (coverDebounceTimerRef.current !== null) {
+      window.clearTimeout(coverDebounceTimerRef.current);
+      coverDebounceTimerRef.current = null;
+    }
+  };
+
   const scheduleStaticSettlePause = (bg: AbstractBaseRenderer) => {
     clearStaticSettleTimer();
     staticSettleTimerRef.current = window.setTimeout(() => {
@@ -301,6 +379,41 @@ export function FluidMeshBackdrop({
         }
       }
     }, STATIC_SETTLE_MS);
+  };
+
+  const applyCoverToRenderer = (bg: AbstractBaseRenderer, cover: string) => {
+    if (!cover || bgRef.current !== bg) return;
+    clearCoverDebounceTimer();
+    const gen = ++coverLoadGenRef.current;
+    appliedCoverRef.current = cover;
+    pendingCoverRef.current = "";
+    pruneMeshGradientStates(bg);
+
+    if (canRenderRef.current) {
+      bg.setStaticMode(isStaticRef.current);
+      bg.resume();
+    }
+
+    void bg
+      .setAlbum(cover, false)
+      .then(() => {
+        if (gen !== coverLoadGenRef.current || bgRef.current !== bg) return;
+        setAlbumReady(true);
+        if (canRenderRef.current) {
+          bg.setStaticMode(isStaticRef.current);
+          bg.resume();
+          if (isStaticRef.current) {
+            scheduleStaticSettlePause(bg);
+          }
+        } else {
+          bg.pause();
+        }
+      })
+      .catch(() => {
+        if (gen === coverLoadGenRef.current && isStaticRef.current && bgRef.current === bg) {
+          bg.pause();
+        }
+      });
   };
 
   // Mount (or hot-swap) the selected WebGL renderer when `style` changes
@@ -346,37 +459,27 @@ export function FluidMeshBackdrop({
 
     host.appendChild(el);
     bgRef.current = bg;
+    appliedCoverRef.current = "";
+    pendingCoverRef.current = "";
     setWebglReady(true);
 
-    // Feed current cover immediately if we just switched styles mid-playback
+    // Feed current cover immediately when renderable; defer if hidden/minimized so
+    // paused renderers never accumulate textures/meshes in VRAM.
     const currentCover = proxiedCoverRef.current;
-    let cancelled = false;
     if (currentCover) {
-      void bg
-        .setAlbum(currentCover, false)
-        .then(() => {
-          if (cancelled || bgRef.current !== bg) return;
-          setAlbumReady(true);
-          if (canRenderRef.current) {
-            bg.setStaticMode(isStaticRef.current);
-            bg.resume();
-            if (isStaticRef.current) {
-              scheduleStaticSettlePause(bg);
-            }
-          } else {
-            bg.pause();
-          }
-        })
-        .catch(() => {
-          if (!cancelled && isStaticRef.current && bgRef.current === bg) {
-            bg.pause();
-          }
-        });
+      if (canRenderRef.current) {
+        applyCoverToRenderer(bg, currentCover);
+      } else {
+        pendingCoverRef.current = currentCover;
+      }
     }
 
     return () => {
-      cancelled = true;
+      coverLoadGenRef.current += 1;
+      clearCoverDebounceTimer();
       clearStaticSettleTimer();
+      appliedCoverRef.current = "";
+      pendingCoverRef.current = "";
       if (bgRef.current === bg) {
         bgRef.current = null;
       }
@@ -390,57 +493,46 @@ export function FluidMeshBackdrop({
       // 300ms exit animation never flashes black; on live style switch, swap immediately.
       if (isUnmountingRef.current) {
         window.setTimeout(() => {
-          try {
-            bg.dispose();
-          } catch {
-            // Ignore duplicate dispose
-          }
+          disposeBackdropRenderer(bg);
         }, 500);
       } else {
-        try {
-          bg.dispose();
-        } catch {
-          // Ignore duplicate dispose
-        }
+        disposeBackdropRenderer(bg);
       }
     };
   }, [style]);
 
-  // Sync album artwork through CORS-safe local proxy when track cover changes
+  // Sync album artwork through CORS-safe local proxy when track cover changes.
+  // Never invoke `setAlbum()` while paused/minimized (prevents MeshGradientRenderer
+  // from piling up undisposed meshes/textures in VRAM); debounce closed-overlay
+  // warm-ups so rapid skipping does not churn WebGL behind the home screen.
   useEffect(() => {
     const bg = bgRef.current;
+    clearCoverDebounceTimer();
     if (!bg || !proxiedCover) return;
-    let cancelled = false;
-
-    if (canRenderRef.current) {
-      bg.setStaticMode(isStaticRef.current);
-      bg.resume();
+    if (appliedCoverRef.current === proxiedCover) {
+      pendingCoverRef.current = "";
+      return;
     }
 
-    void bg
-      .setAlbum(proxiedCover, false)
-      .then(() => {
-        if (cancelled) return;
-        setAlbumReady(true);
-        if (canRenderRef.current) {
-          bg.setStaticMode(isStaticRef.current);
-          bg.resume();
-          if (isStaticRef.current) {
-            scheduleStaticSettlePause(bg);
-          }
-        } else {
-          bg.pause();
-        }
-      })
-      .catch(() => {
-        if (!cancelled && isStaticRef.current) {
-          bg.pause();
-        }
-      });
+    if (!canRenderRef.current) {
+      pendingCoverRef.current = proxiedCover;
+      return;
+    }
 
-    return () => {
-      cancelled = true;
-    };
+    if (!overlayVisibleRef.current && appliedCoverRef.current !== "") {
+      pendingCoverRef.current = proxiedCover;
+      coverDebounceTimerRef.current = window.setTimeout(() => {
+        coverDebounceTimerRef.current = null;
+        if (bgRef.current === bg && canRenderRef.current && pendingCoverRef.current === proxiedCover) {
+          applyCoverToRenderer(bg, proxiedCover);
+        }
+      }, HIDDEN_WARM_COVER_DEBOUNCE_MS);
+      return () => {
+        clearCoverDebounceTimer();
+      };
+    }
+
+    applyCoverToRenderer(bg, proxiedCover);
   }, [proxiedCover]);
 
   // Sync playback flow speed, static mode, visibility, and focus state
@@ -454,9 +546,28 @@ export function FluidMeshBackdrop({
     bg.setFlowSpeed(baseTargetFlowSpeed);
 
     if (!canRender) {
+      clearCoverDebounceTimer();
       clearStaticSettleTimer();
       bg.pause();
       return;
+    }
+
+    // Flush any single latest cover deferred while minimized or debounced while closed.
+    const pendingCover = pendingCoverRef.current;
+    if (pendingCover && pendingCover !== appliedCoverRef.current) {
+      if (overlayVisible || appliedCoverRef.current === "") {
+        applyCoverToRenderer(bg, pendingCover);
+        return;
+      }
+      if (coverDebounceTimerRef.current === null) {
+        coverDebounceTimerRef.current = window.setTimeout(() => {
+          coverDebounceTimerRef.current = null;
+          const latest = pendingCoverRef.current;
+          if (bgRef.current === bg && canRenderRef.current && latest && latest !== appliedCoverRef.current) {
+            applyCoverToRenderer(bg, latest);
+          }
+        }, HIDDEN_WARM_COVER_DEBOUNCE_MS);
+      }
     }
 
     if (isStatic) {
@@ -478,6 +589,7 @@ export function FluidMeshBackdrop({
     bg.resume();
   }, [
     canRender,
+    overlayVisible,
     hasLyric,
     isStatic,
     proxiedCover,

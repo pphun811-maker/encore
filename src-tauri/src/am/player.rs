@@ -11,6 +11,10 @@ use crate::ncm::models::AmDrmStatus;
 use crate::state::AppState;
 
 pub const AM_PLAYER_WINDOW_LABEL: &str = "am-player";
+/// Reclaim the hidden Apple Music WebView2 + DRM process after staying unused
+/// for 90 seconds (e.g. after switching back to NetEase / QQ / Local playback).
+#[cfg(windows)]
+const AM_IDLE_DESTROY_DELAY: Duration = Duration::from_secs(90);
 #[cfg(windows)]
 const AM_PLAYER_URL: &str = "https://music.apple.com/__encore_player";
 #[cfg(windows)]
@@ -111,6 +115,7 @@ pub struct AmPlayerBridge {
     ready_waiter: Mutex<Option<tokio::sync::oneshot::Sender<AmDrmStatus>>>,
     probe_waiter: Mutex<Option<tokio::sync::oneshot::Sender<AmDrmStatus>>>,
     last_track_nonce: AtomicU64,
+    idle_destroy_gen: AtomicU64,
     last_drm: Mutex<Option<AmDrmStatus>>,
     last_session: Mutex<Option<SessionSnapshot>>,
     volume_state: Mutex<(f64, bool)>,
@@ -133,6 +138,7 @@ impl AmPlayerBridge {
             ready_waiter: Mutex::new(None),
             probe_waiter: Mutex::new(None),
             last_track_nonce: AtomicU64::new(0),
+            idle_destroy_gen: AtomicU64::new(0),
             last_drm: Mutex::new(None),
             last_session: Mutex::new(None),
             volume_state: Mutex::new((0.8, false)),
@@ -586,6 +592,7 @@ impl AmPlayerBridge {
     }
 
     pub async fn init(&self, app: &AppHandle, state: &AppState) -> Result<AmDrmStatus, String> {
+        self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst);
         #[cfg(windows)]
         {
             let _guard = self.op_lock.lock().await;
@@ -608,6 +615,7 @@ impl AmPlayerBridge {
         start_sec: f64,
         auto_play: bool,
     ) -> Result<(), String> {
+        self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst);
         #[cfg(windows)]
         {
             let _guard = self.op_lock.lock().await;
@@ -649,6 +657,7 @@ impl AmPlayerBridge {
     }
 
     pub async fn play(&self, app: &AppHandle) -> Result<(), String> {
+        self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst);
         #[cfg(windows)]
         {
             let Some(win) = app.get_webview_window(AM_PLAYER_WINDOW_LABEL) else {
@@ -731,18 +740,32 @@ impl AmPlayerBridge {
     pub async fn stop(&self, app: &AppHandle) -> Result<(), String> {
         self.active.store(false, Ordering::Release);
         self.last_track_nonce.store(0, Ordering::Release);
+        let gen = self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst) + 1;
         #[cfg(windows)]
         {
             if let Some(win) = app.get_webview_window(AM_PLAYER_WINDOW_LABEL) {
                 let _ = Self::eval_cmd(&win, &serde_json::json!({ "type": "stop" }));
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(AM_IDLE_DESTROY_DELAY).await;
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        if state.am_player.idle_destroy_gen.load(Ordering::SeqCst) == gen
+                            && !state.am_player.active.load(Ordering::Acquire)
+                        {
+                            tracing::info!("am-player: reclaiming idle hidden WebView2 bridge");
+                            state.am_player.destroy(&app_handle).await;
+                        }
+                    }
+                });
             }
         }
         #[cfg(not(windows))]
-        let _ = app;
+        let _ = (app, gen);
         Ok(())
     }
 
     pub async fn destroy(&self, app: &AppHandle) {
+        self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst);
         let was_active = self.active.load(Ordering::Acquire);
         self.reset_runtime_flags();
         #[cfg(windows)]
@@ -1248,6 +1271,9 @@ const PLAYER_HTML: &str = r#"<!doctype html>
         });
         if (!instance) {
           instance = MK.getInstance();
+        }
+        if (instance !== music) {
+          boundListeners = false;
         }
         configuredKey = nextKey;
       }

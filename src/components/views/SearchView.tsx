@@ -67,8 +67,19 @@ interface CachedSearchEntry {
 }
 
 // 离开搜索页（点进歌手/专辑/歌单再返回）时保留搜索结果与所选标签，避免反复重载。
+const SEARCH_TAB_CACHE_LIMIT = 64;
 const searchResultCache = new Map<string, CachedSearchEntry>();
 const searchTabCache = new Map<string, SearchTab>();
+
+function writeSearchTabCache(key: string, tab: SearchTab) {
+  if (searchTabCache.has(key)) searchTabCache.delete(key);
+  searchTabCache.set(key, tab);
+  while (searchTabCache.size > SEARCH_TAB_CACHE_LIMIT) {
+    const oldest = searchTabCache.keys().next().value;
+    if (oldest === undefined) break;
+    searchTabCache.delete(oldest);
+  }
+}
 
 function writeSearchCache(key: string, entry: CachedSearchEntry) {
   if (searchResultCache.has(key)) searchResultCache.delete(key);
@@ -412,7 +423,7 @@ export function SearchView({ keyword }: SearchViewProps) {
       req.origin.keyword.trim().toLowerCase() === normalizedKeyword &&
       req.origin.searchTab
     ) {
-      searchTabCache.set(cacheKey, req.origin.searchTab);
+      writeSearchTabCache(cacheKey, req.origin.searchTab);
       return req.origin.searchTab;
     }
     return searchTabCache.get(cacheKey) ?? "all";
@@ -438,7 +449,7 @@ export function SearchView({ keyword }: SearchViewProps) {
   const setTab = useCallback(
     (next: SearchTab) => {
       setTabState(next);
-      searchTabCache.set(cacheKey, next);
+      writeSearchTabCache(cacheKey, next);
     },
     [cacheKey],
   );
@@ -460,7 +471,7 @@ export function SearchView({ keyword }: SearchViewProps) {
       setSearchSource(targetSource);
     }
     if (targetTab) {
-      searchTabCache.set(`${targetSource}:${normalizedKeyword}`, targetTab);
+      writeSearchTabCache(`${targetSource}:${normalizedKeyword}`, targetTab);
       setTabState(targetTab);
     }
     useUiStore.getState().clearPendingLocate(matchingLocate.nonce);

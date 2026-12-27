@@ -625,7 +625,30 @@ function CornerActiveLyricLine({
     const root = rootRef.current;
     if (!root) return;
 
-    const animations: Animation[] = [];
+    interface TrackedAnim {
+      anim: Animation;
+      activeStartMs: number;
+      activeEndMs: number;
+      lastAppliedMs: number;
+    }
+    const ANIM_WINDOW_PAD_MS = 24;
+    const MIN_FRAME_INTERVAL_MS = 15;
+    const animations: TrackedAnim[] = [];
+    const trackAnim = (anim: Animation, delayMs: number, durationMs: number) => {
+      const safeDelay = Number.isFinite(delayMs) ? delayMs : 0;
+      const safeDur = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+      const activeStartMs = Math.max(0, safeDelay - ANIM_WINDOW_PAD_MS);
+      const activeEndMs = Math.max(
+        activeStartMs,
+        safeDelay + safeDur + ANIM_WINDOW_PAD_MS,
+      );
+      animations.push({
+        anim,
+        activeStartMs,
+        activeEndMs,
+        lastAppliedMs: Number.NaN,
+      });
+    };
 
     const emphGroups = Array.from(
       root.querySelectorAll<HTMLElement>("[data-corner-emph-group]"),
@@ -662,15 +685,16 @@ function CornerActiveLyricLine({
           },
         );
         glow.pause();
-        animations.push(glow);
+        trackAnim(glow, wordDe, params.animateDu);
+        const floatDur = params.animateDu * 1.4;
         const float = el.animate(EMPHASIS_FLOAT_KEYFRAMES, {
-          duration: params.animateDu * 1.4,
+          duration: floatDur,
           delay: wordDe,
           fill: "both",
           composite: "add",
         });
         float.pause();
-        animations.push(float);
+        trackAnim(float, wordDe, floatDur);
       });
     }
 
@@ -680,21 +704,23 @@ function CornerActiveLyricLine({
     for (const el of floatWords) {
       const start = Number(el.dataset.start);
       const end = Number(el.dataset.end);
+      const floatDur = Math.max(1000, end - start);
+      const floatDelay = start - line.startTime;
       const float = el.animate(
         [
           { transform: "translateY(0px)" },
           { transform: "translateY(-0.05em)" },
         ],
         {
-          duration: Math.max(1000, end - start),
-          delay: start - line.startTime,
+          duration: floatDur,
+          delay: floatDelay,
           fill: "both",
           easing: "ease-out",
           composite: "add",
         },
       );
       float.pause();
-      animations.push(float);
+      trackAnim(float, floatDelay, floatDur);
     }
 
     const fillEls = Array.from(
@@ -705,18 +731,32 @@ function CornerActiveLyricLine({
       end: Number(el.dataset.end),
       charIndex: el.dataset.charIndex,
       charCount: el.dataset.charCount,
+      lastValue: "",
     }));
 
     let rafId = 0;
+    let lastFrameMs = 0;
     const readTimeMs = () => {
       const preview = scrubPreviewRef.current;
       const sec = preview !== null ? preview : getLiveAudioTime();
       return Math.max(0, Math.round(sec * 1000));
     };
-    const applyAt = (nowMs: number) => {
+    const applyAt = (nowMs: number, force = false) => {
       const relativeTime = Math.max(0, nowMs - line.startTime);
-      for (const animation of animations) {
-        animation.currentTime = relativeTime;
+      for (const item of animations) {
+        if (
+          !force &&
+          !Number.isNaN(item.lastAppliedMs) &&
+          ((relativeTime < item.activeStartMs &&
+            item.lastAppliedMs < item.activeStartMs) ||
+            (relativeTime > item.activeEndMs &&
+              item.lastAppliedMs > item.activeEndMs) ||
+            relativeTime === item.lastAppliedMs)
+        ) {
+          continue;
+        }
+        item.anim.currentTime = relativeTime;
+        item.lastAppliedMs = relativeTime;
       }
       for (const item of fillEls) {
         const progress = clamp01(
@@ -728,25 +768,30 @@ function CornerActiveLyricLine({
             progress * Number(item.charCount) - Number(item.charIndex),
           );
         }
-        item.el.style.setProperty(
-          "--hero-word-p",
-          `${(-16 + localProgress * 132).toFixed(1)}%`,
-        );
+        const nextValue = `${(-16 + localProgress * 132).toFixed(1)}%`;
+        if (force || nextValue !== item.lastValue) {
+          item.lastValue = nextValue;
+          item.el.style.setProperty("--hero-word-p", nextValue);
+        }
       }
     };
 
-    applyAt(readTimeMs());
+    applyAt(readTimeMs(), true);
     if (running) {
-      const tick = () => {
-        applyAt(readTimeMs());
+      const tick = (now: number) => {
         rafId = window.requestAnimationFrame(tick);
+        if (lastFrameMs > 0 && now - lastFrameMs < MIN_FRAME_INTERVAL_MS) {
+          return;
+        }
+        lastFrameMs = now;
+        applyAt(readTimeMs());
       };
       rafId = window.requestAnimationFrame(tick);
     }
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      for (const animation of animations) animation.cancel();
+      for (const item of animations) item.anim.cancel();
     };
   }, [line, running, glowRgb, seekNonce, scrubPreview]);
 

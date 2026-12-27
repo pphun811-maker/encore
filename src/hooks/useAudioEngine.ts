@@ -53,6 +53,7 @@ const CLOCK_HARD_RESYNC_SEC = 0.25;
 const SEEK_CLOCK_GUARD_MS = 1500;
 const MAX_CLOCK_EXTRAPOLATION_SEC = 1.5;
 const CLOCK_STORE_DRIFT_GUARD_SEC = 1.8;
+const PERIODIC_PERSIST_INTERVAL_MS = 30_000;
 
 interface NativeClockAnchor {
   trackNonce: number;
@@ -351,6 +352,7 @@ export function useAudioEngine() {
   const amEndedNonceRef = useRef<number | null>(null);
 
   const consecutiveErrorsRef = useRef(0);
+  const errorSkipTimerRef = useRef<number | null>(null);
   const lastSavedRef = useRef(0);
   const playSessionRef = useRef<PlaySession | null>(null);
   const awaitingLoopOneResetRef = useRef<number | null>(null);
@@ -627,9 +629,16 @@ export function useAudioEngine() {
         .getState()
         .showToast(customMessage ? `${track.name}: ${customMessage}` : fallbackMsg);
 
+      if (errorSkipTimerRef.current !== null) {
+        window.clearTimeout(errorSkipTimerRef.current);
+        errorSkipTimerRef.current = null;
+      }
       if (consecutiveErrorsRef.current < Math.min(store.queue.length, 5)) {
-        window.setTimeout(() => {
-          void usePlayerStore.getState().nextTrack(false);
+        errorSkipTimerRef.current = window.setTimeout(() => {
+          errorSkipTimerRef.current = null;
+          const latest = usePlayerStore.getState();
+          if (latest.trackNonce !== activeNonce) return;
+          void latest.nextTrack(false);
         }, 450);
       } else {
         enginePlayingRef.current = false;
@@ -662,6 +671,10 @@ export function useAudioEngine() {
     return () => {
       if (activeFlushHandler === flushPlaySession) {
         activeFlushHandler = null;
+      }
+      if (errorSkipTimerRef.current !== null) {
+        window.clearTimeout(errorSkipTimerRef.current);
+        errorSkipTimerRef.current = null;
       }
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
@@ -838,7 +851,7 @@ export function useAudioEngine() {
         }
 
         const now = Date.now();
-        if (now - lastSavedRef.current > 5000) {
+        if (now - lastSavedRef.current > PERIODIC_PERSIST_INTERVAL_MS) {
           lastSavedRef.current = now;
           store.persistNow();
         }
@@ -962,7 +975,7 @@ export function useAudioEngine() {
           store.setTime(payload.positionSec, payload.durationSec);
         }
         const now = Date.now();
-        if (now - lastSavedRef.current > 5000) {
+        if (now - lastSavedRef.current > PERIODIC_PERSIST_INTERVAL_MS) {
           lastSavedRef.current = now;
           store.persistNow();
         }

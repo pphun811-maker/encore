@@ -28,6 +28,9 @@ use crate::ncm::NcmClient;
 use crate::qq::QqClient;
 
 const SESSION_IDLE_TTL: Duration = Duration::from_secs(60);
+/// Even while karaoke mode remains toggled on, reclaim idle ONNX/DirectML sessions
+/// after 10 minutes of no separation activity (e.g. long pause) to free GPU VRAM/RAM.
+const WARM_SESSION_IDLE_TTL: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,6 +130,7 @@ pub struct KaraokeManager {
     ort_env: OnceLock<Arc<Environment>>,
     session_pool: Arc<StdMutex<SessionPool>>,
     keep_session_warm: Arc<AtomicBool>,
+    reaper_gen: Arc<AtomicU64>,
     last_provider: Arc<StdMutex<Option<&'static str>>>,
     download_lock: Arc<AsyncMutex<()>>,
     active_job: Arc<StdMutex<Option<ActiveJob>>>,
@@ -152,6 +156,7 @@ impl KaraokeManager {
             ort_env: OnceLock::new(),
             session_pool: Arc::new(StdMutex::new(SessionPool::default())),
             keep_session_warm: Arc::new(AtomicBool::new(false)),
+            reaper_gen: Arc::new(AtomicU64::new(0)),
             last_provider: Arc::new(StdMutex::new(None)),
             download_lock: Arc::new(AsyncMutex::new(())),
             active_job: Arc::new(StdMutex::new(None)),
@@ -252,8 +257,15 @@ impl KaraokeManager {
         };
         let stem_key = Self::stem_key(track_id, &eff_source, quality);
 
-        // Keep ONNX session warm across songs while karaoke mode is active (Option A)
+        // Keep ONNX session warm across songs while karaoke mode is active (Option A),
+        // dropping the unused HQ model immediately if the user switched back to Standard.
         self.keep_session_warm.store(true, Ordering::SeqCst);
+        if quality == KaraokeQuality::Standard {
+            if let Ok(mut guard) = self.session_pool.try_lock() {
+                guard.inst_hq4 = None;
+            }
+        }
+        self.schedule_idle_reaper();
 
         // Fast path: both aligned WAV stems already cached in LRU audio-cache
         if self.cache.lookup_karaoke_stems(&stem_key).is_some() {
@@ -787,14 +799,29 @@ impl KaraokeManager {
     fn schedule_idle_reaper(self: &Arc<Self>) {
         let pool = Arc::clone(&self.session_pool);
         let warm = Arc::clone(&self.keep_session_warm);
+        let gen_counter = Arc::clone(&self.reaper_gen);
+        let my_gen = gen_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let ttl = if warm.load(Ordering::SeqCst) {
+            WARM_SESSION_IDLE_TTL
+        } else {
+            SESSION_IDLE_TTL
+        };
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(SESSION_IDLE_TTL + Duration::from_secs(2)).await;
-            if warm.load(Ordering::SeqCst) {
+            tokio::time::sleep(ttl + Duration::from_secs(2)).await;
+            if gen_counter.load(Ordering::SeqCst) != my_gen {
                 return;
             }
+            let effective_ttl = if warm.load(Ordering::SeqCst) {
+                WARM_SESSION_IDLE_TTL
+            } else {
+                SESSION_IDLE_TTL
+            };
             if let Ok(mut guard) = pool.try_lock() {
-                if guard.reap_expired(SESSION_IDLE_TTL) {
-                    tracing::info!("karaoke ONNX session(s) auto-released after idle timeout");
+                if guard.reap_expired(effective_ttl) {
+                    tracing::info!(
+                        idle_secs = effective_ttl.as_secs(),
+                        "karaoke ONNX session(s) auto-released after idle timeout"
+                    );
                 }
             }
         });

@@ -295,11 +295,14 @@ fn get_playback_state(state: State<'_, AppState>) -> PersistedPlaybackState {
 }
 
 #[tauri::command]
-fn save_playback_state(
+async fn save_playback_state(
     state: State<'_, AppState>,
     playback: PersistedPlaybackState,
 ) -> Result<(), String> {
-    state.storage.save_playback(&playback)
+    let storage = state.storage.clone();
+    tokio::task::spawn_blocking(move || storage.save_playback(&playback))
+        .await
+        .map_err(|e| format!("保存播放状态任务异常: {e}"))?
 }
 
 #[tauri::command]

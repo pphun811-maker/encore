@@ -57,9 +57,31 @@ interface ArtistAlbumsCacheEntry {
   hasMore: boolean;
 }
 
-// 离开歌手页（例如打开专辑再返回）时保留标签页与已加载的专辑进度。
+// 离开歌手页（例如打开专辑再返回）时保留标签页与已加载的专辑进度（带上限防内存增长）。
+const ARTIST_ALBUMS_CACHE_LIMIT = 20;
+const ARTIST_TAB_CACHE_LIMIT = 60;
 const artistAlbumsCache = new Map<string, ArtistAlbumsCacheEntry>();
 const artistTabCache = new Map<string, ArtistTab>();
+
+function writeArtistAlbumsCache(key: string, entry: ArtistAlbumsCacheEntry) {
+  if (artistAlbumsCache.has(key)) artistAlbumsCache.delete(key);
+  artistAlbumsCache.set(key, entry);
+  while (artistAlbumsCache.size > ARTIST_ALBUMS_CACHE_LIMIT) {
+    const oldest = artistAlbumsCache.keys().next().value;
+    if (oldest === undefined) break;
+    artistAlbumsCache.delete(oldest);
+  }
+}
+
+function writeArtistTabCache(key: string, tab: ArtistTab) {
+  if (artistTabCache.has(key)) artistTabCache.delete(key);
+  artistTabCache.set(key, tab);
+  while (artistTabCache.size > ARTIST_TAB_CACHE_LIMIT) {
+    const oldest = artistTabCache.keys().next().value;
+    if (oldest === undefined) break;
+    artistTabCache.delete(oldest);
+  }
+}
 
 /* Extend the full-bleed hero 12px left beneath the sidebar (x = 252 -> 264) and
  * feather with a fixed-pixel 0px -> 18px 11-stop S curve (x = 252 -> 270). The
@@ -319,7 +341,7 @@ export function ArtistView({
         page.albums.length > 0 &&
         albumOffsetRef.current < page.total;
       setAlbums(combined);
-      artistAlbumsCache.set(artistCacheKey, {
+      writeArtistAlbumsCache(artistCacheKey, {
         albums: combined,
         nextOffset: albumOffsetRef.current,
         hasMore: albumHasMoreRef.current,
@@ -463,7 +485,7 @@ export function ArtistView({
 
   const handleSelectTab = (tab: ArtistTab) => {
     setActiveTab(tab);
-    artistTabCache.set(artistCacheKey, tab);
+    writeArtistTabCache(artistCacheKey, tab);
   };
 
   useEffect(() => {
@@ -475,7 +497,7 @@ export function ArtistView({
     }
     if (activeTab !== "songs") {
       setActiveTab("songs");
-      artistTabCache.set(artistCacheKey, "songs");
+      writeArtistTabCache(artistCacheKey, "songs");
       return;
     }
     const matchesTarget = (tr: Track) =>

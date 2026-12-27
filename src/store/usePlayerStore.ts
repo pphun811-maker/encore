@@ -181,10 +181,25 @@ function allocateTrackNonce(): number {
 }
 
 const LYRICS_CACHE_LIMIT = 24;
+const ORIGINAL_COVER_CACHE_LIMIT = 500;
+const FM_QUEUE_MAX_LENGTH = 200;
+const FM_KEEP_PLAYED_PREFIX = 40;
 const lyricsCache = new Map<string, LyricLine[]>();
 const inFlightLyricPrefetch = new Set<string>();
 const originalNcmAlbumCovers = new Map<number, string>();
 let activeLyricsUid = "";
+
+function rememberOriginalNcmAlbumCover(albumId: number, url: string) {
+  if (originalNcmAlbumCovers.has(albumId)) {
+    originalNcmAlbumCovers.delete(albumId);
+  }
+  originalNcmAlbumCovers.set(albumId, url);
+  while (originalNcmAlbumCovers.size > ORIGINAL_COVER_CACHE_LIMIT) {
+    const oldest = originalNcmAlbumCovers.keys().next().value;
+    if (oldest === undefined) break;
+    originalNcmAlbumCovers.delete(oldest);
+  }
+}
 
 function isNcmTrack(track: Track): boolean {
   return (track.source ?? "ncm") === "ncm";
@@ -209,7 +224,7 @@ function applyCoverOverrideToTrackList(
         currentUrl &&
         currentUrl !== coverUrl
       ) {
-        originalNcmAlbumCovers.set(albumId, currentUrl);
+        rememberOriginalNcmAlbumCover(albumId, currentUrl);
       }
       if (currentUrl === coverUrl) return track;
       changed = true;
@@ -1553,7 +1568,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         { kind: "fm" },
       );
       if (fresh.length > 0) {
-        set((s) => ({ queue: [...s.queue, ...fresh] }));
+        set((s) => {
+          const combined = [...s.queue, ...fresh];
+          if (
+            combined.length > FM_QUEUE_MAX_LENGTH &&
+            s.currentIndex > FM_KEEP_PLAYED_PREFIX
+          ) {
+            const drop = Math.min(
+              s.currentIndex - FM_KEEP_PLAYED_PREFIX,
+              combined.length - FM_QUEUE_MAX_LENGTH,
+            );
+            return {
+              queue: combined.slice(drop),
+              currentIndex: s.currentIndex - drop,
+            };
+          }
+          return { queue: combined };
+        });
       }
     } catch {
       // Ignore transient FM refill failure

@@ -161,6 +161,11 @@ export function AlbumWallView() {
   const dragTargetRef = useRef<number>(-1);
   const suppressClickRef = useRef<boolean>(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const densityDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    densityDragCleanupRef.current?.();
+  }, []);
 
   const [gridWidth, setGridWidth] = useState(1040);
   const [scrollState, setScrollState] = useState<{
@@ -1911,7 +1916,13 @@ export function AlbumWallView() {
                       onPointerDown={(e) => {
                         const el = densityBarRef.current;
                         if (!el) return;
-                        el.setPointerCapture(e.pointerId);
+                        densityDragCleanupRef.current?.();
+                        const pointerId = e.pointerId;
+                        try {
+                          el.setPointerCapture(pointerId);
+                        } catch {
+                          // Ignore if capture is unsupported
+                        }
                         const updateFromClientX = (clientX: number) => {
                           const rect = el.getBoundingClientRect();
                           if (rect.width <= 0) return;
@@ -1924,14 +1935,27 @@ export function AlbumWallView() {
                         };
                         updateFromClientX(e.clientX);
                         const onMove = (ev: PointerEvent) => updateFromClientX(ev.clientX);
-                        const onUp = () => {
+                        const cleanup = () => {
                           window.removeEventListener("pointermove", onMove);
-                          window.removeEventListener("pointerup", onUp);
-                          window.removeEventListener("pointercancel", onUp);
+                          window.removeEventListener("pointerup", cleanup);
+                          window.removeEventListener("pointercancel", cleanup);
+                          window.removeEventListener("blur", cleanup);
+                          try {
+                            if (el.hasPointerCapture(pointerId)) {
+                              el.releasePointerCapture(pointerId);
+                            }
+                          } catch {
+                            // Element may already be detached
+                          }
+                          if (densityDragCleanupRef.current === cleanup) {
+                            densityDragCleanupRef.current = null;
+                          }
                         };
+                        densityDragCleanupRef.current = cleanup;
                         window.addEventListener("pointermove", onMove);
-                        window.addEventListener("pointerup", onUp);
-                        window.addEventListener("pointercancel", onUp);
+                        window.addEventListener("pointerup", cleanup);
+                        window.addEventListener("pointercancel", cleanup);
+                        window.addEventListener("blur", cleanup);
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
