@@ -35,6 +35,12 @@ function PlaylistContextMenuContent({
   );
   const showToast = useUiStore((s) => s.showToast);
   const refreshPlaylists = useAuthStore((s) => s.refreshPlaylists);
+  const refreshQqPlaylists = useAuthStore((s) => s.refreshQqPlaylists);
+  const refreshAmPlaylists = useAuthStore((s) => s.refreshAmPlaylists);
+  const source = menu.source ?? "ncm";
+  const isQq = source === "qq";
+  const isAm = source === "am";
+  const playlistMid = menu.mid || String(menu.playlistId);
 
   const itemClass =
     "am-pressable w-full flex items-center gap-2.5 px-2.5 h-[32px] rounded-[14px] text-[13px] font-medium text-left hover:bg-[var(--lg-inset-bg-hover)] focus:bg-[var(--lg-inset-bg-hover)] cursor-pointer";
@@ -51,6 +57,8 @@ function PlaylistContextMenuContent({
           closeMenu();
           setPlaylistEditTarget({
             id: menu.playlistId,
+            source,
+            mid: isAm ? playlistMid : undefined,
             name: menu.playlistName,
             description: menu.description,
             coverImgUrl: menu.coverImgUrl,
@@ -78,10 +86,26 @@ function PlaylistContextMenuContent({
             onConfirm: () => {
               void (async () => {
                 try {
-                  await api.ncmPlaylistDelete(id);
-                  await refreshPlaylists().catch(() => {});
+                  if (isAm) {
+                    await api.amPlaylistDelete(playlistMid);
+                  } else if (isQq) {
+                    await api.qqPlaylistDelete(id);
+                  } else {
+                    await api.ncmPlaylistDelete(id);
+                  }
+                  if (isAm) {
+                    await refreshAmPlaylists().catch(() => {});
+                  } else if (isQq) {
+                    await refreshQqPlaylists().catch(() => {});
+                  } else {
+                    await refreshPlaylists().catch(() => {});
+                  }
                   const route = useUiStore.getState().route;
-                  if (route.kind === "playlist" && route.id === id) {
+                  if (
+                    route.kind === "playlist" &&
+                    route.id === id &&
+                    (route.source ?? "ncm") === source
+                  ) {
                     setRoute({ kind: "discover" });
                   }
                   showToast(t("playlist.deletedToast", { name }));
@@ -113,8 +137,20 @@ function PlaylistContextMenuContent({
           const name = menu.playlistName;
           void (async () => {
             try {
-              await api.ncmPlaylistSubscribe(id, false);
-              await refreshPlaylists().catch(() => {});
+              if (isAm) {
+                await api.amPlaylistSubscribe(playlistMid, false);
+              } else if (isQq) {
+                await api.qqPlaylistSubscribe(id, false);
+              } else {
+                await api.ncmPlaylistSubscribe(id, false);
+              }
+              if (isAm) {
+                await refreshAmPlaylists().catch(() => {});
+              } else if (isQq) {
+                await refreshQqPlaylists().catch(() => {});
+              } else {
+                await refreshPlaylists().catch(() => {});
+              }
               notifyPlaylistInfoUpdated({ id, subscribed: false });
               showToast(t("playlist.unsubscribedToast", { name }));
             } catch (err) {

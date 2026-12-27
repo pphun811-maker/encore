@@ -295,11 +295,14 @@ fn get_playback_state(state: State<'_, AppState>) -> PersistedPlaybackState {
 }
 
 #[tauri::command]
-fn save_playback_state(
+async fn save_playback_state(
     state: State<'_, AppState>,
     playback: PersistedPlaybackState,
 ) -> Result<(), String> {
-    state.storage.save_playback(&playback)
+    let storage = state.storage.clone();
+    tokio::task::spawn_blocking(move || storage.save_playback(&playback))
+        .await
+        .map_err(|e| format!("保存播放状态任务异常: {e}"))?
 }
 
 #[tauri::command]
@@ -1593,6 +1596,58 @@ async fn qq_playlist_detail(
 }
 
 #[tauri::command]
+async fn qq_playlist_subscribe(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    subscribe: bool,
+) -> Result<(), String> {
+    state
+        .qq
+        .set_playlist_subscribed(playlist_id, subscribe)
+        .await
+}
+
+#[tauri::command]
+async fn qq_playlist_update(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    name: String,
+    description: String,
+    cover_data_url: Option<String>,
+) -> Result<Option<String>, String> {
+    state
+        .qq
+        .update_playlist(playlist_id, &name, &description, cover_data_url.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn qq_playlist_reorder_tracks(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    song_ids: Vec<u64>,
+) -> Result<(), String> {
+    state.qq.reorder_playlist(playlist_id, &song_ids).await
+}
+
+#[tauri::command]
+async fn qq_playlist_remove_track(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+    song_id: u64,
+) -> Result<(), String> {
+    state.qq.remove_playlist_track(playlist_id, song_id).await
+}
+
+#[tauri::command]
+async fn qq_playlist_delete(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+) -> Result<(), String> {
+    state.qq.delete_playlist(playlist_id).await
+}
+
+#[tauri::command]
 async fn qq_liked_mids(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     state.qq.liked_song_mids().await
 }
@@ -1803,6 +1858,69 @@ async fn am_playlist_detail(
     playlist_id: String,
 ) -> Result<PlaylistDetail, String> {
     state.am.playlist_detail(&playlist_id).await
+}
+
+#[tauri::command]
+async fn am_playlist_subscribe(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    subscribe: bool,
+) -> Result<(), String> {
+    state
+        .am
+        .set_playlist_subscribed(&playlist_id, subscribe)
+        .await
+}
+
+#[tauri::command]
+async fn am_playlist_favorite(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    favorite: bool,
+) -> Result<(), String> {
+    state
+        .am
+        .set_playlist_favorite(&playlist_id, favorite)
+        .await
+}
+
+#[tauri::command]
+async fn am_playlist_update(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    name: String,
+    description: String,
+) -> Result<(), String> {
+    state
+        .am
+        .update_playlist(&playlist_id, &name, &description)
+        .await
+}
+
+#[tauri::command]
+async fn am_playlist_reorder_tracks(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    track_ids: Vec<String>,
+) -> Result<(), String> {
+    state.am.reorder_playlist(&playlist_id, &track_ids).await
+}
+
+#[tauri::command]
+async fn am_playlist_remove_track(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    track_id: String,
+) -> Result<(), String> {
+    state.am.remove_playlist_track(&playlist_id, &track_id).await
+}
+
+#[tauri::command]
+async fn am_playlist_delete(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<(), String> {
+    state.am.delete_playlist(&playlist_id).await
 }
 
 #[tauri::command]
@@ -2216,6 +2334,11 @@ pub fn run() {
             qq_account_info,
             qq_user_playlists,
             qq_playlist_detail,
+            qq_playlist_subscribe,
+            qq_playlist_update,
+            qq_playlist_reorder_tracks,
+            qq_playlist_remove_track,
+            qq_playlist_delete,
             qq_liked_mids,
             qq_like_song,
             qq_search,
@@ -2234,6 +2357,12 @@ pub fn run() {
             am_account_info,
             am_user_playlists,
             am_playlist_detail,
+            am_playlist_subscribe,
+            am_playlist_favorite,
+            am_playlist_update,
+            am_playlist_reorder_tracks,
+            am_playlist_remove_track,
+            am_playlist_delete,
             am_liked_ids,
             am_like_song,
             am_search,

@@ -12,7 +12,8 @@ export type AccentColor =
   | "blue"
   | "indigo"
   | "purple"
-  | "pink";
+  | "pink"
+  | "silver";
 export type AudioLevel = "standard" | "exhigh" | "lossless" | "hires";
 export type CoverEnrichMode = "off" | "smart";
 export type PlayMode = "order" | "shuffle" | "loop-one";
@@ -212,6 +213,8 @@ export interface PlaylistDetail {
   trackCount: number;
   playCount: number;
   subscribed: boolean;
+  /** Apple Music 独立“收藏”状态（与加入资料库区分） */
+  favorited?: boolean;
   specialType: number;
   updateTime: number;
   tracks: Track[];

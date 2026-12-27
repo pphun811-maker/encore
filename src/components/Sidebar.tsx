@@ -3,7 +3,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type PointerEvent,
+  type ReactNode,
+  type SetStateAction,
 } from "react";
 import {
   ChevronDown,
@@ -16,6 +19,8 @@ import {
   Settings,
 } from "lucide-react";
 import { useI18n } from "../i18n";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { sortPlaylists } from "../lib/playlistOrder";
 import { resizeCover } from "../lib/format";
 import type { PlaylistSummary } from "../types/music";
@@ -31,10 +36,40 @@ import {
   AmRadioIcon,
 } from "./AppleMusicIcons";
 import { LiquidGlass } from "./LiquidGlass";
+import { SidebarAura } from "./SidebarAura";
 import { SidebarSearchBox } from "./SidebarSearchBox";
 
 /** Must match --dur-slower in index.css (the geometry transition below). */
 const SIDEBAR_MORPH_MS = 400;
+
+/**
+ * Collapsible playlist list with a measured grid-row transition. The list is
+ * unmounted once the collapse finishes so hidden rows keep no DOM work alive.
+ * `initiallyVisible` avoids an open-on-mount animation for the default state.
+ */
+function SidebarPlaylistList({
+  open,
+  children,
+}: {
+  open: boolean;
+  children: ReactNode;
+}) {
+  const presence = useAnimatedPresence(
+    open,
+    MOTION_MS.base + MOTION_EXIT_BUFFER_MS,
+    true,
+  );
+  if (!presence.mounted) return null;
+  return (
+    <div
+      className="am-sidebar-collapsible"
+      data-open={presence.visible ? "true" : "false"}
+      aria-hidden={!presence.visible || undefined}
+    >
+      <div className="am-sidebar-collapsible-inner">{children}</div>
+    </div>
+  );
+}
 
 export function Sidebar() {
   const { t } = useI18n();
@@ -119,6 +154,54 @@ export function Sidebar() {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
+  const navBottomPinUntilRef = useRef(0);
+  const navBottomPinRafRef = useRef(0);
+
+  // 展开/收起歌单分组前如果导航栏已经滚到底部，则在这段过渡期间持续把
+  // scrollTop 钉在底部，避免上方分组展开后视图离开底部。
+  const pinNavToBottomIfAtBottom = () => {
+    const el = navRef.current;
+    if (!el) return;
+    const max = el.scrollHeight - el.clientHeight;
+    const atBottom = max <= 1 || el.scrollTop >= max - 1;
+    if (!atBottom) return;
+    navBottomPinUntilRef.current = performance.now() + 420;
+    if (navBottomPinRafRef.current) return;
+    const tick = () => {
+      const node = navRef.current;
+      if (!node) {
+        navBottomPinRafRef.current = 0;
+        return;
+      }
+      const maxNow = Math.max(0, node.scrollHeight - node.clientHeight);
+      if (Math.abs(maxNow - node.scrollTop) > 0.5) {
+        node.scrollTop = maxNow;
+      }
+      if (performance.now() < navBottomPinUntilRef.current) {
+        navBottomPinRafRef.current = window.requestAnimationFrame(tick);
+      } else {
+        navBottomPinRafRef.current = 0;
+      }
+    };
+    navBottomPinRafRef.current = window.requestAnimationFrame(tick);
+  };
+
+  const togglePlaylistGroup = (
+    setCollapsed: Dispatch<SetStateAction<boolean>>,
+  ) => {
+    pinNavToBottomIfAtBottom();
+    setCollapsed((v) => !v);
+  };
+
+  useEffect(
+    () => () => {
+      if (navBottomPinRafRef.current) {
+        window.cancelAnimationFrame(navBottomPinRafRef.current);
+        navBottomPinRafRef.current = 0;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     const onFocusSearch = () => {
@@ -220,12 +303,15 @@ export function Sidebar() {
     e: PointerEvent<HTMLButtonElement>,
     pl: PlaylistSummary,
     kind: "created" | "subscribed",
+    source: "ncm" | "qq" | "am" = "ncm",
+    mid?: string,
   ) => {
     // Same press-and-hold gesture as the track rows: open while the right
     // button is still down so dragging onto an item and releasing activates it.
     if (e.button !== 2) return;
     e.preventDefault();
     e.stopPropagation();
+    if (source === "am" && pl.specialType === 5) return;
     openPlaylistMenu({
       x: e.clientX,
       y: e.clientY,
@@ -234,6 +320,8 @@ export function Sidebar() {
       description: pl.description ?? "",
       coverImgUrl: pl.coverImgUrl,
       kind,
+      source,
+      mid,
       hold: true,
     });
   };
@@ -475,7 +563,7 @@ export function Sidebar() {
                 className="w-[17px] h-[17px] shrink-0"
                 style={{ color: "var(--accent)" }}
               />
-              <span className="truncate flex-1">QQ 音乐我喜欢</span>
+              <span className="truncate flex-1">{t("nav.qqLikedSongs")}</span>
             </button>
           )}
         </div>
@@ -490,7 +578,7 @@ export function Sidebar() {
             >
               <button
                 type="button"
-                onClick={() => setCreatedCollapsed((v) => !v)}
+                onClick={() => togglePlaylistGroup(setCreatedCollapsed)}
                 aria-expanded={!createdCollapsed}
                 className="flex-1 min-w-0 text-left hover:opacity-90 cursor-pointer"
               >
@@ -504,6 +592,7 @@ export function Sidebar() {
                     showToast(t("auth.signInRequired"));
                     return;
                   }
+                  pinNavToBottomIfAtBottom();
                   setCreatedCollapsed(false);
                   setPlaylistCreateOpen(true);
                 }}
@@ -515,7 +604,7 @@ export function Sidebar() {
               </button>
               <button
                 type="button"
-                onClick={() => setCreatedCollapsed((v) => !v)}
+                onClick={() => togglePlaylistGroup(setCreatedCollapsed)}
                 aria-label={t("nav.createdPlaylists")}
                 aria-expanded={!createdCollapsed}
                 className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--lg-inset-bg)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
@@ -527,7 +616,9 @@ export function Sidebar() {
                 />
               </button>
             </div>
-            {!createdCollapsed && createdPlaylists.length > 0 && (
+            <SidebarPlaylistList
+              open={!createdCollapsed && createdPlaylists.length > 0}
+            >
               <div className="space-y-1">
                 {createdPlaylists.map((pl) => {
                   const active =
@@ -585,7 +676,7 @@ export function Sidebar() {
                   );
                 })}
               </div>
-            )}
+            </SidebarPlaylistList>
           </div>
         )}
 
@@ -594,7 +685,7 @@ export function Sidebar() {
           <div>
             <button
               type="button"
-              onClick={() => setSubscribedCollapsed((v) => !v)}
+              onClick={() => togglePlaylistGroup(setSubscribedCollapsed)}
               aria-expanded={!subscribedCollapsed}
               className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
               style={{ color: "var(--text-tertiary)" }}
@@ -606,7 +697,7 @@ export function Sidebar() {
                 }`}
               />
             </button>
-            {!subscribedCollapsed && (
+            <SidebarPlaylistList open={!subscribedCollapsed}>
               <div className="space-y-1">
                 {subscribedPlaylists.map((pl) => {
                   const active =
@@ -664,7 +755,7 @@ export function Sidebar() {
                   );
                 })}
               </div>
-            )}
+            </SidebarPlaylistList>
           </div>
         )}
 
@@ -673,7 +764,7 @@ export function Sidebar() {
           <div>
             <button
               type="button"
-              onClick={() => setQqCreatedCollapsed((v) => !v)}
+              onClick={() => togglePlaylistGroup(setQqCreatedCollapsed)}
               aria-expanded={!qqCreatedCollapsed}
               className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
               style={{ color: "var(--text-tertiary)" }}
@@ -685,7 +776,7 @@ export function Sidebar() {
                 }`}
               />
             </button>
-            {!qqCreatedCollapsed && (
+            <SidebarPlaylistList open={!qqCreatedCollapsed}>
               <div className="space-y-1">
                 {qqCreatedPlaylists.map((pl) => {
                   const active =
@@ -699,6 +790,10 @@ export function Sidebar() {
                       onClick={() =>
                         setRoute({ kind: "playlist", id: pl.id, source: "qq" })
                       }
+                      onPointerDown={(e) =>
+                        handlePlaylistPointerDown(e, pl, "created", "qq")
+                      }
+                      onContextMenu={(e) => e.preventDefault()}
                       className={playlistBtnClass(active)}
                       style={navBtnStyle(active)}
                     >
@@ -739,7 +834,7 @@ export function Sidebar() {
                   );
                 })}
               </div>
-            )}
+            </SidebarPlaylistList>
           </div>
         )}
 
@@ -748,7 +843,7 @@ export function Sidebar() {
           <div>
             <button
               type="button"
-              onClick={() => setQqSubscribedCollapsed((v) => !v)}
+              onClick={() => togglePlaylistGroup(setQqSubscribedCollapsed)}
               aria-expanded={!qqSubscribedCollapsed}
               className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
               style={{ color: "var(--text-tertiary)" }}
@@ -760,7 +855,7 @@ export function Sidebar() {
                 }`}
               />
             </button>
-            {!qqSubscribedCollapsed && (
+            <SidebarPlaylistList open={!qqSubscribedCollapsed}>
               <div className="space-y-1">
                 {qqSubscribedPlaylists.map((pl) => {
                   const active =
@@ -774,6 +869,10 @@ export function Sidebar() {
                       onClick={() =>
                         setRoute({ kind: "playlist", id: pl.id, source: "qq" })
                       }
+                      onPointerDown={(e) =>
+                        handlePlaylistPointerDown(e, pl, "subscribed", "qq")
+                      }
+                      onContextMenu={(e) => e.preventDefault()}
                       className={playlistBtnClass(active)}
                       style={navBtnStyle(active)}
                     >
@@ -814,7 +913,7 @@ export function Sidebar() {
                   );
                 })}
               </div>
-            )}
+            </SidebarPlaylistList>
           </div>
         )}
         {/* Apple Music Created Playlists */}
@@ -822,7 +921,7 @@ export function Sidebar() {
           <div>
             <button
               type="button"
-              onClick={() => setAmCreatedCollapsed((v) => !v)}
+              onClick={() => togglePlaylistGroup(setAmCreatedCollapsed)}
               aria-expanded={!amCreatedCollapsed}
               className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
               style={{ color: "var(--text-tertiary)" }}
@@ -834,7 +933,7 @@ export function Sidebar() {
                 }`}
               />
             </button>
-            {!amCreatedCollapsed && (
+            <SidebarPlaylistList open={!amCreatedCollapsed}>
               <div className="space-y-1">
                 {amCreatedPlaylists.map((pl) => {
                   const active =
@@ -853,6 +952,16 @@ export function Sidebar() {
                           mid: pl.mid || String(pl.id),
                         })
                       }
+                      onPointerDown={(e) =>
+                        handlePlaylistPointerDown(
+                          e,
+                          pl,
+                          "created",
+                          "am",
+                          pl.mid || String(pl.id),
+                        )
+                      }
+                      onContextMenu={(e) => e.preventDefault()}
                       className={playlistBtnClass(active)}
                       style={navBtnStyle(active)}
                     >
@@ -893,7 +1002,7 @@ export function Sidebar() {
                   );
                 })}
               </div>
-            )}
+            </SidebarPlaylistList>
           </div>
         )}
 
@@ -902,7 +1011,7 @@ export function Sidebar() {
           <div>
             <button
               type="button"
-              onClick={() => setAmSubscribedCollapsed((v) => !v)}
+              onClick={() => togglePlaylistGroup(setAmSubscribedCollapsed)}
               aria-expanded={!amSubscribedCollapsed}
               className="w-full px-2.5 pb-1.5 flex items-center justify-between text-[11.5px] font-semibold tracking-[-0.01em] hover:opacity-90 cursor-pointer"
               style={{ color: "var(--text-tertiary)" }}
@@ -914,7 +1023,7 @@ export function Sidebar() {
                 }`}
               />
             </button>
-            {!amSubscribedCollapsed && (
+            <SidebarPlaylistList open={!amSubscribedCollapsed}>
               <div className="space-y-1">
                 {amSubscribedPlaylists.map((pl) => {
                   const active =
@@ -933,6 +1042,16 @@ export function Sidebar() {
                           mid: pl.mid || String(pl.id),
                         })
                       }
+                      onPointerDown={(e) =>
+                        handlePlaylistPointerDown(
+                          e,
+                          pl,
+                          "subscribed",
+                          "am",
+                          pl.mid || String(pl.id),
+                        )
+                      }
+                      onContextMenu={(e) => e.preventDefault()}
                       className={playlistBtnClass(active)}
                       style={navBtnStyle(active)}
                     >
@@ -973,7 +1092,7 @@ export function Sidebar() {
                   );
                 })}
               </div>
-            )}
+            </SidebarPlaylistList>
           </div>
         )}
       </nav>
@@ -1033,7 +1152,7 @@ export function Sidebar() {
           <button
             type="button"
             onClick={() => setLoginOpen(true)}
-            className="am-pressable flex items-center justify-center gap-2 flex-1 h-[36px] px-3 rounded-full text-[13px] font-semibold text-white cursor-pointer"
+            className="am-pressable flex items-center justify-center gap-2 flex-1 h-[36px] px-3 rounded-full text-[13px] font-semibold text-[var(--accent-ink)] cursor-pointer"
             style={{
               background:
                 "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
@@ -1077,6 +1196,7 @@ export function Sidebar() {
         transitionTimingFunction: "var(--ease-standard)",
       }}
     >
+      <SidebarAura />
       <LiquidGlass
         variant={pillMode ? "pill" : "sidebar"}
         // One radius for every state. 999px here would be re-clamped to min(w, h) / 2 on each

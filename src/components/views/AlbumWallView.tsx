@@ -161,6 +161,11 @@ export function AlbumWallView() {
   const dragTargetRef = useRef<number>(-1);
   const suppressClickRef = useRef<boolean>(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const densityDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    densityDragCleanupRef.current?.();
+  }, []);
 
   const [gridWidth, setGridWidth] = useState(1040);
   const [scrollState, setScrollState] = useState<{
@@ -1578,7 +1583,7 @@ export function AlbumWallView() {
                 <button
                   type="button"
                   onClick={() => openManageDialog("ncm")}
-                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-[var(--accent-ink)] disabled:opacity-40 cursor-pointer"
                   style={{
                     background:
                       "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
@@ -1632,7 +1637,7 @@ export function AlbumWallView() {
                 <button
                   type="button"
                   onClick={() => openManageDialog("ncm")}
-                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                  className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-[var(--accent-ink)] disabled:opacity-40 cursor-pointer"
                   style={{
                     background:
                       "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
@@ -1911,7 +1916,13 @@ export function AlbumWallView() {
                       onPointerDown={(e) => {
                         const el = densityBarRef.current;
                         if (!el) return;
-                        el.setPointerCapture(e.pointerId);
+                        densityDragCleanupRef.current?.();
+                        const pointerId = e.pointerId;
+                        try {
+                          el.setPointerCapture(pointerId);
+                        } catch {
+                          // Ignore if capture is unsupported
+                        }
                         const updateFromClientX = (clientX: number) => {
                           const rect = el.getBoundingClientRect();
                           if (rect.width <= 0) return;
@@ -1924,14 +1935,27 @@ export function AlbumWallView() {
                         };
                         updateFromClientX(e.clientX);
                         const onMove = (ev: PointerEvent) => updateFromClientX(ev.clientX);
-                        const onUp = () => {
+                        const cleanup = () => {
                           window.removeEventListener("pointermove", onMove);
-                          window.removeEventListener("pointerup", onUp);
-                          window.removeEventListener("pointercancel", onUp);
+                          window.removeEventListener("pointerup", cleanup);
+                          window.removeEventListener("pointercancel", cleanup);
+                          window.removeEventListener("blur", cleanup);
+                          try {
+                            if (el.hasPointerCapture(pointerId)) {
+                              el.releasePointerCapture(pointerId);
+                            }
+                          } catch {
+                            // Element may already be detached
+                          }
+                          if (densityDragCleanupRef.current === cleanup) {
+                            densityDragCleanupRef.current = null;
+                          }
                         };
+                        densityDragCleanupRef.current = cleanup;
                         window.addEventListener("pointermove", onMove);
-                        window.addEventListener("pointerup", onUp);
-                        window.addEventListener("pointercancel", onUp);
+                        window.addEventListener("pointerup", cleanup);
+                        window.addEventListener("pointercancel", cleanup);
+                        window.addEventListener("blur", cleanup);
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "ArrowLeft" || e.key === "ArrowDown") {

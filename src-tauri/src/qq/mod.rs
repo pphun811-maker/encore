@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
@@ -577,63 +577,94 @@ impl QqClient {
             }
         }
 
-        // 3. Collected (subscribed) playlists.
-        let fav_query = vec![
-            ("ct", "20".to_string()),
-            ("cid", "205360956".to_string()),
-            ("userid", userid),
-            ("reqtype", "3".to_string()),
-            ("sin", "0".to_string()),
-            ("ein", "200".to_string()),
-            ("format", "json".to_string()),
-            ("g_tk", ctx.g_tk.to_string()),
-        ];
-        if let Ok(json) = self
-            .c_get(
-                "https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg",
-                &fav_query,
-            )
-            .await
-        {
-            if let Some(list) = json.pointer("/data/cdlist").and_then(Value::as_array) {
-                for item in list {
-                    let id = parse_u64_any(item.get("dissid")).unwrap_or(0);
-                    if id == 0 || !seen_ids.insert(id) {
-                        continue;
+        // 3. Collected (subscribed) playlists. The legacy profile-order endpoint can
+        // answer `privacy` for private profiles, so use the musicu fav list instead.
+        let fav_owner = if !ctx.euin.is_empty() {
+            ctx.euin.clone()
+        } else {
+            userid.clone()
+        };
+        let mut fav_offset: u64 = 0;
+        for _ in 0..10 {
+            let payload = json!({
+                "comm": self.build_comm(&ctx),
+                "req_0": {
+                    "module": "music.musicasset.PlaylistFavRead",
+                    "method": "CgiGetPlaylistFavInfo",
+                    "param": {
+                        "uin": fav_owner.clone(),
+                        "offset": fav_offset,
+                        "size": 100
                     }
-                    let name = item
-                        .get("dissname")
+                }
+            });
+            let Ok(json) = self.musicu_post(payload).await else {
+                break;
+            };
+            let code = json
+                .pointer("/req_0/code")
+                .and_then(Value::as_i64)
+                .unwrap_or(-1);
+            if code != 0 {
+                break;
+            }
+            let Some(list) = json
+                .pointer("/req_0/data/v_list")
+                .and_then(Value::as_array)
+            else {
+                break;
+            };
+            if list.is_empty() {
+                break;
+            }
+            for item in list {
+                let id = parse_u64_any(item.get("tid")).unwrap_or(0);
+                if id == 0 || !seen_ids.insert(id) {
+                    continue;
+                }
+                let name = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                let faved_at = parse_i64_any(item.get("orderTime"));
+                let updated_at = parse_i64_any(item.get("updateTime")).max(faved_at);
+                result.push(PlaylistSummary {
+                    id,
+                    name,
+                    cover_img_url: normalize_qq_url(
+                        item.get("logo").and_then(Value::as_str).unwrap_or(""),
+                    ),
+                    track_count: parse_u64_any(item.get("songnum")).unwrap_or(0),
+                    play_count: 0,
+                    creator_id: parse_u64_any(item.get("uin")).unwrap_or(0),
+                    creator_name: item
+                        .get("nickname")
                         .and_then(Value::as_str)
                         .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if name.is_empty() {
-                        continue;
-                    }
-                    result.push(PlaylistSummary {
-                        id,
-                        name,
-                        cover_img_url: normalize_qq_url(
-                            item.get("logo").and_then(Value::as_str).unwrap_or(""),
-                        ),
-                        track_count: parse_u64_any(item.get("songnum")).unwrap_or(0),
-                        play_count: parse_u64_any(item.get("listennum")).unwrap_or(0),
-                        creator_id: parse_u64_any(item.get("uin")).unwrap_or(0),
-                        creator_name: item
-                            .get("nickname")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string(),
-                        subscribed: true,
-                        description: None,
-                        special_type: 0,
-                        create_time: parse_i64_any(item.get("createtime")) * 1000,
-                        update_time: parse_i64_any(item.get("createtime")) * 1000,
-                        stable_update_time: parse_i64_any(item.get("createtime")) * 1000,
-                        source: Some("qq".to_string()),
-                        mid: None,
-                    });
-                }
+                        .to_string(),
+                    subscribed: true,
+                    description: None,
+                    special_type: 0,
+                    create_time: faved_at * 1000,
+                    update_time: updated_at * 1000,
+                    stable_update_time: updated_at * 1000,
+                    source: Some("qq".to_string()),
+                    mid: None,
+                });
+            }
+            fav_offset += list.len() as u64;
+            let has_more = json
+                .pointer("/req_0/data/hasmore")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                != 0;
+            if !has_more {
+                break;
             }
         }
 
@@ -641,6 +672,14 @@ impl QqClient {
     }
 
     pub async fn playlist_detail(&self, disstid: u64) -> Result<PlaylistDetail, String> {
+        let mut detail = self.playlist_detail_raw(disstid).await?;
+        if let Ok(fan) = self.is_playlist_fan(disstid).await {
+            detail.subscribed = fan;
+        }
+        Ok(detail)
+    }
+
+    async fn playlist_detail_raw(&self, disstid: u64) -> Result<PlaylistDetail, String> {
         let ctx = self.auth_context().await;
 
         // Primary: classic cdinfo endpoint with `new_format=1` (fast & complete for public + own playlists).
@@ -669,7 +708,20 @@ impl QqClient {
                 .and_then(Value::as_array)
                 .and_then(|arr| arr.first())
             {
-                let detail = parse_cdlist_entry(cd, disstid);
+                let mut detail = parse_cdlist_entry(cd, disstid);
+                // cdinfo exposes the creator uin encrypted (`encrypt_uin` / `uin`), so
+                // recognize own playlists by matching it against the signed-in euin.
+                if detail.creator_id == 0 && ctx.uin_num > 0 && !ctx.euin.is_empty() {
+                    let cd_euin = cd
+                        .get("encrypt_uin")
+                        .or_else(|| cd.get("uin"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if !cd_euin.is_empty() && cd_euin == ctx.euin {
+                        detail.creator_id = ctx.uin_num;
+                    }
+                }
                 if !detail.tracks.is_empty() || !detail.name.is_empty() {
                     return Ok(detail);
                 }
@@ -705,6 +757,22 @@ impl QqClient {
             .unwrap_or_default();
         let track_count = parse_u64_any(dirinfo.get("songnum")).unwrap_or(tracks.len() as u64);
         let dirid = dirinfo.get("dirid").and_then(Value::as_i64).unwrap_or(0);
+        let creator_id = parse_u64_any(dirinfo.pointer("/creator/uin"))
+            .filter(|&v| v > 0)
+            .or_else(|| parse_u64_any(dirinfo.pointer("/creator/musicid")).filter(|&v| v > 0))
+            .or_else(|| {
+                let enc = dirinfo
+                    .get("encrypt_uin")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                if !enc.is_empty() && !ctx.euin.is_empty() && enc == ctx.euin && ctx.uin_num > 0 {
+                    Some(ctx.uin_num)
+                } else {
+                    parse_u64_any(dirinfo.get("host_uin")).filter(|&v| v > 0)
+                }
+            })
+            .unwrap_or(0);
 
         Ok(PlaylistDetail {
             id: disstid,
@@ -719,7 +787,7 @@ impl QqClient {
             description: strip_html_entities(
                 dirinfo.get("desc").and_then(Value::as_str).unwrap_or(""),
             ),
-            creator_id: parse_u64_any(dirinfo.pointer("/creator/uin")).unwrap_or(0),
+            creator_id,
             creator_name: dirinfo
                 .pointer("/creator/nick")
                 .and_then(Value::as_str)
@@ -734,6 +802,7 @@ impl QqClient {
             track_count,
             play_count: parse_u64_any(dirinfo.get("listennum")).unwrap_or(0),
             subscribed: false,
+            favorited: None,
             special_type: if dirid == 201 { 5 } else { 0 },
             update_time: parse_u64_any(dirinfo.get("mtime")).unwrap_or(0) * 1000,
             tracks,
@@ -765,6 +834,564 @@ impl QqClient {
             .filter_map(|t| t.source_id.filter(|s| !s.is_empty()))
             .collect();
         Ok(mids)
+    }
+
+    pub async fn is_playlist_fan(&self, disstid: u64) -> Result<bool, String> {
+        if disstid == 0 || !self.has_auth_key().await {
+            return Ok(false);
+        }
+        let ctx = self.auth_context().await;
+        let payload = json!({
+            "comm": self.build_comm(&ctx),
+            "req_0": {
+                "module": "music.musicasset.PlaylistFavRead",
+                "method": "IsPlaylistFan",
+                "param": { "v_tid": [disstid] }
+            }
+        });
+        let json = self.musicu_post(payload).await?;
+        let code = json
+            .pointer("/req_0/code")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        if code != 0 {
+            return Err(format!("检查 QQ 音乐歌单收藏状态失败 (code={code})"));
+        }
+        let key = disstid.to_string();
+        let fan = json
+            .pointer("/req_0/data/m_fan")
+            .and_then(|m| m.get(key.as_str()))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Ok(fan)
+    }
+
+    pub async fn set_playlist_subscribed(
+        &self,
+        disstid: u64,
+        subscribe: bool,
+    ) -> Result<(), String> {
+        if disstid == 0 {
+            return Err("无效的 QQ 音乐歌单 ID".to_string());
+        }
+        if !self.has_auth_key().await {
+            return Err("请先登录 QQ 音乐".to_string());
+        }
+        let ctx = self.auth_context().await;
+        let method = if subscribe {
+            "FavPlaylist"
+        } else {
+            "CancelFavPlaylist"
+        };
+        // Some QQ web builds expect `encrypt_uin` here while others accept the
+        // numeric uin; try the encrypted form first and fall back.
+        let mut candidates: Vec<String> = Vec::new();
+        if !ctx.euin.is_empty() {
+            candidates.push(ctx.euin.clone());
+        }
+        let numeric_uin = if ctx.uin_num > 0 {
+            ctx.uin_num.to_string()
+        } else {
+            ctx.uin_str.clone()
+        };
+        if !numeric_uin.is_empty() && !candidates.contains(&numeric_uin) {
+            candidates.push(numeric_uin);
+        }
+
+        let mut last_error = String::from("QQ 音乐歌单收藏操作失败");
+        for uin in candidates {
+            let payload = json!({
+                "comm": self.build_comm(&ctx),
+                "req_0": {
+                    "module": "music.musicasset.PlaylistFavWrite",
+                    "method": method,
+                    "param": {
+                        "uin": uin,
+                        "v_playlistId": [disstid]
+                    }
+                }
+            });
+            let json = self.musicu_post(payload).await?;
+            let code = json
+                .pointer("/req_0/code")
+                .and_then(Value::as_i64)
+                .unwrap_or(-1);
+            let data = json.pointer("/req_0/data").unwrap_or(&Value::Null);
+            let failed = data
+                .get("v_failedPlaylistId")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .any(|v| parse_u64_any(Some(v)) == Some(disstid))
+                })
+                .unwrap_or(false);
+            let result_code = data.get("result").and_then(Value::as_i64);
+            if code == 0 && !failed && result_code.map(|r| r == 0).unwrap_or(true) {
+                return Ok(());
+            }
+            let msg = data
+                .get("msg")
+                .or_else(|| data.get("ErrMsg"))
+                .or_else(|| json.pointer("/req_0/message"))
+                .and_then(Value::as_str)
+                .unwrap_or("操作失败，请检查 QQ 音乐登录状态");
+            last_error = format!("QQ 音乐歌单收藏操作失败 (code={code}): {msg}");
+        }
+        Err(last_error)
+    }
+
+    async fn fetch_playlist_edit_meta(
+        &self,
+        ctx: &QqAuthContext,
+        disstid: u64,
+    ) -> Result<Value, String> {
+        let payload = json!({
+            "comm": self.build_comm(ctx),
+            "req_0": {
+                "module": "music.srfDissInfo.aiDissInfo",
+                "method": "uniform_get_Dissinfo",
+                "param": {
+                    "disstid": disstid,
+                    "optype": 3,
+                    "tag": 1,
+                    "userinfo": 0,
+                    "pic_dpi": 300
+                }
+            }
+        });
+        let json = self.musicu_post(payload).await?;
+        let code = json
+            .pointer("/req_0/code")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        if code != 0 {
+            return Err(format!("读取 QQ 音乐歌单信息失败 (code={code})"));
+        }
+        json.pointer("/req_0/data/dirinfo")
+            .cloned()
+            .ok_or_else(|| "读取 QQ 音乐歌单信息失败".to_string())
+    }
+
+    async fn upload_playlist_cover(
+        &self,
+        ctx: &QqAuthContext,
+        data_url: &str,
+    ) -> Result<String, String> {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let uin = if ctx.uin_num > 0 {
+            ctx.uin_num.to_string()
+        } else {
+            ctx.uin_str.clone()
+        };
+        let file_name = format!("{uin}_{now_ms}.jpg");
+        let payload = json!({
+            "comm": self.build_comm(ctx),
+            "req_0": {
+                "module": "music.filesys.FileSystem",
+                "method": "PutImage",
+                "param": {
+                    "BusID": "songlist",
+                    "FileName": file_name,
+                    "Data": data_url
+                }
+            }
+        });
+        let json = self.musicu_post(payload).await?;
+        let code = json
+            .pointer("/req_0/code")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        let data = json.pointer("/req_0/data").unwrap_or(&Value::Null);
+        let upload_err = parse_i64_any(data.get("ErrCode"));
+        if code != 0 || upload_err != 0 {
+            let msg = data
+                .get("ErrMsg")
+                .or_else(|| json.pointer("/req_0/message"))
+                .and_then(Value::as_str)
+                .unwrap_or("上传封面失败");
+            return Err(format!(
+                "QQ 音乐封面上传失败 (code={code}, err={upload_err}): {msg}"
+            ));
+        }
+        let url = data
+            .get("URL")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if url.is_empty() {
+            return Err("QQ 音乐封面上传未返回地址".to_string());
+        }
+        Ok(normalize_qq_url(url))
+    }
+
+    pub async fn update_playlist(
+        &self,
+        disstid: u64,
+        name: &str,
+        description: &str,
+        cover_data_url: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        if disstid == 0 {
+            return Err("无效的 QQ 音乐歌单 ID".to_string());
+        }
+        if !self.has_auth_key().await {
+            return Err("请先登录 QQ 音乐".to_string());
+        }
+        let trimmed_name = name.trim();
+        if trimmed_name.is_empty() {
+            return Err("歌单名称不能为空".to_string());
+        }
+        if trimmed_name.chars().count() > 20 {
+            return Err("QQ 音乐歌单名称不能超过 20 个字符".to_string());
+        }
+        let trimmed_desc = description.trim();
+        if trimmed_desc.chars().count() > 2000 {
+            return Err("歌单简介不能超过 2000 个字符".to_string());
+        }
+        let ctx = self.auth_context().await;
+        let info = self.fetch_playlist_edit_meta(&ctx, disstid).await?;
+        let dirid = parse_u64_any(info.get("dirid"))
+            .filter(|&v| v > 0)
+            .ok_or_else(|| "该 QQ 音乐歌单不支持编辑".to_string())?;
+        if (201..=206).contains(&dirid) {
+            return Err("该 QQ 音乐歌单不支持编辑".to_string());
+        }
+        if !ctx.euin.is_empty() {
+            let info_euin = info
+                .get("encrypt_uin")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !info_euin.is_empty() && info_euin != ctx.euin {
+                return Err("只能编辑自己的 QQ 音乐歌单".to_string());
+            }
+        }
+
+        let existing_pic = info
+            .get("picurl")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let existing_pic2 = info
+            .get("picurl2")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let tags = {
+            let from_tag = info
+                .get("tag")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| {
+                            t.get("id")
+                                .or_else(|| t.get("tagid"))
+                                .and_then(|v| parse_u64_any(Some(v)))
+                        })
+                        .map(|id| id.to_string())
+                        .collect::<Vec<_>>()
+                })
+                .filter(|list| !list.is_empty());
+            from_tag
+                .or_else(|| {
+                    info.get("vec_tagid")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| parse_u64_any(Some(v)))
+                                .map(|id| id.to_string())
+                                .collect::<Vec<_>>()
+                        })
+                })
+                .unwrap_or_default()
+                .join(",")
+        };
+        let dir_show = if parse_i64_any(info.get("dir_show")) == 2 {
+            2
+        } else {
+            1
+        };
+
+        let uploaded_cover = match cover_data_url.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(data_url) => Some(self.upload_playlist_cover(&ctx, data_url).await?),
+            None => None,
+        };
+        let new_pic = uploaded_cover
+            .clone()
+            .unwrap_or_else(|| existing_pic.clone());
+
+        let payload = json!({
+            "comm": self.build_comm(&ctx),
+            "req_0": {
+                "module": "music.musicasset.PlaylistBaseWrite",
+                "method": "EditPlaylist",
+                "param": {
+                    "dirId": dirid,
+                    "mask": 95,
+                    "dirNewName": trimmed_name,
+                    "dirNewDesc": trimmed_desc,
+                    "dirNewPicUrl": new_pic,
+                    "dirNewPicUrl2": existing_pic2,
+                    "dirNewtaglist": tags,
+                    "dirShow": dir_show
+                }
+            }
+        });
+        let json = self.musicu_post(payload).await?;
+        let code = json
+            .pointer("/req_0/code")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        if code != 0 {
+            let msg = json
+                .pointer("/req_0/data/msg")
+                .or_else(|| json.pointer("/req_0/message"))
+                .and_then(Value::as_str)
+                .unwrap_or("操作失败，请检查 QQ 音乐登录状态");
+            return Err(format!("QQ 音乐编辑歌单失败 (code={code}): {msg}"));
+        }
+        Ok(uploaded_cover)
+    }
+
+    async fn fetch_playlist_song_pairs(
+        &self,
+        ctx: &QqAuthContext,
+        disstid: u64,
+    ) -> Result<Vec<(u64, i64)>, String> {
+        let query = vec![
+            ("type", "1".to_string()),
+            ("json", "1".to_string()),
+            ("utf8", "1".to_string()),
+            ("onlysong", "0".to_string()),
+            ("new_format", "1".to_string()),
+            ("disstid", disstid.to_string()),
+            ("format", "json".to_string()),
+            ("inCharset", "utf8".to_string()),
+            ("outCharset", "utf-8".to_string()),
+            ("g_tk", ctx.g_tk.to_string()),
+        ];
+        let json = self
+            .c_get(
+                "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg",
+                &query,
+            )
+            .await?;
+        let songs = json
+            .pointer("/cdlist/0/songlist")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "读取 QQ 音乐歌单歌曲列表失败".to_string())?;
+        let mut pairs = Vec::with_capacity(songs.len());
+        for song in songs {
+            let Some(id) = parse_u64_any(song.get("id")).filter(|&v| v > 0) else {
+                return Err("QQ 音乐歌单包含无法识别的歌曲条目".to_string());
+            };
+            let raw_type = song
+                .get("type")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| parse_i64_any(song.get("type")));
+            // Playlist read APIs expose ordinary songs as type 1 while write APIs
+            // expect 0 (other song types pass through unchanged).
+            let song_type = if raw_type == 1 { 0 } else { raw_type };
+            pairs.push((id, song_type));
+        }
+        Ok(pairs)
+    }
+
+    pub async fn reorder_playlist(
+        &self,
+        disstid: u64,
+        ordered_song_ids: &[u64],
+    ) -> Result<(), String> {
+        if disstid == 0 {
+            return Err("无效的 QQ 音乐歌单 ID".to_string());
+        }
+        if !self.has_auth_key().await {
+            return Err("请先登录 QQ 音乐".to_string());
+        }
+        if ordered_song_ids.is_empty() {
+            return Err("歌单为空，无法排序".to_string());
+        }
+        let ctx = self.auth_context().await;
+        let info = self.fetch_playlist_edit_meta(&ctx, disstid).await?;
+        let dirid = parse_u64_any(info.get("dirid"))
+            .filter(|&v| v > 0)
+            .ok_or_else(|| "该 QQ 音乐歌单不支持调整顺序".to_string())?;
+        if !ctx.euin.is_empty() {
+            let info_euin = info
+                .get("encrypt_uin")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !info_euin.is_empty() && info_euin != ctx.euin {
+                return Err("只能调整自己的 QQ 音乐歌单歌曲顺序".to_string());
+            }
+        }
+        let mut available = self.fetch_playlist_song_pairs(&ctx, disstid).await?;
+        if available.len() != ordered_song_ids.len() {
+            return Err("歌单歌曲列表已变化，请刷新后重试".to_string());
+        }
+        let mut pairs = Vec::with_capacity(ordered_song_ids.len());
+        for song_id in ordered_song_ids {
+            let Some(pos) = available.iter().position(|(id, _)| id == song_id) else {
+                return Err("歌单歌曲列表已变化，请刷新后重试".to_string());
+            };
+            let (id, song_type) = available.remove(pos);
+            pairs.push(json!({ "songId": id, "songType": song_type }));
+        }
+        if !available.is_empty() {
+            return Err("歌单歌曲列表已变化，请刷新后重试".to_string());
+        }
+        let payload = json!({
+            "comm": self.build_comm(&ctx),
+            "req_0": {
+                "module": "music.musicasset.PlaylistDetailWrite",
+                "method": "SeqSonglist",
+                "param": {
+                    "dirId": dirid,
+                    "tid": disstid,
+                    "v_songPair": pairs
+                }
+            }
+        });
+        let json = self.musicu_post(payload).await?;
+        let code = json
+            .pointer("/req_0/code")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        let ret_code = json
+            .pointer("/req_0/data/retCode")
+            .and_then(Value::as_i64);
+        if code != 0 || ret_code.map(|v| v != 0).unwrap_or(false) {
+            let msg = json
+                .pointer("/req_0/data/msg")
+                .or_else(|| json.pointer("/req_0/message"))
+                .and_then(Value::as_str)
+                .unwrap_or("操作失败，请检查 QQ 音乐登录状态");
+            return Err(format!("QQ 音乐歌单排序失败 (code={code}): {msg}"));
+        }
+        Ok(())
+    }
+
+    pub async fn delete_playlist(&self, disstid: u64) -> Result<(), String> {
+        if disstid == 0 {
+            return Err("无效的 QQ 音乐歌单 ID".to_string());
+        }
+        if !self.has_auth_key().await {
+            return Err("请先登录 QQ 音乐".to_string());
+        }
+        let ctx = self.auth_context().await;
+        let info = self.fetch_playlist_edit_meta(&ctx, disstid).await?;
+        let dirid = parse_u64_any(info.get("dirid"))
+            .filter(|&v| v > 0)
+            .ok_or_else(|| "该 QQ 音乐歌单不支持删除".to_string())?;
+        if (201..=206).contains(&dirid) {
+            return Err("该 QQ 音乐歌单不支持删除".to_string());
+        }
+        if !ctx.euin.is_empty() {
+            let info_euin = info
+                .get("encrypt_uin")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !info_euin.is_empty() && info_euin != ctx.euin {
+                return Err("只能删除自己的 QQ 音乐歌单".to_string());
+            }
+        }
+        let payload = json!({
+            "comm": self.build_comm(&ctx),
+            "req_0": {
+                "module": "music.musicasset.PlaylistBaseWrite",
+                "method": "DelPlaylist",
+                "param": { "dirId": dirid }
+            }
+        });
+        let json = self.musicu_post(payload).await?;
+        let code = json
+            .pointer("/req_0/code")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        if code != 0 {
+            let msg = json
+                .pointer("/req_0/data/msg")
+                .or_else(|| json.pointer("/req_0/message"))
+                .and_then(Value::as_str)
+                .unwrap_or("操作失败，请检查 QQ 音乐登录状态");
+            return Err(format!("QQ 音乐删除歌单失败 (code={code}): {msg}"));
+        }
+        Ok(())
+    }
+
+    pub async fn remove_playlist_track(
+        &self,
+        disstid: u64,
+        song_id: u64,
+    ) -> Result<(), String> {
+        if disstid == 0 || song_id == 0 {
+            return Err("无效的 QQ 音乐歌单或歌曲 ID".to_string());
+        }
+        if !self.has_auth_key().await {
+            return Err("请先登录 QQ 音乐".to_string());
+        }
+        let ctx = self.auth_context().await;
+        let info = self.fetch_playlist_edit_meta(&ctx, disstid).await?;
+        let dirid = parse_u64_any(info.get("dirid"))
+            .filter(|&v| v > 0)
+            .ok_or_else(|| "该 QQ 音乐歌单不支持移除歌曲".to_string())?;
+        if (201..=206).contains(&dirid) {
+            return Err("该 QQ 音乐歌单不支持移除歌曲".to_string());
+        }
+        if !ctx.euin.is_empty() {
+            let info_euin = info
+                .get("encrypt_uin")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !info_euin.is_empty() && info_euin != ctx.euin {
+                return Err("只能从自己的 QQ 音乐歌单移除歌曲".to_string());
+            }
+        }
+        let mut pairs = self.fetch_playlist_song_pairs(&ctx, disstid).await?;
+        let Some(pos) = pairs.iter().position(|(id, _)| *id == song_id) else {
+            return Err("歌曲不在该 QQ 音乐歌单中".to_string());
+        };
+        let (_, song_type) = pairs.remove(pos);
+        let payload = json!({
+            "comm": self.build_comm(&ctx),
+            "req_0": {
+                "module": "music.musicasset.PlaylistDetailWrite",
+                "method": "DelSonglist",
+                "param": {
+                    "dirId": dirid,
+                    "v_songInfo": [{
+                        "songType": song_type,
+                        "songId": song_id
+                    }]
+                }
+            }
+        });
+        let json = self.musicu_post(payload).await?;
+        let code = json
+            .pointer("/req_0/code")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        let ret_code = json
+            .pointer("/req_0/data/retCode")
+            .and_then(Value::as_i64);
+        let removed = parse_u64_any(json.pointer("/req_0/data/result/dirId")).unwrap_or(0);
+        if code != 0 || ret_code.map(|v| v != 0).unwrap_or(false) || removed == 0 {
+            let msg = json
+                .pointer("/req_0/data/msg")
+                .or_else(|| json.pointer("/req_0/message"))
+                .and_then(Value::as_str)
+                .unwrap_or("操作失败，请检查 QQ 音乐登录状态");
+            return Err(format!(
+                "QQ 音乐从歌单移除歌曲失败 (code={code}): {msg}"
+            ));
+        }
+        Ok(())
     }
 
     pub async fn like_song(&self, song_id: u64, song_mid: &str, like: bool) -> Result<(), String> {
@@ -824,62 +1451,52 @@ impl QqClient {
             });
         }
 
-        let ctx = self.auth_context().await;
-        let per_page = limit.clamp(1, 60);
+        // QQ's search endpoint filters requests that carry an expired auth comm
+        // or `remoteplace`/`searchid`/tiny page sizes. Use the official anonymous
+        // comm and the GET `data=` form with `grp: 1`; `num_per_page` must be >= 10.
+        let per_page = limit.clamp(10, 60);
         let page_num = (offset / per_page) + 1;
 
-        let mut payload = json!({
-            "comm": self.build_comm(&ctx),
-            "songs": {
+        let search_block = |search_type: u32, num_per_page: u32, page: u32| {
+            json!({
                 "module": "music.search.SearchCgiService",
                 "method": "DoSearchForQQMusicDesktop",
                 "param": {
                     "query": trimmed,
-                    "search_type": 0,
-                    "page_num": page_num,
-                    "num_per_page": per_page,
-                    "remoteplace": "txt.yqq.song"
+                    "search_type": search_type,
+                    "page_num": page,
+                    "num_per_page": num_per_page,
+                    "grp": 1
                 }
-            }
+            })
+        };
+
+        let mut payload = json!({
+            "comm": { "ct": "19", "cv": "1859", "uin": "0" },
+            "songs": search_block(0, per_page, page_num)
         });
 
         if offset == 0 {
-            payload["artists"] = json!({
-                "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
-                "param": {
-                    "query": trimmed,
-                    "search_type": 1,
-                    "page_num": 1,
-                    "num_per_page": 16,
-                    "remoteplace": "txt.yqq.singer"
-                }
-            });
-            payload["albums"] = json!({
-                "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
-                "param": {
-                    "query": trimmed,
-                    "search_type": 2,
-                    "page_num": 1,
-                    "num_per_page": 20,
-                    "remoteplace": "txt.yqq.album"
-                }
-            });
-            payload["playlists"] = json!({
-                "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
-                "param": {
-                    "query": trimmed,
-                    "search_type": 3,
-                    "page_num": 1,
-                    "num_per_page": 20,
-                    "remoteplace": "txt.yqq.playlist"
-                }
-            });
+            payload["artists"] = search_block(1, 16, 1);
+            payload["albums"] = search_block(2, 20, 1);
+            payload["playlists"] = search_block(3, 20, 1);
         }
 
-        let json = self.musicu_post(payload).await?;
+        let data_param = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+        let resp = self
+            .http
+            .get(QQ_MUSICU_URL)
+            .header(REFERER, QQ_REFERER)
+            .header(ORIGIN, QQ_ORIGIN)
+            .query(&[("data", data_param)])
+            .send()
+            .await
+            .map_err(|e| format!("QQ 音乐搜索请求失败: {e}"))?;
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("读取 QQ 音乐搜索响应失败: {e}"))?;
+        let json = parse_json_or_jsonp(&text)?;
 
         let song_body = json.pointer("/songs/data/body/song");
         let songs = song_body
@@ -2447,6 +3064,7 @@ fn parse_cdlist_entry(cd: &Value, disstid: u64) -> PlaylistDetail {
         track_count,
         play_count: parse_u64_any(cd.get("visitnum")).unwrap_or(0),
         subscribed: false,
+        favorited: None,
         special_type: if dirid == 201 { 5 } else { 0 },
         update_time: parse_u64_any(cd.get("ctime")).unwrap_or(0) * 1000,
         tracks,

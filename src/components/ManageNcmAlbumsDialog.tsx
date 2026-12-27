@@ -610,7 +610,7 @@ function ManageNcmAlbumsDialogContent() {
                     requestClose();
                     setLoginOpen(true);
                   }}
-                  className="am-pressable px-5 py-2 rounded-full text-[13px] font-semibold text-white cursor-pointer"
+                  className="am-pressable px-5 py-2 rounded-full text-[13px] font-semibold text-[var(--accent-ink)] cursor-pointer"
                   style={{ backgroundColor: "var(--accent)" }}
                 >
                   {t("common.goToSignIn")}

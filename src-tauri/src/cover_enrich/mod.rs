@@ -1092,11 +1092,31 @@ impl CoverEnrichService {
     where
         F: FnOnce(&mut CoverOverridesFile) -> T,
     {
+        const MAX_NEGATIVE_CACHE_ENTRIES: usize = 2000;
         let mut guard = self.overrides.write().await;
         let mut next = guard.clone();
         let result = mutate(&mut next);
+        let now = unix_seconds();
+        next.negative_cache
+            .retain(|_, entry| now.saturating_sub(entry.checked_at) < NEGATIVE_CACHE_TTL_SECONDS);
+        if next.negative_cache.len() > MAX_NEGATIVE_CACHE_ENTRIES {
+            let mut by_age: Vec<(u64, i64)> = next
+                .negative_cache
+                .iter()
+                .map(|(id, entry)| (*id, entry.checked_at))
+                .collect();
+            by_age.sort_by_key(|(_, checked_at)| *checked_at);
+            let remove_count = next.negative_cache.len() - MAX_NEGATIVE_CACHE_ENTRIES;
+            for (id, _) in by_age.into_iter().take(remove_count) {
+                next.negative_cache.remove(&id);
+            }
+        }
         next.schema_version = default_schema_version();
-        self.storage.save_cover_overrides(&next)?;
+        let storage = Arc::clone(&self.storage);
+        let to_save = next.clone();
+        tokio::task::spawn_blocking(move || storage.save_cover_overrides(&to_save))
+            .await
+            .map_err(|e| format!("保存封面覆盖缓存任务异常: {e}"))??;
         *guard = next;
         Ok(result)
     }

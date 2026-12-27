@@ -24,9 +24,10 @@ export interface AnimatedPresence {
 export function useAnimatedPresence(
   open: boolean,
   exitMs: number,
+  initiallyVisible = false,
 ): AnimatedPresence {
   const [mounted, setMounted] = useState(open);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(initiallyVisible && open);
   const [closing, setClosing] = useState(false);
 
   useEffect(() => {

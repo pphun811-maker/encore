@@ -3,6 +3,7 @@ import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { resizeCover } from "../lib/format";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
 import { usePreblurredCover } from "../lib/preblurredCover";
+import { usePlayerStore } from "../store/usePlayerStore";
 import { useUiStore } from "../store/useUiStore";
 
 /** Sidebar aura fade pulse; matches the `--dur-slower` opacity transition below. */
@@ -11,22 +12,42 @@ const AURA_EXIT_MS = AURA_FADE_MS + MOTION_EXIT_BUFFER_MS;
 const AURA_BLUR_PX = 4;
 
 /**
- * Three layers keep the sidebar clean:
- * 1. z-0 column mask covers RouteAmbient with pure var(--bg-window) through
- *    252px, then feeds smoothly into the Hero transition through 270px.
- * 2. z-[12] rounded card pad matches the expanded sidebar footprint exactly and
- *    blocks the Hero's 12px left extension (252..264px) from showing through.
- * 3. z-[12] cover aura keeps the current track tint inside that card only.
+ * Window-background column mask behind the floating sidebar. It hides
+ * RouteAmbient with pure var(--bg-window) through 252px, then feeds smoothly
+ * into the Hero transition through 270px. On collapse it fades in place; the
+ * sidebar itself supplies the geometry animation.
  */
-interface SidebarAuraProps {
-  /** Current track cover (already resized for the sidebar wash). */
-  coverUrl: string;
-  /** Suppresses the wash (e.g. when reduced transparency is enabled). */
-  suppressed: boolean;
+export function SidebarAuraMask() {
+  const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+
+  return (
+    <div
+      aria-hidden="true"
+      className="absolute left-0 top-0 bottom-0 w-[270px] pointer-events-none z-0"
+      style={{
+        background:
+          "linear-gradient(to right, var(--bg-window) 0px, var(--bg-window) 252px, color-mix(in oklab, var(--bg-window) 78%, transparent) 257px, color-mix(in oklab, var(--bg-window) 50%, transparent) 261px, color-mix(in oklab, var(--bg-window) 22%, transparent) 265px, transparent 270px)",
+        opacity: sidebarCollapsed ? 0 : 1,
+        transitionProperty: "opacity",
+        transitionDuration: "var(--dur-slower)",
+        transitionTimingFunction: "var(--ease-fade)",
+      }}
+    />
+  );
 }
 
-export function SidebarAura({ coverUrl, suppressed }: SidebarAuraProps) {
+/**
+ * In-card sidebar wash: a pure var(--bg-window) pad plus the current track
+ * cover aura. Living inside the `<aside>` means the sidebar's own width/height
+ * transition clips both layers naturally; collapse/expand only fades opacity
+ * and never slides the cover sideways.
+ */
+export function SidebarAura() {
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const suppressed = useUiStore((s) => s.reducedTransparency);
+  const coverUrl = usePlayerStore(
+    (s) => s.queue[s.currentIndex]?.album.picUrl ?? "",
+  );
   const active = Boolean(coverUrl) && !suppressed;
   const presence = useAnimatedPresence(active, AURA_EXIT_MS);
   const lastCoverRef = useRef(coverUrl);
@@ -38,47 +59,31 @@ export function SidebarAura({ coverUrl, suppressed }: SidebarAuraProps) {
   );
   const fallbackThumb = shownCover ? resizeCover(shownCover, 48) : "";
   const shown = presence.visible && !sidebarCollapsed;
+  const fadeStyle = {
+    transitionProperty: "opacity",
+    transitionDuration: "var(--dur-slower)",
+    transitionTimingFunction: "var(--ease-fade)",
+  } as const;
 
   return (
-    <>
+    <div
+      aria-hidden="true"
+      className="absolute inset-0 rounded-[20px] pointer-events-none overflow-hidden"
+    >
       <div
-        aria-hidden="true"
-        className="absolute left-0 top-0 bottom-0 w-[270px] pointer-events-none z-0"
-        style={{
-          background:
-            "linear-gradient(to right, var(--bg-window) 0px, var(--bg-window) 252px, color-mix(in oklab, var(--bg-window) 78%, transparent) 257px, color-mix(in oklab, var(--bg-window) 50%, transparent) 261px, color-mix(in oklab, var(--bg-window) 22%, transparent) 265px, transparent 270px)",
-          opacity: sidebarCollapsed ? 0 : 1,
-          transform: sidebarCollapsed ? "translateX(-28px)" : "none",
-          transitionProperty: "opacity, transform",
-          transitionDuration: "var(--dur-slower)",
-          transitionTimingFunction:
-            "var(--ease-fade), var(--ease-standard)",
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className="absolute left-2 top-2 bottom-2 w-[256px] rounded-[20px] pointer-events-none z-[12]"
+        className="absolute inset-0"
         style={{
           background: "var(--bg-window)",
           opacity: sidebarCollapsed ? 0 : 1,
-          transform: sidebarCollapsed ? "translateX(-28px)" : "none",
-          transitionProperty: "opacity, transform",
-          transitionDuration: "var(--dur-slower)",
-          transitionTimingFunction:
-            "var(--ease-fade), var(--ease-standard)",
+          ...fadeStyle,
         }}
       />
       {shownCover && presence.mounted && (
         <div
-          aria-hidden="true"
-          className="absolute left-2 top-2 bottom-2 w-[256px] rounded-[20px] pointer-events-none z-[12] overflow-hidden"
+          className="absolute inset-0 overflow-hidden"
           style={{
             opacity: shown ? "var(--ambient-aura-opacity)" : 0,
-            transform: sidebarCollapsed ? "translateX(-28px)" : "none",
-            transitionProperty: "opacity, transform",
-            transitionDuration: "var(--dur-slower)",
-            transitionTimingFunction:
-              "var(--ease-fade), var(--ease-standard)",
+            ...fadeStyle,
           }}
         >
           {preblurred ? (
@@ -102,6 +107,6 @@ export function SidebarAura({ coverUrl, suppressed }: SidebarAuraProps) {
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }

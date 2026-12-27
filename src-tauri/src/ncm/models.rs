@@ -124,6 +124,9 @@ pub struct PlaylistDetail {
     pub track_count: u64,
     pub play_count: u64,
     pub subscribed: bool,
+    /// Apple Music 独立“收藏”状态（与加入资料库区分）；其他平台为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorited: Option<bool>,
     #[serde(default)]
     pub special_type: i64,
     #[serde(default)]

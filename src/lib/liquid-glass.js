@@ -299,11 +299,19 @@ function lensMap(p, scale, key) {
       .then(({ url, objectUrl }) => {
         entry.url = url;
         entry.objectUrl = objectUrl;
+        if (entry.evicted && entry.refs <= 0) {
+          releaseEntryUrl(entry);
+          return;
+        }
         const img = new Image();
         img.src = url;
         return img.decode();
       })
       .then(() => {
+        if (entry.evicted && entry.refs <= 0) {
+          releaseEntryUrl(entry);
+          return;
+        }
         entry.decoded = true;
       })
       .catch((err) => {

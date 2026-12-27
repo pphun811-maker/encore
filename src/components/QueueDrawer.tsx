@@ -15,6 +15,7 @@ import {
 } from "@applemusic-like-lyrics/react";
 import { ChevronUp, Loader2, Trash2, X } from "lucide-react";
 import { useAmllLyricDriver } from "../hooks/useAmllLyricDriver";
+import { useLyricSublineExit } from "../hooks/useLyricSublineExit";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
@@ -22,6 +23,7 @@ import { useVirtualQueueWindow } from "../hooks/useVirtualQueueWindow";
 import { useWindowVisible } from "../hooks/useWindowActivity";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
+import { reducedMotion } from "../lib/liquid-glass.js";
 import { PLAYED_ROW_MUTED_CLASS } from "../lib/trackRowStyle";
 import { manualNextBlockLength } from "../lib/manualNextQueue";
 import { MOTION_EXIT_BUFFER_MS, MOTION_MS } from "../lib/motion";
@@ -97,6 +99,7 @@ function DrawerLyrics({
 
   const lyricPlayerRef = useRef<LyricPlayerRef | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  useLyricSublineExit(viewportRef);
 
   // The panel's height is written straight to the DOM while dragging (no state
   // change to react to), so the lyric viewport's own ResizeObserver is what
@@ -231,9 +234,9 @@ function DrawerLyrics({
             alignPosition={alignPosition}
             alignAnchor="center"
             wordFadeWidth={0.5}
-            enableSpring
-            enableBlur
-            enableScale
+            enableSpring={!reducedMotion.matches}
+            enableBlur={!reducedMotion.matches}
+            enableScale={!reducedMotion.matches}
             onLyricLineClick={handleLineClick}
           />
         )}
@@ -249,35 +252,37 @@ function DrawerLyrics({
           masked feather, stacked layers) and always ended up either showing a
           plate or reading as transparency, so the toggles are plain glyphs that
           let the lyrics run underneath. */}
-      {!lyricsLoading && displayLyrics.length > 0 && (
+      {!lyricsLoading &&
+        displayLyrics.length > 0 &&
+        (hasTranslation || hasRomaji) && (
         <div className="absolute bottom-1 right-1.5 z-30 p-1.5">
           <div className="relative flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                wakeLyrics(2000);
-                void updateSettings({
-                  showLyricTranslation: !showLyricTranslation,
-                });
-              }}
-              aria-label={t("lyrics.translation")}
-              aria-pressed={showLyricTranslation}
-              data-tooltip={
-                showLyricTranslation
-                  ? t("lyrics.hideTranslation")
-                  : t("lyrics.showTranslation")
-              }
-              className={`am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-semibold cursor-pointer transition-opacity duration-150 hover:opacity-80 ${
-                hasTranslation ? "" : "opacity-40"
-              }`}
-              style={{
-                color: showLyricTranslation
-                  ? "var(--accent)"
-                  : "var(--text-tertiary)",
-              }}
-            >
-              {t("lyrics.translationBadge")}
-            </button>
+            {hasTranslation && (
+              <button
+                type="button"
+                onClick={() => {
+                  wakeLyrics(2000);
+                  void updateSettings({
+                    showLyricTranslation: !showLyricTranslation,
+                  });
+                }}
+                aria-label={t("lyrics.translation")}
+                aria-pressed={showLyricTranslation}
+                data-tooltip={
+                  showLyricTranslation
+                    ? t("lyrics.hideTranslation")
+                    : t("lyrics.showTranslation")
+                }
+                className="am-pressable w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-semibold cursor-pointer transition-opacity duration-150 hover:opacity-80"
+                style={{
+                  color: showLyricTranslation
+                    ? "var(--accent)"
+                    : "var(--text-tertiary)",
+                }}
+              >
+                {t("lyrics.translationBadge")}
+              </button>
+            )}
             {hasRomaji && (
               <button
                 type="button"

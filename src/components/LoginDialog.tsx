@@ -508,7 +508,7 @@ function LoginDialogContent() {
                   type="button"
                   disabled={webSyncing}
                   onClick={() => void handleSyncWebLogin()}
-                  className="am-pressable inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-full text-[14px] font-semibold text-white hover:opacity-95 transition-opacity duration-150 disabled:opacity-50 cursor-pointer"
+                  className="am-pressable inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-full text-[14px] font-semibold text-[var(--accent-ink)] hover:opacity-95 transition-opacity duration-150 disabled:opacity-50 cursor-pointer"
                   style={{ backgroundColor: "var(--accent)" }}
                 >
                   {webSyncing && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -542,7 +542,7 @@ function LoginDialogContent() {
               <button
                 type="button"
                 onClick={() => void handleOpenWebLogin()}
-                className="am-pressable inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-full text-[14px] font-semibold text-white hover:opacity-95 transition-opacity duration-150 cursor-pointer"
+                className="am-pressable inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-full text-[14px] font-semibold text-[var(--accent-ink)] hover:opacity-95 transition-opacity duration-150 cursor-pointer"
                 style={{ backgroundColor: "var(--accent)" }}
               >
                 <ExternalLink className="w-4 h-4" />
@@ -618,7 +618,7 @@ function LoginDialogContent() {
               type="button"
               disabled={cookieSubmitting}
               onClick={() => void handleCookieLogin()}
-              className="am-pressable w-full py-2.5 rounded-full text-[14px] font-semibold text-white transition-opacity duration-150 disabled:opacity-50 cursor-pointer"
+              className="am-pressable w-full py-2.5 rounded-full text-[14px] font-semibold text-[var(--accent-ink)] transition-opacity duration-150 disabled:opacity-50 cursor-pointer"
               style={{ backgroundColor: "var(--accent)" }}
             >
               {cookieSubmitting

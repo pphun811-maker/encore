@@ -67,7 +67,7 @@ export function PersonalFmView() {
         <button
           type="button"
           onClick={() => setLoginOpen(true)}
-          className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-white cursor-pointer"
+          className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-[var(--accent-ink)] cursor-pointer"
           style={{
             background:
               "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
@@ -110,7 +110,7 @@ export function PersonalFmView() {
             if (guardManualNextList(enterFm)) return;
             enterFm();
           }}
-          className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-white cursor-pointer"
+          className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-[var(--accent-ink)] cursor-pointer"
           style={{
             background:
               "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
@@ -184,7 +184,7 @@ export function PersonalFmView() {
             <button
               type="button"
               onClick={togglePlay}
-              className="am-pressable am-transport-btn inline-flex items-center gap-2 px-7 h-[42px] rounded-full text-[14.5px] font-semibold text-white cursor-pointer"
+              className="am-pressable am-transport-btn inline-flex items-center gap-2 px-7 h-[42px] rounded-full text-[14.5px] font-semibold text-[var(--accent-ink)] cursor-pointer"
               style={{
                 background:
                   "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",

@@ -3,6 +3,7 @@ import { ImagePlus, Loader2 } from "lucide-react";
 import { useDialogTransition } from "../hooks/useDialogTransition";
 import { useI18n } from "../i18n";
 import { api, isTauriRuntime } from "../lib/tauri";
+import { toSquareJpegDataUrl } from "../lib/squareCover";
 import { useAuthStore } from "../store/useAuthStore";
 import { useUiStore } from "../store/useUiStore";
 import { AmPlaylistIcon } from "./AppleMusicIcons";
@@ -297,7 +298,7 @@ function PlaylistInfoDialogContent({
               <button
                 type="submit"
                 disabled={submitting || !name.trim()}
-                className="am-pressable inline-flex items-center justify-center gap-2 px-5 h-9 rounded-full text-[13px] font-semibold text-white disabled:opacity-50 cursor-pointer"
+                className="am-pressable inline-flex items-center justify-center gap-2 px-5 h-9 rounded-full text-[13px] font-semibold text-[var(--accent-ink)] disabled:opacity-50 cursor-pointer"
                 style={{ backgroundColor: "var(--accent)" }}
               >
                 {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -377,7 +378,12 @@ function PlaylistEditDialogContent() {
   );
   const showToast = useUiStore((s) => s.showToast);
   const refreshPlaylists = useAuthStore((s) => s.refreshPlaylists);
+  const refreshQqPlaylists = useAuthStore((s) => s.refreshQqPlaylists);
+  const refreshAmPlaylists = useAuthStore((s) => s.refreshAmPlaylists);
   const patchPlaylist = useAuthStore((s) => s.patchPlaylist);
+  const source = target?.source ?? "ncm";
+  const isQq = source === "qq";
+  const isAm = source === "am";
 
   const handleSubmit = async ({
     name,
@@ -386,6 +392,46 @@ function PlaylistEditDialogContent() {
   }: PlaylistInfoValues) => {
     if (!target) return;
     const id = target.id;
+    if (isAm) {
+      const playlistId = target.mid || String(target.id);
+      try {
+        await api.amPlaylistUpdate(playlistId, name, description);
+      } catch (err) {
+        // 交给表单弹窗在内部显示失败原因并保持打开。
+        throw new Error(String(err));
+      }
+      await refreshAmPlaylists().catch(() => {});
+      notifyPlaylistInfoUpdated({ id, name, description });
+      showToast(t("playlist.updatedToast"));
+      return;
+    }
+    if (isQq) {
+      let newCoverUrl: string | null = null;
+      try {
+        const coverDataUrl = cover
+          ? await toSquareJpegDataUrl(cover.dataUrl)
+          : null;
+        newCoverUrl = await api.qqPlaylistUpdate(
+          id,
+          name,
+          description,
+          coverDataUrl,
+        );
+      } catch (err) {
+        // 交给表单弹窗在内部显示失败原因并保持打开。
+        throw new Error(String(err));
+      }
+      await refreshQqPlaylists().catch(() => {});
+      notifyPlaylistInfoUpdated({
+        id,
+        name,
+        description,
+        ...(newCoverUrl ? { coverImgUrl: newCoverUrl } : {}),
+        ...(newCoverUrl ? { coverChanged: true } : {}),
+      });
+      showToast(t("playlist.updatedToast"));
+      return;
+    }
     try {
       await api.ncmPlaylistUpdate(id, name, description);
       if (cover) {
@@ -420,7 +466,7 @@ function PlaylistEditDialogContent() {
       initialDescription={target?.description ?? ""}
       initialCoverUrl={target?.coverImgUrl ?? ""}
       showDescription
-      showCover
+      showCover={!isAm}
       onSubmit={handleSubmit}
       onClose={() => setTarget(null)}
     />

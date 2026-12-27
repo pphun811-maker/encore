@@ -491,19 +491,20 @@ function ensureSharedAudioHub(): SharedAudioHub | null {
     analyser.smoothingTimeConstant = 0;
     analyser.connect(ctx.destination);
 
-    const ensureRunning = () => {
-      if (ctx.state === "suspended" && karaokeAudioPlaying) {
-        void ctx.resume().catch(() => {});
-      }
-    };
-    window.addEventListener("pointerdown", ensureRunning, { passive: true });
-
     const hub: SharedAudioHub = {
       ctx,
       analyser,
       attachedElements: new WeakSet<HTMLAudioElement>(),
       mediaElementCount: 0,
     };
+
+    const ensureRunning = () => {
+      if (ctx.state === "suspended" && (karaokeAudioPlaying || hub.mediaElementCount > 0)) {
+        void ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", ensureRunning, { passive: true });
+
     (globalThis as Record<string, unknown>)[SHARED_HUB_KEY] = hub;
     return hub;
   } catch (err) {
@@ -593,7 +594,6 @@ function attachAudioTap(audio: HTMLAudioElement): AudioTap | null {
       };
       audio.addEventListener("play", ensureRunning);
       audio.addEventListener("playing", ensureRunning);
-      window.addEventListener("pointerdown", ensureRunning, { passive: true });
       if (!audio.paused) {
         ensureRunning();
       }

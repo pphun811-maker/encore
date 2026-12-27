@@ -14,6 +14,7 @@ import type { LyricLineMouseEvent } from "@applemusic-like-lyrics/core";
 import { LyricPlayer, type LyricPlayerRef } from "@applemusic-like-lyrics/react";
 import { Loader2, X } from "lucide-react";
 import { useAmllLyricDriver } from "../hooks/useAmllLyricDriver";
+import { useLyricSublineExit } from "../hooks/useLyricSublineExit";
 import { getLiveAudioTime } from "../hooks/useAudioEngine";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useLongPressReorder } from "../hooks/useLongPressReorder";
@@ -87,7 +88,6 @@ type StageFlipPair = {
 const CORNER_FADE_IN_MS = 420;
 const CORNER_FADE_OUT_MS = 460;
 const CORNER_FADE_EXIT_MS = CORNER_FADE_OUT_MS + MOTION_EXIT_BUFFER_MS;
-const LYRIC_SUBLINE_EXIT_MS = MOTION_MS.base + MOTION_EXIT_BUFFER_MS;
 const CORNER_FADE_IN_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 const CORNER_FADE_OUT_EASE = "cubic-bezier(0.4, 0, 0.2, 1)";
 const CORNER_FADE_IN_FRAMES: Keyframe[] = [
@@ -660,26 +660,110 @@ function ImmersiveQueuePanel({
   );
 }
 
+const BACKDROP_CROSSFADE_MS = 560;
+
+/**
+ * Isolated warm WebGL backdrop layer so closing the immersive overlay unmounts
+ * all interactive UI (scrubber, CoverStage, AMLL LyricPlayer, StaticCoverBackdrop,
+ * listeners, observers) while keeping only the single WebGL canvas warm for
+ * instant open when `dynamicBackground` is enabled.
+ */
+function WarmDynamicBackdrop({
+  visible,
+  onBpmChange,
+}: {
+  visible: boolean;
+  onBpmChange: (bpm: number | null) => void;
+}) {
+  const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
+  const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
+  const dynamicBgSpeed = useUiStore((s) => s.settings.dynamicBgSpeed);
+  const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
+  const audioLevel = useUiStore((s) => s.settings.audioLevel);
+  const track = usePlayerStore((s) => s.queue[s.currentIndex] ?? null);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const hasLyric = usePlayerStore((s) => s.lyrics.length > 0);
+  const windowVisible = useWindowVisible();
+  const presence = useAnimatedPresence(dynamicBackground, BACKDROP_CROSSFADE_MS);
+
+  if (!track || !presence.mounted) return null;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="absolute inset-0 pointer-events-none"
+      style={{
+        opacity: dynamicBackground ? 1 : 0,
+        transition: "opacity 520ms var(--ease-standard)",
+      }}
+    >
+      <FluidMeshBackdrop
+        coverUrl={track.album.picUrl}
+        trackId={track.id}
+        isLocal={isLocalTrack(track)}
+        audioLevel={audioLevel}
+        // Render one frame while hidden, then settle to a paused canvas so
+        // entry reveals the dynamic style immediately without spinning the GPU
+        // behind a closed overlay.
+        isPlaying={isPlaying && visible}
+        hasLyric={hasLyric}
+        active={windowVisible && dynamicBackground}
+        overlayVisible={visible}
+        dynamicBackground={dynamicBackground}
+        style={dynamicBgStyle}
+        speed={dynamicBgSpeed}
+        bpmSync={dynamicBgBpmSync}
+        windowVisible={windowVisible}
+        onBpmChange={onBpmChange}
+      />
+    </div>
+  );
+}
+
 export function LyricsOverlay() {
+  const { t } = useI18n();
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
   const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
   const hasTrack = usePlayerStore((s) => Boolean(s.queue[s.currentIndex]));
   const [stageMode, setStageMode] = useState<StageMode>("lyrics");
+  const [detectedBpm, setDetectedBpm] = useState<number | null>(null);
   const { mounted, visible } = useAnimatedPresence(
     lyricsOpen && hasTrack,
     MOTION_MS.base + MOTION_EXIT_BUFFER_MS,
   );
-  // Keep the stage mounted (but hidden) only when dynamic WebGL background is
-  // enabled so its painted frame stays warm for instant open. In static cover
-  // mode, unmount when closed to honor Guardrail 10 (zero idle subscriptions).
+  // Keep ONLY the minimal WebGL warm backdrop mounted while closed when dynamic
+  // background is enabled; unmount the entire interactive overlay subtree on
+  // close (and everything in static cover mode) to honor Guardrail 10.
   if (!hasTrack || (!mounted && !dynamicBackground)) return null;
   return (
-    <LyricsOverlayContent
-      mounted={mounted}
-      visible={visible}
-      stageMode={stageMode}
-      setStageMode={setStageMode}
-    />
+    <div
+      role="dialog"
+      aria-modal={visible ? "true" : undefined}
+      aria-hidden={visible ? undefined : true}
+      aria-label={t("immersive.aria")}
+      className="absolute inset-0 z-50 overflow-hidden bg-[#101014] text-white select-none flex flex-col transition-[opacity,transform]"
+      style={{
+        colorScheme: "dark",
+        opacity: visible ? 1 : 0,
+        pointerEvents: visible ? "auto" : "none",
+        transform: visible
+          ? "translateY(0) scale(1)"
+          : "translateY(28px) scale(0.975)",
+        transitionDuration: "var(--dur-base)",
+        transitionTimingFunction: "var(--ease-standard)",
+      }}
+    >
+      <WarmDynamicBackdrop visible={visible} onBpmChange={setDetectedBpm} />
+      {mounted && (
+        <LyricsOverlayContent
+          mounted={mounted}
+          visible={visible}
+          stageMode={stageMode}
+          setStageMode={setStageMode}
+          detectedBpm={detectedBpm}
+        />
+      )}
+    </div>
   );
 }
 
@@ -688,11 +772,13 @@ function LyricsOverlayContent({
   visible,
   stageMode,
   setStageMode,
+  detectedBpm,
 }: {
   mounted: boolean;
   visible: boolean;
   stageMode: StageMode;
   setStageMode: React.Dispatch<React.SetStateAction<StageMode>>;
+  detectedBpm: number | null;
 }) {
   const { t } = useI18n();
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
@@ -704,11 +790,11 @@ function LyricsOverlayContent({
     (s) => s.settings.showLyricTranslation,
   );
   const showLyricRomaji = useUiStore((s) => s.settings.showLyricRomaji);
-  const audioLevel = useUiStore((s) => s.settings.audioLevel);
   const dynamicBackground = useUiStore((s) => s.settings.dynamicBackground);
-  const dynamicBgStyle = useUiStore((s) => s.settings.dynamicBgStyle);
-  const dynamicBgSpeed = useUiStore((s) => s.settings.dynamicBgSpeed);
-  const dynamicBgBpmSync = useUiStore((s) => s.settings.dynamicBgBpmSync);
+  const staticBgPresence = useAnimatedPresence(
+    !dynamicBackground,
+    BACKDROP_CROSSFADE_MS,
+  );
   const staticBgStyle = useUiStore((s) => s.settings.staticBgStyle);
   const staticBgScroll = useUiStore((s) => s.settings.staticBgScroll);
   const staticBgBlur = useUiStore((s) => s.settings.staticBgBlur);
@@ -841,7 +927,6 @@ function LyricsOverlayContent({
   const toggleLikeTrack = useAuthStore((s) => s.toggleLikeTrack);
 
   const windowVisible = useWindowVisible();
-  const [detectedBpm, setDetectedBpm] = useState<number | null>(null);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   const [heartPopKey, setHeartPopKey] = useState(0);
   const [prevAnimKey, setPrevAnimKey] = useState(0);
@@ -908,92 +993,16 @@ function LyricsOverlayContent({
     hadCover: boolean;
   } | null>(null);
   const [exitCoverRect, setExitCoverRect] = useState<DOMRect | null>(null);
-  const lyricSubExitTimersRef = useRef<Map<HTMLElement, number>>(new Map());
-
-  const finishLyricSublineExit = useCallback((element: HTMLElement) => {
-    window.clearTimeout(lyricSubExitTimersRef.current.get(element));
-    lyricSubExitTimersRef.current.delete(element);
-    element.classList.remove("am-lyrics-subline-exit");
-    delete element.dataset.amSublineExit;
-    element.style.removeProperty("--am-lyrics-subline-exit-offset");
-  }, []);
-
-  const clearLyricSublineExits = useCallback(
-    (role?: "translation" | "romanization") => {
-      for (const element of Array.from(
-        lyricSubExitTimersRef.current.keys(),
-      )) {
-        if (role && element.dataset.amSublineExit !== role) continue;
-        finishLyricSublineExit(element);
-      }
-    },
-    [finishLyricSublineExit],
-  );
-
-  // Turning translation/romanization off collapses the row's layout height at
-  // once (height/margin zero), while the very same DOM row stays pinned to its
-  // old visual spot and only its opacity fades out. Measuring every leaving
-  // row before/after the collapse in one pass gives the exact offset for
-  // wrapped rows and for translation+romaji closing together, without painting
-  // any overlay copy over neighbouring lines.
-  const startLyricSublineExits = useCallback(
-    (roles: ReadonlyArray<"translation" | "romanization">) => {
-      const panel = rightPanelRef.current;
-      if (!panel || reducedMotion.matches || roles.length === 0) return;
-      const selector = roles
-        .map((role) => `.am-amll-lyrics [data-amll-role="${role}"]`)
-        .join(", ");
-      const nodes: Array<{
-        el: HTMLElement;
-        role: "translation" | "romanization";
-        top: number;
-      }> = [];
-      panel.querySelectorAll<HTMLElement>(selector).forEach((el) => {
-        const role = el.dataset.amllRole as
-          | "translation"
-          | "romanization"
-          | undefined;
-        if (!role || el.classList.contains("am-lyrics-subline-exit")) return;
-        if (!(el.textContent ?? "").trim()) return;
-        const style = getComputedStyle(el);
-        if (style.display === "none" || style.visibility === "hidden") return;
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-        nodes.push({ el, role, top: rect.top });
-      });
-      if (nodes.length === 0) return;
-      for (const { el, role } of nodes) {
-        el.dataset.amSublineExit = role;
-        el.classList.add("am-lyrics-subline-exit");
-      }
-      for (const { el, top } of nodes) {
-        const collapsedTop = el.getBoundingClientRect().top;
-        el.style.setProperty(
-          "--am-lyrics-subline-exit-offset",
-          `${(top - collapsedTop).toFixed(2)}px`,
-        );
-        const timer = window.setTimeout(
-          () => finishLyricSublineExit(el),
-          LYRIC_SUBLINE_EXIT_MS,
-        );
-        lyricSubExitTimersRef.current.set(el, timer);
-      }
-    },
-    [finishLyricSublineExit],
-  );
+  useLyricSublineExit(rightPanelRef);
 
   useEffect(
     () => () => {
-      for (const element of Array.from(lyricSubExitTimersRef.current.keys())) {
-        finishLyricSublineExit(element);
-      }
-      lyricSubExitTimersRef.current.clear();
       rightPanelAnimRef.current?.cancel();
       rightPanelAnimRef.current = null;
       playerColAnimRef.current?.cancel();
       playerColAnimRef.current = null;
     },
-    [finishLyricSublineExit],
+    [],
   );
 
   // The store notifies synchronously before React commits the new setting, so
@@ -1003,22 +1012,6 @@ function LyricsOverlayContent({
     return useUiStore.subscribe((state, previousState) => {
       const prev = previousState.settings;
       const next = state.settings;
-      const leavingRoles: Array<"translation" | "romanization"> = [];
-      if (prev.showLyricTranslation && !next.showLyricTranslation) {
-        leavingRoles.push("translation");
-      }
-      if (prev.showLyricRomaji && !next.showLyricRomaji) {
-        leavingRoles.push("romanization");
-      }
-      if (leavingRoles.length > 0) {
-        startLyricSublineExits(leavingRoles);
-      }
-      if (!prev.showLyricTranslation && next.showLyricTranslation) {
-        clearLyricSublineExits("translation");
-      }
-      if (!prev.showLyricRomaji && next.showLyricRomaji) {
-        clearLyricSublineExits("romanization");
-      }
       if (prev.staticBgHideCover !== next.staticBgHideCover) {
         titleMoveRectRef.current = captureTitleTextRect();
         hiddenFlipRef.current = {
@@ -1137,11 +1130,7 @@ function LyricsOverlayContent({
       }
       cornerFlipRef.current = pairs;
     });
-  }, [
-    captureTitleTextRect,
-    startLyricSublineExits,
-    clearLyricSublineExits,
-  ]);
+  }, [captureTitleTextRect]);
 
   const pendingHideFlip = hiddenFlipRef.current;
   const ghostCoverRect = hideForegroundCover
@@ -2058,80 +2047,37 @@ function LyricsOverlayContent({
 
   return (
     <div
-      role="dialog"
-      aria-modal={visible ? "true" : undefined}
-      aria-hidden={visible ? undefined : true}
-      aria-label={t("immersive.aria")}
       data-fullscreen-cover={isFullscreenCover ? "true" : undefined}
-      className="absolute inset-0 z-50 overflow-hidden bg-[#101014] text-white select-none flex flex-col transition-[opacity,transform]"
+      className="relative z-10 flex-1 min-h-0 w-full flex flex-col"
       onPointerMove={handleImmersivePointerMove}
       onPointerLeave={handleImmersivePointerLeave}
-      style={{
-        ...fullscreenPaletteVars,
-        colorScheme: "dark",
-        opacity: visible ? 1 : 0,
-        pointerEvents: visible ? "auto" : "none",
-        transform: visible
-          ? "translateY(0) scale(1)"
-          : "translateY(28px) scale(0.975)",
-        transitionDuration: "var(--dur-base)",
-        transitionTimingFunction: "var(--ease-standard)",
-      }}
+      style={fullscreenPaletteVars}
     >
-      {/* Both backdrops stay mounted and cross-fade: the dynamic WebGL layer
-          keeps its album loaded and its last frame painted under the static
-          layer, so switching static → dynamic reveals it immediately with no
-          black flash. */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          opacity: dynamicBackground ? 1 : 0,
-          transition: "opacity 520ms var(--ease-standard)",
-        }}
-      >
-        <FluidMeshBackdrop
-          coverUrl={track.album.picUrl}
-          trackId={track.id}
-          isLocal={localTrack}
-          audioLevel={audioLevel}
-          // Render one frame while hidden, then settle to a paused canvas so
-          // entry reveals the dynamic style immediately (like the static path)
-          // without spinning the GPU behind a closed overlay.
-          isPlaying={isPlaying && visible}
-          hasLyric={lyrics.length > 0}
-          active={windowVisible && dynamicBackground}
-          dynamicBackground={dynamicBackground}
-          style={dynamicBgStyle}
-          speed={dynamicBgSpeed}
-          bpmSync={dynamicBgBpmSync}
-          windowVisible={windowVisible}
-          onBpmChange={setDetectedBpm}
-        />
-      </div>
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          opacity: dynamicBackground ? 0 : 1,
-          transition: "opacity 520ms var(--ease-standard)",
-        }}
-      >
-        <StaticCoverBackdrop
-          coverUrl={track.album.picUrl}
-          albumKey={staticBgAlbumKey(track)}
-          styleMode={staticBgStyle}
-          isPlaying={isPlaying}
-          scroll={staticBgScroll}
-          blurFallback={staticBgBlur}
-          brightness={staticBgBrightness}
-          compactControls={isCompactCornerControls}
-          cornerLyrics={isCornerLyrics}
-          active={visible}
-          windowVisible={windowVisible}
-          onPaletteChange={setCoverPalette}
-        />
-      </div>
+      {staticBgPresence.mounted && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            opacity: dynamicBackground ? 0 : 1,
+            transition: "opacity 520ms var(--ease-standard)",
+          }}
+        >
+          <StaticCoverBackdrop
+            coverUrl={track.album.picUrl}
+            albumKey={staticBgAlbumKey(track)}
+            styleMode={staticBgStyle}
+            isPlaying={isPlaying}
+            scroll={staticBgScroll}
+            blurFallback={staticBgBlur}
+            brightness={staticBgBrightness}
+            compactControls={isCompactCornerControls}
+            cornerLyrics={isCornerLyrics}
+            active={visible && !dynamicBackground}
+            windowVisible={windowVisible}
+            onPaletteChange={setCoverPalette}
+          />
+        </div>
+      )}
 
       {/* Top Drag Bar + Center Collapse Bar */}
       <div

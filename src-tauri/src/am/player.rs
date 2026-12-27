@@ -11,6 +11,10 @@ use crate::ncm::models::AmDrmStatus;
 use crate::state::AppState;
 
 pub const AM_PLAYER_WINDOW_LABEL: &str = "am-player";
+/// Reclaim the hidden Apple Music WebView2 + DRM process after staying unused
+/// for 90 seconds (e.g. after switching back to NetEase / QQ / Local playback).
+#[cfg(windows)]
+const AM_IDLE_DESTROY_DELAY: Duration = Duration::from_secs(90);
 #[cfg(windows)]
 const AM_PLAYER_URL: &str = "https://music.apple.com/__encore_player";
 #[cfg(windows)]
@@ -111,6 +115,7 @@ pub struct AmPlayerBridge {
     ready_waiter: Mutex<Option<tokio::sync::oneshot::Sender<AmDrmStatus>>>,
     probe_waiter: Mutex<Option<tokio::sync::oneshot::Sender<AmDrmStatus>>>,
     last_track_nonce: AtomicU64,
+    idle_destroy_gen: AtomicU64,
     last_drm: Mutex<Option<AmDrmStatus>>,
     last_session: Mutex<Option<SessionSnapshot>>,
     volume_state: Mutex<(f64, bool)>,
@@ -133,6 +138,7 @@ impl AmPlayerBridge {
             ready_waiter: Mutex::new(None),
             probe_waiter: Mutex::new(None),
             last_track_nonce: AtomicU64::new(0),
+            idle_destroy_gen: AtomicU64::new(0),
             last_drm: Mutex::new(None),
             last_session: Mutex::new(None),
             volume_state: Mutex::new((0.8, false)),
@@ -586,6 +592,7 @@ impl AmPlayerBridge {
     }
 
     pub async fn init(&self, app: &AppHandle, state: &AppState) -> Result<AmDrmStatus, String> {
+        self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst);
         #[cfg(windows)]
         {
             let _guard = self.op_lock.lock().await;
@@ -608,6 +615,7 @@ impl AmPlayerBridge {
         start_sec: f64,
         auto_play: bool,
     ) -> Result<(), String> {
+        self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst);
         #[cfg(windows)]
         {
             let _guard = self.op_lock.lock().await;
@@ -649,6 +657,7 @@ impl AmPlayerBridge {
     }
 
     pub async fn play(&self, app: &AppHandle) -> Result<(), String> {
+        self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst);
         #[cfg(windows)]
         {
             let Some(win) = app.get_webview_window(AM_PLAYER_WINDOW_LABEL) else {
@@ -731,18 +740,32 @@ impl AmPlayerBridge {
     pub async fn stop(&self, app: &AppHandle) -> Result<(), String> {
         self.active.store(false, Ordering::Release);
         self.last_track_nonce.store(0, Ordering::Release);
+        let gen = self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst) + 1;
         #[cfg(windows)]
         {
             if let Some(win) = app.get_webview_window(AM_PLAYER_WINDOW_LABEL) {
                 let _ = Self::eval_cmd(&win, &serde_json::json!({ "type": "stop" }));
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(AM_IDLE_DESTROY_DELAY).await;
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        if state.am_player.idle_destroy_gen.load(Ordering::SeqCst) == gen
+                            && !state.am_player.active.load(Ordering::Acquire)
+                        {
+                            tracing::info!("am-player: reclaiming idle hidden WebView2 bridge");
+                            state.am_player.destroy(&app_handle).await;
+                        }
+                    }
+                });
             }
         }
         #[cfg(not(windows))]
-        let _ = app;
+        let _ = (app, gen);
         Ok(())
     }
 
     pub async fn destroy(&self, app: &AppHandle) {
+        self.idle_destroy_gen.fetch_add(1, Ordering::SeqCst);
         let was_active = self.active.load(Ordering::Acquire);
         self.reset_runtime_flags();
         #[cfg(windows)]
@@ -1027,10 +1050,60 @@ const PLAYER_HTML: &str = r#"<!doctype html>
     } catch {}
   }
 
+  function currentPlayer() {
+    try {
+      return music && music._mediaItemPlayback
+        ? music._mediaItemPlayback._currentPlayer
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   function readTime() {
     if (!music) return { pos: 0, dur: 0, playing: false };
-    const pos = Number(music.currentPlaybackTime);
-    const dur = Number(music.currentPlaybackDuration);
+    const player = currentPlayer();
+    // MusicKit's public `currentPlaybackTime` is rounded to whole seconds; use
+    // the internal media element clock (same value the suite itself displays
+    // continuously) so word-by-word lyric highlighting stays smooth.
+    let pos = NaN;
+    try {
+      const t = Number(player && player._currentTime);
+      if (Number.isFinite(t) && t >= 0) pos = t;
+    } catch {}
+    if (!Number.isFinite(pos)) {
+      try {
+        const t = Number(player && player._targetElement && player._targetElement.currentTime);
+        if (Number.isFinite(t) && t >= 0) pos = t;
+      } catch {}
+    }
+    if (!Number.isFinite(pos)) {
+      try {
+        const el = document.querySelector("audio, video");
+        const t = el ? Number(el.currentTime) : NaN;
+        if (Number.isFinite(t) && t >= 0) pos = t;
+      } catch {}
+    }
+    if (!Number.isFinite(pos)) pos = Number(music.currentPlaybackTime);
+    let dur = NaN;
+    try {
+      const d = Number(player && player._currentDuration);
+      if (Number.isFinite(d) && d > 0) dur = d;
+    } catch {}
+    if (!Number.isFinite(dur) || dur <= 0) {
+      try {
+        const d = Number(player && player._targetElement && player._targetElement.duration);
+        if (Number.isFinite(d) && d > 0) dur = d;
+      } catch {}
+    }
+    if (!Number.isFinite(dur) || dur <= 0) {
+      try {
+        const el = document.querySelector("audio, video");
+        const d = el ? Number(el.duration) : NaN;
+        if (Number.isFinite(d) && d > 0) dur = d;
+      } catch {}
+    }
+    if (!Number.isFinite(dur) || dur <= 0) dur = Number(music.currentPlaybackDuration);
     const playing = Boolean(music.isPlaying);
     return {
       pos: Number.isFinite(pos) && pos >= 0 ? pos : 0,
@@ -1243,21 +1316,46 @@ const PLAYER_HTML: &str = r#"<!doctype html>
         instance = await MK.configure({
           developerToken: cmd.developerToken,
           storefrontId: lastStorefront,
-          musicUserToken: lastUserToken || undefined,
           app: { name: "Encore", build: "1.0" },
         });
         if (!instance) {
           instance = MK.getInstance();
         }
+        if (instance !== music) {
+          boundListeners = false;
+        }
         configuredKey = nextKey;
       }
       music = instance;
+
+      // MusicKit JS v3 restores its user token from the shared WebView2 profile's
+      // localStorage (left behind by the music.apple.com login window). When that
+      // token is present, authorize() short-circuits and never refreshes the
+      // account's storefront country code, so the instance stays on the default
+      // storefront (us) while the account is in another region and setQueue fails
+      // with CONTENT_EQUIVALENT. Clearing the in-memory token first forces the
+      // full authorize() flow (our requestUserToken + /v1/me/storefront).
+      try {
+        music.musicUserToken = "";
+      } catch {}
+
+      if (lastUserToken) {
+        try {
+          music.requestUserToken = () => lastUserToken;
+        } catch {}
+        await music.authorize();
+      }
       applyUserToken(music, lastUserToken);
+      const resolvedStorefront =
+        music && music.storefrontCountryCode
+          ? String(music.storefrontCountryCode)
+          : lastStorefront;
+      if (resolvedStorefront) lastStorefront = resolvedStorefront;
       applyVolume();
       bindMusicEvents(music);
 
       const authorized = Boolean(
-        lastUserToken || (music && (music.isAuthorized || music.musicUserToken))
+        (music && (music.isAuthorized || music.musicUserToken)) || lastUserToken
       );
       post({
         type: "ready",

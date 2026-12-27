@@ -623,7 +623,7 @@ export function AlbumView({
                     albumOrigin,
                   )
                 }
-                className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-[var(--accent-ink)] disabled:opacity-40 cursor-pointer"
                 style={{
                   background:
                     "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",

@@ -57,7 +57,7 @@ export function DailySongsView() {
         <button
           type="button"
           onClick={() => setLoginOpen(true)}
-          className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-white cursor-pointer"
+          className="am-pressable px-6 h-[40px] rounded-full text-[14px] font-semibold text-[var(--accent-ink)] cursor-pointer"
           style={{
             background:
               "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
@@ -91,7 +91,7 @@ export function DailySongsView() {
               }}
             />
             <div
-              className="am-cover-hairline relative z-10 w-full h-full rounded-[18px] flex flex-col items-center justify-center text-white"
+              className="am-cover-hairline relative z-10 w-full h-full rounded-[18px] flex flex-col items-center justify-center text-[var(--accent-ink)]"
               style={{
                 background:
                   "linear-gradient(155deg, var(--accent-top) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 82%, black) 100%)",
@@ -99,7 +99,7 @@ export function DailySongsView() {
                   "inset 0 1px 0 rgba(255,255,255,0.36), 0 16px 36px -12px var(--accent-glow)",
               }}
             >
-              <span className="text-[15px] font-semibold text-white/85">
+              <span className="text-[15px] font-semibold opacity-[0.85]">
                 {monthLabel}
               </span>
               <span className="text-[80px] font-bold leading-none tracking-[-0.04em] tabular-nums">
@@ -136,7 +136,7 @@ export function DailySongsView() {
                     DAILY_ORIGIN,
                   )
                 }
-                className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-[var(--accent-ink)] disabled:opacity-40 cursor-pointer"
                 style={{
                   background:
                     "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",

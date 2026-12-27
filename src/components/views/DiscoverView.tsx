@@ -243,7 +243,7 @@ export function DiscoverView() {
               "inset 0 1px 0 rgba(255,255,255,0.4), 0 18px 36px -10px var(--accent-glow)",
           }}
         >
-          <Sparkles className="w-8 h-8 text-white" />
+          <Sparkles className="w-8 h-8 text-[var(--accent-ink)]" />
         </div>
         <h1 className="text-[34px] font-bold tracking-[-0.032em] leading-tight">
           {t("discover.welcomeTitle")}
@@ -258,7 +258,7 @@ export function DiscoverView() {
           <button
             type="button"
             onClick={() => setLoginOpen(true)}
-            className="am-pressable inline-flex items-center gap-2 px-7 h-[44px] rounded-full text-[14.5px] font-semibold text-white cursor-pointer"
+            className="am-pressable inline-flex items-center gap-2 px-7 h-[44px] rounded-full text-[14.5px] font-semibold text-[var(--accent-ink)] cursor-pointer"
             style={{
               background:
                 "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
@@ -424,7 +424,7 @@ export function DiscoverView() {
                   boxShadow: "0 8px 22px var(--accent-glow-soft)",
                 }}
               >
-                <Radio className="w-5 h-5 text-white" />
+                <Radio className="w-5 h-5 text-[var(--accent-ink)]" />
               </div>
             </div>
           </div>

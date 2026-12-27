@@ -104,10 +104,18 @@ function normalizeParsedLines(
         line.words.some((w) => w.endTime > w.startTime && (w.startTime > 0 || w.endTime > 0)));
 
     const words = lineHasTimedWords
-      ? clampTrailingWordTimings(line).map((w) => ({
-          ...w,
-          endTime: Math.max(w.startTime + 30, w.endTime),
-        }))
+      ? clampTrailingWordTimings(line).map((w) => {
+          // AMLL renders `word.romanWord` as an always-visible inline sub-line
+          // under every word (unaffected by the translation/romaji toggle).
+          // Romanization is supplied line-level via `romanLyric` instead, so
+          // drop the word-level copy to avoid a duplicate line.
+          const rest = { ...w };
+          delete rest.romanWord;
+          return {
+            ...rest,
+            endTime: Math.max(w.startTime + 30, w.endTime),
+          };
+        })
       : [
           {
             word: getLineText(line),
@@ -221,6 +229,53 @@ function parseAuxLyricLines(raw: string | undefined): LyricLine[] {
 }
 
 /**
+ * Extract Apple Music TTML line keys (`<p itunes:key="L1">`) and its
+ * `<transliterations>` sidecar (`<text for="L1">`). AMLL's parser attaches
+ * transliteration text per word (`romanWord`) while leaving the line-level
+ * `romanLyric` empty, so keep the original spaced text here.
+ */
+function parseAppleTtmlAux(ttml: string): {
+  lineKeys: string[];
+  romanizations: Map<string, string>;
+} {
+  const lineKeys: string[] = [];
+  const romanizations = new Map<string, string>();
+  if (typeof DOMParser === "undefined") return { lineKeys, romanizations };
+  try {
+    const doc = new DOMParser().parseFromString(ttml, "application/xml");
+    const pNodes = Array.from(doc.getElementsByTagName("p"));
+    for (const p of pNodes) {
+      const key = (
+        p.getAttribute("itunes:key") ??
+        p.getAttributeNS("http://music.apple.com/lyric-ttml-internal", "key") ??
+        ""
+      ).trim();
+      if (key) lineKeys.push(key);
+    }
+    const textNodes = Array.from(doc.getElementsByTagName("text"));
+    for (const node of textNodes) {
+      const parent = (node.parentElement ?? node.parentNode) as Element | null;
+      if (!parent || parent.localName !== "transliteration") continue;
+      const key = node.getAttribute("for")?.trim();
+      if (!key) continue;
+      const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      const lang =
+        parent.getAttribute("xml:lang") ||
+        parent.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang") ||
+        "";
+      const existing = romanizations.get(key);
+      if (!existing || /ja/i.test(lang)) {
+        romanizations.set(key, text);
+      }
+    }
+  } catch {
+    // Malformed XML is ignored; AMLL's parser handles the base lyrics.
+  }
+  return { lineKeys, romanizations };
+}
+
+/**
  * Parse Apple Music (TTML), NetEase (YRC/LRC), and QQ Music (QRC/LRC) lyrics into AMLL `LyricLine[]`.
  * Prefers TTML and word-by-word QRC/YRC, falling back cleanly to line-by-line LRC.
  */
@@ -237,6 +292,17 @@ export function parseLyrics(data: LyricData | null): LyricLine[] {
     try {
       const parsed = parseTTML(data.ttml);
       if (parsed.lines.length > 0) {
+        const { lineKeys, romanizations } = parseAppleTtmlAux(data.ttml);
+        if (lineKeys.length > 0 && romanizations.size > 0) {
+          let keyIndex = 0;
+          for (const line of parsed.lines) {
+            if (line.isBG) continue;
+            const key = lineKeys[keyIndex++];
+            if (!key || line.romanLyric.trim()) continue;
+            const roman = romanizations.get(key);
+            if (roman) line.romanLyric = roman;
+          }
+        }
         const isWordLevel = hasWordLevelTiming(parsed.lines);
         let normalized = normalizeParsedLines(parsed.lines, isWordLevel, true);
         if (normalized.length > 0) {

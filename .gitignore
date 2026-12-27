@@ -29,3 +29,5 @@ AGENTS.md
 HANDOFF*.md
 /docs/
 design/
+
+.tmp-am/

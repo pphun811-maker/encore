@@ -74,6 +74,7 @@ const ACCENT_LABEL_KEYS: Record<AccentColor, MessageKey> = {
   indigo: "settings.accentIndigo",
   purple: "settings.accentPurple",
   pink: "settings.accentPink",
+  silver: "settings.accentSilver",
 };
 
 export function SettingsDialog() {
@@ -408,7 +409,7 @@ function SettingsDialogContent({
                     requestClose();
                     setLoginOpen(true, "ncm");
                   }}
-                  className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold text-white cursor-pointer"
+                  className="am-pressable w-full h-10 rounded-full text-[13.5px] font-semibold text-[var(--accent-ink)] cursor-pointer"
                   style={{
                     background:
                       "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
@@ -828,7 +829,13 @@ function SettingsDialogContent({
                         }}
                       >
                         {selected && (
-                          <Check className="w-3.5 h-3.5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]" />
+                          <Check
+                            className="w-3.5 h-3.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+                            style={{
+                              color:
+                                option.id === "silver" ? "#17191e" : "#ffffff",
+                            }}
+                          />
                         )}
                       </button>
                     );

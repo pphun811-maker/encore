@@ -79,6 +79,8 @@ export interface ConfirmRequest {
 
 export interface PlaylistEditTarget {
   id: number;
+  source?: "ncm" | "qq" | "am";
+  mid?: string;
   name: string;
   description: string;
   coverImgUrl: string;
@@ -102,6 +104,8 @@ export interface PlaylistContextMenuState {
   description: string;
   coverImgUrl: string;
   kind: "created" | "subscribed";
+  source?: "ncm" | "qq" | "am";
+  mid?: string;
   hold?: boolean;
 }
 

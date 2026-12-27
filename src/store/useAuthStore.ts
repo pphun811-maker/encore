@@ -31,6 +31,8 @@ interface AuthState {
   refreshAccountData: () => Promise<void>;
   refreshQqAccountData: () => Promise<void>;
   refreshAmAccountData: () => Promise<void>;
+  refreshQqPlaylists: () => Promise<void>;
+  refreshAmPlaylists: () => Promise<void>;
   refreshPlaylists: () => Promise<void>;
   patchPlaylist: (
     id: number,
@@ -239,6 +241,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (epoch !== amAuthEpoch) return;
       useUiStore.getState().showToast(t("auth.loadFailed", { error: String(err) }));
     }
+  },
+
+  refreshQqPlaylists: async () => {
+    if (!isTauriRuntime()) return;
+    const epoch = qqAuthEpoch;
+    if (!get().qqUser) return;
+    const playlists = await api.qqUserPlaylists().catch(() => null);
+    if (playlists === null || epoch !== qqAuthEpoch) return;
+    set({ qqPlaylists: playlists });
+  },
+
+  refreshAmPlaylists: async () => {
+    if (!isTauriRuntime()) return;
+    const epoch = amAuthEpoch;
+    if (!get().amUser) return;
+    const playlists = await api.amUserPlaylists().catch(() => null);
+    if (playlists === null || epoch !== amAuthEpoch) return;
+    set({ amPlaylists: playlists });
   },
 
   refreshPlaylists: async () => {

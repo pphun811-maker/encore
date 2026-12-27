@@ -180,7 +180,7 @@ function RenameAlbumDialogContent() {
               </button>
               <button
                 type="submit"
-                className="am-pressable h-[36px] px-5 rounded-full text-[13px] font-semibold text-white cursor-pointer"
+                className="am-pressable h-[36px] px-5 rounded-full text-[13px] font-semibold text-[var(--accent-ink)] cursor-pointer"
                 style={{ backgroundColor: "var(--accent)" }}
               >
                 {t("common.save")}

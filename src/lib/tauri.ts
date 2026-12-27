@@ -353,6 +353,26 @@ export const api = {
   qqUserPlaylists: () => invoke<PlaylistSummary[]>("qq_user_playlists"),
   qqPlaylistDetail: (id: number) =>
     invoke<PlaylistDetail>("qq_playlist_detail", { id }),
+  qqPlaylistSubscribe: (playlistId: number, subscribe: boolean) =>
+    invoke<void>("qq_playlist_subscribe", { playlistId, subscribe }),
+  qqPlaylistUpdate: (
+    playlistId: number,
+    name: string,
+    description: string,
+    coverDataUrl?: string | null,
+  ) =>
+    invoke<string | null>("qq_playlist_update", {
+      playlistId,
+      name,
+      description,
+      coverDataUrl: coverDataUrl ?? null,
+    }),
+  qqPlaylistReorderTracks: (playlistId: number, songIds: number[]) =>
+    invoke<void>("qq_playlist_reorder_tracks", { playlistId, songIds }),
+  qqPlaylistRemoveTrack: (playlistId: number, songId: number) =>
+    invoke<void>("qq_playlist_remove_track", { playlistId, songId }),
+  qqPlaylistDelete: (playlistId: number) =>
+    invoke<void>("qq_playlist_delete", { playlistId }),
   qqLikedMids: () => invoke<string[]>("qq_liked_mids"),
   qqLikeSong: (songId: number, songMid: string, like: boolean) =>
     invoke<void>("qq_like_song", { songId, songMid, like }),
@@ -391,6 +411,18 @@ export const api = {
   amUserPlaylists: () => invoke<PlaylistSummary[]>("am_user_playlists"),
   amPlaylistDetail: (playlistId: string) =>
     invoke<PlaylistDetail>("am_playlist_detail", { playlistId }),
+  amPlaylistSubscribe: (playlistId: string, subscribe: boolean) =>
+    invoke<void>("am_playlist_subscribe", { playlistId, subscribe }),
+  amPlaylistFavorite: (playlistId: string, favorite: boolean) =>
+    invoke<void>("am_playlist_favorite", { playlistId, favorite }),
+  amPlaylistUpdate: (playlistId: string, name: string, description: string) =>
+    invoke<void>("am_playlist_update", { playlistId, name, description }),
+  amPlaylistReorderTracks: (playlistId: string, trackIds: string[]) =>
+    invoke<void>("am_playlist_reorder_tracks", { playlistId, trackIds }),
+  amPlaylistRemoveTrack: (playlistId: string, trackId: string) =>
+    invoke<void>("am_playlist_remove_track", { playlistId, trackId }),
+  amPlaylistDelete: (playlistId: string) =>
+    invoke<void>("am_playlist_delete", { playlistId }),
   amLikedIds: () => invoke<string[]>("am_liked_ids"),
   amLikeSong: (songId: string, like: boolean) =>
     invoke<void>("am_like_song", { songId, like }),

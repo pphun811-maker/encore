@@ -145,6 +145,22 @@ export const ACCENT_COLORS: readonly AccentColorOption[] = [
       active: "rgba(224, 74, 140, 0.2)",
     },
   },
+  {
+    id: "silver",
+    swatch: "#d4d8df",
+    light: {
+      accent: "#8b93a1",
+      hover: "#7a8290",
+      top: "#b6bdc8",
+      active: "rgba(139, 147, 161, 0.16)",
+    },
+    dark: {
+      accent: "#d8dde5",
+      hover: "#e8ebf0",
+      top: "#f2f4f7",
+      active: "rgba(216, 221, 229, 0.18)",
+    },
+  },
 ];
 
 export function normalizeAccentColor(value: unknown): AccentColor {
@@ -186,4 +202,8 @@ export function applyAccentToDocument(rawAccent: AccentColor): void {
   root.style.setProperty("--accent-hover-dark", option.dark.hover);
   root.style.setProperty("--accent-top-dark", option.dark.top);
   root.style.setProperty("--bg-active-dark", option.dark.active);
+  // Silver-white is bright, so filled accent controls use dark ink instead of white.
+  const ink = accent === "silver" ? "#17191e" : "#ffffff";
+  root.style.setProperty("--accent-ink-light", ink);
+  root.style.setProperty("--accent-ink-dark", ink);
 }

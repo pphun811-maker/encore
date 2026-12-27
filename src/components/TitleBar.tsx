@@ -1,4 +1,4 @@
-import { type WheelEvent } from "react";
+import { useLayoutEffect, useRef, type WheelEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ChevronLeft,
@@ -11,7 +11,12 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { resizeCover } from "../lib/format";
-import { GLASS_FADE_MS } from "../lib/motion";
+import {
+  GLASS_FADE_MS,
+  MOTION_EASE,
+  MOTION_MS,
+  prefersReducedMotion,
+} from "../lib/motion";
 import { isTauriRuntime } from "../lib/tauri";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useUiStore } from "../store/useUiStore";
@@ -25,6 +30,8 @@ interface TitleBarProps {
   maximized?: boolean;
   onHeaderWheel?: (e: WheelEvent<HTMLElement>) => void;
   onScrollToTop: () => void;
+  showScrollToBottom?: boolean;
+  onScrollToBottom?: () => void;
 }
 
 export function TitleBar({
@@ -34,6 +41,8 @@ export function TitleBar({
   maximized = false,
   onHeaderWheel,
   onScrollToTop,
+  showScrollToBottom = false,
+  onScrollToBottom,
 }: TitleBarProps) {
   const { t } = useI18n();
 
@@ -55,6 +64,81 @@ export function TitleBar({
   const hasRichContext = Boolean(pageHeader?.title);
   const showPill = hasRichContext ? heroScrolled : Boolean(scrolled && title);
   const pillPresence = useAnimatedPresence(showPill, GLASS_FADE_MS);
+  const bottomPresence = useAnimatedPresence(
+    showScrollToBottom,
+    GLASS_FADE_MS,
+  );
+  const topActionRef = useRef<HTMLDivElement | null>(null);
+  const bottomActionRef = useRef<HTMLDivElement | null>(null);
+  const topRectRef = useRef<DOMRect | null>(null);
+  const bottomRectRef = useRef<DOMRect | null>(null);
+  const actionPositionsRef = useRef<{ top?: number; bottom?: number }>({});
+
+  // Keep the remaining pill anchored to the left nav pill when either action
+  // button mounts or leaves; the exiting pill freezes at its old rect so it
+  // does not keep a hole in the flex row while it fades out.
+  useLayoutEffect(() => {
+    if (!pillPresence.mounted) topRectRef.current = null;
+    if (!bottomPresence.mounted) bottomRectRef.current = null;
+    const prev = actionPositionsRef.current;
+    const next: { top?: number; bottom?: number } = {};
+    const actions: Array<{
+      key: "top" | "bottom";
+      el: HTMLDivElement | null;
+      presence: typeof pillPresence;
+    }> = [
+      { key: "top", el: topActionRef.current, presence: pillPresence },
+      { key: "bottom", el: bottomActionRef.current, presence: bottomPresence },
+    ];
+    for (const { key, el, presence } of actions) {
+      if (!el || !presence.mounted || !presence.visible) continue;
+      const left = el.offsetLeft;
+      next[key] = left;
+      const prevLeft = prev[key];
+      if (
+        prevLeft !== undefined &&
+        Math.abs(prevLeft - left) > 0.5 &&
+        !prefersReducedMotion()
+      ) {
+        void el.animate(
+          [
+            { transform: `translateX(${prevLeft - left}px)` },
+            { transform: "translateX(0)" },
+          ],
+          { duration: MOTION_MS.quick, easing: MOTION_EASE.standard },
+        );
+      }
+    }
+    actionPositionsRef.current = next;
+    if (pillPresence.mounted && pillPresence.visible && topActionRef.current) {
+      topRectRef.current = topActionRef.current.getBoundingClientRect();
+    }
+    if (
+      bottomPresence.mounted &&
+      bottomPresence.visible &&
+      bottomActionRef.current
+    ) {
+      bottomRectRef.current =
+        bottomActionRef.current.getBoundingClientRect();
+    }
+  }, [
+    pillPresence.mounted,
+    pillPresence.visible,
+    bottomPresence.mounted,
+    bottomPresence.visible,
+  ]);
+
+  const exitingStyle = (rect: DOMRect | null) =>
+    rect
+      ? {
+          position: "fixed" as const,
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+          zIndex: 30,
+        }
+      : undefined;
 
   const handleMinimize = () => {
     if (!isTauriRuntime()) return;
@@ -136,8 +220,12 @@ export function TitleBar({
         </LiquidGlass>
         {pillPresence.mounted && (
           <div
+            ref={topActionRef}
             aria-hidden={!pillPresence.visible}
-            className={`am-glass-fade ${
+            style={
+              pillPresence.visible ? undefined : exitingStyle(topRectRef.current)
+            }
+            className={`am-glass-fade shrink-0 ${
               pillPresence.visible ? "is-shown" : "pointer-events-none"
             }`}
           >
@@ -163,6 +251,49 @@ export function TitleBar({
                   }}
                 >
                   <ChevronUp className="w-4 h-4" strokeWidth={2.2} />
+                </button>
+              </div>
+            </LiquidGlass>
+          </div>
+        )}
+        {bottomPresence.mounted && (
+          <div
+            ref={bottomActionRef}
+            aria-hidden={!bottomPresence.visible}
+            style={
+              bottomPresence.visible
+                ? undefined
+                : exitingStyle(bottomRectRef.current)
+            }
+            className={`am-glass-fade shrink-0 ${
+              bottomPresence.visible ? "is-shown" : "pointer-events-none"
+            }`}
+          >
+            <LiquidGlass
+              variant="pill"
+              radius={999}
+              pressSquish
+              reducedTransparency={reducedTransparency}
+              gaussianGlass={gaussianGlass}
+              className="w-[34px] h-[34px] shrink-0"
+            >
+              <div className="h-full w-full flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={onScrollToBottom}
+                  disabled={!bottomPresence.visible}
+                  aria-label={t("titlebar.scrollToBottom")}
+                  data-tooltip={t("titlebar.scrollToBottom")}
+                  className="am-pressable w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--lg-inset-bg)] disabled:cursor-default cursor-pointer"
+                  style={{
+                    color: "var(--text-primary)",
+                    opacity: canNavigateHistory ? 1 : 0.3,
+                  }}
+                >
+                  <ChevronUp
+                    className="w-4 h-4 rotate-180"
+                    strokeWidth={2.2}
+                  />
                 </button>
               </div>
             </LiquidGlass>
@@ -228,7 +359,7 @@ export function TitleBar({
                       onClick={pageHeader.onPlay}
                       aria-label={t("common.playTrack", { name: pillTitle })}
                       data-tooltip={t("common.playAll")}
-                      className="am-pressable w-[24px] h-[24px] rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer"
+                      className="am-pressable w-[24px] h-[24px] rounded-full flex items-center justify-center text-[var(--accent-ink)] shrink-0 cursor-pointer"
                       style={{
                         background:
                           "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",

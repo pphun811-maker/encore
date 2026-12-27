@@ -162,7 +162,11 @@ export function PlaylistView({
     (s) => s.notifyPlaylistInfoUpdated,
   );
   const user = useAuthStore((s) => s.user);
+  const qqUser = useAuthStore((s) => s.qqUser);
+  const amUser = useAuthStore((s) => s.amUser);
   const refreshPlaylists = useAuthStore((s) => s.refreshPlaylists);
+  const refreshQqPlaylists = useAuthStore((s) => s.refreshQqPlaylists);
+  const refreshAmPlaylists = useAuthStore((s) => s.refreshAmPlaylists);
   const patchPlaylist = useAuthStore((s) => s.patchPlaylist);
 
   const playlistOrigin = useMemo<TrackOrigin>(
@@ -455,12 +459,48 @@ export function PlaylistView({
     }
   }, [matchingLocate, loading, error, detail, query, filteredTracks, showToast]);
 
-  const isOwnPlaylist =
+  const isOwnNcmPlaylist =
     !isQq && !isAm && detail !== null && user !== null && detail.creatorId === user.userId;
-  const canReorderPlaylist =
+  const isOwnQqPlaylist =
+    isQq &&
+    detail !== null &&
+    qqUser !== null &&
+    detail.creatorId > 0 &&
+    detail.creatorId === qqUser.userId;
+  const isOwnAmPlaylist =
+    isAm &&
+    detail !== null &&
+    (detail.mid ?? resolvedAmMid).startsWith("p.") &&
+    !detail.subscribed;
+  const isOwnPlaylist = isOwnNcmPlaylist || isOwnQqPlaylist || isOwnAmPlaylist;
+  // Apple Music 可收藏任意资料库歌单（含自建），状态来自独立 favorites；
+  // 网易云 / QQ 只能收藏别人的歌单，自己的歌单平台不允许收藏。
+  const canToggleFavorite =
+    detail?.specialType !== 5 && (isAm || !isOwnPlaylist);
+  const favoriteActive = isAm
+    ? Boolean(detail?.favorited)
+    : Boolean(detail?.subscribed);
+  const canReorderNcmPlaylist =
     !isQq && !isAm && isOwnPlaylist && (detail.specialType === 0 || detail.specialType === 5);
-  const canRemoveFromPlaylist = !isQq && !isAm && isOwnPlaylist && detail.specialType === 0;
-  const canEditInfo = canRemoveFromPlaylist;
+  const canReorderQqPlaylist =
+    isQq &&
+    isOwnQqPlaylist &&
+    detail !== null &&
+    (detail.specialType === 0 || detail.specialType === 5);
+  const canReorderAmPlaylist =
+    isAm && isOwnAmPlaylist && detail !== null && detail.specialType === 0;
+  const canReorderPlaylist =
+    canReorderNcmPlaylist || canReorderQqPlaylist || canReorderAmPlaylist;
+  const canEditQqPlaylist =
+    isOwnQqPlaylist && detail !== null && detail.specialType === 0;
+  const canEditAmPlaylist =
+    isOwnAmPlaylist && detail !== null && detail.specialType === 0;
+  const canRemoveFromPlaylist =
+    (isOwnNcmPlaylist && detail.specialType === 0) ||
+    canEditQqPlaylist ||
+    canEditAmPlaylist;
+  const canEditInfo =
+    canRemoveFromPlaylist || canEditQqPlaylist || canEditAmPlaylist;
   const playlistSaving = savingAction !== null;
 
   const handleReorder = useCallback(
@@ -487,14 +527,27 @@ export function PlaylistView({
       );
       setSavingAction("reorder");
       try {
-        await api.ncmPlaylistReorderTracks(
-          detail.id,
-          nextTracks.map((track) => track.id),
-        );
-        patchPlaylist(detail.id, {
-          updateTime: Date.now(),
-          trackCount: Math.max(0, (detail.trackCount ?? 0) - 1),
-        });
+        if (isAm) {
+          const amPlaylistId = detail.mid ?? resolvedAmMid;
+          await api.amPlaylistReorderTracks(
+            amPlaylistId,
+            nextTracks.map((track) => track.sourceId ?? ""),
+          );
+        } else if (isQq) {
+          await api.qqPlaylistReorderTracks(
+            detail.id,
+            nextTracks.map((track) => track.id),
+          );
+        } else {
+          await api.ncmPlaylistReorderTracks(
+            detail.id,
+            nextTracks.map((track) => track.id),
+          );
+          patchPlaylist(detail.id, {
+            updateTime: Date.now(),
+            trackCount: Math.max(0, (detail.trackCount ?? 0) - 1),
+          });
+        }
       } catch (err) {
         setDetail((current) =>
           current && current.id === detail.id
@@ -506,7 +559,17 @@ export function PlaylistView({
         setSavingAction(null);
       }
     },
-    [canReorderPlaylist, detail, hasQuery, patchPlaylist, savingAction, showToast],
+    [
+      canReorderPlaylist,
+      detail,
+      hasQuery,
+      isAm,
+      isQq,
+      patchPlaylist,
+      resolvedAmMid,
+      savingAction,
+      showToast,
+    ],
   );
 
   const handleRemoveTrack = useCallback(
@@ -531,9 +594,24 @@ export function PlaylistView({
       );
       setSavingAction("remove");
       try {
-        await api.ncmPlaylistRemoveTrack(detail.id, track.id);
-        noteTrackRemovedFromPlaylist(detail.id, track.id);
-        patchPlaylist(detail.id, { updateTime: Date.now() });
+        if (isAm) {
+          const trackId = track.sourceId ?? "";
+          if (!trackId) {
+            throw new Error("缺少 Apple Music 歌曲 ID");
+          }
+          await api.amPlaylistRemoveTrack(
+            detail.mid ?? resolvedAmMid,
+            trackId,
+          );
+          await refreshAmPlaylists().catch(() => {});
+        } else if (isQq) {
+          await api.qqPlaylistRemoveTrack(detail.id, track.id);
+          await refreshQqPlaylists().catch(() => {});
+        } else {
+          await api.ncmPlaylistRemoveTrack(detail.id, track.id);
+          noteTrackRemovedFromPlaylist(detail.id, track.id);
+          patchPlaylist(detail.id, { updateTime: Date.now() });
+        }
         showToast(i18nT("playlist.removedToast", { name: track.name }));
       } catch (err) {
         setDetail((current) =>
@@ -550,32 +628,72 @@ export function PlaylistView({
         setSavingAction(null);
       }
     },
-    [canRemoveFromPlaylist, detail, patchPlaylist, savingAction, showToast],
+    [
+      canRemoveFromPlaylist,
+      detail,
+      isAm,
+      isQq,
+      patchPlaylist,
+      refreshAmPlaylists,
+      refreshQqPlaylists,
+      resolvedAmMid,
+      savingAction,
+      showToast,
+    ],
   );
 
   const handleToggleSubscribe = useCallback(async () => {
     if (!detail) return;
-    if (!user) {
+    if (isAm) {
+      if (!amUser) {
+        setLoginOpen(true, "am");
+        showToast(i18nT("auth.amSignInRequired"));
+        return;
+      }
+    } else if (isQq) {
+      if (!qqUser) {
+        setLoginOpen(true, "qq");
+        showToast(i18nT("auth.qqSignInRequired"));
+        return;
+      }
+    } else if (!user) {
       setLoginOpen(true);
       showToast(i18nT("auth.signInRequired"));
       return;
     }
     const nextSubscribed = !detail.subscribed;
+    const nextFavorited = !detail.favorited;
+    const amPlaylistId = detail.mid || resolvedAmMid;
     setSubscribing(true);
     try {
-      await api.ncmPlaylistSubscribe(detail.id, nextSubscribed);
+      if (isAm) {
+        await api.amPlaylistFavorite(amPlaylistId, nextFavorited);
+      } else if (isQq) {
+        await api.qqPlaylistSubscribe(detail.id, nextSubscribed);
+      } else {
+        await api.ncmPlaylistSubscribe(detail.id, nextSubscribed);
+      }
       setDetail((current) =>
         current && current.id === detail.id
-          ? { ...current, subscribed: nextSubscribed }
+          ? isAm
+            ? { ...current, favorited: nextFavorited }
+            : { ...current, subscribed: nextSubscribed }
           : current,
       );
-      notifyPlaylistInfoUpdated({
-        id: detail.id,
-        subscribed: nextSubscribed,
-      });
-      await refreshPlaylists().catch(() => {});
+      const nextActive = isAm ? nextFavorited : nextSubscribed;
+      if (isAm) {
+        await refreshAmPlaylists().catch(() => {});
+      } else if (isQq) {
+        await refreshQqPlaylists().catch(() => {});
+      } else {
+        notifyPlaylistInfoUpdated({
+          id: detail.id,
+          subscribed: nextSubscribed,
+        });
+        await refreshPlaylists().catch(() => {});
+      }
       showToast(
-        nextSubscribed
+        nextActive
           ? i18nT("playlist.subscribedToast", { name: detail.name })
           : i18nT("playlist.unsubscribedToast", { name: detail.name }),
       );
@@ -586,10 +704,17 @@ export function PlaylistView({
     }
   }, [
     detail,
+    isAm,
+    isQq,
+    amUser,
+    qqUser,
     user,
+    resolvedAmMid,
     setLoginOpen,
     showToast,
     refreshPlaylists,
+    refreshQqPlaylists,
+    refreshAmPlaylists,
     notifyPlaylistInfoUpdated,
   ]);
 
@@ -617,7 +742,7 @@ export function PlaylistView({
         onClick={() =>
           playTrackList(detail.tracks, 0, false, detail.id, null, playlistOrigin)
         }
-        className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+        className="am-pressable inline-flex items-center gap-2 px-6 h-[40px] rounded-full text-[14px] font-semibold text-[var(--accent-ink)] disabled:opacity-40 cursor-pointer"
         style={{
           background:
             "linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%)",
@@ -641,7 +766,7 @@ export function PlaylistView({
         <Shuffle className="w-4 h-4" />
         <span>{t("common.shuffle")}</span>
       </button>
-      {!isOwnPlaylist && (
+      {canToggleFavorite && (
         <button
           type="button"
           disabled={subscribing}
@@ -654,10 +779,10 @@ export function PlaylistView({
         >
           <Heart
             className="w-4 h-4"
-            fill={detail.subscribed ? "currentColor" : "none"}
+            fill={favoriteActive ? "currentColor" : "none"}
           />
           <span>
-            {detail.subscribed
+            {favoriteActive
               ? t("playlist.subscribed")
               : t("playlist.subscribe")}
           </span>
@@ -669,6 +794,8 @@ export function PlaylistView({
           onClick={() =>
             setPlaylistEditTarget({
               id: detail.id,
+              source: isAm ? "am" : isQq ? "qq" : "ncm",
+              mid: isAm ? detail.mid ?? resolvedAmMid : undefined,
               name: detail.name,
               description: detail.description,
               coverImgUrl: detail.coverImgUrl,

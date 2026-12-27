@@ -79,6 +79,35 @@ struct PlaySessionRecord {
     created_at: Instant,
 }
 
+const MAX_ARTIST_SONGS_CACHE: usize = 16;
+const MAX_ARTIST_ALBUMS_CACHE: usize = 32;
+const MAX_ARTIST_META_CACHE: usize = 64;
+const MAX_PLAYLIST_ORIGINS_CACHE: usize = 64;
+
+fn insert_timed_cache<V>(
+    cache: &mut HashMap<u64, (Instant, V)>,
+    key: u64,
+    value: V,
+    ttl: Duration,
+    cap: usize,
+) {
+    cache.retain(|_, (ts, _)| ts.elapsed() < ttl);
+    if !cache.contains_key(&key) {
+        while cache.len() >= cap {
+            if let Some(oldest_key) = cache
+                .iter()
+                .min_by_key(|(_, (ts, _))| *ts)
+                .map(|(k, _)| *k)
+            {
+                cache.remove(&oldest_key);
+            } else {
+                break;
+            }
+        }
+    }
+    cache.insert(key, (Instant::now(), value));
+}
+
 #[derive(Clone)]
 pub struct NcmClient {
     http: reqwest::Client,
@@ -145,6 +174,7 @@ impl NcmClient {
         self.cookies.write().await.clear();
         *self.vip_type.write().await = None;
         self.play_sessions.write().await.clear();
+        self.playlist_origins_cache.write().await.clear();
     }
 
     pub async fn import_cookie_string(&self, raw: &str) {
@@ -610,6 +640,7 @@ impl NcmClient {
                 .get("subscribed")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            favorited: None,
             special_type: pl
                 .get("specialType")
                 .and_then(|v| v.as_i64())
@@ -682,6 +713,15 @@ impl NcmClient {
         for (request, result) in results {
             match result {
                 Ok(albums) => {
+                    if !cache.contains_key(&request.id) {
+                        while cache.len() >= MAX_PLAYLIST_ORIGINS_CACHE {
+                            if let Some(evict_key) = cache.keys().next().copied() {
+                                cache.remove(&evict_key);
+                            } else {
+                                break;
+                            }
+                        }
+                    }
                     cache.insert(
                         request.id,
                         CachedPlaylistOrigins {
@@ -1616,10 +1656,27 @@ impl NcmClient {
             .to_string();
         let music_size = artist.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0);
         let album_size = artist.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0);
-        self.artist_meta_cache.write().await.insert(
-            artist_id,
-            (Instant::now(), name.clone(), album_size, music_size),
-        );
+        {
+            let mut cache = self.artist_meta_cache.write().await;
+            cache.retain(|_, (ts, _, _, _)| ts.elapsed() < ARTIST_ALBUMS_CACHE_TTL);
+            if !cache.contains_key(&artist_id) {
+                while cache.len() >= MAX_ARTIST_META_CACHE {
+                    if let Some(oldest) = cache
+                        .iter()
+                        .min_by_key(|(_, (ts, _, _, _))| *ts)
+                        .map(|(k, _)| *k)
+                    {
+                        cache.remove(&oldest);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            cache.insert(
+                artist_id,
+                (Instant::now(), name.clone(), album_size, music_size),
+            );
+        }
 
         Ok(ArtistDetail {
             id: artist.get("id").and_then(|v| v.as_u64()).unwrap_or(artist_id),
@@ -1659,10 +1716,16 @@ impl NcmClient {
             }
         }
         let albums = self.fetch_artist_albums(artist_id).await?;
-        self.artist_albums_cache
-            .write()
-            .await
-            .insert(artist_id, (Instant::now(), albums.clone()));
+        {
+            let mut cache = self.artist_albums_cache.write().await;
+            insert_timed_cache(
+                &mut cache,
+                artist_id,
+                albums.clone(),
+                ARTIST_ALBUMS_CACHE_TTL,
+                MAX_ARTIST_ALBUMS_CACHE,
+            );
+        }
         Ok(albums)
     }
 
@@ -1692,10 +1755,27 @@ impl NcmClient {
             .to_string();
         let album_size = artist.get("albumSize").and_then(|v| v.as_u64()).unwrap_or(0);
         let music_size = artist.get("musicSize").and_then(|v| v.as_u64()).unwrap_or(0);
-        self.artist_meta_cache.write().await.insert(
-            artist_id,
-            (Instant::now(), name.clone(), album_size, music_size),
-        );
+        {
+            let mut cache = self.artist_meta_cache.write().await;
+            cache.retain(|_, (ts, _, _, _)| ts.elapsed() < ARTIST_ALBUMS_CACHE_TTL);
+            if !cache.contains_key(&artist_id) {
+                while cache.len() >= MAX_ARTIST_META_CACHE {
+                    if let Some(oldest) = cache
+                        .iter()
+                        .min_by_key(|(_, (ts, _, _, _))| *ts)
+                        .map(|(k, _)| *k)
+                    {
+                        cache.remove(&oldest);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            cache.insert(
+                artist_id,
+                (Instant::now(), name.clone(), album_size, music_size),
+            );
+        }
         Ok((name, album_size, music_size))
     }
 
@@ -2124,10 +2204,16 @@ impl NcmClient {
                 }
             }
         }
-        self.artist_songs_cache
-            .write()
-            .await
-            .insert(artist_id, (Instant::now(), songs.clone()));
+        {
+            let mut cache = self.artist_songs_cache.write().await;
+            insert_timed_cache(
+                &mut cache,
+                artist_id,
+                songs.clone(),
+                ARTIST_ALBUMS_CACHE_TTL,
+                MAX_ARTIST_SONGS_CACHE,
+            );
+        }
         Ok(songs)
     }
 

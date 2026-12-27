@@ -1,11 +1,12 @@
 pub mod player;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine as _;
+use futures_util::StreamExt as _;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, ORIGIN, REFERER, USER_AGENT};
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -331,9 +332,8 @@ impl AmClient {
         }))
     }
 
-    pub async fn user_playlists(&self) -> Result<Vec<PlaylistSummary>, String> {
-        let mut playlists = Vec::new();
-        let mut seen = HashSet::new();
+    async fn fetch_library_playlist_items(&self) -> Result<Vec<Value>, String> {
+        let mut items_out = Vec::new();
         let mut next_path = Some("/v1/me/library/playlists?limit=100".to_string());
 
         for _ in 0..MAX_PLAYLIST_PAGES {
@@ -345,16 +345,96 @@ impl AmClient {
                 .await
                 .map_err(|e| e.to_string())?;
             if let Some(items) = json.get("data").and_then(Value::as_array) {
-                for item in items {
-                    if let Some(summary) = parse_am_playlist_summary(item, true) {
-                        let key = summary.mid.clone().unwrap_or_else(|| summary.id.to_string());
-                        if seen.insert(key) {
-                            playlists.push(summary);
-                        }
-                    }
-                }
+                items_out.extend(items.iter().cloned());
             }
             next_path = next_page_path(&json);
+        }
+
+        Ok(items_out)
+    }
+
+    /// Library playlist list responses omit `trackCount`, so read `meta.total`
+    /// from the tracks endpoint with the smallest possible page.
+    async fn library_playlist_track_count(&self, playlist_id: &str) -> Result<u64, String> {
+        let path = format!("/v1/me/library/playlists/{playlist_id}/tracks?limit=1");
+        let json = self
+            .amp_request(Method::GET, &path, None, None, true)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(total) = json.pointer("/meta/total").and_then(Value::as_u64) {
+            return Ok(total);
+        }
+        Ok(json
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|arr| arr.len() as u64)
+            .unwrap_or(0))
+    }
+
+    /// Find the library-playlist id (`p.…`) of a saved catalog playlist (`pl.…`).
+    async fn library_playlist_id_for_catalog(
+        &self,
+        catalog_id: &str,
+    ) -> Result<Option<String>, String> {
+        let target = catalog_id.trim();
+        if target.is_empty() {
+            return Ok(None);
+        }
+        for item in self.fetch_library_playlist_items().await? {
+            let global_id = item
+                .pointer("/attributes/playParams/globalId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if !global_id.is_empty() && global_id.eq_ignore_ascii_case(target) {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    return Ok(Some(id.to_string()));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub async fn user_playlists(&self) -> Result<Vec<PlaylistSummary>, String> {
+        let mut playlists = Vec::new();
+        let mut seen = HashSet::new();
+        for item in self.fetch_library_playlist_items().await? {
+            if let Some(summary) = parse_am_playlist_summary(&item, true) {
+                let key = summary.mid.clone().unwrap_or_else(|| summary.id.to_string());
+                if seen.insert(key) {
+                    playlists.push(summary);
+                }
+            }
+        }
+
+        // Library playlist responses never include `trackCount`; fill counts from
+        // the tracks endpoint's `meta.total` (small bounded concurrency).
+        let pending: Vec<(usize, String)> = playlists
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.track_count == 0)
+            .filter_map(|(idx, p)| p.mid.clone().map(|mid| (idx, mid)))
+            .collect();
+        if !pending.is_empty() {
+            let updates: Vec<(usize, u64)> =
+                futures_util::stream::iter(pending.into_iter().map(|(idx, mid)| {
+                    let client = self.clone();
+                    async move {
+                        let count = client
+                            .library_playlist_track_count(&mid)
+                            .await
+                            .unwrap_or(0);
+                        (idx, count)
+                    }
+                }))
+                .buffer_unordered(4)
+                .collect()
+                .await;
+            for (idx, count) in updates {
+                if let Some(playlist) = playlists.get_mut(idx) {
+                    playlist.track_count = count;
+                }
+            }
         }
 
         // Keep favorite songs playlist pinned first if present.
@@ -381,10 +461,16 @@ impl AmClient {
         } else {
             format!("/v1/catalog/{sf}/playlists/{id}")
         };
-        let meta_json = self
-            .amp_request(Method::GET, &meta_path, None, None, is_library)
-            .await
-            .map_err(|e| e.to_string())?;
+        let meta_json = if is_library {
+            self.amp_request(Method::GET, &meta_path, None, None, true)
+                .await
+                .map_err(|e| e.to_string())?
+        } else {
+            let query = [("extend", "inFavorites".to_string())];
+            self.amp_request(Method::GET, &meta_path, Some(&query), None, false)
+                .await
+                .map_err(|e| e.to_string())?
+        };
         let item = meta_json
             .get("data")
             .and_then(Value::as_array)
@@ -392,6 +478,39 @@ impl AmClient {
             .ok_or_else(|| "未找到 Apple Music 歌单".to_string())?;
 
         let mut detail = parse_am_playlist_detail_header(item, id, is_library);
+        detail.favorited = Some(if !is_library {
+            item.pointer("/attributes/inFavorites")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        } else {
+            let global_id = item
+                .pointer("/attributes/playParams/globalId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if global_id.starts_with("pl.") {
+                let path = format!("/v1/catalog/{sf}/playlists/{global_id}");
+                let query = [("extend", "inFavorites".to_string())];
+                self.amp_request(Method::GET, &path, Some(&query), None, true)
+                    .await
+                    .ok()
+                    .and_then(|json| {
+                        json.pointer("/data/0/attributes/inFavorites")
+                            .and_then(Value::as_bool)
+                    })
+                    .unwrap_or(false)
+            } else {
+                false
+            }
+        });
+
+        // Catalog playlists don't carry a local subscription flag; check whether the
+        // user's library already holds a saved copy (library `playParams.globalId`).
+        if !is_library && self.media_user_token().await.is_some() {
+            if let Ok(Some(_)) = self.library_playlist_id_for_catalog(id).await {
+                detail.subscribed = true;
+            }
+        }
 
         // Fetch paginated tracks with catalog relationships so catalogId/artist/album mids survive.
         let mut tracks = Vec::new();
@@ -433,11 +552,141 @@ impl AmClient {
             next_path = next_page_path(&page_json);
         }
 
+        self.enrich_tracks_with_catalog_relations(&sf, &mut tracks)
+            .await;
         if detail.track_count == 0 {
             detail.track_count = tracks.len() as u64;
         }
         detail.tracks = tracks;
         Ok(detail)
+    }
+
+    /// Library-playlist tracks (and catalog playlist tracks fetched without
+    /// relationship includes) carry no artist/album relationships, so artist and
+    /// album links cannot be opened. Resolve catalog song relationships in
+    /// batches of 100 ids and fill the missing mids.
+    async fn enrich_tracks_with_catalog_relations(&self, sf: &str, tracks: &mut [Track]) {
+        let mut ids: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
+        for track in tracks.iter() {
+            if let Some(cid) = track
+                .catalog_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if seen.insert(cid.to_string()) {
+                    ids.push(cid.to_string());
+                }
+            }
+        }
+        if ids.is_empty() {
+            return;
+        }
+
+        let chunks: Vec<Vec<String>> = ids.chunks(100).map(|chunk| chunk.to_vec()).collect();
+        let mut payloads: Vec<Value> = Vec::new();
+        let mut stream = futures_util::stream::iter(chunks.into_iter().map(|chunk| {
+            let client = self.clone();
+            let sf = sf.to_string();
+            async move {
+                let query = [
+                    ("ids", chunk.join(",")),
+                    ("include", "artists,albums".to_string()),
+                ];
+                client
+                    .amp_request(
+                        Method::GET,
+                        &format!("/v1/catalog/{sf}/songs"),
+                        Some(&query),
+                        None,
+                        false,
+                    )
+                    .await
+                    .ok()
+            }
+        }))
+        .buffer_unordered(4);
+        while let Some(payload) = stream.next().await {
+            if let Some(value) = payload {
+                payloads.push(value);
+            }
+        }
+
+        let mut relations: HashMap<
+            String,
+            (Vec<ArtistBrief>, Option<(String, String, String)>),
+        > = HashMap::new();
+        for payload in payloads {
+            let Some(items) = payload.get("data").and_then(Value::as_array) else {
+                continue;
+            };
+            for item in items {
+                let Some(id) = item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let artists: Vec<ArtistBrief> = item
+                    .pointer("/relationships/artists/data")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(parse_am_artist_brief).collect())
+                    .unwrap_or_default();
+                let album = item
+                    .pointer("/relationships/albums/data")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| arr.first())
+                    .and_then(|al| {
+                        let mid = al.get("id").and_then(Value::as_str)?.trim().to_string();
+                        if mid.is_empty() {
+                            return None;
+                        }
+                        let name = al
+                            .pointer("/attributes/name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let pic = extract_artwork_url(
+                            al.get("attributes").unwrap_or(&Value::Null),
+                            AM_ARTWORK_SIZE,
+                        )
+                        .unwrap_or_default();
+                        Some((mid, name, pic))
+                    });
+                relations.insert(id.to_string(), (artists, album));
+            }
+        }
+
+        for track in tracks.iter_mut() {
+            let Some(cid) = track
+                .catalog_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some((artists, album)) = relations.get(cid) else {
+                continue;
+            };
+            if !artists.is_empty() {
+                track.artists = artists.clone();
+            }
+            if let Some((album_mid, album_name, album_pic)) = album {
+                track.album.id = stable_am_id(album_mid);
+                track.album.mid = Some(album_mid.clone());
+                if !album_name.is_empty() {
+                    track.album.name = album_name.clone();
+                }
+                if !album_pic.is_empty() {
+                    track.album.pic_url = album_pic.clone();
+                }
+            }
+        }
     }
 
     pub async fn liked_ids(&self) -> Result<Vec<String>, String> {
@@ -482,15 +731,20 @@ impl AmClient {
         }
 
         // Fallback: inspect user's Favorite Songs library playlist if present.
-        if let Ok(playlists) = self.user_playlists().await {
-            if let Some(fav) = playlists.into_iter().find(|p| p.special_type == 5) {
-                if let Some(mid) = fav.mid {
-                    if let Ok(detail) = self.playlist_detail(&mid).await {
-                        for track in detail.tracks {
-                            if let Some(cid) = track.catalog_id.or(track.source_id) {
-                                if !cid.is_empty() && seen.insert(cid.clone()) {
-                                    ids.push(cid);
-                                }
+        if let Ok(items) = self.fetch_library_playlist_items().await {
+            let fav_mid = items.iter().find_map(|item| {
+                let attrs = item.get("attributes")?;
+                if !is_favorite_songs_playlist(attrs) {
+                    return None;
+                }
+                item.get("id").and_then(Value::as_str).map(String::from)
+            });
+            if let Some(mid) = fav_mid {
+                if let Ok(detail) = self.playlist_detail(&mid).await {
+                    for track in detail.tracks {
+                        if let Some(cid) = track.catalog_id.or(track.source_id) {
+                            if !cid.is_empty() && seen.insert(cid.clone()) {
+                                ids.push(cid);
                             }
                         }
                     }
@@ -522,6 +776,289 @@ impl AmClient {
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         }
+    }
+
+    /// Save/remove a playlist in the user's Apple Music library.
+    /// Catalog playlists (`pl.…`) are added through `POST /v1/me/library?ids[playlists]=…`
+    /// and removed via their library copy (`p.…`) using the web player's DELETE route.
+    pub async fn set_playlist_subscribed(
+        &self,
+        playlist_id: &str,
+        subscribe: bool,
+    ) -> Result<(), String> {
+        let id = playlist_id.trim();
+        if id.is_empty() {
+            return Err("无效的 Apple Music 歌单 ID".to_string());
+        }
+        if self.media_user_token().await.is_none() {
+            return Err("请先登录 Apple Music".to_string());
+        }
+        if subscribe {
+            if is_library_playlist_id(id) {
+                return Ok(());
+            }
+            self.amp_request(
+                Method::POST,
+                "/v1/me/library",
+                Some(&[("ids[playlists]", id.to_string())]),
+                None,
+                true,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        } else {
+            let library_id = if is_library_playlist_id(id) {
+                id.to_string()
+            } else {
+                self.library_playlist_id_for_catalog(id)
+                    .await?
+                    .ok_or_else(|| "未在 Apple Music 资料库中找到该歌单".to_string())?
+            };
+            let path = format!("/v1/me/library/playlists/{library_id}");
+            self.amp_request(Method::DELETE, &path, None, None, true)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    /// Toggle Apple Music's own "Favorite" state (`inFavorites`) for a playlist.
+    /// Library playlists use `ids[library-playlists]`; catalog playlists use `ids[playlists]`.
+    pub async fn set_playlist_favorite(
+        &self,
+        playlist_id: &str,
+        favorite: bool,
+    ) -> Result<(), String> {
+        let id = playlist_id.trim();
+        if id.is_empty() {
+            return Err("无效的 Apple Music 歌单 ID".to_string());
+        }
+        if self.media_user_token().await.is_none() {
+            return Err("请先登录 Apple Music".to_string());
+        }
+        let key = if is_library_playlist_id(id) {
+            "ids[library-playlists]"
+        } else if id.starts_with("pl.") {
+            "ids[playlists]"
+        } else {
+            return Err("无效的 Apple Music 歌单 ID".to_string());
+        };
+        let method = if favorite { Method::POST } else { Method::DELETE };
+        let query = [(key, id.to_string())];
+        self.amp_request(method, "/v1/me/favorites", Some(&query), None, true)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Remove one song from an editable Apple Music library playlist.
+    pub async fn remove_playlist_track(
+        &self,
+        playlist_id: &str,
+        track_id: &str,
+    ) -> Result<(), String> {
+        let id = playlist_id.trim();
+        let tid = track_id.trim();
+        if id.is_empty() {
+            return Err("无效的 Apple Music 歌单 ID".to_string());
+        }
+        if !is_library_playlist_id(id) {
+            return Err("只能从 Apple Music 资料库自建歌单移除歌曲".to_string());
+        }
+        if tid.is_empty() {
+            return Err("无效的 Apple Music 歌曲 ID".to_string());
+        }
+        if self.media_user_token().await.is_none() {
+            return Err("请先登录 Apple Music".to_string());
+        }
+        let meta_path = format!("/v1/me/library/playlists/{id}");
+        let meta = self
+            .amp_request(Method::GET, &meta_path, None, None, true)
+            .await
+            .map_err(|e| e.to_string())?;
+        let can_edit = meta
+            .pointer("/data/0/attributes/canEdit")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !can_edit {
+            return Err("该 Apple Music 歌单不支持移除歌曲".to_string());
+        }
+        let path = format!("/v1/me/library/playlists/{id}/tracks");
+        let query = [
+            ("ids[library-songs]", tid.to_string()),
+            ("mode", "all".to_string()),
+        ];
+        self.amp_request(Method::DELETE, &path, Some(&query), None, true)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Update name/description of an editable Apple Music library playlist
+    /// (`PATCH /v1/me/library/playlists/{id}` on the web player API).
+    pub async fn update_playlist(
+        &self,
+        playlist_id: &str,
+        name: &str,
+        description: &str,
+    ) -> Result<(), String> {
+        let id = playlist_id.trim();
+        if id.is_empty() {
+            return Err("无效的 Apple Music 歌单 ID".to_string());
+        }
+        if !is_library_playlist_id(id) {
+            return Err("只能编辑 Apple Music 资料库中的自建歌单".to_string());
+        }
+        if self.media_user_token().await.is_none() {
+            return Err("请先登录 Apple Music".to_string());
+        }
+        let trimmed_name = name.trim();
+        if trimmed_name.is_empty() {
+            return Err("歌单名称不能为空".to_string());
+        }
+        let trimmed_desc = description.trim();
+        let meta_path = format!("/v1/me/library/playlists/{id}");
+        let meta = self
+            .amp_request(Method::GET, &meta_path, None, None, true)
+            .await
+            .map_err(|e| e.to_string())?;
+        let can_edit = meta
+            .get("data")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(|d| d.pointer("/attributes/canEdit"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !can_edit {
+            return Err("该 Apple Music 歌单不支持编辑".to_string());
+        }
+        let body = json!({
+            "attributes": {
+                "name": trimmed_name,
+                "description": trimmed_desc
+            }
+        });
+        self.amp_request(Method::PATCH, &meta_path, None, Some(&body), true)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Replace the track order of an editable Apple Music library playlist.
+    /// The web API's PUT endpoint replaces the whole list, so verify the
+    /// submitted order is a full permutation of the current tracks first.
+    pub async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        ordered_track_ids: &[String],
+    ) -> Result<(), String> {
+        let id = playlist_id.trim();
+        if id.is_empty() {
+            return Err("无效的 Apple Music 歌单 ID".to_string());
+        }
+        if !is_library_playlist_id(id) {
+            return Err("只能调整 Apple Music 资料库自建歌单的歌曲顺序".to_string());
+        }
+        if self.media_user_token().await.is_none() {
+            return Err("请先登录 Apple Music".to_string());
+        }
+        let meta_path = format!("/v1/me/library/playlists/{id}");
+        let meta = self
+            .amp_request(Method::GET, &meta_path, None, None, true)
+            .await
+            .map_err(|e| e.to_string())?;
+        let can_edit = meta
+            .pointer("/data/0/attributes/canEdit")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !can_edit {
+            return Err("该 Apple Music 歌单不支持调整顺序".to_string());
+        }
+
+        let mut existing: Vec<String> = Vec::new();
+        let mut next_path = Some(format!(
+            "/v1/me/library/playlists/{id}/tracks?limit=100"
+        ));
+        for _ in 0..MAX_PLAYLIST_PAGES {
+            let Some(path) = next_path.take() else {
+                break;
+            };
+            let json = self
+                .amp_request(Method::GET, &path, None, None, true)
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(arr) = json.get("data").and_then(Value::as_array) {
+                for item in arr {
+                    if let Some(tid) = item.get("id").and_then(Value::as_str) {
+                        existing.push(tid.to_string());
+                    }
+                }
+            }
+            next_path = next_page_path(&json);
+        }
+
+        if next_path.is_some() {
+            return Err("歌单歌曲数量过多，暂不支持调整顺序".to_string());
+        }
+        if existing.len() != ordered_track_ids.len() {
+            return Err("歌单歌曲列表已变化，请刷新后重试".to_string());
+        }
+        let mut pool = existing;
+        let mut data = Vec::with_capacity(ordered_track_ids.len());
+        for tid in ordered_track_ids {
+            let Some(pos) = pool.iter().position(|x| x == tid) else {
+                return Err("歌单歌曲列表已变化，请刷新后重试".to_string());
+            };
+            pool.remove(pos);
+            data.push(json!({ "id": tid, "type": "library-songs" }));
+        }
+        if !pool.is_empty() {
+            return Err("歌单歌曲列表已变化，请刷新后重试".to_string());
+        }
+        if data.is_empty() {
+            return Ok(());
+        }
+        let tracks_path = format!("/v1/me/library/playlists/{id}/tracks");
+        let body = json!({ "data": data });
+        self.amp_request(Method::PUT, &tracks_path, None, Some(&body), true)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Delete an editable Apple Music library playlist.
+    pub async fn delete_playlist(&self, playlist_id: &str) -> Result<(), String> {
+        let id = playlist_id.trim();
+        if id.is_empty() {
+            return Err("无效的 Apple Music 歌单 ID".to_string());
+        }
+        if !is_library_playlist_id(id) {
+            return Err("只能删除 Apple Music 资料库中的自建歌单".to_string());
+        }
+        if self.media_user_token().await.is_none() {
+            return Err("请先登录 Apple Music".to_string());
+        }
+        let meta_path = format!("/v1/me/library/playlists/{id}");
+        let meta = self
+            .amp_request(Method::GET, &meta_path, None, None, true)
+            .await
+            .map_err(|e| e.to_string())?;
+        let can_edit = meta
+            .pointer("/data/0/attributes/canEdit")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let can_delete = meta
+            .pointer("/data/0/attributes/canDelete")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !can_edit || !can_delete {
+            return Err("该 Apple Music 歌单不支持删除".to_string());
+        }
+        self.amp_request(Method::DELETE, &meta_path, None, None, true)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     pub async fn search(
@@ -1004,30 +1541,50 @@ impl AmClient {
             return Ok(empty_lyrics());
         }
         let sf = self.storefront().await;
+        // Apple Music only returns synced romanization (Japanese `ja-Latn` etc.)
+        // when `l[script]` + `extend=ttmlLocalizations` are requested; the merged
+        // TTML then lives in `attributes.ttmlLocalizations`.
+        let syllable_query = [
+            ("l[script]", "ja-Latn".to_string()),
+            ("extend", "ttmlLocalizations".to_string()),
+        ];
 
         for suffix in ["syllable-lyrics", "lyrics"] {
             let path = format!("/v1/catalog/{sf}/songs/{id}/{suffix}");
-            match self.amp_request(Method::GET, &path, None, None, false).await {
+            let query = if suffix == "syllable-lyrics" {
+                Some(syllable_query.as_slice())
+            } else {
+                None
+            };
+            match self
+                .amp_request(Method::GET, &path, query, None, false)
+                .await
+            {
                 Ok(json) => {
-                    if let Some(ttml) = json
+                    let attrs = json
                         .get("data")
                         .and_then(Value::as_array)
                         .and_then(|arr| arr.first())
-                        .and_then(|d| d.pointer("/attributes/ttml"))
-                        .and_then(Value::as_str)
-                    {
-                        let trimmed = ttml.trim();
-                        if !trimmed.is_empty() {
-                            return Ok(LyricData {
-                                lrc: String::new(),
-                                tlyric: String::new(),
-                                yrc: String::new(),
-                                ytlrc: String::new(),
-                                romalrc: String::new(),
-                                qrc: String::new(),
-                                ttml: trimmed.to_string(),
-                            });
-                        }
+                        .and_then(|d| d.get("attributes"));
+                    let ttml = attrs
+                        .and_then(|a| {
+                            a.get("ttmlLocalizations")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.trim().is_empty())
+                                .or_else(|| a.get("ttml").and_then(Value::as_str))
+                        })
+                        .unwrap_or("")
+                        .trim();
+                    if !ttml.is_empty() {
+                        return Ok(LyricData {
+                            lrc: String::new(),
+                            tlyric: String::new(),
+                            yrc: String::new(),
+                            ytlrc: String::new(),
+                            romalrc: String::new(),
+                            qrc: String::new(),
+                            ttml: ttml.to_string(),
+                        });
                     }
                 }
                 Err(AmpError::NotFound(_)) => continue,
@@ -1638,10 +2195,20 @@ fn parse_search_total(node: Option<&Value>, offset: u32, count: usize) -> u64 {
 }
 
 fn parse_am_artist_brief(v: &Value) -> Option<ArtistBrief> {
-    let raw_id = v.get("id").and_then(Value::as_str).unwrap_or("").trim();
-    let name = v
-        .pointer("/attributes/name")
+    let catalog_item = v
+        .pointer("/relationships/catalog/data")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first());
+    let raw_id = catalog_item
+        .and_then(|c| c.get("id"))
         .and_then(Value::as_str)
+        .or_else(|| v.get("id").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim();
+    let name = catalog_item
+        .and_then(|c| c.pointer("/attributes/name"))
+        .and_then(Value::as_str)
+        .or_else(|| v.pointer("/attributes/name").and_then(Value::as_str))
         .unwrap_or("")
         .trim();
     if name.is_empty() {
@@ -1947,6 +2514,7 @@ fn parse_am_playlist_detail_header(v: &Value, id: &str, is_library: bool) -> Pla
             .unwrap_or(0),
         play_count: 0,
         subscribed: is_library && !can_edit,
+        favorited: None,
         special_type,
         update_time,
         tracks: Vec::new(),

@@ -82,6 +82,7 @@
   --accent-light: #fa233b;
   --accent-hover-light: #e31b32;
   --accent-top-light: #ff475f;
+  --accent-ink-light: #ffffff;
   --scrollbar-thumb-light: rgba(0, 0, 0, 0.22);
   --tooltip-bg-light: #1d1d1f;
   --tooltip-border-light: rgba(255, 255, 255, 0.08);
@@ -163,6 +164,7 @@
   --accent-dark: #fa2d48;
   --accent-hover-dark: #ff4760;
   --accent-top-dark: #ff475f;
+  --accent-ink-dark: #ffffff;
   --scrollbar-thumb-dark: rgba(255, 255, 255, 0.24);
   --tooltip-bg-dark: #2a2a2f;
   --tooltip-border-dark: rgba(255, 255, 255, 0.13);
@@ -232,6 +234,7 @@
   --accent: var(--accent-light);
   --accent-hover: var(--accent-hover-light);
   --accent-top: var(--accent-top-light);
+  --accent-ink: var(--accent-ink-light);
   --scrollbar-thumb: var(--scrollbar-thumb-light);
   --tooltip-bg: var(--tooltip-bg-light);
   --tooltip-border: var(--tooltip-border-light);
@@ -282,6 +285,7 @@
     --accent: var(--accent-dark);
     --accent-hover: var(--accent-hover-dark);
     --accent-top: var(--accent-top-dark);
+    --accent-ink: var(--accent-ink-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
     --tooltip-bg: var(--tooltip-bg-dark);
     --tooltip-border: var(--tooltip-border-dark);
@@ -332,6 +336,7 @@
     --accent: light-dark(var(--accent-light), var(--accent-dark));
     --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
     --accent-top: light-dark(var(--accent-top-light), var(--accent-top-dark));
+    --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
 
     --lg-sidebar-tint: light-dark(var(--lg-sidebar-tint-light), var(--lg-sidebar-tint-dark));
@@ -3567,4 +3572,29 @@ img {
 [data-scrolling="true"] [data-reordering="true"],
 [data-scrolling="true"] [data-reordering="true"] * {
   pointer-events: auto !important;
+}
+
+/* Sidebar playlist group collapse / expand. Uses grid-row interpolation so the
+   list height animates without measuring, then the inner list unmounts after
+   the exit transition (driven by useAnimatedPresence). */
+.am-sidebar-collapsible {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--dur-base) var(--ease-standard),
+    opacity var(--dur-base) var(--ease-standard);
+}
+.am-sidebar-collapsible[data-open="false"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.am-sidebar-collapsible-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .am-sidebar-collapsible {
+    transition: none;
+  }
 }

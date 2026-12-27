@@ -28,7 +28,7 @@ import { QueueDrawer } from "./components/QueueDrawer";
 import { RouteAmbient } from "./components/RouteAmbient";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
-import { SidebarAura } from "./components/SidebarAura";
+import { SidebarAuraMask } from "./components/SidebarAura";
 import { TitleBar } from "./components/TitleBar";
 import { Toast } from "./components/Toast";
 import { TrackContextMenu } from "./components/TrackContextMenu";
@@ -112,11 +112,20 @@ function isTextEntryElement(target: Element | null): boolean {
   return true;
 }
 
+/**
+ * Isolated leaf host for `useAudioEngine()` so its ~17 store subscriptions
+ * (queue, volume, seek, karaoke phase, etc.) never re-render the root `<App />` shell.
+ */
+function AudioEngineHost() {
+  const { audioRef, handlers } = useAudioEngine();
+  if (isTauriRuntime()) return null;
+  return <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />;
+}
+
 export function App() {
   const { t } = useI18n();
   const route = useUiStore((s) => s.route);
   const loadSettings = useUiStore((s) => s.loadSettings);
-  const reducedTransparency = useUiStore((s) => s.reducedTransparency);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const dockCollapsed = useUiStore((s) => s.dockCollapsed);
   const lyricsOpen = useUiStore((s) => s.lyricsOpen);
@@ -137,7 +146,6 @@ export function App() {
   useTaskbarCover();
   const windowVisible = useWindowVisible();
 
-  const { audioRef, handlers } = useAudioEngine();
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const [mainScrolled, setMainScrolled] = useState(false);
   const [heroScrolled, setHeroScrolled] = useState(false);
@@ -146,6 +154,18 @@ export function App() {
   // shell during scrolling, so only cross the state boundary on an actual change.
   const mainScrolledRef = useRef(false);
   const heroScrolledRef = useRef(false);
+  const [mainAtBottom, setMainAtBottom] = useState(true);
+  const mainAtBottomRef = useRef(true);
+  const updateMainAtBottom = useCallback((el?: HTMLElement | null) => {
+    const node = el ?? mainScrollRef.current;
+    if (!node) return;
+    const max = Math.max(0, node.scrollHeight - node.clientHeight);
+    const atBottom = max <= 0 || node.scrollTop >= max - 2;
+    if (mainAtBottomRef.current !== atBottom) {
+      mainAtBottomRef.current = atBottom;
+      setMainAtBottom(atBottom);
+    }
+  }, []);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [windowFullscreen, setWindowFullscreen] = useState(false);
   const [lyricsCovering, setLyricsCovering] = useState(false);
@@ -432,6 +452,7 @@ export function App() {
       heroScrolledRef.current = nextHero;
       setHeroScrolled(nextHero);
     }
+    updateMainAtBottom(el);
 
     let observer: ResizeObserver | null = null;
     let stopped = false;
@@ -487,7 +508,19 @@ export function App() {
     }
 
     return stopPendingRestore;
-  }, [routeKey]);
+  }, [routeKey, updateMainAtBottom]);
+
+  useEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    const update = () => updateMainAtBottom(el);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    const content = el.firstElementChild;
+    if (content) observer.observe(content);
+    return () => observer.disconnect();
+  }, [routeKey, updateMainAtBottom]);
 
   // Memoised so collapsing/expanding the sidebar (which re-renders App to change
   // the workspace margin) does not re-render the active route's whole view tree.
@@ -763,7 +796,13 @@ export function App() {
         pending.key !== activeKey ||
         Math.abs(top - pending.target) <= 1
       ) {
-        scrollPositionsRef.current.set(activeKey, top);
+        const map = scrollPositionsRef.current;
+        if (map.has(activeKey)) map.delete(activeKey);
+        map.set(activeKey, top);
+        if (map.size > 80) {
+          const oldest = map.keys().next().value;
+          if (oldest !== undefined) map.delete(oldest);
+        }
       }
     }
     const next = top > 20;
@@ -776,11 +815,22 @@ export function App() {
       heroScrolledRef.current = nextHero;
       setHeroScrolled(nextHero);
     }
-  }, []);
+    updateMainAtBottom(mainScrollRef.current);
+  }, [updateMainAtBottom]);
 
   const handleScrollToTop = useCallback(() => {
     mainScrollRef.current?.scrollTo({
       top: 0,
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  }, []);
+
+  const handleScrollToBottom = useCallback(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollTo({
+      top: max,
       behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
   }, []);
@@ -812,8 +862,6 @@ export function App() {
                     ? t("nav.searchTitle", { keyword: route.keyword })
                     : t("nav.playlist");
 
-  const auraCover = currentTrack?.album.picUrl ?? "";
-
   // Only pause ambient loops when minimized / hidden to tray; being covered by
   // another app on the desktop must keep animations running.
   const pauseAmbientAnimations = !windowVisible;
@@ -833,10 +881,8 @@ export function App() {
             }
       }
     >
-      {/* Fallback HTML audio element for non-Tauri browser preview only; Tauri uses native Rust WASAPI + SMTC */}
-      {!isTauriRuntime() && (
-        <audio ref={audioRef} crossOrigin="anonymous" preload="auto" {...handlers} />
-      )}
+      {/* Audio engine host (native Rust WASAPI + SMTC in Tauri, fallback `<audio>` in browser preview) */}
+      <AudioEngineHost />
 
       {/* Main app shell: hidden from compositor once opaque LyricsOverlay fully covers it */}
       <div
@@ -860,11 +906,10 @@ export function App() {
           style={{ opacity: mainScrolled ? 1 : 0 }}
         />
 
-        {/* Window-background column mask + pure card pad + in-card cover wash behind
-            the floating sidebar. The z-0 column layer hides RouteAmbient through
-            x=258px; the z-[12] layers block the hero's 6px left extension and tint
-            only the sidebar card itself. */}
-        <SidebarAura coverUrl={auraCover} suppressed={reducedTransparency} />
+        {/* Window-background column mask behind the floating sidebar; the pure card
+            pad and in-card cover wash live inside <Sidebar /> so the aside's own
+            width/height transition clips them without a separate exit animation. */}
+        <SidebarAuraMask />
 
         {/* Bottom contrast veil continuation under the expanded sidebar. The workspace's own
             `.am-bottom-veil` starts at x = 264px, while this sibling mirrors the same gradient
@@ -894,6 +939,8 @@ export function App() {
           maximized={windowMaximized}
           onHeaderWheel={handleHeaderWheel}
           onScrollToTop={handleScrollToTop}
+          showScrollToBottom={route.kind === "playlist" && !mainAtBottom}
+          onScrollToBottom={handleScrollToBottom}
         />
 
         {/* Floating Liquid Glass Sidebar (20px radius + 8px inset = 28px concentric with window) */}
