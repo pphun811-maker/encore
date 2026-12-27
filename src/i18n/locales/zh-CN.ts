@@ -572,6 +572,14 @@ export const zhCN = {
   "album.uncollect": "取消收藏",
   "album.localBadge": "本地专辑",
   "album.localNotFound": "未找到该本地专辑",
+  "album.exportCover": "导出专辑封面",
+  "album.exportCoverDialogTitle": "导出专辑封面",
+  "album.exportCoverSuccess": "已导出封面：{fileName}",
+  "album.exportCoverFailed": "导出封面失败：{error}",
+  "album.exportCoverUnavailable": "该专辑暂无可导出的封面",
+  "album.openExportFolder": "打开封面导出目录",
+  "album.openExportFolderFailed": "打开导出目录失败：{error}",
+  "album.coverMenuAria": "专辑封面操作菜单",
 
   // Views: Album Wall
   "albumWall.title": "专辑墙",

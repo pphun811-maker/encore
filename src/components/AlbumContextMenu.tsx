@@ -1,6 +1,7 @@
 import { type ReactNode } from "react";
 import {
   Disc3,
+  Download,
   EyeOff,
   FolderOpen,
   ImagePlus,
@@ -157,6 +158,124 @@ function AlbumContextMenuContent({
       style={{ backgroundColor: "var(--border-subtle)" }}
     />
   );
+
+  const canMatchCover =
+    !isLocal && !isQq && !isAm && menu.ncmId !== undefined && menu.ncmId > 0;
+  const overrideUrl = canMatchCover
+    ? useCoverOverrideStore.getState().overrides[menu.ncmId!]
+    : undefined;
+  const effectivePicUrl = overrideUrl || menu.picUrl;
+
+  const handleExportCover = () => {
+    const coverUrl = effectivePicUrl;
+    const albumName = menu.name;
+    const artistName = menu.artists
+      .map((artist) => artist.name)
+      .filter(Boolean)
+      .join(" / ");
+    closeMenu();
+    if (!coverUrl) {
+      showToast(t("album.exportCoverUnavailable"));
+      return;
+    }
+    if (!isTauriRuntime()) return;
+    void api
+      .exportAlbumCover({
+        coverUrl,
+        albumName,
+        artistName: artistName || null,
+        dialogTitle: t("album.exportCoverDialogTitle"),
+      })
+      .then((result) => {
+        if (result) {
+          showToast(t("album.exportCoverSuccess", { fileName: result.fileName }));
+        }
+      })
+      .catch((err) => {
+        showToast(t("album.exportCoverFailed", { error: String(err) }));
+      });
+  };
+
+  const handleOpenExportFolder = () => {
+    closeMenu();
+    if (!isTauriRuntime()) return;
+    void api.openExportedCoversDir().catch((err) => {
+      showToast(t("album.openExportFolderFailed", { error: String(err) }));
+    });
+  };
+
+  const handleMatchCover = () => {
+    if (!canMatchCover) return;
+    const albumId = menu.ncmId!;
+    const artistName =
+      menu.artists
+        .map((artist) => artist.name)
+        .filter(Boolean)
+        .join(" / ") || t("common.unknownArtist");
+    openCoverPicker({
+      albumId,
+      albumName: menu.originalName ?? menu.name,
+      artistName,
+      originalPicUrl: menu.picUrl,
+      currentPicUrl: effectivePicUrl,
+    });
+    closeMenu();
+  };
+
+  if (menu.surface === "cover") {
+    const coverRows: ReactNode[] = [
+      <button
+        key="export-cover"
+        type="button"
+        role="menuitem"
+        disabled={!effectivePicUrl}
+        onClick={handleExportCover}
+        className={`${primaryItemClass} disabled:opacity-45 disabled:cursor-not-allowed`}
+      >
+        <Download className="w-4 h-4 shrink-0" />
+        <span>{t("album.exportCover")}</span>
+      </button>,
+    ];
+
+    if (canMatchCover) {
+      coverRows.push(
+        <button
+          key="match-cover"
+          type="button"
+          role="menuitem"
+          onClick={handleMatchCover}
+          className={itemClass}
+        >
+          <ImagePlus className="w-4 h-4 shrink-0" />
+          <span>{t("albumWall.changeCover")}</span>
+        </button>,
+      );
+    }
+
+    coverRows.push(separator("sep-export-dir"));
+    coverRows.push(
+      <button
+        key="open-export-dir"
+        type="button"
+        role="menuitem"
+        onClick={handleOpenExportFolder}
+        className={itemClass}
+      >
+        <FolderOpen className="w-4 h-4 shrink-0" />
+        <span>{t("album.openExportFolder")}</span>
+      </button>,
+    );
+
+    return (
+      <AmContextMenu
+        menu={menu}
+        ariaLabel={t("album.coverMenuAria")}
+        rows={coverRows}
+        onClose={closeMenu}
+        closing={closing}
+      />
+    );
+  }
 
   const rows: ReactNode[] = [];
 
@@ -469,34 +588,32 @@ function AlbumContextMenuContent({
     </button>,
   );
 
-  if (!isLocal && !isQq && !isAm && menu.ncmId !== undefined && menu.ncmId > 0) {
+  if (canMatchCover) {
     rows.push(
       <button
         key="match-cover"
         type="button"
         role="menuitem"
-        onClick={() => {
-          const albumId = menu.ncmId!;
-          const artistName =
-            menu.artists
-              .map((artist) => artist.name)
-              .filter(Boolean)
-              .join(" / ") || t("common.unknownArtist");
-          const overrideUrl =
-            useCoverOverrideStore.getState().overrides[albumId];
-          openCoverPicker({
-            albumId,
-            albumName: menu.originalName ?? menu.name,
-            artistName,
-            originalPicUrl: menu.picUrl,
-            currentPicUrl: overrideUrl ?? menu.picUrl,
-          });
-          closeMenu();
-        }}
+        onClick={handleMatchCover}
         className={itemClass}
       >
         <ImagePlus className="w-4 h-4 shrink-0" />
         <span>{t("albumWall.changeCover")}</span>
+      </button>,
+    );
+  }
+
+  if (effectivePicUrl) {
+    rows.push(
+      <button
+        key="export-cover"
+        type="button"
+        role="menuitem"
+        onClick={handleExportCover}
+        className={itemClass}
+      >
+        <Download className="w-4 h-4 shrink-0" />
+        <span>{t("album.exportCover")}</span>
       </button>,
     );
   }

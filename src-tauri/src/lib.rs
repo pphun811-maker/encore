@@ -3,6 +3,7 @@ pub mod audio_engine;
 pub mod audio_proxy;
 pub mod bpm;
 pub mod cover_enrich;
+pub mod cover_export;
 pub mod karaoke;
 pub mod local;
 pub mod ncm;
@@ -1280,6 +1281,30 @@ fn save_album_wall_state(
 }
 
 #[tauri::command]
+async fn export_album_cover(
+    state: State<'_, AppState>,
+    cover_url: String,
+    album_name: String,
+    artist_name: Option<String>,
+    dialog_title: Option<String>,
+) -> Result<Option<crate::cover_export::ExportCoverResult>, String> {
+    crate::cover_export::export_album_cover(
+        &state.storage,
+        &state.local_library,
+        &cover_url,
+        &album_name,
+        artist_name.as_deref(),
+        dialog_title.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+fn open_exported_covers_dir(state: State<'_, AppState>) -> Result<String, String> {
+    crate::cover_export::open_exported_covers_dir(&state.storage)
+}
+
+#[tauri::command]
 fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), String> {
     let target = std::path::PathBuf::from(path.trim())
         .canonicalize()
@@ -2177,6 +2202,8 @@ pub fn run() {
             clear_auto_cover_cache,
             get_album_wall_state,
             save_album_wall_state,
+            export_album_cover,
+            open_exported_covers_dir,
             reveal_in_explorer,
             ncm_report_start_play,
             ncm_report_play,

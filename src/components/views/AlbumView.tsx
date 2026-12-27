@@ -98,6 +98,7 @@ export function AlbumView({
   const playTrackList = usePlayerStore((s) => s.playTrackList);
   const playShuffled = usePlayerStore((s) => s.playShuffled);
   const setPageHeader = useUiStore((s) => s.setPageHeader);
+  const openAlbumMenu = useUiStore((s) => s.openAlbumMenu);
   const showToast = useUiStore((s) => s.showToast);
   const coverEnrichMode = useUiStore((s) => s.settings.coverEnrichMode);
   const openCoverPicker = useCoverOverrideStore((s) => s.openPicker);
@@ -465,6 +466,42 @@ export function AlbumView({
       ? new Date(detail.publishTime).getFullYear()
       : null;
 
+  const openCoverContextMenu = (x: number, y: number, hold: boolean) => {
+    const resolvedSource = isLocalMode ? "local" : source;
+    const originalPicUrl =
+      !isLocalMode && !isQqMode && !isAmMode && detail.id > 0
+        ? (getOriginalNcmAlbumCover(detail.id) ?? detail.picUrl)
+        : detail.picUrl;
+    openAlbumMenu({
+      x,
+      y,
+      key:
+        wallKey ||
+        (isLocalMode
+          ? (localAlbumKey ?? "local-cover")
+          : detail.id > 0
+            ? `ncm:${detail.id}`
+            : `album:${detail.name}`),
+      source: resolvedSource,
+      ncmId:
+        !isLocalMode && !isQqMode && !isAmMode && detail.id > 0
+          ? detail.id
+          : undefined,
+      qqMid: isQqMode ? (detail.mid || albumMid) : undefined,
+      amMid: isAmMode ? (detail.mid || albumMid) : undefined,
+      localKey: isLocalMode ? localAlbumKey : undefined,
+      name: displayAlbumName || detail.name,
+      originalName: detail.name,
+      artists: detail.artists,
+      picUrl: originalPicUrl,
+      size: detail.tracks.length,
+      publishTime: detail.publishTime > 0 ? detail.publishTime : null,
+      folderPath: localSummary?.folderPath ?? null,
+      surface: "cover",
+      hold,
+    });
+  };
+
   return (
     <div className="pb-6">
       {/* Apple Music Seamless Album Hero */}
@@ -479,7 +516,27 @@ export function AlbumView({
                 className="absolute inset-0 w-full h-full object-cover rounded-[20px] translate-y-4 scale-[0.92] blur-xl opacity-48 pointer-events-none"
               />
             )}
-            <div className="am-cover-hairline group/cover relative z-10 w-full h-full rounded-[18px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]">
+            <div
+              onPointerDown={(e) => {
+                if (e.button !== 2) return;
+                e.preventDefault();
+                e.stopPropagation();
+                openCoverContextMenu(e.clientX, e.clientY, true);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.button === 0 && !useUiStore.getState().albumMenu) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  openCoverContextMenu(
+                    e.clientX || rect.left + rect.width / 2,
+                    e.clientY || rect.top + rect.height / 2,
+                    false,
+                  );
+                }
+              }}
+              className="am-cover-hairline group/cover relative z-10 w-full h-full rounded-[18px] overflow-hidden bg-[var(--bg-card)] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.42)]"
+            >
               <img
                 src={cover}
                 alt={detail.name}

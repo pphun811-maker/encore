@@ -12,6 +12,7 @@ import type {
   CoverCandidate,
   CoverEnrichResult,
   CoverOverrideEntry,
+  ExportCoverResult,
   KaraokeRuntimeStatus,
   KaraokeStartResult,
   ListenStats,
@@ -308,6 +309,19 @@ export const api = {
   getAlbumWallState: () => invoke<AlbumWallState>("get_album_wall_state"),
   saveAlbumWallState: (wall: AlbumWallState) =>
     invoke<void>("save_album_wall_state", { wall }),
+  exportAlbumCover: (params: {
+    coverUrl: string;
+    albumName: string;
+    artistName?: string | null;
+    dialogTitle?: string | null;
+  }) =>
+    invoke<ExportCoverResult | null>("export_album_cover", {
+      coverUrl: params.coverUrl,
+      albumName: params.albumName,
+      artistName: params.artistName ?? null,
+      dialogTitle: params.dialogTitle ?? null,
+    }),
+  openExportedCoversDir: () => invoke<string>("open_exported_covers_dir"),
   revealInExplorer: (path: string) =>
     invoke<void>("reveal_in_explorer", { path }),
   ncmReportStartPlay: (payload: {

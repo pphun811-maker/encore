@@ -448,6 +448,10 @@ impl Storage {
         self.base_dir.join("custom-covers")
     }
 
+    pub fn exported_covers_dir(&self) -> PathBuf {
+        self.base_dir.join("exported-covers")
+    }
+
     fn cookies_path(&self) -> PathBuf {
         self.base_dir.join("cookies.json")
     }

@@ -589,6 +589,14 @@ export const en: Record<MessageKey, string> = {
   "album.uncollect": "Unsave",
   "album.localBadge": "Local Album",
   "album.localNotFound": "Local album not found",
+  "album.exportCover": "Export Album Cover",
+  "album.exportCoverDialogTitle": "Export Album Cover",
+  "album.exportCoverSuccess": "Cover exported: {fileName}",
+  "album.exportCoverFailed": "Failed to export cover: {error}",
+  "album.exportCoverUnavailable": "No cover available to export",
+  "album.openExportFolder": "Open Exported Covers Folder",
+  "album.openExportFolderFailed": "Failed to open export folder: {error}",
+  "album.coverMenuAria": "Album cover actions menu",
 
   // Views: Album Wall
   "albumWall.title": "Album Wall",

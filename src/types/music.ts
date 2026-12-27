@@ -622,6 +622,11 @@ export interface WallAlbumItem {
   fileFormat?: string;
 }
 
+export interface ExportCoverResult {
+  path: string;
+  fileName: string;
+}
+
 export interface AlbumContextMenuState {
   x: number;
   y: number;
@@ -638,8 +643,8 @@ export interface AlbumContextMenuState {
   size: number;
   publishTime?: number | null;
   folderPath?: string | null;
-  /** Where the menu was triggered: on the wall vs outside (e.g. ArtistView) */
-  surface: "wall" | "catalog";
+  /** Where the menu was triggered: on the wall, outside (e.g. ArtistView), or the album page cover */
+  surface: "wall" | "catalog" | "cover";
   hold?: boolean;
   /** Optional trigger button element so clicking the same button again closes the menu. */
   triggerEl?: HTMLElement | null;
