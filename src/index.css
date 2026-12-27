@@ -67,23 +67,27 @@
    * ===================================================================== */
   --bg-window-light: #ffffff;
   --bg-canvas-subtle-light: #f5f5f7;
-  --bg-card-light: #f4f4f6;
-  --bg-hover-light: rgba(0, 0, 0, 0.048);
-  --bg-zebra-light: rgba(0, 0, 0, 0.022);
+  --bg-card-light: #efeff3;
+  --bg-hover-light: rgba(0, 0, 0, 0.055);
+  --bg-zebra-light: rgba(0, 0, 0, 0.026);
   --bg-active-light: rgba(250, 35, 59, 0.11);
-  --bg-input-light: rgba(0, 0, 0, 0.055);
-  --bg-segment-active-light: rgba(255, 255, 255, 0.78);
-  --border-subtle-light: rgba(0, 0, 0, 0.075);
+  --bg-input-light: rgba(0, 0, 0, 0.058);
+  --bg-segment-active-light: rgba(255, 255, 255, 0.90);
+  --border-subtle-light: rgba(0, 0, 0, 0.095);
   --window-edge-light: rgba(0, 0, 0, 0.14);
   --text-primary-light: #1d1d1f;
-  --text-secondary-light: #5c5c63;
-  --text-tertiary-light: #82828a;
-  --text-tertiary-strong-light: #6b6b72;
+  --text-secondary-light: #4a4a52;
+  --text-tertiary-light: #66666e;
+  --text-tertiary-strong-light: #56565e;
   --accent-light: #fa233b;
   --accent-hover-light: #e31b32;
   --accent-top-light: #ff475f;
   --accent-ink-light: #ffffff;
-  --scrollbar-thumb-light: rgba(0, 0, 0, 0.22);
+  --scrollbar-thumb-light: rgba(0, 0, 0, 0.26);
+  --dialog-scrim-bg-light: rgba(236, 238, 244, 0.62);
+  --switch-track-off-light: rgba(120, 120, 128, 0.26);
+  --slider-track-light: rgba(0, 0, 0, 0.14);
+  --slider-tooltip-bg-light: rgba(29, 29, 31, 0.76);
   --tooltip-bg-light: #1d1d1f;
   --tooltip-border-light: rgba(255, 255, 255, 0.08);
   --tooltip-shadow-light:
@@ -92,21 +96,21 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
 
   /*
-   * Liquid Glass Sheer Tints (Light) — calibrated per liquidglass.dev:
-   * Keep tints airy (6%-32%) so the SVG lens refraction, chroma fringe, and
-   * blue-channel directional specular rim stay luminous instead of flat frosted paint.
+   * Liquid Glass Tints (Light):
+   * Dark ink over scrolling/blurred dark album artwork needs enough luminous
+   * white veil to keep WCAG AA contrast without losing translucent depth.
    */
-  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.14);
-  --lg-dock-tint-light: rgba(255, 255, 255, 0.05);
-  --lg-pill-tint-light: rgba(255, 255, 255, 0.06);
-  --lg-drawer-tint-light: rgba(250, 250, 253, 0.28);
-  --lg-menu-tint-light: rgba(252, 252, 255, 0.26);
+  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.42);
+  --lg-dock-tint-light: rgba(252, 252, 255, 0.50);
+  --lg-pill-tint-light: rgba(252, 252, 255, 0.52);
+  --lg-drawer-tint-light: rgba(252, 252, 255, 0.68);
+  --lg-menu-tint-light: rgba(252, 252, 255, 0.68);
   --lg-reduced-bg-light: rgba(246, 246, 249, 0.96);
 
-  /* Ultra-delicate edge hairline so clear glass reads cleanly even on pure white canvas */
-  --lg-hairline-light: rgba(0, 0, 0, 0.06);
-  --lg-hairline-dock-light: rgba(0, 0, 0, 0.065);
-  --lg-inner-rim-light: rgba(255, 255, 255, 0.42);
+  /* Crisp delicate edge hairline so clear glass separates cleanly on white canvas */
+  --lg-hairline-light: rgba(0, 0, 0, 0.10);
+  --lg-hairline-dock-light: rgba(0, 0, 0, 0.11);
+  --lg-inner-rim-light: rgba(255, 255, 255, 0.52);
   /* Gaussian-glass mode: the material rim is gone, so the panel boundary needs a firmer
      definition of its own — a dark outer line for separation plus a bright inner line for depth.
      That pair only works on the dark surface: there the bright line is a highlight on a panel that
@@ -116,31 +120,31 @@
      alone. Dark is untouched — one dark line there would just disappear into the veil. */
   --lg-gaussian-edge-dark-light: rgba(0, 0, 0, 0.15);
   --lg-gaussian-edge-bright-light: transparent;
-  --lg-frosted-border-light: rgba(255, 255, 255, 0.16);
-  --lg-frosted-top-light: rgba(255, 255, 255, 0.34);
-  --lg-frosted-side-light: rgba(0, 0, 0, 0.03);
-  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.18);
+  --lg-frosted-border-light: rgba(255, 255, 255, 0.42);
+  --lg-frosted-top-light: rgba(255, 255, 255, 0.68);
+  --lg-frosted-side-light: rgba(0, 0, 0, 0.04);
+  --lg-frosted-bottom-light: rgba(255, 255, 255, 0.32);
   --lg-sheen-start-light: transparent;
   --lg-sheen-end-light: transparent;
 
   /* Internal inset controls inside Liquid Glass (zero nested backdrop-filter) */
-  --lg-inset-bg-light: rgba(0, 0, 0, 0.045);
-  --lg-inset-bg-hover-light: rgba(0, 0, 0, 0.085);
-  --lg-inset-border-light: rgba(0, 0, 0, 0.065);
-  --lg-sidebar-active-bg-light: rgba(0, 0, 0, 0.075);
+  --lg-inset-bg-light: rgba(0, 0, 0, 0.052);
+  --lg-inset-bg-hover-light: rgba(0, 0, 0, 0.10);
+  --lg-inset-border-light: rgba(0, 0, 0, 0.09);
+  --lg-sidebar-active-bg-light: rgba(0, 0, 0, 0.085);
   --lg-sidebar-active-border-light: transparent;
 
   --lg-shadow-sidebar-light:
-    -3px 8px 18px -10px rgba(0, 0, 0, 0.08),
-    -1px 2px 5px -3px rgba(0, 0, 0, 0.04),
+    -3px 10px 24px -10px rgba(0, 0, 0, 0.10),
+    -1px 2px 6px -3px rgba(0, 0, 0, 0.05),
     0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --lg-shadow-dock-light:
-    0 12px 32px -10px rgba(0, 0, 0, 0.11),
-    0 2px 8px -2px rgba(0, 0, 0, 0.05),
+    0 14px 36px -10px rgba(0, 0, 0, 0.14),
+    0 3px 10px -2px rgba(0, 0, 0, 0.07),
     0 0 0 var(--am-hairline) var(--lg-hairline-dock-light);
   --lg-shadow-pill-light:
-    0 6px 18px -6px rgba(0, 0, 0, 0.09),
-    0 1px 4px -1px rgba(0, 0, 0, 0.045),
+    0 8px 22px -6px rgba(0, 0, 0, 0.12),
+    0 2px 6px -1px rgba(0, 0, 0, 0.06),
     0 0 0 var(--am-hairline) var(--lg-hairline-light);
   --ambient-aura-opacity-light: 0.22;
 
@@ -166,6 +170,10 @@
   --accent-top-dark: #ff475f;
   --accent-ink-dark: #ffffff;
   --scrollbar-thumb-dark: rgba(255, 255, 255, 0.24);
+  --dialog-scrim-bg-dark: rgba(0, 0, 0, 0.45);
+  --switch-track-off-dark: rgba(255, 255, 255, 0.16);
+  --slider-track-dark: rgba(255, 255, 255, 0.14);
+  --slider-tooltip-bg-dark: rgba(245, 245, 247, 0.46);
   --tooltip-bg-dark: #2a2a2f;
   --tooltip-border-dark: rgba(255, 255, 255, 0.13);
   --tooltip-shadow-dark:
@@ -236,6 +244,10 @@
   --accent-top: var(--accent-top-light);
   --accent-ink: var(--accent-ink-light);
   --scrollbar-thumb: var(--scrollbar-thumb-light);
+  --dialog-scrim-bg: var(--dialog-scrim-bg-light);
+  --switch-track-off: var(--switch-track-off-light);
+  --slider-track: var(--slider-track-light);
+  --slider-tooltip-bg: var(--slider-tooltip-bg-light);
   --tooltip-bg: var(--tooltip-bg-light);
   --tooltip-border: var(--tooltip-border-light);
   --tooltip-shadow: var(--tooltip-shadow-light);
@@ -287,6 +299,10 @@
     --accent-top: var(--accent-top-dark);
     --accent-ink: var(--accent-ink-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
+    --dialog-scrim-bg: var(--dialog-scrim-bg-dark);
+    --switch-track-off: var(--switch-track-off-dark);
+    --slider-track: var(--slider-track-dark);
+    --slider-tooltip-bg: var(--slider-tooltip-bg-dark);
     --tooltip-bg: var(--tooltip-bg-dark);
     --tooltip-border: var(--tooltip-border-dark);
     --tooltip-shadow: var(--tooltip-shadow-dark);
@@ -338,6 +354,10 @@
     --accent-top: light-dark(var(--accent-top-light), var(--accent-top-dark));
     --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+    --dialog-scrim-bg: light-dark(var(--dialog-scrim-bg-light), var(--dialog-scrim-bg-dark));
+    --switch-track-off: light-dark(var(--switch-track-off-light), var(--switch-track-off-dark));
+    --slider-track: light-dark(var(--slider-track-light), var(--slider-track-dark));
+    --slider-tooltip-bg: light-dark(var(--slider-tooltip-bg-light), var(--slider-tooltip-bg-dark));
 
     --lg-sidebar-tint: light-dark(var(--lg-sidebar-tint-light), var(--lg-sidebar-tint-dark));
     --lg-dock-tint: light-dark(var(--lg-dock-tint-light), var(--lg-dock-tint-dark));
@@ -405,13 +425,13 @@
 /* Global Classic Liquid Glass mode (user-selectable in Settings): restores the exact
    pre-refinement tints, rims, sheens, and shadows across all light/dark surfaces. */
 :root[data-lg-style="classic"] {
-  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.38);
-  --lg-dock-tint-light: rgba(255, 255, 255, 0.26);
-  --lg-pill-tint-light: rgba(255, 255, 255, 0.28);
-  --lg-drawer-tint-light: rgba(250, 250, 253, 0.52);
-  --lg-menu-tint-light: rgba(252, 252, 255, 0.56);
-  --lg-hairline-light: rgba(0, 0, 0, 0.065);
-  --lg-hairline-dock-light: rgba(0, 0, 0, 0.045);
+  --lg-sidebar-tint-light: rgba(248, 248, 252, 0.52);
+  --lg-dock-tint-light: rgba(252, 252, 255, 0.58);
+  --lg-pill-tint-light: rgba(252, 252, 255, 0.60);
+  --lg-drawer-tint-light: rgba(252, 252, 255, 0.74);
+  --lg-menu-tint-light: rgba(252, 252, 255, 0.74);
+  --lg-hairline-light: rgba(0, 0, 0, 0.10);
+  --lg-hairline-dock-light: rgba(0, 0, 0, 0.10);
   --lg-inner-rim-light: rgba(255, 255, 255, 0.62);
   --lg-frosted-border-light: rgba(255, 255, 255, 0.68);
   --lg-frosted-top-light: rgba(255, 255, 255, 0.88);
@@ -1528,7 +1548,7 @@ dialog.am-dialog.is-closing {
   inset: 0;
   z-index: 9998;
   pointer-events: none;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--dialog-scrim-bg);
   backdrop-filter: blur(10px);
   border-radius: var(--app-window-radius, 28px);
   corner-shape: superellipse(1.25);
@@ -1771,7 +1791,7 @@ dialog.am-dialog:modal {
 }
 
 dialog.am-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--dialog-scrim-bg);
   backdrop-filter: blur(10px);
   /* 顶层 backdrop 默认铺满整个视口且是直角，会盖住 App shell 的 28px 圆角；
      跟随窗口圆角，最大化/全屏时变量为 0px。 */
@@ -2624,6 +2644,66 @@ dialog.am-dialog.am-dialog-glass.is-closing .lg-content {
   mix-blend-mode: normal;
 }
 
+/* Light-mode home lyrics drawer: disable AMLL's `plus-lighter` additive blend on
+   dark ink and lift dimmed/subline opacity so inactive lyrics stay crisp on light glass. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .lg-host-drawer .am-amll-lyrics [class*="lyricMainLineBright"],
+  :root:not([data-theme="dark"]) .lg-host-drawer .am-amll-lyrics [class*="lyricMainLineDim"] {
+    mix-blend-mode: normal !important;
+  }
+
+  :root:not([data-theme="dark"])
+    .lg-host-drawer
+    .am-amll-lyrics
+    [class*="lyricLine"]:not([class*="gradientMask"])
+    > [class*="lyricMainLineDim"],
+  :root:not([data-theme="dark"])
+    .lg-host-drawer
+    .am-amll-lyrics
+    [data-amll-role="line-wrapper"][style*="opacity: 0.2"] {
+    opacity: 0.38 !important;
+  }
+
+  :root:not([data-theme="dark"])
+    .lg-host-drawer
+    .am-amll-lyrics
+    [data-amll-role="translation"],
+  :root:not([data-theme="dark"])
+    .lg-host-drawer
+    .am-amll-lyrics
+    [data-amll-role="romanization"] {
+    --am-subline-opacity: 0.52;
+  }
+}
+
+:root[data-theme="light"] .lg-host-drawer .am-amll-lyrics [class*="lyricMainLineBright"],
+:root[data-theme="light"] .lg-host-drawer .am-amll-lyrics [class*="lyricMainLineDim"] {
+  mix-blend-mode: normal !important;
+}
+
+:root[data-theme="light"]
+  .lg-host-drawer
+  .am-amll-lyrics
+  [class*="lyricLine"]:not([class*="gradientMask"])
+  > [class*="lyricMainLineDim"],
+:root[data-theme="light"]
+  .lg-host-drawer
+  .am-amll-lyrics
+  [data-amll-role="line-wrapper"][style*="opacity: 0.2"] {
+  opacity: 0.38 !important;
+}
+
+:root[data-theme="light"]
+  .lg-host-drawer
+  .am-amll-lyrics
+  [data-amll-role="translation"],
+:root[data-theme="light"]
+  .lg-host-drawer
+  .am-amll-lyrics
+  [data-amll-role="romanization"] {
+  --am-subline-opacity: 0.52;
+}
+
 /* Cover-harmonized perceptual legibility — ONLY active in Static -> Full-Bleed
    Cover (Experimental) mode (`data-fullscreen-cover="true"`). Dynamic
    backgrounds and Static Normal ultra-blurred backgrounds stay untouched.
@@ -3163,6 +3243,90 @@ img {
 
 .am-hero-expand[data-expanded="true"] .am-hero-details > * {
   opacity: 0;
+}
+
+/* Full-bleed hero typography & light-mode bottom dissolve:
+   Dark mode dissolves into #141416 so white text stays high-contrast;
+   Light mode dissolves into #ffffff, so the lower region carries a soft
+   upward white mist + dark ink (fading out automatically when expanded). */
+.am-hero-light-scrim {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--dur-slower) var(--ease-standard);
+  background: linear-gradient(
+    to top var(--in-oklab),
+    var(--bg-window) 0%,
+    color-mix(in oklab, var(--bg-window) 90%, transparent) 18%,
+    color-mix(in oklab, var(--bg-window) 64%, transparent) 34%,
+    color-mix(in oklab, var(--bg-window) 26%, transparent) 48%,
+    transparent 62%
+  );
+}
+
+.am-hero-expand[data-expanded="true"] .am-hero-light-scrim {
+  opacity: 0;
+}
+
+.am-hero-title {
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.am-hero-meta {
+  color: rgba(255, 255, 255, 0.8);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.55);
+}
+
+.am-hero-creator {
+  color: #ffffff;
+}
+
+.am-hero-desc {
+  color: rgba(255, 255, 255, 0.75);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.5);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .am-hero-light-scrim {
+    display: block;
+  }
+
+  :root:not([data-theme="dark"]) .am-hero-title {
+    color: var(--text-primary);
+    text-shadow: 0 1px 12px rgba(255, 255, 255, 0.65);
+  }
+
+  :root:not([data-theme="dark"]) .am-hero-meta,
+  :root:not([data-theme="dark"]) .am-hero-desc {
+    color: var(--text-secondary);
+    text-shadow: 0 1px 10px rgba(255, 255, 255, 0.6);
+  }
+
+  :root:not([data-theme="dark"]) .am-hero-creator {
+    color: var(--text-primary);
+  }
+}
+
+:root[data-theme="light"] .am-hero-light-scrim {
+  display: block;
+}
+
+:root[data-theme="light"] .am-hero-title {
+  color: var(--text-primary);
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.65);
+}
+
+:root[data-theme="light"] .am-hero-meta,
+:root[data-theme="light"] .am-hero-desc {
+  color: var(--text-secondary);
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.6);
+}
+
+:root[data-theme="light"] .am-hero-creator {
+  color: var(--text-primary);
 }
 
 

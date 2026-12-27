@@ -824,8 +824,8 @@ function SettingsDialogContent({
                         style={{
                           background: `linear-gradient(145deg, ${option.swatch}, color-mix(in srgb, ${option.swatch} 76%, black))`,
                           boxShadow: selected
-                            ? "0 0 0 2px var(--bg-input), 0 0 0 4px var(--text-primary)"
-                            : "inset 0 0 0 1px rgba(255,255,255,0.2)",
+                            ? "0 0 0 2px var(--bg-window), 0 0 0 4px var(--text-primary)"
+                            : "inset 0 0 0 1px light-dark(rgba(0,0,0,0.16), rgba(255,255,255,0.2))",
                         }}
                       >
                         {selected && (

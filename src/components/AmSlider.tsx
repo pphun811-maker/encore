@@ -338,7 +338,7 @@ export function AmSlider({
   const trackBg =
     variant === "overlay"
       ? "rgba(255, 255, 255, 0.22)"
-      : "var(--lg-inset-bg-hover)";
+      : "var(--slider-track)";
 
   const fillBg =
     variant === "overlay"
@@ -403,7 +403,7 @@ export function AmSlider({
             backgroundColor:
               variant === "overlay"
                 ? "rgba(24, 24, 28, 0.42)"
-                : "color-mix(in oklab, var(--text-primary) 46%, transparent)",
+                : "var(--slider-tooltip-bg)",
             // The pill is only ~20px tall, so a panel-sized radius (10px+) reads
             // as smeared rather than frosted: it eats the whole height. 4px is
             // just enough to dissolve the digits behind it while the chip's own

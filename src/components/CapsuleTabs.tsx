@@ -42,7 +42,7 @@ export function CapsuleTabs<T extends string>({
             className="inline-flex items-center justify-center gap-1.5 px-5 h-[30px] text-[13px] font-semibold rounded-full transition-colors duration-150 cursor-pointer"
             style={{
               backgroundColor: active
-                ? "color-mix(in srgb, var(--bg-window) 60%, transparent)"
+                ? "var(--bg-segment-active)"
                 : "transparent",
               color: active ? "var(--text-primary)" : "var(--text-secondary)",
               boxShadow: active ? "0 1px 2px rgba(0, 0, 0, 0.14)" : "none",

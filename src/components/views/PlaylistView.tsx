@@ -35,23 +35,20 @@ interface PlaylistViewProps {
   playlistMid?: string;
 }
 
-/* Extend the full-bleed hero 12px left beneath the sidebar (x = 252 -> 264) and
- * feather with a fixed-pixel 0px -> 18px 11-stop S curve (x = 252 -> 270). The
- * handoff continues 6px past the sidebar edge while staying 10px before the
- * navigation buttons.
+/* Keep the full-bleed hero anchored to <main>'s content box so toggling the
+ * sidebar smoothly expands/contracts and re-centers the cover image as <main>'s
+ * padding-left transitions between 264px and 0px.
  *
- * The wrapper carries the left fade and the image layer carries the bottom fade;
- * nested masks multiply, so the bottom fade is painted exactly once. Collapsing
- * collapses all 11 left-fade stops to 0px with the same stop count, keeping the
- * mask-image transition interpolable. */
-const HERO_LEFT_FADE_MASK =
-  "linear-gradient(to right, transparent 0px, rgba(0,0,0,0.028) 1.8px, rgba(0,0,0,0.104) 3.6px, rgba(0,0,0,0.216) 5.4px, rgba(0,0,0,0.352) 7.2px, rgba(0,0,0,0.5) 9px, rgba(0,0,0,0.648) 10.8px, rgba(0,0,0,0.784) 12.6px, rgba(0,0,0,0.896) 14.4px, rgba(0,0,0,0.972) 16.2px, black 18px)";
-const HERO_LEFT_FADE_NONE =
-  "linear-gradient(to right, transparent 0px, rgba(0,0,0,0.028) 0px, rgba(0,0,0,0.104) 0px, rgba(0,0,0,0.216) 0px, rgba(0,0,0,0.352) 0px, rgba(0,0,0,0.5) 0px, rgba(0,0,0,0.648) 0px, rgba(0,0,0,0.784) 0px, rgba(0,0,0,0.896) 0px, rgba(0,0,0,0.972) 0px, black 0px)";
+ * A horizontally mirrored bleed layer (transform: scaleX(-1) around the hero's
+ * left edge) seamlessly continues the cover's exact left edge across x = 0..264px
+ * behind the floating sidebar, feathering with an 11-stop S curve from 100% at
+ * the seam down to a 35% color floor at the window's far left edge so the left
+ * corner keeps a soft tinted glow instead of fading to pure black. When the
+ * sidebar collapses, the bleed slides off-screen left and is clipped by <main>. */
+const HERO_LEFT_BLEED_MASK =
+  "linear-gradient(to right, black 0px, rgba(0,0,0,0.982) 26.4px, rgba(0,0,0,0.932) 52.8px, rgba(0,0,0,0.86) 79.2px, rgba(0,0,0,0.771) 105.6px, rgba(0,0,0,0.675) 132px, rgba(0,0,0,0.579) 158.4px, rgba(0,0,0,0.49) 184.8px, rgba(0,0,0,0.418) 211.2px, rgba(0,0,0,0.368) 237.6px, rgba(0,0,0,0.35) 264px, rgba(0,0,0,0.35) 100%)";
 const HERO_BOTTOM_FADE_MASK =
   "linear-gradient(to bottom, black 0%, black 70%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.028)) 73%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.104)) 76%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.216)) 79%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.352)) 82%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.5)) 85%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.648)) 88%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.784)) 91%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.896)) 94%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1) * 0.972)) 97%, rgba(0,0,0,calc(1 - var(--hero-bottom-fade, 1))) 100%)";
-const HERO_LEFT_FADE_TRANSITION =
-  "mask-image var(--dur-slower) var(--ease-standard)";
 
 function PlaylistSkeleton({ fullBleed }: { fullBleed: boolean }) {
   if (fullBleed) {
@@ -153,7 +150,6 @@ export function PlaylistView({
   useEffect(() => {
     if (!expanded) setHeroShowName(false);
   }, [expanded]);
-  const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const showToast = useUiStore((s) => s.showToast);
   const setLoginOpen = useUiStore((s) => s.setLoginOpen);
   const setPlaylistEditTarget = useUiStore((s) => s.setPlaylistEditTarget);
@@ -545,7 +541,6 @@ export function PlaylistView({
           );
           patchPlaylist(detail.id, {
             updateTime: Date.now(),
-            trackCount: Math.max(0, (detail.trackCount ?? 0) - 1),
           });
         }
       } catch (err) {
@@ -610,7 +605,10 @@ export function PlaylistView({
         } else {
           await api.ncmPlaylistRemoveTrack(detail.id, track.id);
           noteTrackRemovedFromPlaylist(detail.id, track.id);
-          patchPlaylist(detail.id, { updateTime: Date.now() });
+          patchPlaylist(detail.id, {
+            updateTime: Date.now(),
+            trackCount: Math.max(0, (detail.trackCount ?? 0) - 1),
+          });
         }
         showToast(i18nT("playlist.removedToast", { name: track.name }));
       } catch (err) {
@@ -820,7 +818,7 @@ export function PlaylistView({
       {isFullBleedHero ? (
         <div
           ref={heroRef}
-          className={`relative overflow-hidden -mt-[58px] am-hero-expand${
+          className={`relative overflow-x-visible overflow-y-clip -mt-[58px] am-hero-expand${
             expanded ? " cursor-pointer" : ""
           }`}
           onClick={
@@ -828,23 +826,34 @@ export function PlaylistView({
           }
           style={{
             height: "570px",
-            marginLeft: sidebarCollapsed ? 0 : -12,
-            transition:
-              "height var(--dur-slower) var(--ease-emphasized), margin-left var(--dur-slower) var(--ease-standard)",
           }}
         >
+          <div aria-hidden="true" className="absolute inset-0 overflow-hidden">
+            <div
+              className="am-hero-cover-layer"
+              style={{
+                maskImage: HERO_BOTTOM_FADE_MASK,
+                WebkitMaskImage: HERO_BOTTOM_FADE_MASK,
+              }}
+            >
+              <img
+                src={cover}
+                alt=""
+                data-hero-cover="true"
+                draggable={false}
+                className="am-hero-cover"
+              />
+            </div>
+          </div>
+
           <div
             aria-hidden="true"
-            className="absolute inset-0"
+            className="pointer-events-none absolute inset-0"
             style={{
-              maskImage: sidebarCollapsed
-                ? HERO_LEFT_FADE_NONE
-                : HERO_LEFT_FADE_MASK,
-              WebkitMaskImage: sidebarCollapsed
-                ? HERO_LEFT_FADE_NONE
-                : HERO_LEFT_FADE_MASK,
-              transition: HERO_LEFT_FADE_TRANSITION,
-              transform: "translateZ(0)",
+              transform: "scaleX(-1) translateZ(0)",
+              transformOrigin: "left center",
+              maskImage: HERO_LEFT_BLEED_MASK,
+              WebkitMaskImage: HERO_LEFT_BLEED_MASK,
             }}
           >
             <div
@@ -864,13 +873,7 @@ export function PlaylistView({
             </div>
           </div>
 
-          <div
-            className="pointer-events-none absolute inset-y-0 right-0"
-            style={{
-              left: sidebarCollapsed ? 0 : 12,
-              transition: "left var(--dur-slower) var(--ease-standard)",
-            }}
-          >
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <HeroCenterTitle
               text={detail.name}
               active={expanded}
@@ -879,44 +882,30 @@ export function PlaylistView({
             />
           </div>
 
+          <div aria-hidden="true" className="am-hero-light-scrim z-[5]" />
+
           <div
             ref={stickyRef}
             className="am-hero-sticky absolute inset-x-0 bottom-0 z-10 px-8 pb-6"
             style={{ bottom: "0px" }}
           >
-            <div
-              className={
-                sidebarCollapsed
-                  ? "min-w-0 transition-[padding-left]"
-                  : "min-w-0 pl-[12px] transition-[padding-left]"
-              }
-              style={{
-                transitionDuration: "var(--dur-slower)",
-                transitionTimingFunction: "var(--ease-standard)",
-              }}
-            >
-              <h1
-                className="text-[32px] font-bold tracking-[-0.03em] leading-tight line-clamp-2 select-text cursor-text text-white"
-                style={{ textShadow: "0 1px 3px rgba(0,0,0,0.6)" }}
-              >
+            <div className="min-w-0">
+              <h1 className="am-hero-title text-[32px] font-bold tracking-[-0.03em] leading-tight line-clamp-2 select-text cursor-text">
                 {detail.name}
               </h1>
 
               <div className="am-hero-details mt-2.5 mb-2.5">
                 <div className="min-h-0 overflow-hidden space-y-2.5">
-                  <div
-                    className="flex flex-wrap items-center gap-4 text-[13.5px] text-white/80"
-                    style={{ textShadow: "0 1px 12px rgba(0,0,0,0.55)" }}
-                  >
+                  <div className="am-hero-meta flex flex-wrap items-center gap-4 text-[13.5px]">
                     <span className="inline-flex items-center gap-2">
                       {detail.creatorAvatar && (
                         <img
                           src={resizeCover(detail.creatorAvatar, 64)}
                           alt=""
-                          className="w-5 h-5 rounded-full object-cover ring-1 ring-white/30"
+                          className="w-5 h-5 rounded-full object-cover ring-1 ring-[var(--border-subtle)]"
                         />
                       )}
-                      <span className="font-semibold select-text cursor-text text-white">
+                      <span className="am-hero-creator font-semibold select-text cursor-text">
                         {detail.creatorName}
                       </span>
                     </span>
@@ -933,7 +922,7 @@ export function PlaylistView({
                   </div>
 
                   {detail.description && (
-                    <p className="text-[13.5px] leading-relaxed line-clamp-2 max-w-[680px] select-text cursor-text text-white/75">
+                    <p className="am-hero-desc text-[13.5px] leading-relaxed line-clamp-2 max-w-[680px] select-text cursor-text">
                       {detail.description}
                     </p>
                   )}

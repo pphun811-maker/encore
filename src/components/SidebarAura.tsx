@@ -12,10 +12,11 @@ const AURA_EXIT_MS = AURA_FADE_MS + MOTION_EXIT_BUFFER_MS;
 const AURA_BLUR_PX = 4;
 
 /**
- * Window-background column mask behind the floating sidebar. It hides
- * RouteAmbient with pure var(--bg-window) through 252px, then feeds smoothly
- * into the Hero transition through 270px. On collapse it fades in place; the
- * sidebar itself supplies the geometry animation.
+ * Window-background column mask behind the floating sidebar. It softens
+ * RouteAmbient continuously across 0px -> 264px down to a 35% residual tint
+ * floor at x = 0px (matching the full-bleed Hero's left bleed mask so the far
+ * left edge stays gently tinted instead of dropping to pure black). On collapse
+ * it fades in place; the sidebar itself supplies the geometry animation.
  */
 export function SidebarAuraMask() {
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
@@ -23,10 +24,10 @@ export function SidebarAuraMask() {
   return (
     <div
       aria-hidden="true"
-      className="absolute left-0 top-0 bottom-0 w-[270px] pointer-events-none z-0"
+      className="absolute left-0 top-0 bottom-0 w-[264px] pointer-events-none z-0"
       style={{
         background:
-          "linear-gradient(to right, var(--bg-window) 0px, var(--bg-window) 252px, color-mix(in oklab, var(--bg-window) 78%, transparent) 257px, color-mix(in oklab, var(--bg-window) 50%, transparent) 261px, color-mix(in oklab, var(--bg-window) 22%, transparent) 265px, transparent 270px)",
+          "linear-gradient(to right, color-mix(in oklab, var(--bg-window) 65%, transparent) 0px, color-mix(in oklab, var(--bg-window) 63.2%, transparent) 26.4px, color-mix(in oklab, var(--bg-window) 58.2%, transparent) 52.8px, color-mix(in oklab, var(--bg-window) 51%, transparent) 79.2px, color-mix(in oklab, var(--bg-window) 42.1%, transparent) 105.6px, color-mix(in oklab, var(--bg-window) 32.5%, transparent) 132px, color-mix(in oklab, var(--bg-window) 22.9%, transparent) 158.4px, color-mix(in oklab, var(--bg-window) 14%, transparent) 184.8px, color-mix(in oklab, var(--bg-window) 6.8%, transparent) 211.2px, color-mix(in oklab, var(--bg-window) 1.8%, transparent) 237.6px, transparent 264px)",
         opacity: sidebarCollapsed ? 0 : 1,
         transitionProperty: "opacity",
         transitionDuration: "var(--dur-slower)",
@@ -48,7 +49,7 @@ export function SidebarAura() {
   const coverUrl = usePlayerStore(
     (s) => s.queue[s.currentIndex]?.album.picUrl ?? "",
   );
-  const active = Boolean(coverUrl) && !suppressed;
+  const active = Boolean(coverUrl) && !suppressed && !sidebarCollapsed;
   const presence = useAnimatedPresence(active, AURA_EXIT_MS);
   const lastCoverRef = useRef(coverUrl);
   if (coverUrl) lastCoverRef.current = coverUrl;

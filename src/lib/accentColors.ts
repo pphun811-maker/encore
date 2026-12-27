@@ -149,10 +149,10 @@ export const ACCENT_COLORS: readonly AccentColorOption[] = [
     id: "silver",
     swatch: "#d4d8df",
     light: {
-      accent: "#8b93a1",
-      hover: "#7a8290",
-      top: "#b6bdc8",
-      active: "rgba(139, 147, 161, 0.16)",
+      accent: "#68707e",
+      hover: "#565e6c",
+      top: "#838b9a",
+      active: "rgba(104, 112, 126, 0.14)",
     },
     dark: {
       accent: "#d8dde5",
@@ -202,8 +202,11 @@ export function applyAccentToDocument(rawAccent: AccentColor): void {
   root.style.setProperty("--accent-hover-dark", option.dark.hover);
   root.style.setProperty("--accent-top-dark", option.dark.top);
   root.style.setProperty("--bg-active-dark", option.dark.active);
-  // Silver-white is bright, so filled accent controls use dark ink instead of white.
-  const ink = accent === "silver" ? "#17191e" : "#ffffff";
-  root.style.setProperty("--accent-ink-light", ink);
-  root.style.setProperty("--accent-ink-dark", ink);
+  // Silver-white is bright in dark mode so filled controls use dark ink;
+  // in light mode brushed-steel silver pairs cleanly with white ink (5.0:1).
+  root.style.setProperty("--accent-ink-light", "#ffffff");
+  root.style.setProperty(
+    "--accent-ink-dark",
+    accent === "silver" ? "#17191e" : "#ffffff",
+  );
 }

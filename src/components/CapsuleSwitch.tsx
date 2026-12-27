@@ -42,7 +42,7 @@ export function CapsuleSwitch({
         disabled ? "cursor-not-allowed" : "cursor-pointer"
       } ${dimensions.track}`}
       style={{
-        backgroundColor: checked ? "var(--accent)" : "var(--lg-inset-bg-hover)",
+        backgroundColor: checked ? "var(--accent)" : "var(--switch-track-off)",
         boxShadow: checked
           ? "inset 0 1px 1px rgba(0,0,0,0.12)"
           : "inset 0 0 0 1px var(--border-subtle)",

@@ -156,7 +156,16 @@ export function App() {
   const heroScrolledRef = useRef(false);
   const [mainAtBottom, setMainAtBottom] = useState(true);
   const mainAtBottomRef = useRef(true);
+  const isPlaylistRouteRef = useRef(route.kind === "playlist");
+  isPlaylistRouteRef.current = route.kind === "playlist";
   const updateMainAtBottom = useCallback((el?: HTMLElement | null) => {
+    if (!isPlaylistRouteRef.current) {
+      if (!mainAtBottomRef.current) {
+        mainAtBottomRef.current = true;
+        setMainAtBottom(true);
+      }
+      return;
+    }
     const node = el ?? mainScrollRef.current;
     if (!node) return;
     const max = Math.max(0, node.scrollHeight - node.clientHeight);
@@ -511,6 +520,13 @@ export function App() {
   }, [routeKey, updateMainAtBottom]);
 
   useEffect(() => {
+    if (route.kind !== "playlist") {
+      if (!mainAtBottomRef.current) {
+        mainAtBottomRef.current = true;
+        setMainAtBottom(true);
+      }
+      return;
+    }
     const el = mainScrollRef.current;
     if (!el) return;
     const update = () => updateMainAtBottom(el);
@@ -520,7 +536,7 @@ export function App() {
     const content = el.firstElementChild;
     if (content) observer.observe(content);
     return () => observer.disconnect();
-  }, [routeKey, updateMainAtBottom]);
+  }, [routeKey, route.kind, updateMainAtBottom]);
 
   // Memoised so collapsing/expanding the sidebar (which re-renders App to change
   // the workspace margin) does not re-render the active route's whole view tree.

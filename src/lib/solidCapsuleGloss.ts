@@ -7,6 +7,7 @@
 export const SOLID_CAPSULE_GLOSS = {
   backgroundColor: "var(--bg-card)",
   backgroundImage:
-    "linear-gradient(180deg, light-dark(rgba(255,255,255,0.35), rgba(255,255,255,0.06)) 0%, rgba(255,255,255,0) 40%)",
-  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.26)",
+    "linear-gradient(180deg, light-dark(rgba(255,255,255,0.45), rgba(255,255,255,0.06)) 0%, rgba(255,255,255,0) 40%)",
+  boxShadow:
+    "inset 0 1px 0 rgba(255,255,255,0.26), 0 0 0 var(--am-hairline) light-dark(rgba(0,0,0,0.08), transparent)",
 } as const;

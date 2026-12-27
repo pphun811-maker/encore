@@ -15,7 +15,7 @@ export const DRAG_GHOST_SETTLE_MS = MOTION_MS.quick;
  *  list — and then blurs that backdrop. The blur is what keeps the rows underneath from reading
  *  through the copy as doubled text while still letting the artwork show through. The tint is
  *  `light-dark()` so it stays correct in both themes. */
-const GHOST_FROST_TINT = "light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.1))";
+const GHOST_FROST_TINT = "light-dark(rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.1))";
 const GHOST_FROST_FILTER = "blur(18px) saturate(150%)";
 
 export interface CreateDragGhostOptions {

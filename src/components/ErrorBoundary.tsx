@@ -80,7 +80,7 @@ export class ErrorBoundary extends Component<
           <button
             type="button"
             onClick={() => void this.handleCloseWindow()}
-            className="px-2.5 py-1 rounded-md text-[12px] opacity-80 hover:opacity-100 hover:bg-white/10 transition-colors"
+            className="px-2.5 py-1 rounded-md text-[12px] opacity-80 hover:opacity-100 hover:bg-[var(--bg-hover)] transition-colors"
           >
             关闭窗口
           </button>
@@ -101,7 +101,13 @@ export class ErrorBoundary extends Component<
               </p>
             </div>
 
-            <pre className="text-[12px] leading-relaxed p-3 rounded-xl bg-black/25 overflow-auto max-h-40 select-text whitespace-pre-wrap break-all font-mono">
+            <pre
+              className="text-[12px] leading-relaxed p-3 rounded-xl overflow-auto max-h-40 select-text whitespace-pre-wrap break-all font-mono"
+              style={{
+                backgroundColor: "var(--bg-input, rgba(255,255,255,0.06))",
+                border: "1px solid var(--border-subtle, rgba(255,255,255,0.12))",
+              }}
+            >
               {error.message || String(error)}
             </pre>
 
@@ -109,14 +115,14 @@ export class ErrorBoundary extends Component<
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="px-4 py-2 rounded-full text-[13px] font-medium bg-[var(--accent,#fa233b)] text-white hover:opacity-90 transition-opacity"
+                className="px-4 py-2 rounded-full text-[13px] font-medium bg-[var(--accent,#fa233b)] text-[var(--accent-ink,#ffffff)] hover:opacity-90 transition-opacity"
               >
                 重新加载
               </button>
               <button
                 type="button"
                 onClick={this.handleCopy}
-                className="px-4 py-2 rounded-full text-[13px] font-medium hover:bg-white/10 transition-colors"
+                className="px-4 py-2 rounded-full text-[13px] font-medium hover:bg-[var(--bg-hover)] transition-colors"
                 style={{
                   backgroundColor: "var(--bg-input, rgba(255,255,255,0.08))",
                   border: "1px solid var(--border-subtle, rgba(255,255,255,0.14))",

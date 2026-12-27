@@ -70,13 +70,24 @@ export function TitleBar({
   );
   const topActionRef = useRef<HTMLDivElement | null>(null);
   const bottomActionRef = useRef<HTMLDivElement | null>(null);
-  const topRectRef = useRef<DOMRect | null>(null);
-  const bottomRectRef = useRef<DOMRect | null>(null);
+  const topRectRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const bottomRectRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const actionPositionsRef = useRef<{ top?: number; bottom?: number }>({});
 
   // Keep the remaining pill anchored to the left nav pill when either action
-  // button mounts or leaves; the exiting pill freezes at its old rect so it
-  // does not keep a hole in the flex row while it fades out.
+  // button mounts or leaves; the exiting pill freezes at its old offset inside
+  // the relative flex row so it does not keep a hole while fading out, and
+  // still moves cleanly with the header if the sidebar collapses or resizes.
   useLayoutEffect(() => {
     if (!pillPresence.mounted) topRectRef.current = null;
     if (!bottomPresence.mounted) bottomRectRef.current = null;
@@ -111,15 +122,26 @@ export function TitleBar({
     }
     actionPositionsRef.current = next;
     if (pillPresence.mounted && pillPresence.visible && topActionRef.current) {
-      topRectRef.current = topActionRef.current.getBoundingClientRect();
+      const el = topActionRef.current;
+      topRectRef.current = {
+        left: el.offsetLeft,
+        top: el.offsetTop,
+        width: el.offsetWidth,
+        height: el.offsetHeight,
+      };
     }
     if (
       bottomPresence.mounted &&
       bottomPresence.visible &&
       bottomActionRef.current
     ) {
-      bottomRectRef.current =
-        bottomActionRef.current.getBoundingClientRect();
+      const el = bottomActionRef.current;
+      bottomRectRef.current = {
+        left: el.offsetLeft,
+        top: el.offsetTop,
+        width: el.offsetWidth,
+        height: el.offsetHeight,
+      };
     }
   }, [
     pillPresence.mounted,
@@ -128,10 +150,12 @@ export function TitleBar({
     bottomPresence.visible,
   ]);
 
-  const exitingStyle = (rect: DOMRect | null) =>
+  const exitingStyle = (
+    rect: { left: number; top: number; width: number; height: number } | null,
+  ) =>
     rect
       ? {
-          position: "fixed" as const,
+          position: "absolute" as const,
           left: rect.left,
           top: rect.top,
           width: rect.width,
