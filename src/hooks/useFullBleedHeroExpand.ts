@@ -10,6 +10,8 @@ const DOCK_GAP = 8;
 const BLOCK_PADDING_BOTTOM = 24;
 const SWIPE_GAP_MS = 120;
 const RETREAT_DELAY_MS = 430;
+/** Expanded hero blur radius (matches `.am-hero-expand[data-expanded="true"] .am-hero-cover`). */
+const COVER_BLUR_OVERSCAN_PX = 24;
 
 function resetHeroCover(hero: HTMLElement) {
   hero.querySelectorAll<HTMLElement>("[data-hero-cover]").forEach((img) => {
@@ -141,6 +143,7 @@ export function useFullBleedHeroExpand(enabled: boolean) {
       height: number;
       scaledWidth: number;
       scaledHeight: number;
+      overscan: number;
       excess: number;
     } | null = null;
 
@@ -161,7 +164,19 @@ export function useFullBleedHeroExpand(enabled: boolean) {
         coverLayout = null;
         return null;
       }
-      const scale = Math.max(width / naturalWidth, height / naturalHeight);
+      // Expanded full-bleed hero blurs the cover (blur(12px)). A width-bound
+      // cover (every square album cover) has its image left edge sitting on
+      // the hero's left edge — the sidebar seam — and CSS blur fades an image
+      // edge to transparent, so the seam (and the pan-extreme top/bottom
+      // edges) turned into a dark groove blending the cover with the window
+      // background. In the expanded state only, overscan the fitted box by
+      // the blur kernel radius so blur never samples past the image edge;
+      // the cover layers still clip cleanly to the hero box.
+      const overscan = stageRef.current === 1 ? COVER_BLUR_OVERSCAN_PX : 0;
+      const scale = Math.max(
+        (width + overscan * 2) / naturalWidth,
+        (height + overscan * 2) / naturalHeight,
+      );
       const scaledWidth = naturalWidth * scale;
       const scaledHeight = naturalHeight * scale;
       coverLayout = {
@@ -169,7 +184,8 @@ export function useFullBleedHeroExpand(enabled: boolean) {
         height,
         scaledWidth,
         scaledHeight,
-        excess: Math.max(0, scaledHeight - height),
+        overscan,
+        excess: Math.max(0, scaledHeight - height - overscan * 2),
       };
       return coverLayout;
     };
@@ -192,7 +208,9 @@ export function useFullBleedHeroExpand(enabled: boolean) {
       pct: number,
     ) => {
       const x = ((layout.width - layout.scaledWidth) / 2).toFixed(3);
-      const y = (-(layout.excess * pct) / 100).toFixed(3);
+      const y = (
+        -(layout.overscan + (layout.excess * pct) / 100)
+      ).toFixed(3);
       const transform = `translate3d(${x}px, ${y}px, 0)`;
       for (const img of getCoverElements()) {
         img.style.transform = transform;

@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use reqwest::header::{HeaderMap, HeaderValue, COOKIE, ORIGIN, REFERER, USER_AGENT};
+use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE, COOKIE, ORIGIN, REFERER, USER_AGENT};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
@@ -18,7 +18,19 @@ const QQ_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebK
 const QQ_REFERER: &str = "https://y.qq.com/";
 const QQ_ORIGIN: &str = "https://y.qq.com";
 const QQ_MUSICU_URL: &str = "https://u.y.qq.com/cgi-bin/musicu.fcg";
+const QQ_MUSICS_URL: &str = "https://u.y.qq.com/cgi-bin/musics.fcg";
+const QQ_MOBILE_USER_AGENT: &str = "QQMusic 14090508(android 12)";
 const QQ_FALLBACK_CDN: &str = "https://ws.stream.qqmusic.qq.com/";
+/// Sub-request keys sent by `QqClient::search` to `DoSearchForQQMusicDesktop`.
+const QQ_SEARCH_BLOCK_KEYS: [&str; 4] = ["songs", "artists", "albums", "playlists"];
+/// Anonymous QQ search is IP rate-limited and intermittently rejects blocks with
+/// code 2001 (or a risk-filtered empty page); retry the rejected blocks briefly.
+const QQ_SEARCH_RETRY_ATTEMPTS: u32 = 2;
+const QQ_SEARCH_RETRY_DELAY_MS: u64 = 350;
+/// Signed mobile search (musics.fcg) occasionally answers code 2000/2001 under
+/// load; retry the signed request before falling back to the desktop endpoint.
+const QQ_MOBILE_SEARCH_ATTEMPTS: u32 = 4;
+const QQ_MOBILE_SEARCH_RETRY_DELAY_MS: u64 = 400;
 
 #[derive(Clone)]
 pub struct QqClient {
@@ -1431,6 +1443,243 @@ impl QqClient {
         Ok(())
     }
 
+    async fn qq_signed_request(&self, payload: &Value) -> Result<Value, String> {
+        let body = serde_json::to_string(payload).map_err(|e| e.to_string())?;
+        let sign = zzc_sign(&body);
+        let resp = self
+            .http
+            .post(format!("{QQ_MUSICS_URL}?sign={sign}"))
+            .header(USER_AGENT, QQ_MOBILE_USER_AGENT)
+            .header(REFERER, QQ_REFERER)
+            .header(ORIGIN, QQ_ORIGIN)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("QQ 音乐搜索请求失败: {e}"))?;
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("读取 QQ 音乐搜索响应失败: {e}"))?;
+        parse_json_or_jsonp(&text)
+    }
+
+    fn signed_search_payload(
+        query: &str,
+        per_page: u32,
+        page_num: u32,
+        include_facets: bool,
+    ) -> Value {
+        let searchid = qq_searchid_digits();
+        let mut payload = json!({
+            "comm": qq_mobile_comm(),
+            "req": qq_mobile_search_block(0, per_page, page_num, query, &searchid),
+        });
+        if include_facets {
+            payload["req_1"] = qq_mobile_search_block(1, 16, 1, query, &searchid);
+            payload["req_2"] = qq_mobile_search_block(2, 20, 1, query, &searchid);
+            // Playlists are not served by DoSearchForQQMusicMobile (code 2000),
+            // but the desktop method's playlist bucket is accepted on the signed
+            // gateway and stays open when the anonymous desktop search is
+            // throttled.
+            payload["req_3"] = qq_desktop_search_block(3, 20, 1, query);
+        }
+        payload
+    }
+
+    /// Signed QQ Music mobile search (`musics.fcg` with `zzc` sign). Unlike the
+    /// anonymous desktop/web endpoint — which QQ rate-limits per IP with code
+    /// 2001 / filtered empty pages for songs, artists and albums — the signed
+    /// app request stays usable; playlists still ride along in `req_3`.
+    async fn search_mobile(
+        &self,
+        query: &str,
+        per_page: u32,
+        page_num: u32,
+        include_facets: bool,
+    ) -> Result<SearchResult, String> {
+        let keys: &[&str] = if include_facets {
+            &["req", "req_1", "req_2", "req_3"]
+        } else {
+            &["req"]
+        };
+        let mut json = Value::Null;
+        for attempt in 0..QQ_MOBILE_SEARCH_ATTEMPTS {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(
+                    QQ_MOBILE_SEARCH_RETRY_DELAY_MS * attempt as u64,
+                ))
+                .await;
+            }
+            let payload = Self::signed_search_payload(query, per_page, page_num, include_facets);
+            let Ok(next) = self.qq_signed_request(&payload).await else {
+                continue;
+            };
+            json = next;
+            let top_ok = json.get("code").and_then(Value::as_i64).unwrap_or(0) == 0;
+            let blocks_ok = keys.iter().all(|key| {
+                json.get(*key)
+                    .and_then(|block| block.get("code"))
+                    .and_then(Value::as_i64)
+                    == Some(0)
+            });
+            if top_ok && blocks_ok {
+                break;
+            }
+        }
+
+        let songs_ok = json.get("code").and_then(Value::as_i64).unwrap_or(-1) == 0
+            && json
+                .get("req")
+                .and_then(|block| block.get("code"))
+                .and_then(Value::as_i64)
+                == Some(0);
+        if !songs_ok {
+            return Err("QQ 音乐搜索暂不可用".to_string());
+        }
+
+        let songs = json
+            .pointer("/req/data/body/item_song")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(parse_qq_track).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let total_songs = json
+            .pointer("/req/data/meta/sum")
+            .and_then(|v| parse_u64_any(Some(v)))
+            .unwrap_or(songs.len() as u64);
+
+        let artists = if include_facets {
+            json.pointer("/req_1/data/body/singer")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(parse_qq_artist_summary)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let total_artists = json
+            .pointer("/req_1/data/meta/sum")
+            .and_then(|v| parse_u64_any(Some(v)))
+            .unwrap_or(artists.len() as u64);
+
+        let albums = if include_facets {
+            json.pointer("/req_2/data/body/item_album")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(parse_qq_album_summary)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let total_albums = json
+            .pointer("/req_2/data/meta/sum")
+            .and_then(|v| parse_u64_any(Some(v)))
+            .unwrap_or(albums.len() as u64);
+
+        let mut playlists = if include_facets {
+            json.pointer("/req_3/data/body/songlist/list")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(parse_qq_search_playlist)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mut total_playlists = json
+            .pointer("/req_3/data/meta/sum")
+            .and_then(|v| parse_u64_any(Some(v)))
+            .unwrap_or(playlists.len() as u64);
+        if include_facets
+            && json
+                .get("req_3")
+                .and_then(|block| block.get("code"))
+                .and_then(Value::as_i64)
+                != Some(0)
+        {
+            let (fallback_playlists, fallback_total) = self.qq_desktop_playlists(query).await;
+            playlists = fallback_playlists;
+            total_playlists = fallback_total;
+        }
+
+        Ok(SearchResult {
+            songs,
+            artists,
+            albums,
+            playlists,
+            total_songs,
+            total_artists,
+            total_albums,
+            total_playlists,
+        })
+    }
+
+    async fn qq_desktop_playlists(&self, query: &str) -> (Vec<PlaylistSummary>, u64) {
+        let payload = json!({
+            "comm": { "ct": "19", "cv": "1859", "uin": "0" },
+            "playlists": qq_desktop_search_block(3, 20, 1, query),
+        });
+        for attempt in 0..=QQ_SEARCH_RETRY_ATTEMPTS {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(
+                    QQ_SEARCH_RETRY_DELAY_MS * attempt as u64,
+                ))
+                .await;
+            }
+            let Ok(json) = self.qq_search_request(&payload).await else {
+                continue;
+            };
+            if json
+                .get("playlists")
+                .map(|block| qq_search_block_failed(block))
+                .unwrap_or(true)
+            {
+                continue;
+            }
+            let playlists = json
+                .pointer("/playlists/data/body/songlist/list")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(parse_qq_search_playlist)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let total = json
+                .pointer("/playlists/data/meta/sum")
+                .and_then(|v| parse_u64_any(Some(v)))
+                .unwrap_or(playlists.len() as u64);
+            return (playlists, total);
+        }
+        (Vec::new(), 0)
+    }
+
+    async fn qq_search_request(&self, payload: &Value) -> Result<Value, String> {
+        let data_param = serde_json::to_string(payload).map_err(|e| e.to_string())?;
+        let resp = self
+            .http
+            .get(QQ_MUSICU_URL)
+            .header(REFERER, QQ_REFERER)
+            .header(ORIGIN, QQ_ORIGIN)
+            .query(&[("data", data_param)])
+            .send()
+            .await
+            .map_err(|e| format!("QQ 音乐搜索请求失败: {e}"))?;
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("读取 QQ 音乐搜索响应失败: {e}"))?;
+        parse_json_or_jsonp(&text)
+    }
+
     pub async fn search(
         &self,
         keyword: &str,
@@ -1451,24 +1700,26 @@ impl QqClient {
             });
         }
 
-        // QQ's search endpoint filters requests that carry an expired auth comm
-        // or `remoteplace`/`searchid`/tiny page sizes. Use the official anonymous
-        // comm and the GET `data=` form with `grp: 1`; `num_per_page` must be >= 10.
         let per_page = limit.clamp(10, 60);
         let page_num = (offset / per_page) + 1;
 
+        // Primary: signed mobile app search (`musics.fcg`). The anonymous desktop
+        // endpoint is IP rate-limited by QQ and answers songs/artists/albums with
+        // code 2001 or filtered empty pages while playlists still succeed, which
+        // left the search page showing only playlists or nothing at all.
+        if let Ok(result) = self
+            .search_mobile(trimmed, per_page, page_num, offset == 0)
+            .await
+        {
+            return Ok(result);
+        }
+
+        // Fallback: anonymous desktop endpoint (kept as a safety net). It filters
+        // requests that carry an expired auth comm or `remoteplace`/`searchid`/
+        // tiny page sizes; use the official anonymous comm and the GET `data=`
+        // form with `grp: 1`; `num_per_page` must be >= 10.
         let search_block = |search_type: u32, num_per_page: u32, page: u32| {
-            json!({
-                "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
-                "param": {
-                    "query": trimmed,
-                    "search_type": search_type,
-                    "page_num": page,
-                    "num_per_page": num_per_page,
-                    "grp": 1
-                }
-            })
+            qq_desktop_search_block(search_type, num_per_page, page, trimmed)
         };
 
         let mut payload = json!({
@@ -1482,21 +1733,63 @@ impl QqClient {
             payload["playlists"] = search_block(3, 20, 1);
         }
 
-        let data_param = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
-        let resp = self
-            .http
-            .get(QQ_MUSICU_URL)
-            .header(REFERER, QQ_REFERER)
-            .header(ORIGIN, QQ_ORIGIN)
-            .query(&[("data", data_param)])
-            .send()
-            .await
-            .map_err(|e| format!("QQ 音乐搜索请求失败: {e}"))?;
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| format!("读取 QQ 音乐搜索响应失败: {e}"))?;
-        let json = parse_json_or_jsonp(&text)?;
+        let mut json = self.qq_search_request(&payload).await?;
+
+        // QQ answers anonymous search with per-block risk-control rejections
+        // (code 2001 / filtered empty page). Retry only the rejected blocks with
+        // a short backoff and merge any that recover, so a transient rejection
+        // never silently strips songs/artists/albums from the page.
+        for attempt in 0..QQ_SEARCH_RETRY_ATTEMPTS {
+            let failed: Vec<&str> = QQ_SEARCH_BLOCK_KEYS
+                .iter()
+                .copied()
+                .filter(|key| payload.get(*key).is_some())
+                .filter(|key| {
+                    json.get(*key)
+                        .map(qq_search_block_failed)
+                        .unwrap_or(true)
+                })
+                .collect();
+            if failed.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(
+                QQ_SEARCH_RETRY_DELAY_MS * (attempt as u64 + 1),
+            ))
+            .await;
+            let mut retry_payload = json!({ "comm": payload["comm"].clone() });
+            for key in &failed {
+                if let Some(block) = payload.get(*key) {
+                    retry_payload[*key] = block.clone();
+                }
+            }
+            if let Ok(retry_json) = self.qq_search_request(&retry_payload).await {
+                for key in &failed {
+                    if let Some(block) = retry_json.get(*key) {
+                        if !qq_search_block_failed(block) {
+                            json[*key] = block.clone();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Songs are the primary result set: when they are still throttled after
+        // retries, surface an explicit error (the Search page shows it with a
+        // retry button) instead of silently rendering only playlists or nothing.
+        if payload.get("songs").is_some()
+            && json
+                .get("songs")
+                .map(qq_search_block_failed)
+                .unwrap_or(true)
+        {
+            let code = json.get("songs").map(qq_search_block_code).unwrap_or(-1);
+            return Err(if code == 0 || code == 2001 {
+                "QQ 音乐搜索触发限流，请稍后重试".to_string()
+            } else {
+                format!("QQ 音乐搜索失败 (code={code})，请稍后重试")
+            });
+        }
 
         let song_body = json.pointer("/songs/data/body/song");
         let songs = song_body
@@ -2659,6 +2952,210 @@ fn parse_json_or_jsonp(raw: &str) -> Result<Value, String> {
     Err("解析 QQ 音乐接口响应失败".to_string())
 }
 
+fn qq_desktop_search_block(search_type: u32, num_per_page: u32, page: u32, query: &str) -> Value {
+    json!({
+        "module": "music.search.SearchCgiService",
+        "method": "DoSearchForQQMusicDesktop",
+        "param": {
+            "query": query,
+            "search_type": search_type,
+            "page_num": page,
+            "num_per_page": num_per_page,
+            "grp": 1
+        }
+    })
+}
+
+fn qq_mobile_comm() -> Value {
+    json!({
+        "ct": "11",
+        "cv": "14090508",
+        "v": "14090508",
+        "tmeAppID": "qqmusic",
+        "phonetype": "EBG-AN10",
+        "deviceScore": "553.47",
+        "devicelevel": "50",
+        "newdevicelevel": "20",
+        "rom": "HuaWei/EMOTION/EmotionUI_14.2.0",
+        "os_ver": "12",
+        "OpenUDID": "0",
+        "OpenUDID2": "0",
+        "QIMEI36": "0",
+        "udid": "0",
+        "chid": "0",
+        "aid": "0",
+        "oaid": "0",
+        "taid": "0",
+        "tid": "0",
+        "wid": "0",
+        "uid": "0",
+        "sid": "0",
+        "modeSwitch": "6",
+        "teenMode": "0",
+        "ui_mode": "2",
+        "nettype": "1020",
+        "v4ip": ""
+    })
+}
+
+fn qq_mobile_search_block(
+    search_type: u32,
+    num_per_page: u32,
+    page: u32,
+    query: &str,
+    searchid: &str,
+) -> Value {
+    json!({
+        "module": "music.search.SearchCgiService",
+        "method": "DoSearchForQQMusicMobile",
+        "param": {
+            "search_type": search_type,
+            "searchid": searchid,
+            "query": query,
+            "page_num": page,
+            "num_per_page": num_per_page,
+            "highlight": 0,
+            "nqc_flag": 0,
+            "multi_zhida": 0,
+            "cat": 2,
+            "grp": 1,
+            "sin": 0,
+            "sem": 0
+        }
+    })
+}
+
+fn qq_searchid_digits() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}", nanos % 1_000_000_000_000)
+}
+
+/// Minimal SHA-1 (hex) for QQ Music's `zzc` request signature.
+fn sha1_hex(data: &[u8]) -> String {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for (i, word) in w.iter_mut().take(16).enumerate() {
+            let base = i * 4;
+            *word = u32::from_be_bytes([
+                chunk[base],
+                chunk[base + 1],
+                chunk[base + 2],
+                chunk[base + 3],
+            ]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+/// QQ Music's signed-request digest (`musics.fcg?sign=zzc...`).
+fn zzc_sign(body: &str) -> String {
+    const PART_1_INDEXES: [usize; 8] = [23, 14, 6, 36, 16, 40, 7, 19];
+    const PART_2_INDEXES: [usize; 8] = [16, 1, 32, 12, 19, 27, 8, 5];
+    const SCRAMBLE_VALUES: [u8; 20] = [
+        89, 39, 179, 150, 218, 82, 58, 252, 177, 52, 186, 123, 120, 64, 242, 133, 143, 161, 121,
+        179,
+    ];
+    let hash = sha1_hex(body.as_bytes());
+    let bytes = hash.as_bytes();
+    let part1: String = PART_1_INDEXES
+        .iter()
+        .filter_map(|&i| bytes.get(i).map(|&b| b as char))
+        .collect();
+    let part2: String = PART_2_INDEXES
+        .iter()
+        .filter_map(|&i| bytes.get(i).map(|&b| b as char))
+        .collect();
+    let scrambled: Vec<u8> = SCRAMBLE_VALUES
+        .iter()
+        .enumerate()
+        .map(|(i, &value)| {
+            let byte = u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16).unwrap_or(0);
+            value ^ byte
+        })
+        .collect();
+    let b64: String = BASE64_STANDARD
+        .encode(&scrambled)
+        .chars()
+        .filter(|c| !matches!(c, '/' | '+' | '='))
+        .collect();
+    format!("zzc{part1}{b64}{part2}").to_lowercase()
+}
+
+fn qq_search_block_code(block: &Value) -> i64 {
+    block.get("code").and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// True when a `DoSearchForQQMusicDesktop` sub-request was rejected by QQ's risk
+/// control instead of returning a real result set: either a non-zero business
+/// code (2001 = anonymous IP rate limit), or code 0 with a negative `is_filter`
+/// and no rows (the "fake empty" page QQ serves while throttling). A genuine
+/// no-match search comes back with code 0 and `is_filter: 0`.
+fn qq_search_block_failed(block: &Value) -> bool {
+    if qq_search_block_code(block) != 0 {
+        return true;
+    }
+    let is_filter = block
+        .pointer("/data/meta/is_filter")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if is_filter >= 0 {
+        return false;
+    }
+    let has_rows = block
+        .pointer("/data/body")
+        .and_then(Value::as_object)
+        .map(|body| {
+            body.values().any(|entry| {
+                entry
+                    .get("list")
+                    .and_then(Value::as_array)
+                    .map(|list| !list.is_empty())
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+    !has_rows
+}
+
 fn parse_u64_any(v: Option<&Value>) -> Option<u64> {
     let v = v?;
     if let Some(n) = v.as_u64() {
@@ -2937,6 +3434,7 @@ fn parse_qq_album_summary(v: &Value) -> Option<AlbumSummary> {
     let mid = v
         .get("albumMID")
         .or_else(|| v.get("albumMid"))
+        .or_else(|| v.get("albummid"))
         .or_else(|| v.get("mid"))
         .and_then(Value::as_str)?
         .trim()
@@ -2984,6 +3482,7 @@ fn parse_qq_album_summary(v: &Value) -> Option<AlbumSummary> {
     let publish_str = v
         .get("publicTime")
         .or_else(|| v.get("publishDate"))
+        .or_else(|| v.get("publish_date"))
         .and_then(Value::as_str)
         .unwrap_or("");
 
@@ -2996,7 +3495,12 @@ fn parse_qq_album_summary(v: &Value) -> Option<AlbumSummary> {
             pic
         },
         publish_time: parse_qq_date_ms(publish_str),
-        size: parse_u64_any(v.get("song_count").or_else(|| v.get("totalNum"))).unwrap_or(0),
+        size: parse_u64_any(
+            v.get("song_count")
+                .or_else(|| v.get("song_num"))
+                .or_else(|| v.get("totalNum")),
+        )
+        .unwrap_or(0),
         artist_name,
         source: Some("qq".to_string()),
         mid: Some(mid),
@@ -3129,6 +3633,82 @@ mod tests {
     fn parses_qq_date_to_ms() {
         assert_eq!(parse_qq_date_ms("2003-07-31"), 1_059_609_600_000);
         assert_eq!(parse_qq_date_ms("invalid"), 0);
+    }
+
+    #[test]
+    fn computes_sha1_and_zzc_signature() {
+        assert_eq!(
+            sha1_hex(b"abc"),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert_eq!(
+            zzc_sign("abc"),
+            "zzc163db6e8l6noj1uu5ylcp8kabaw6rnxos4b998e04e"
+        );
+        assert_eq!(
+            zzc_sign(r#"{"comm":{"ct":"11"},"req":{"method":"DoSearchForQQMusicMobile"}}"#),
+            "zzcbaf3b320bnkzfpizfopjjkwdzywskvas9wb8cf2627"
+        );
+    }
+
+    #[test]
+    fn parses_mobile_album_summary() {
+        let item = json!({
+            "id": 87495226,
+            "albummid": "0041WVfh2vtlJE",
+            "name": "太阳之子",
+            "pic": "http://y.gtimg.cn/music/photo_new/T002R180x180M0000041WVfh2vtlJE_1.jpg",
+            "singer": "周杰伦",
+            "singer_list": [{ "id": 4558, "mid": "", "name": "周杰伦" }],
+            "publish_date": "2026-03-25",
+            "song_num": 13
+        });
+        let album = parse_qq_album_summary(&item).expect("mobile album should parse");
+        assert_eq!(album.id, 87495226);
+        assert_eq!(album.mid.as_deref(), Some("0041WVfh2vtlJE"));
+        assert_eq!(album.name, "太阳之子");
+        assert_eq!(album.artist_name, "周杰伦");
+        assert_eq!(album.size, 13);
+        assert!(album.publish_time > 0);
+    }
+
+    #[test]
+    fn detects_risk_controlled_search_blocks() {
+        let throttled = json!({
+            "code": 2001,
+            "data": {
+                "body": { "song": { "list": [] } },
+                "meta": { "is_filter": -12, "sum": 0 }
+            }
+        });
+        assert!(qq_search_block_failed(&throttled));
+
+        let fake_empty = json!({
+            "code": 0,
+            "data": {
+                "body": { "song": { "list": [] } },
+                "meta": { "is_filter": -2, "sum": 0 }
+            }
+        });
+        assert!(qq_search_block_failed(&fake_empty));
+
+        let genuine_empty = json!({
+            "code": 0,
+            "data": {
+                "body": { "song": { "list": [] } },
+                "meta": { "is_filter": 0, "sum": 0 }
+            }
+        });
+        assert!(!qq_search_block_failed(&genuine_empty));
+
+        let ok = json!({
+            "code": 0,
+            "data": {
+                "body": { "song": { "list": [{ "id": 1 }] } },
+                "meta": { "is_filter": -2, "sum": 10 }
+            }
+        });
+        assert!(!qq_search_block_failed(&ok));
     }
 
     #[test]

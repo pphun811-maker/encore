@@ -89,6 +89,27 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+// Coalesce identical in-flight search requests. React StrictMode double-runs the
+// SearchView effect in dev, and double-firing QQ Music search burns through its
+// tight anonymous IP quota (code 2001 throttling).
+const inflightSearches = new Map<string, Promise<SearchResult>>();
+
+function dedupeSearch(
+  key: string,
+  run: () => Promise<SearchResult>,
+): Promise<SearchResult> {
+  const existing = inflightSearches.get(key);
+  if (existing) return existing;
+  let pending: Promise<SearchResult>;
+  pending = run().finally(() => {
+    if (inflightSearches.get(key) === pending) {
+      inflightSearches.delete(key);
+    }
+  });
+  inflightSearches.set(key, pending);
+  return pending;
+}
+
 export const api = {
   getProxyPort: () => invoke<number>("get_proxy_port"),
   getProxyToken: () => invoke<string>("get_proxy_token"),
@@ -279,7 +300,9 @@ export const api = {
       fileName,
     }),
   ncmSearch: (keyword: string, limit = 40, offset = 0) =>
-    invoke<SearchResult>("ncm_search", { keyword, limit, offset }),
+    dedupeSearch(`ncm:${keyword}:${limit}:${offset}`, () =>
+      invoke<SearchResult>("ncm_search", { keyword, limit, offset }),
+    ),
   ncmSearchSuggest: (keyword: string) =>
     invoke<SearchSuggestResult>("ncm_search_suggest", { keyword }),
   ncmLyric: (songId: number) => invoke<LyricData>("ncm_lyric", { songId }),
@@ -377,7 +400,9 @@ export const api = {
   qqLikeSong: (songId: number, songMid: string, like: boolean) =>
     invoke<void>("qq_like_song", { songId, songMid, like }),
   qqSearch: (keyword: string, limit = 40, offset = 0) =>
-    invoke<SearchResult>("qq_search", { keyword, limit, offset }),
+    dedupeSearch(`qq:${keyword}:${limit}:${offset}`, () =>
+      invoke<SearchResult>("qq_search", { keyword, limit, offset }),
+    ),
   qqSearchSuggest: (keyword: string) =>
     invoke<SearchSuggestResult>("qq_search_suggest", { keyword }),
   qqLyric: (songId: number, songMid: string) =>
@@ -427,7 +452,9 @@ export const api = {
   amLikeSong: (songId: string, like: boolean) =>
     invoke<void>("am_like_song", { songId, like }),
   amSearch: (keywords: string, limit = 25, offset = 0) =>
-    invoke<SearchResult>("am_search", { keywords, limit, offset }),
+    dedupeSearch(`am:${keywords}:${limit}:${offset}`, () =>
+      invoke<SearchResult>("am_search", { keywords, limit, offset }),
+    ),
   amSearchSuggest: (keywords: string) =>
     invoke<SearchSuggestResult>("am_search_suggest", { keywords }),
   amAlbumDetail: (albumId: string) =>
